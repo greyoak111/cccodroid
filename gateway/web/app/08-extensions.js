@@ -142,9 +142,12 @@
     const c = b.dataset.c, id = b.dataset.id;
     if (c === "toggle") {
       b.disabled = true;
-      const r = await post("/api/ext/off", { kind: "mod", id, on: b.dataset.on === "1" }).catch((e2) => ({ ok: false, message: e2.message }));
-      toast(r.ok ? (b.dataset.on === "1" ? t("已启用") : t("已停用") + " · " + OFF_TIP()) : t("失败：{msg}", { msg: r.message || "" }), !r.ok);
-      return loadModules();
+      try {
+        const r = await post("/api/ext/off", { kind: "mod", id, on: b.dataset.on === "1" }).catch((e2) => ({ ok: false, message: e2.message }));
+        toast(r.ok ? (b.dataset.on === "1" ? t("已启用") : t("已停用") + " · " + OFF_TIP()) : t("失败：{msg}", { msg: r.message || "" }), !r.ok);
+        await loadModules();
+      } finally { if (b.isConnected) b.disabled = false; }
+      return;
     }
     if (c === "remove") {
       if (b.dataset.usedby) return toast(t("{names} 要用它，先卸载那些", { names: b.dataset.usedby }), true);
@@ -153,10 +156,12 @@
     if (c === "install" && b.dataset.chain && !confirm(t("会一起装上：{list}。继续？", { list: b.dataset.chain }))) return;
     b.disabled = true;
     const r = await post("/api/devkit/modules/" + c, { id }).catch((e2) => ({ ok: false, message: e2.message }));
-    if (!r.ok) toast(r.message || t("失败"), true);
-    else modTouched = true;   // 任务结束后刷组件卡（见 loadModules 末尾）
+    if (!r.ok) {
+      toast(r.message || t("失败"), true);
+      if (b.isConnected) b.disabled = false;
+    } else modTouched = true;   // 任务结束后刷组件卡（见 loadModules 末尾）
     clearTimeout(modTimer);
-    modTimer = setTimeout(loadModules, 300);
+    modTimer = setTimeout(() => loadModules().finally(() => { if (b.isConnected) b.disabled = false; }), 300);
   });
 
   function loadExt() { loadModules(); loadComponents(60); loadCustom(); loadExtPlugins(); loadExtCmds(); loadExtSkills(); loadExtMcp(); loadExtMarkets(); loadExtHooks(); }
@@ -240,6 +245,7 @@
     clearTimeout(compTimer); clearTimeout(modTimer); clearTimeout(ghAuth.timer);
     compLoad++; modLoad++; ghAuth.seq = (ghAuth.seq || 0) + 1;
     pauseCatalog();
+    if (typeof dropReq === "function") for (const k of ["ext-plugins", "ext-skills", "ext-mcp", "ext-cmds"]) dropReq(k);
   }
   async function loadComponents(refresh) {
     if (!pageOn("ext")) return "stale";
@@ -349,8 +355,8 @@
         <div class="cc-top"><span class="icobox" style="--c:${cc}">${ei(ci)}</span><div class="grow"><b>${name}</b><div class="mono muted">${esc(ver || "")}${ver ? " · " : ""}${MB(c.state === "ok" ? c.installed : c.bytes)}</div></div>${c.verified ? `<span class="vmark" title="${esc(t("真机验证过"))}">${ei("shield")}</span>` : ""}</div>
         ${warn}${bar}${live}<div class="it-more">${more}</div>
         <div class="cc-foot">${sdot(dotSt, dotL)}<span class="cc-btns">${cbtn}</span></div></div>`)
-        .replace(" data-c=\"install\"", " data-c=\"install\"" + (c.verified ? "" : " data-unverified=\"1\"") + (miss.length ? " disabled" : ""))
-        .replace(" data-c=\"remove\"", " data-c=\"remove\"" + (used.length ? ' data-usedby="' + listOf(used) + '"' : ""));
+        .replace(" data-c=\"install\"", () => " data-c=\"install\"" + (c.verified ? "" : " data-unverified=\"1\"") + (miss.length ? " disabled" : ""))
+        .replace(" data-c=\"remove\"", () => " data-c=\"remove\"" + (used.length ? ' data-usedby="' + listOf(used) + '"' : ""));
     }).join("");
     const next = (r.allowUnsigned ? '<div class="tiny err">' + esc(t("组件签名检查已关闭（网关带了测试开关启动）")) + "</div>" : "") +
       (html || '<div class="tiny">' + (r.indexError ? t("组件清单取不到：{msg}", { msg: esc(r.indexError) }) : t("暂时没有可装的组件。")) + "</div>") +
@@ -790,7 +796,7 @@
     // 发行版：skill 经检查后以插件「user」交给 Claude Code，斜杠调用时名字带 user: 前缀（见 gw/seal.mjs）
     // 模式（F5）：开 / 只露名字（省上下文）/ 只能你用斜杠调用 / 关。发行版的技能由网关打包交给 claude，只认开 / 关
     const modes = r.sealed ? [["on", t("开")], ["off", t("关")]] : [["on", t("开")], ["name-only", t("只露名字")], ["user-invocable-only", t("只能你调用")], ["off", t("关")]];
-    const modeSel = (s) => s.orphan ? "" : `<select class="sk-mode" data-id="${esc(s.dir)}" aria-label="${esc(t("技能模式"))}">${modes.map(([v, l]) => `<option value="${v}"${(s.mode || "on") === v ? " selected" : ""}>${esc(l)}</option>`).join("")}</select>`;
+    const modeSel = (s) => s.orphan ? "" : `<select class="sk-mode" data-id="${esc(s.dir)}" data-prev="${esc(s.mode || "on")}" aria-label="${esc(t("技能模式"))}">${modes.map(([v, l]) => `<option value="${v}"${(s.mode || "on") === v ? " selected" : ""}>${esc(l)}</option>`).join("")}</select>`;
     $("ext-skills").innerHTML = (r.sealed && (r.items || []).length ? `<div class="tiny">${esc(t("cccodroid 检查过这些技能再交给 Claude Code，用斜杠调用时名字前面带 user:，比如 /user:{name}。", { name: r.items[0].name }))}</div>` : "") + (r.items || []).map((s) => extItem(esc(s.name) + (s.mode && s.mode !== "on" ? ` <span class="badge">${esc((modes.find(([v]) => v === s.mode) || [, t("已停用")])[1])}</span>` : ""), "",
       modeSel(s) + `<button data-x="skill-rm" data-id="${esc(s.dir)}">${t("删除")}</button>`,
       `<div class="tiny ext-desc">${esc(s.orphan ? t("这个文件夹里没有 SKILL.md（可能是以前导入到一半失败留下的），可以删掉。") : !isZh() && s.descEn ? s.descEn : s.description)}</div>`, [s.component ? "comp" : s.official ? "official" : "user"])).join("")
@@ -802,14 +808,21 @@
   $("ext-skills").addEventListener("change", async (e) => {
     const sel = e.target.closest("select.sk-mode");
     if (!sel) return;
+    const prev = sel.dataset.prev || "on";
     sel.disabled = true;
-    const r = await post("/api/ext/skills/mode", { dir: sel.dataset.id, mode: sel.value }).catch((err) => ({ ok: false, message: err.message }));
-    toast(r.ok ? t("下一轮对话起生效") : t("失败：{msg}", { msg: r.message || "" }), !r.ok);
-    loadExtSkills();
+    try {
+      const r = await post("/api/ext/skills/mode", { dir: sel.dataset.id, mode: sel.value }).catch((err) => ({ ok: false, message: err.message }));
+      toast(r.ok ? t("下一轮对话起生效") : t("失败：{msg}", { msg: r.message || "" }), !r.ok);
+      if (r.ok) sel.dataset.prev = sel.value;
+      else if (sel.isConnected) sel.value = prev;
+      await loadExtSkills();
+    } finally {
+      if (sel.isConnected) sel.disabled = false;
+    }
   });
 
   // ── Hooks（自动规则）：到某个时刻自动跑一条命令。常用规则点一下就加，也能自己写；每条都能先试运行看效果 ──
-  const HK = { data: null, scope: localStorage.getItem("cc.hookScope") || "user", edit: null, recipe: null };
+  const HK = { data: null, scope: localStorage.getItem("cc.hookScope") || "user", edit: null, recipe: null, saving: false };
   const HK_EV = {
     PreToolUse: [tk("用工具之前"), tk("Claude 每次调用工具（改文件、跑命令、联网……）之前。退出码 2 会拦下这次调用，stderr 里写的原因会转告 Claude。")],
     PostToolUse: [tk("用完工具之后"), tk("工具执行成功之后。适合格式化、记录、检查；动作已经做了，退出码 2 只会把 stderr 反馈给 Claude。")],
@@ -1006,9 +1019,15 @@
 
   async function hkSave(hooks, extra) {
     const sc = hkScopeData();
-    const r = await api("/api/ext/hooks/save", { method: "POST", body: JSON.stringify({ scope: HK.scope, dir: HK.data.dir, hooks, ...extra }) });
-    if (r.ok === false) {
-      toast(r.code === "badjson" ? t("这个配置文件不是合法的 JSON（{msg}），先打开修好，这里才能改。", { msg: r.message }) : t("保存失败：{msg}", { msg: r.message }), true);
+    let r;
+    try {
+      r = await api("/api/ext/hooks/save", { method: "POST", body: JSON.stringify({ scope: HK.scope, dir: HK.data.dir, hooks, ...extra }) });
+    } catch (e) {
+      toast(t("保存失败：{msg}", { msg: e.message }), true);
+      return false;
+    }
+    if (!r || r.ok === false) {
+      toast(r && r.code === "badjson" ? t("这个配置文件不是合法的 JSON（{msg}），先打开修好，这里才能改。", { msg: r.message }) : t("保存失败：{msg}", { msg: (r && r.message) || "?" }), true);
       return false;
     }
     toast(t("已保存，下一条消息生效"));
@@ -1053,7 +1072,7 @@
 
   $("ext-hook-sec").addEventListener("click", async (e) => {
     const chip = e.target.closest("[data-hscope]");
-    if (chip) { HK.scope = chip.dataset.hscope; localStorage.setItem("cc.hookScope", HK.scope); hkCloseForm(); return renderHooks(); }
+    if (chip) { if (HK.saving) return; HK.scope = chip.dataset.hscope; localStorage.setItem("cc.hookScope", HK.scope); hkCloseForm(); return renderHooks(); }
     const mc = e.target.closest("[data-chip]");
     if (mc) {
       const inp = $("hook-form").querySelector('[data-f="matcher"]');
@@ -1085,10 +1104,15 @@
     if (a === "close-file") { $("hk-file-view")?.remove(); return; }
     if (a === "test" && it) return hkRunTest(b.closest(".hk-item").querySelector(".hk-out"), it.ev, it.h.command, it.matcher, it.h.timeout);
     if (a === "del" && it) {
+      if (HK.saving || b.disabled) return;
       if (!confirm(t("删除这条规则？"))) return;
-      const h = hkClone();
-      h[it.ev][it.gi].hooks.splice(it.hi, 1);
-      return hkSave(h);
+      HK.saving = true; b.disabled = true;
+      try {
+        const h = hkClone();
+        if (!h[it.ev]?.[it.gi]?.hooks) return;
+        h[it.ev][it.gi].hooks.splice(it.hi, 1);
+        return await hkSave(h);
+      } finally { HK.saving = false; b.disabled = false; }
     }
     if (a === "edit" && it) {
       HK.edit = { ev: it.ev, gi: it.gi, hi: it.hi, scope: HK.scope, orig: JSON.stringify({ m: it.matcher || "", h: it.h }) };
@@ -1142,12 +1166,16 @@
   });
   $("ext-hook-sec").addEventListener("change", async (e) => {
     if (e.target.dataset.hk !== "pause") return;
-    const on = e.target.checked;
-    // 暂停的是当前这一层（所有项目 / 本项目 / 本项目·只在本机）：以前固定只停用户级，项目里的照跑却显示成停了（#152-2）
-    const r = await api("/api/ext/hooks/save", { method: "POST", body: JSON.stringify({ scope: HK.scope, dir: HK.data.dir, disableAll: on }) });
-    if (r.ok === false) { e.target.checked = !on; return toast(t("保存失败：{msg}", { msg: r.message }), true); }
-    toast(on ? t("这一层的 hooks 已暂停") : t("hooks 已恢复"));
-    loadExtHooks();
+    const cb = e.target, on = cb.checked;
+    if (HK.saving || cb.disabled || !HK.data) { cb.checked = !on; return; }
+    HK.saving = true; cb.disabled = true;
+    try {
+      // 暂停的是当前这一层（所有项目 / 本项目 / 本项目·只在本机）：以前固定只停用户级，项目里的照跑却显示成停了（#152-2）
+      const r = await api("/api/ext/hooks/save", { method: "POST", body: JSON.stringify({ scope: HK.scope, dir: HK.data.dir, disableAll: on }) }).catch((err) => ({ ok: false, message: err.message }));
+      if (!r || r.ok === false) { cb.checked = !on; return toast(t("保存失败：{msg}", { msg: (r && r.message) || "?" }), true); }
+      toast(on ? t("这一层的 hooks 已暂停") : t("hooks 已恢复"));
+      await loadExtHooks();
+    } finally { HK.saving = false; if (cb.isConnected) cb.disabled = false; }
   });
   /** 放进事件下匹配规则相同的那组（没有就新开一组） */
   function hkPut(h, v, entry) {
@@ -1351,7 +1379,7 @@
   syncMcpIpTip();
   // ── MCP 编辑模式：mcpEdit = null 是添加；有值 = 正在编辑这条（名字和点掉的键存这里，表单字段直接读）──
   // 值（令牌等）不回到表单：留空 = 保留原值，要换就填新的；点掉 chip 的键会从配置里删掉。
-  let mcpEdit = null;
+  let mcpEdit = null, mcpSaving = false, mcpEditSeq = 0;
   const endMcpEdit = () => {
     mcpEdit = null;
     ["ext-mcp-name", "ext-mcp-target", "ext-mcp-env"].forEach((id) => ($(id).value = ""));
@@ -1375,8 +1403,11 @@
     box.classList.toggle("hidden", !env.length && !hdr.length);
   };
   const openMcpEdit = async (name) => {
+    if (mcpSaving) return;
     if (mcpEdit) endMcpEdit();
+    const seq = ++mcpEditSeq;
     const r = await api(`/api/ext/mcp/get?name=${encodeURIComponent(name)}`).catch((e) => ({ ok: false, message: e.message }));
+    if (seq !== mcpEditSeq || mcpSaving) return;
     if (!r.ok) return toast(t("打不开编辑：{msg}", { msg: r.message || "" }), true);
     mcpEdit = { name: r.name, fullEnv: r.envNames || [], fullHdr: r.headerNames || [], dropEnv: new Set(), dropHdr: new Set() };
     $("ext-mcp-addbox").open = true;
@@ -1406,9 +1437,11 @@
     const it = mcpEditTarget(e);
     if (it) openMcpEdit(it.dataset.mcp);
   });
-  $("ext-mcp-cancel").addEventListener("click", endMcpEdit);
+  $("ext-mcp-cancel").addEventListener("click", () => { if (mcpSaving) return; mcpEditSeq++; endMcpEdit(); });
   $("ext-mcp-save").addEventListener("click", async () => {
-    if (!mcpEdit) return;
+    if (!mcpEdit || mcpSaving) return;
+    const btn = $("ext-mcp-save");
+    if (btn.disabled) return;
     const transport = $("ext-mcp-tr").value;
     // 请求头的值本身可能带英文逗号：有换行就按行分（一行一条），没换行才退回逗号（195-J.11）
     const raw = $("ext-mcp-env").value;
@@ -1427,14 +1460,22 @@
       const keep = mcpEdit.fullHdr.filter((k) => !mcpEdit.dropHdr.has(k));
       if (keep.length && !confirm(t("stdio 不保存请求头：{names} 会被丢掉，继续吗？", { names: keep.join("、") }))) return;
     }
-    const body = { name: mcpEdit.name, newName: $("ext-mcp-name").value.trim(), transport, target: $("ext-mcp-target").value.trim(),
-      env: envLike, headers: hdrLike, dropEnv: [...mcpEdit.dropEnv], dropHeaders: [...mcpEdit.dropHdr] };
-    const btn = $("ext-mcp-save");
+    const editing = mcpEdit;
+    const body = { name: editing.name, newName: $("ext-mcp-name").value.trim(), transport, target: $("ext-mcp-target").value.trim(),
+      env: envLike, headers: hdrLike, dropEnv: [...editing.dropEnv], dropHeaders: [...editing.dropHdr] };
+    mcpSaving = true;
     btn.disabled = true;
-    const r = await post("/api/ext/mcp/edit", body).catch((e) => ({ ok: false, message: e.message }));
-    btn.disabled = false;
-    toast(r.ok ? t("已保存修改 {name}", { name: body.newName }) : t("编辑失败：{msg}", { msg: r.message || "" }), !r.ok);
-    if (r.ok) { endMcpEdit(); loadExtMcp(); }
+    try {
+      const r = await post("/api/ext/mcp/edit", body).catch((e) => ({ ok: false, message: e.message }));
+      toast(r.ok ? t("已保存修改 {name}", { name: body.newName }) : t("编辑失败：{msg}", { msg: r.message || "" }), !r.ok);
+      if (r.ok) {
+        if (mcpEdit === editing) endMcpEdit();
+        loadExtMcp();
+      }
+    } finally {
+      mcpSaving = false;
+      btn.disabled = false;
+    }
   });
   $("ext-mcp-add").addEventListener("click", async () => {
     const btn = $("ext-mcp-add");
@@ -1534,11 +1575,12 @@
     const x = b.dataset.x, id = b.dataset.id;
     if (x === "install") return installPlugin(id, b);
     if (x === "mcp-edit") {
+      if (mcpSaving) return;
       await openMcpEdit(id);
       return;
     }
     if (x === "mcp-drop") {
-      if (!mcpEdit) return;
+      if (!mcpEdit || mcpSaving) return;
       (b.dataset.which === "env" ? mcpEdit.dropEnv : mcpEdit.dropHdr).add(b.dataset.k);
       return renderMcpCur();
     }
@@ -1559,14 +1601,17 @@
     }[x];
     if (ask && !confirm(ask)) return;
     b.disabled = true;
-    const key = x === "skill-rm" ? "dir" : x.startsWith("mcp-") || x === "market-rm" ? "name" : "id";
-    const r = await post(url, { [key]: id }).catch((err) => ({ ok: false, message: err.message }));
-    toast(r.ok ? t("完成") : t("失败：{msg}", { msg: r.message || "" }), !r.ok);
-    b.disabled = false;
-    if (x === "skill-rm") loadExtSkills();
-    else if (x.startsWith("mcp-")) loadExtMcp();
-    else if (x === "market-rm") { loadExtMarkets(); loadExtPlugins(); }
-    else loadExtPlugins();
+    try {
+      const key = x === "skill-rm" ? "dir" : x.startsWith("mcp-") || x === "market-rm" ? "name" : "id";
+      const r = await post(url, { [key]: id }).catch((err) => ({ ok: false, message: err.message }));
+      toast(r.ok ? t("完成") : t("失败：{msg}", { msg: r.message || "" }), !r.ok);
+      if (x === "skill-rm") await loadExtSkills();
+      else if (x.startsWith("mcp-")) await loadExtMcp();
+      else if (x === "market-rm") await Promise.all([loadExtMarkets(), loadExtPlugins()]);
+      else await loadExtPlugins();
+    } finally {
+      if (b.isConnected) b.disabled = false;
+    }
   });
 
   // ── 排障：安全模式 / 日志分享 / 修复账本 ───────────────────────────
@@ -1581,11 +1626,24 @@
       $("safe-off").onclick = () => setSafe(false);
     } else if (!on && bar) bar.remove();
   }
+  let safeSeq = 0;
   async function setSafe(on) {
-    const r = await post("/api/safe-mode", { on }).catch((e) => ({ ok: false, message: e.message }));
-    if (!r.ok) { paintSafeMode(!on); return toast(r.message || "", true); }   // 没切成：开关拨回去（审查 D-05）
-    paintSafeMode(r.safeMode);
-    toast(r.safeMode ? t("已进入安全模式，下一条消息生效") : t("已退出安全模式，下一条消息生效"));
+    const my = ++safeSeq;
+    $("safe-mode").disabled = true;
+    try {
+      const r = await post("/api/safe-mode", { on }).catch((e) => ({ ok: false, message: e.message }));
+      if (my !== safeSeq) return;
+      if (!r.ok) { paintSafeMode(!!state.safeMode); return toast(r.message || "", true); }   // 没切成：开关拨回去（审查 D-05）
+      state.safeMode = !!r.safeMode;
+      paintSafeMode(state.safeMode);
+      if (typeof setPermChip === "function") {
+        const wantMode = srv.run?.permMode || (state.safeMode ? "default" : state.settings?.permissionMode);
+        if (wantMode) setPermChip(wantMode);
+      }
+      toast(state.safeMode ? t("已进入安全模式，下一条消息生效") : t("已退出安全模式，下一条消息生效"));
+    } finally {
+      if (my === safeSeq) $("safe-mode").disabled = false;
+    }
   }
   $("safe-mode").addEventListener("change", (e) => setSafe(e.target.checked));
   $("upd-log").addEventListener("click", () => { closeSettings(); openPage("changelog"); });
@@ -1759,7 +1817,7 @@
 
 
   // ── 常用指令（0.4.20）：commands 目录里的 <名字>.md，两个范围（所有项目 / 本项目），和 Hooks 那节一样用小标签切 ──
-  const UC = { data: null, scope: localStorage.getItem("cc.cmdScope") || "user", edit: null };
+  const UC = { data: null, scope: localStorage.getItem("cc.cmdScope") || "user", edit: null, saving: false };
   const ucScope = () => UC.data && UC.data.scopes.find((s) => s.scope === UC.scope);
   async function loadExtCmds() {
     const ok = extLatest("ext-cmds");
@@ -1817,33 +1875,33 @@
   $("ext-c-new").addEventListener("click", () => ucForm(null));
   $("ext-cmd-sec").addEventListener("click", async (e) => {
     const chip = e.target.closest("[data-cscope]");
-    if (chip) { UC.scope = chip.dataset.cscope; localStorage.setItem("cc.cmdScope", UC.scope); if (UC.edit != null) ucClose(); return renderCmds(); }
+    if (chip) { if (UC.saving) return; UC.scope = chip.dataset.cscope; localStorage.setItem("cc.cmdScope", UC.scope); if (UC.edit != null) ucClose(); return renderCmds(); }
     const b = e.target.closest("[data-uc]"); if (!b) return;
     const sc = ucScope(), it = b.closest(".uc-item"), c = it && sc ? sc.items[+it.dataset.i] : null;
     const act = b.dataset.uc;
     // 发行版把指令经合成插件交给 Claude，实际名字是 /user:<名字>；插入裸名会展开不了（195-J.6）
     // 插到光标处，别把还没发的草稿整个盖掉（196 输入框域；insertAtCursor 是输入框统一入口）
     if (act === "use" && c) { closePage(); insertAtCursor((UC.data.sealed ? "/user:" : "/") + c.name); inputEl.focus(); return; }
-    if (act === "edit" && c) return ucForm(c);
+    if (act === "edit" && c) { if (UC.saving) return; return ucForm(c); }
     if (act === "del" && c) {
-      if (b.disabled) return;
+      if (UC.saving || b.disabled) return;
       if (!confirm(t("删除指令 /{name}？", { name: c.name }))) return;
-      b.disabled = true;
+      UC.saving = true; b.disabled = true;
       try {
         const r = await post("/api/commands/del", { scope: UC.scope, dir: UC.data.workspace, name: c.name }).catch((err) => ({ ok: false, message: err.message }));
         if (!r.ok) return toast(r.message, true);
         if (MO.on() && it.animate) await it.animate([{ opacity: 1, transform: "none" }, { opacity: 0, transform: `translateX(${MO.rtl() ? 24 : -24}px)` }], { duration: 155, easing: "cubic-bezier(.4,0,1,1)", fill: "forwards" }).finished.catch(() => {});
         await loadExtCmds(); loadCaps();
-      } finally { b.disabled = false; }
+      } finally { UC.saving = false; b.disabled = false; }
       return;
     }
-    if (act === "f-cancel") return ucClose();
+    if (act === "f-cancel") { if (UC.saving) return; return ucClose(); }
     if (act === "f-save") {
-      if (b.disabled) return;
+      if (UC.saving || b.disabled) return;
       const f = $("cmd-form"), q = (k) => f.querySelector(`[data-f="${k}"]`).value;
       const body = { scope: UC.scope, dir: UC.data.workspace, name: q("name").trim().replace(/^\//, ""), description: q("description"), hint: q("hint"), body: q("body") };
       if (UC.edit) { if (UC.edit !== body.name) body.oldName = UC.edit; } else body.fresh = true;
-      b.disabled = true;
+      UC.saving = true; b.disabled = true;
       try {
         const r = await post("/api/commands/save", body).catch((err) => ({ ok: false, message: err.message }));
         if (!r.ok) return toast(t("保存失败：{msg}", { msg: t(r.message || "") }), true);
@@ -1851,6 +1909,6 @@
         ucClose(); await loadExtCmds(); loadCaps();
         const row = [...document.querySelectorAll("#ext-cmds .uc-item .mono")].find((x) => x.textContent === "/" + r.name);
         if (row) MO.play(row.closest(".uc-item"), "mo-in-rise", 1400);
-      } finally { b.disabled = false; }
+      } finally { UC.saving = false; b.disabled = false; }
     }
   });

@@ -3156,4 +3156,8 @@ window.I18N_DICT["es"] = {
   "保存不调用远端模型，也不切换当前会话。": "Guardar no invoca modelos remotos ni cambia la sesión actual.",
   "遇到了什么": "Qué pasó",
   "API Key": "API Key",
+  "改动文件过多，仅显示前 {n} 项": "Demasiados archivos modificados; solo se muestran los primeros {n}",
+  "差异内容过长，仅显示前一部分": "Las diferencias son demasiado largas; solo se muestra el inicio",
+  "这个文档内部展开后太大，请切换「原版式」转 PDF 预览，或用外部应用打开。": "Este documento es demasiado grande al expandirse. Cambia a «Diseño original» para verlo en PDF o ábrelo en una aplicación externa.",
+  "部分会话目录暂时无法读取，相关书签已保留。": "Algunos directorios de sesiones no se pueden leer temporalmente; se han conservado los marcadores relacionados.",
 };

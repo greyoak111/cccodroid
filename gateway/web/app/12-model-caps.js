@@ -164,7 +164,8 @@
     const followBox = m.querySelector(".mp-follow");
     // 跟随的是「这个会话的默认」：项目可以有自己的默认接口 / 型号（#79），只看全局会把项目默认说错（195-E.5）
     const followEff = () => {
-      const d = state.settings || {}, e = state.sessEff && state.sessEff.provider ? state.sessEff : null;
+      const d = state.settings || {};
+      const e = state.sessEff && (state.sessEff.inherited || (!state.sessEff.own && state.sessEff.provider ? state.sessEff : null));
       return {
         prov: e ? e.provider : globalProv(),
         model: e ? (e.model || e.defaultModel || "") : (d.model || ""),
@@ -676,9 +677,10 @@
   const AC_MIN = 100000;
   const AC_MAX = 1000000;
   let acWin = 0, acSet = 0, acDef = 0, acForce = false;   // acDef：没设时网关给第三方型号的默认线（0 = 交给 claude）   // acForce：刚存过，焦点还在控件上也按存下的值回填（没存上就弹回去）
-  function acStep() { return Math.max(1000, Math.ceil((acWin - AC_MIN) / 100 / 1000) * 1000); }
-  function acTok(p) { return Math.min(acWin, Math.round((AC_MIN + (acWin - AC_MIN) * p / 100) / acStep()) * acStep()); }
-  function acPos(v) { return Math.max(0, Math.min(100, (v - AC_MIN) / (acWin - AC_MIN) * 100)); }
+  const acCap = () => Math.min(acWin, AC_MAX);
+  function acStep() { return Math.max(1000, Math.ceil((acCap() - AC_MIN) / 100 / 1000) * 1000); }
+  function acTok(p) { return Math.min(acCap(), Math.round((AC_MIN + (acCap() - AC_MIN) * p / 100) / acStep()) * acStep()); }
+  function acPos(v) { return Math.max(0, Math.min(100, (Math.min(v, acCap()) - AC_MIN) / (acCap() - AC_MIN) * 100)); }
   function acShow(v) {
     const rg = $("ac-range"), pct = v ? acPos(v) : acDef ? acPos(acDef) : 100;
     rg.style.setProperty("--p", pct + "%");
@@ -714,7 +716,7 @@
     const rg = $("ac-range");
     if (acForce || document.activeElement !== rg) rg.value = acSet ? acPos(acSet) : acDef ? acPos(acDef) : 100;
     acForce = false;
-    $("ac-min").textContent = fmtTok(AC_MIN); $("ac-max").textContent = fmtTok(acWin);
+    $("ac-min").textContent = fmtTok(AC_MIN); $("ac-max").textContent = fmtTok(acCap());
     acShow(acSet);
   }
   /** 滑块和两个数字框共用同一套保存规则：空 / 0 / 乱填 = 交给 claude；claude 只认 100k–1M */
@@ -807,6 +809,8 @@
     if (mode === "acceptEdits" && EDIT_TOOLS.has(name)) return "allow";
     if (READ_TOOLS.has(name)) return "allow";
     if (part(rules.allow) || part(rules.deny)) return "rule";
+    if (mode === "dontAsk") return "deny";
+    if (mode === "auto") return "rule";
     return "ask";
   }
   const permPill = (p) => ({ allow: `<span class="pill ok"><svg class="ei" viewBox="0 0 24 24"><path d="M5 12.5l4.5 4.5L19 7"/></svg> ${t("允许")}</span>`, ask: `<span class="pill">${t("询问")}</span>`,

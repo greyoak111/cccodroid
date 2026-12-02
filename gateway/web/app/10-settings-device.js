@@ -210,6 +210,7 @@
         }).join("");
     } catch (e) { box.textContent = e.message; }
   }
+  let privReqGen = 0;
   $("priv-actions").addEventListener("click", async (e) => {
     const act = e.target.dataset && e.target.dataset.act;
     if (!act) return;
@@ -222,12 +223,14 @@
     if (act === "repair") { await appPost("/api/app/shz_repair"); return privLater(500, visit); }
     if (act === "activate") { await appPost("/api/app/shz_activate"); return privLater(500, visit); }
     if (act === "request") {
+      const myGen = ++privReqGen;
       const r = await post("/api/priv/request").catch((e2) => ({ message: e2.message }));
+      if (myGen !== privReqGen) return;
       toast(r.message || t("已请求"));
-      // 授权对话框在 Shizuku 那边弹，回来后多刷几次
-      for (let i = 0; i < 10 && setVisible("device", visit); i++) {
+      // 授权对话框在 Shizuku 那边弹，回来后多刷几次（串行防重叠轮询）
+      for (let i = 0; i < 10 && myGen === privReqGen && setVisible("device", visit); i++) {
         await new Promise((ok) => setTimeout(ok, 1500));
-        if (!setVisible("device", visit)) break;
+        if (myGen !== privReqGen || !setVisible("device", visit)) break;
         await loadPriv(); if ($("priv-state").classList.contains("ok")) break;
       }
       return;
@@ -586,9 +589,14 @@
   };
   function devSet(body) {
     const visit = setVisit;
+    const ok = latest("dev");
     return post("/api/app/dev_set", body).then((st) => {
-      if (!st || st.ok === false || !Array.isArray(st.tools)) { toast((st && st.message) || t("保存失败"), true); return devBack(visit); }
-      if (!setVisible("device", visit)) return;
+      if (!st || st.ok === false || !Array.isArray(st.tools)) {
+        if (!ok()) return;
+        toast((st && st.message) || t("保存失败"), true);
+        return devBack(visit);
+      }
+      if (!ok() || !setVisible("device", visit)) return;
       lastDev = st; devRender(st);
       // 打开设备工具、切读屏模式都要在原生对话框里点头（DeviceTools.set）：提示一下，点完把状态拉回来
       if (st.message && (body.a11y || body.on === true)) {
@@ -603,24 +611,25 @@
         clearTimeout(devPoll); devPoll = setTimeout(tick, 1500);
       }
     })
-    .catch((e2) => { toast(e2.message, true); devBack(visit); });
+    .catch((e2) => { if (!ok()) return; toast(e2.message, true); devBack(visit); });
   }
   async function loadDev() {
     const visit = setVisit;
     if (!setVisible("device", visit)) return false;
+    const ok = latest("dev");
     let st;
     try {
       st = await api("/api/app/dev_status");
       if (!st?.ok && st?.message && st.state !== "unsupported") throw new Error(st.message);
     } catch (e) {
-      if (!setVisible("device", visit)) return false;
+      if (!ok() || !setVisible("device", visit)) return false;
       // 同通知：首读失败要说出原因、给重试，不能和「这个版本没有设备工具」一样整块隐藏（FIND-032）
       $("dev-err").textContent = t("读取失败") + (e && e.message ? "：" + e.message : "");
       $("dev-err-block").classList.remove("hidden");
       if (isTransientSetErr(e)) { clearTimeout(devPoll); devPoll = setTimeout(() => { if (setVisible("device", visit)) loadDev(); }, 2000); }
       return false;
     }
-    if (!setVisible("device", visit)) return false;
+    if (!ok() || !setVisible("device", visit)) return false;
     $("dev-err-block").classList.add("hidden");
     $("dev-field").classList.toggle("hidden", !st.ok);
     if (!st.ok) return false;
@@ -715,31 +724,41 @@
     followUpd(); post("/api/app/upd_set", { channel: e.target.value }).then((r) => (r && r.ok === false ? updBack(r.message) : loadUpd(true))).catch((e2) => updBack(e2.message));
   });
   $("priv-ka").addEventListener("change", async (e) => {
-    const on = e.target.checked;
+    const ck = e.target, on = ck.checked;
     if (on && !confirm(t("开启后台保活增强？\n\n会改几项系统设置：幽灵进程上限（影响所有应用）、本应用的电池白名单与后台运行限制。关掉开关会恢复前两项。"))) {
-      e.target.checked = false; return;
+      ck.checked = false; return;
     }
-    const out = $("priv-ka-result");
-    out.className = "prov-state"; out.textContent = on ? t("正在应用…") : t("正在恢复…");
-    const r = await post("/api/priv/keepalive", { enable: on, ...(on && deviceConsentTicket(e, "keepalive", "1")) }).catch((e2) => ({ ok: false, message: e2.message }));
-    out.className = "prov-state " + (r.ok ? "ok" : "err");
-    out.textContent = r.ok
-            ? (on ? t("✓ 已应用") + (r.phantom ? t("（幽灵进程上限 {n}）", { n: r.phantom }) : "") : t("✓ 已恢复"))
-      : "✗ " + (r.message || t("失败"));
-    await loadPriv();
-    // 关的时候有几步没恢复成：开关留在开着，再点一次关就是重试（GHSA-7wwv）
-    if (!on && !r.ok) $("priv-ka").checked = true;
+    ck.disabled = true;
+    try {
+      const out = $("priv-ka-result");
+      out.className = "prov-state"; out.textContent = on ? t("正在应用…") : t("正在恢复…");
+      const r = await post("/api/priv/keepalive", { enable: on, ...(on && deviceConsentTicket(e, "keepalive", "1")) }).catch((e2) => ({ ok: false, message: e2.message }));
+      out.className = "prov-state " + (r.ok ? "ok" : "err");
+      out.textContent = r.ok
+              ? (on ? t("✓ 已应用") + (r.phantom ? t("（幽灵进程上限 {n}）", { n: r.phantom }) : "") : t("✓ 已恢复"))
+        : "✗ " + (r.message || t("失败"));
+      await loadPriv();
+      // 关的时候有几步没恢复成：开关留在开着，再点一次关就是重试（GHSA-7wwv）
+      if (!on && !r.ok) $("priv-ka").checked = true;
+    } finally {
+      if (ck.isConnected) ck.disabled = false;
+    }
   });
 
   // 特权命令免确认：打开时由应用弹原生的免责说明（这里不另问一遍），点了「打开」才生效
   $("priv-na").addEventListener("change", async (e) => {
-    const on = e.target.checked, out = $("priv-na-result");
-    out.className = "prov-state"; out.textContent = on ? t("请在弹出的说明里确认…") : t("正在关闭…");
-    const minutes = +$("priv-na-hours").value || 1440;
-    const r = await post("/api/priv/noask", { enable: on, minutes, ...(on && deviceConsentTicket(e, "noask", String(minutes))) }).catch((e2) => ({ ok: false, message: e2.message }));
-    out.className = "prov-state " + (r.ok ? (on ? "warn" : "ok") : "err");
-    out.textContent = r.ok ? (on ? t("已打开：特权命令不再逐条确认") : t("✓ 已关闭，恢复逐条确认")) : "✗ " + (r.message || t("失败"));
-    loadPriv();
+    const ck = e.target, on = ck.checked, out = $("priv-na-result");
+    ck.disabled = true;
+    try {
+      out.className = "prov-state"; out.textContent = on ? t("请在弹出的说明里确认…") : t("正在关闭…");
+      const minutes = +$("priv-na-hours").value || 1440;
+      const r = await post("/api/priv/noask", { enable: on, minutes, ...(on && deviceConsentTicket(e, "noask", String(minutes))) }).catch((e2) => ({ ok: false, message: e2.message }));
+      out.className = "prov-state " + (r.ok ? (on ? "warn" : "ok") : "err");
+      out.textContent = r.ok ? (on ? t("已打开：特权命令不再逐条确认") : t("✓ 已关闭，恢复逐条确认")) : "✗ " + (r.message || t("失败"));
+      await loadPriv();
+    } finally {
+      if (ck.isConnected) ck.disabled = false;
+    }
   });
 
   // ── 内存管家（cc-mem）──
@@ -751,17 +770,23 @@
   function memOut(cls, text) { const o = $("mem-result"); o.className = "prov-state " + cls; o.textContent = text; }
   const GB = (b) => (b / 1073741824).toFixed(1) + "G";
   let memSeq = 0;
-  async function saveMem(patch) {
+  function saveMem(patch) {
     const n = ++memSeq;
-    // 只送改了的那一项（网关按字段合并）：带上整份旧快照的话，先关开关、紧接着存白名单，后一个请求会把开关又开回去（审查 S2-04）
-    let r;
-    try { r = await api("/api/settings", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ memGuard: patch }) }); }
-    catch (e) { if (n !== memSeq) e.stale = true; throw e; }
-    // 连着存了两次、回执倒着到：只认最后一次的，旧的那份别把界面退回去（审查 #52 S2-04）
-    if (n !== memSeq) return r;
-    if (r && r.settings) state.settings.memGuard = r.settings.memGuard;
-    fillMem();
-    return r;
+    // 串入 saveQ：既防与 saveSettings 并发互盖，也防 refreshSettings 看到 savePending>0 却拿到已兑现 saveQ 形成微任务请求风暴
+    saveGen++; savePending++;
+    const run = async () => {
+      let r;
+      try { r = await api("/api/settings", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ memGuard: patch }) }); }
+      catch (e) { if (n !== memSeq) e.stale = true; throw e; }
+      // 连着存了两次、回执倒着到：只认最后一次的，旧的那份别把界面退回去（审查 #52 S2-04）
+      if (n !== memSeq) return r;
+      if (r && r.settings) state.settings.memGuard = r.settings.memGuard;
+      fillMem();
+      return r;
+    };
+    const p = saveQ.then(run, run);
+    saveQ = p.catch(() => {}).finally(() => { savePending--; });
+    return p;
   }
   $("mem-on").addEventListener("change", async (e) => {
     const on = e.target.checked;

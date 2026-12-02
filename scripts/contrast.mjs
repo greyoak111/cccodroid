@@ -14,12 +14,23 @@
 // ─────────────────────────────────────────────────────────────────────
 import fs from "node:fs";
 import path from "node:path";
+import vm from "node:vm";
 
 const ROOT = path.resolve(path.dirname(new URL(import.meta.url).pathname), "..");
 const CSS = path.join(ROOT, "gateway/web/style.css");
+const THEME_JS = path.join(ROOT, "gateway/web/theme.js");
 const ALL = process.argv.includes("--all");
 const src = fs.readFileSync(CSS, "utf8");
-const SKINS = ["native", "qiusuo", "zhuyue"], MODES = ["dark", "light"];
+const themeSrc = fs.readFileSync(THEME_JS, "utf8");
+const DEFAULT_SEED = "#6750a4";
+const { shiseScheme, shiseCss } = (() => {
+  const a = themeSrc.indexOf("const hex2rgb ="), b = themeSrc.indexOf("function wallSeed()", a);
+  if (a < 0 || b <= a) throw new Error("theme.js shiseScheme block not found");
+  const ctx = {};
+  vm.runInNewContext(`${themeSrc.slice(a, b)}\nglobalThis.__shise = { shiseScheme, shiseCss };`, ctx);
+  return ctx.__shise;
+})();
+const SKINS = ["shise", "native", "qiusuo", "zhuyue", "goucheng"], MODES = ["dark", "light"];
 
 // ── 解析：顶层和 @media 里的规则块（主题变量只认没有媒体条件的） ──
 const lineOf = (i) => src.slice(0, i).split("\n").length;
@@ -66,7 +77,27 @@ function varsFor(skin, mode) {
     const m = d.match(/^\s*(--[\w-]+)\s*:\s*([\s\S]+?)\s*$/);
     if (m) v[m[1]] = m[2];
   }
+  if (skin === "shise") {
+    const T = shiseScheme(DEFAULT_SEED, mode === "dark");
+    for (const d of shiseCss(T).split(";")) {
+      const m = d.match(/^\s*(--[\w-]+)\s*:\s*([\s\S]+?)\s*$/);
+      if (m) v[m[1]] = m[2];
+    }
+  }
   return v;
+}
+function propsFor(selExact) {
+  const out = {};
+  for (const r of RULES) {
+    if (r.inMedia) continue;
+    const sels = r.sel.split(",").map((x) => x.trim());
+    if (!sels.includes(selExact)) continue;
+    for (const d of r.body.split(";")) {
+      const m = d.match(/^\s*([\w-]+)\s*:\s*([\s\S]+?)\s*$/);
+      if (m) out[m[1]] = m[2];
+    }
+  }
+  return out;
 }
 
 // ── 颜色 ──
@@ -117,8 +148,10 @@ const PAIRS = [
   ["--strong", "--bg", BODY, "加粗"], ["--fg2", "--bg", BODY, "次要文字"], ["--fg2", "--bg2", BODY, "次要文字 / 卡片"],
   ["--fg2", "--bg3", MINOR, "次要文字 / 选中底"],
   ["--fg3", "--bg", MINOR, "提示文字"], ["--fg3", "--bg2", MINOR, "提示文字 / 卡片"],
-  // 按钮字是粗体，强调色是各套外观的品牌色（原生陶土橙、求索蓝），按 UI 组件 3 的下限，低于 4.5 照样 WARN
-  ["--on-accent", "--accent", MINOR, "强调色按钮上的字"],
+  // 主按钮 / 发送键用 --accent-btn，强制满足 WCAG AA 4.5:1
+  ["--on-accent", "--accent-btn", BODY, "主按钮"],
+  // 强调色是各套外观的品牌色（原生陶土橙、求索蓝），仅作参考：按 UI 组件 3 的下限，低于 4.5 照样 WARN
+  ["--on-accent", "--accent", MINOR, "强调色底上的字"],
   ["--accent", "--bg", MINOR, "强调色当字（链接）"], ["--accent", "--bg2", MINOR, "强调色当字 / 卡片"],
   ["--ok", "--bg", MINOR, "成功"], ["--err", "--bg", MINOR, "出错"], ["--warn", "--bg", MINOR, "警告"],
   ["--tool", "--bg", MINOR, "工具名"], ["--purple", "--bg", MINOR, "紫色标记"],
@@ -128,20 +161,44 @@ const PAIRS = [
   ["--fg2", "--bg2", MINOR, "上下文条的字"],
 ];
 
+const sendProps = propsFor("#btn-send");
+const sendBusyProps = propsFor("#btn-send.busy");
+const msgActProps = propsFor(".msg-acts button");
+
 let fail = 0, warn = 0;
 for (const skin of SKINS) for (const mode of MODES) {
   const V = varsFor(skin, mode), rows = [];
+  const base = color("var(--bg)", V) || [0, 0, 0, 1];
+  const checkColor = (fgExpr, bgExpr, min, what, opacity = 1) => {
+    const bg0 = color(bgExpr, V), fg0 = color(fgExpr, V);
+    if (!bg0 || !fg0) { fail++; rows.push(`  FAIL   ?    ${what}：${fgExpr} on ${bgExpr} 算不出来`); return; }
+    const fgEff = [fg0[0], fg0[1], fg0[2], fg0[3] * opacity];
+    const bgS = over(bg0, base), fg = over(fgEff, bgS), r = ratio(fg, bgS);
+    const tag = r < min ? "FAIL" : r < BODY ? "WARN" : "ok  ";
+    if (tag === "FAIL") fail++; else if (tag === "WARN") warn++;
+    if (tag !== "ok  " || ALL) rows.push(`  ${tag} ${r.toFixed(2).padStart(5)}  ${what}：${fgExpr} ${hex(fg)} on ${bgExpr} ${hex(bgS)}（下限 ${min}）`);
+  };
   for (const [f, b, min, what] of PAIRS) {
     if (V[f] == null || V[b] == null) continue;
     const bg = color(`var(${b})`, V), fg0 = color(`var(${f})`, V);
     if (!bg || !fg0) { rows.push(`  ?    ${what}：${f} on ${b} 算不出来（${V[f]} / ${V[b]}）`); continue; }
-    const base = color("var(--bg)", V) || [0, 0, 0, 1];
     const bgS = over(bg, base), fg = over(fg0, bgS), r = ratio(fg, bgS);
     const tag = r < min ? "FAIL" : r < BODY ? "WARN" : "ok  ";
     if (tag === "FAIL") fail++; else if (tag === "WARN") warn++;
     if (tag !== "ok  " || ALL) rows.push(`  ${tag} ${r.toFixed(2).padStart(5)}  ${what}：${f} ${hex(fg)} on ${b} ${hex(bgS)}（下限 ${min}）`);
   }
-  console.log(`▸ ${skin} · ${mode === "dark" ? "深色" : "浅色"}` + (rows.length ? "" : "  全部通过"));
+  // 真实组件规则：#btn-send（含 .busy）必须 ≥ 4.5:1；.msg-acts button 常态对 --bg / --bg2 必须 ≥ 3.0:1
+  const sendFg = sendProps.color || "var(--on-accent)";
+  const sendBg = sendProps.background || sendProps["background-color"] || "";
+  checkColor(sendFg, sendBg, BODY, "#btn-send 发送键");
+  const sendBusyBg = sendBusyProps.background || sendBusyProps["background-color"] || sendBg;
+  checkColor(sendFg, sendBusyBg, BODY, "#btn-send.busy 停止键");
+  const msgActFg = msgActProps.color || "var(--fg3)";
+  const msgActOp = msgActProps.opacity != null ? parseFloat(msgActProps.opacity) : 1;
+  checkColor(msgActFg, "var(--bg)", MINOR, ".msg-acts button / 主底", Number.isFinite(msgActOp) ? msgActOp : 1);
+  checkColor(msgActFg, "var(--bg2)", MINOR, ".msg-acts button / 卡片", Number.isFinite(msgActOp) ? msgActOp : 1);
+  const label = skin === "shise" ? `${skin}(${DEFAULT_SEED})` : skin;
+  console.log(`▸ ${label} · ${mode === "dark" ? "深色" : "浅色"}` + (rows.length ? "" : "  全部通过"));
   for (const r of rows) console.log(r);
 }
 

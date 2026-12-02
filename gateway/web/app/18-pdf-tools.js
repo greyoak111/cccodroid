@@ -46,8 +46,10 @@
     m.querySelectorAll("input, select, [data-pdf='choose'], [data-pdf='clear'], [data-pdf='remove'], [data-pdf='up'], [data-pdf='down'], [data-pdf='files']").forEach((el) => { el.disabled = busy; });
     m.querySelectorAll('[data-pdf="up"], [data-pdf="down"]').forEach((el) => { el.disabled = busy || (el.dataset.pdf === "up" ? +el.dataset.file === 0 : +el.dataset.file === PT.files.length - 1); });
     const missing = PT.info?.operations?.[op];
-    m.querySelector(".pdf-requirements").textContent = !PT.info ? t("读取中…") : missing?.length ? t("缺少 PDF 工具：{tools}。请在扩展 → 可选组件安装「PDF 工具箱」。", { tools: missing.join(", ") }) : "";
+    m.querySelector(".pdf-requirements").textContent = PT.infoErr ? PT.infoErr : !PT.info ? t("读取中…") : missing?.length ? t("缺少 PDF 工具：{tools}。请在扩展 → 可选组件安装「PDF 工具箱」。", { tools: missing.join(", ") }) : "";
     m.querySelector('[data-pdf="components"]').hidden = !missing?.length;
+    const retryBtn = m.querySelector('[data-pdf="reprobe"]');
+    if (retryBtn) retryBtn.hidden = !PT.infoErr;
     const countOk = op === "merge" ? PT.files.length >= 2 : PT.files.length === 1;
     m.querySelector('[type="submit"]').disabled = busy || !countOk || !missing || !!missing.length;
     m.querySelector('[data-pdf="cancel"]').hidden = PT.job?.state !== "running";
@@ -97,7 +99,7 @@
       <div class="mp-head"><b>${esc(t("PDF 工具箱"))}</b><button type="button" class="mp-x" data-pdf="close" aria-label="${esc(t("关闭"))}">${uiI("x")}</button></div>
       <p class="tiny">${esc(t("文件只在本机处理，不会覆盖原文件。"))}</p>
       <div class="field"><label for="pdf-operation">${esc(t("操作"))}</label><select id="pdf-operation" name="operation">${options(PT_OPS())}</select></div>
-      <div class="pdf-requirements tiny" role="status"></div><button type="button" class="btn ghost sm" data-pdf="components" hidden>${esc(t("打开可选组件"))}</button>
+      <div class="pdf-requirements tiny" role="status"></div><div class="row-actions"><button type="button" class="btn ghost sm" data-pdf="components" hidden>${esc(t("打开可选组件"))}</button><button type="button" class="btn ghost sm" data-pdf="reprobe" hidden>${esc(t("重试"))}</button></div>
       <div class="row-actions"><button type="button" class="btn ghost sm" data-pdf="files">${esc(t("从文件面板添加"))}</button><button type="button" class="btn ghost sm" data-pdf="choose">${esc(t("选择 PDF…"))}</button><button type="button" class="btn ghost sm" data-pdf="clear">${esc(t("清空"))}</button></div>
       <input type="file" accept="application/pdf,.pdf" multiple hidden id="pdf-pick"><ol class="pdf-inputs"></ol>
       <p class="tiny">${esc(t("一次最多合并 20 份 PDF，其他操作只选一份。"))}</p>
@@ -111,13 +113,13 @@
     PT.el = m;
     const close = () => OV.close(m);
     OV.open(m, { kind: "modal", keep: true, cover: true, onClose: () => {
-      PT.form = Object.fromEntries([...m.querySelectorAll("[name]")].map((el) => [el.name, el.value]));
+      PT.form = Object.fromEntries([...m.querySelectorAll("[name]")].filter((el) => el.name !== "dest").map((el) => [el.name, el.value]));
       if (PT.el === m) PT.el = null;
     } });
     m.querySelector('[name="dest"]').value = (state.settings.workspace || state.fs.path || "").replace(/\/$/, "") + "/pdf-" + Date.now();
     if (paths.length && !pdfBusy()) { PT.job = null; pdfAdd(paths); }
     else pdfFileList();
-    if (PT.form) for (const [name, value] of Object.entries(PT.form)) m.querySelector(`[name="${name}"]`).value = value;
+    if (PT.form) for (const [name, value] of Object.entries(PT.form)) { if (name !== "dest") { const f = m.querySelector(`[name="${name}"]`); if (f) f.value = value; } }
     else if (PT.files.length === 1) m.querySelector('[name="operation"]').value = "extract";
     if (PT.job?.operation) m.querySelector('[name="operation"]').value = PT.job.operation;
     m.querySelector('[name="operation"]').onchange = () => { if (PT.job?.state !== "running") PT.job = null; pdfResults(); };
@@ -127,6 +129,7 @@
       if (a === "close") return close();
       if (a === "preview") { const p = PT.files[i]; close(); return openViewer(p, "pdf", 0); }
       if (a === "components") { close(); closeFiles(); openPage("ext"); $("comp-field").open = true; $("comp-field").scrollIntoView({ block: "start" }); return; }
+      if (a === "reprobe") return pdfProbe();
       if (a === "results") { const p = PT.job.dest; close(); return openFiles(p); }
       if (a === "open" || a === "share") { const x = PT.job.outputs[+b.dataset.out]; if (a === "share") return shareFile(x.path); close(); return openViewer(x.path, x.kind, x.size); }
       if (a === "cancel") { b.disabled = true; try { await pdfPost("/api/pdf/cancel", { id: PT.job.id }); } catch (err) { toast(pdfError(err.message), true); } finally { b.disabled = false; } return; }
@@ -158,9 +161,14 @@
       catch (err) { PT.job = { state: "error", code: err.body?.error || err.message }; }
       finally { PT.starting = false; pdfResults(); }
     };
+    const pdfProbe = async () => {
+      PT.infoErr = "";
+      if (PT.el === m) pdfControls();
+      try { const info = await api("/api/pdf/tools"); PT.info = info; PT.infoErr = ""; if (PT.el === m) pdfControls(); }
+      catch (err) { PT.info = null; PT.infoErr = pdfError(err.message); if (PT.el === m) pdfControls(); }
+    };
     pdfResults();
-    try { const info = await api("/api/pdf/tools"); PT.info = info; if (PT.el === m) pdfControls(); }
-    catch (err) { if (PT.el === m) m.querySelector(".pdf-requirements").textContent = pdfError(err.message); }
+    await pdfProbe();
   }
   $("fs-pdf").addEventListener("click", () => {
     if (state.fs.arc) return openPdfToolbox();

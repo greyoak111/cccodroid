@@ -50,7 +50,7 @@
     return b;
   }
   // 领一个号：同一文档里切版式（网页 ↔ 原版式）、换了文档、关了查看器，之前在途的读取 / 转换 / 安装回来都不许再写正文（审查 #48 04-F04、04-F05）
-  const vwTake = () => { closeViewerSheet(); VW.mgen = (VW.mgen || 0) + 1; const g = VW.gen, m = VW.mgen; return () => VW.gen === g && VW.mgen === m && !viewerEl.classList.contains("hidden"); };
+  const vwTake = () => { closeViewerSheet(); if (typeof closeViewerDocx === "function") closeViewerDocx(); VW.mgen = (VW.mgen || 0) + 1; const g = VW.gen, m = VW.mgen; return () => VW.gen === g && VW.mgen === m && !viewerEl.classList.contains("hidden"); };
   const vwLoading = (msg) => { $("vw-body").innerHTML = `<div class="vw-empty">${msg || t("读取中…")}</div>`; };
   function vwFail(msg, withPdf) {
     $("vw-body").innerHTML = `<div class="vw-empty"><div>${esc(msg)}</div>
@@ -64,7 +64,7 @@
   const DOCX_TAGS = new Set("p h1 h2 h3 h4 h5 h6 strong b em i u s del sup sub a img ul ol li table thead tbody tfoot tr td th caption br hr blockquote pre code span div".split(" "));
   const DOCX_DROP = "script,style,iframe,frame,object,embed,link,meta,form,input,button,textarea,select,base,svg,math,template,noscript,video,audio,source,track,picture,canvas";
   const DOCX_ATTRS = new Set(["href", "src", "alt", "title", "id", "name", "colspan", "rowspan"]);
-  function cleanHtml(html) {
+  function cleanHtmlDoc(html) {
     const doc = new DOMParser().parseFromString(`<body>${html}</body>`, "text/html");
     doc.querySelectorAll(DOCX_DROP).forEach((n) => n.remove());
     for (const el of [...doc.body.querySelectorAll("*")].reverse()) {   // 由里往外：拆外壳时里面的已经洗过
@@ -83,32 +83,96 @@
       }
       if (el.hasAttribute("src") && !/^data:image\/(png|jpe?g|gif|webp|bmp)[;,]/i.test(el.getAttribute("src"))) el.removeAttribute("src");
     }
-    return doc.body.innerHTML;
+    return doc.body;
+  }
+  function cleanHtml(html) { return cleanHtmlDoc(html).innerHTML; }
+
+  // docx 解压与 XML 转 HTML 交给独立 Worker：主线程只清洗一次 DOM，转完立刻停掉 Worker 回收内存
+  function closeViewerDocx(expected) {
+    const s = expected || VW.docx;
+    if (VW.docx === s) VW.docx = null;
+    if (s) s.stop();
+  }
+  function docxSession() {
+    const abort = new AbortController();
+    let worker = null, observer = null, timer = 0, pending = null, dead = false, reason = null;
+    const cancel = () => new DOMException("Aborted", "AbortError");
+    const stop = (err = cancel()) => {
+      if (dead) return;
+      dead = true;
+      reason = err;
+      observer?.disconnect(); observer = null;
+      clearTimeout(timer); timer = 0;
+      abort.abort();
+      if (worker) { worker.onmessage = worker.onerror = worker.onmessageerror = null; worker.terminate(); worker = null; }
+      if (pending) { const rej = pending.reject; pending = null; rej(err); }
+    };
+    try { worker = new Worker("/office/docx-worker.js"); }
+    catch (e) { stop(e); throw e; }
+    worker.onerror = (e) => { e.preventDefault?.(); stop(new Error(t("读取失败"))); };
+    worker.onmessageerror = () => stop(new Error(t("读取失败")));
+    worker.onmessage = ({ data }) => {
+      if (dead || !pending || !data || data.id !== 1) return;
+      const p = pending; pending = null;
+      clearTimeout(timer); timer = 0;
+      if (data.error) {
+        p.reject(new Error(data.error.code === "tooBig"
+          ? t("这个文档内部展开后太大，请切换「原版式」转 PDF 预览，或用外部应用打开。")
+          : data.error.message || t("读取失败")));
+      } else p.resolve(data.value);
+    };
+    const convert = (buffer) => new Promise((resolve, reject) => {
+      if (dead) return reject(reason || cancel());
+      clearTimeout(timer);
+      timer = setTimeout(() => stop(new Error(t("读取失败"))), 120000);
+      pending = { resolve, reject };
+      try { worker.postMessage({ id: 1, op: "convert", buffer }, [buffer]); }
+      catch (e) { pending = null; clearTimeout(timer); timer = 0; reject(e); stop(e); }
+    });
+    const session = { convert, stop, signal: abort.signal, get reason() { return reason; } };
+    observer = new MutationObserver(() => { if (viewerEl.classList.contains("hidden")) closeViewerDocx(session); });
+    observer.observe(viewerEl, { attributes: true, attributeFilter: ["class"] });
+    timer = setTimeout(() => stop(new Error(t("读取失败"))), 120000);
+    return session;
   }
 
   async function vwDocx() {
     const still = vwTake();
     vwActs([[t("原版式"), "aspdf"]]);
     vwLoading();
-    let r;
+    let s, r;
     try {
-      await loadScript("/office/mammoth.browser.min.js");
-      if (!still()) return;
-      const arrayBuffer = await vwFetchBuf(VW_OFFICE_MAX);
-      if (!still()) return;
-      r = await window.mammoth.convertToHtml({ arrayBuffer });
+      s = docxSession(); VW.docx = s;
+      const arrayBuffer = await vwFetchBuf(VW_OFFICE_MAX, s.signal);
+      if (!still() || VW.docx !== s) return closeViewerDocx(s);
+      r = await s.convert(arrayBuffer);
+      closeViewerDocx(s);   // 一次性转换完成：立刻释放 Worker 与 mammoth 堆内存
     } catch (e) {
-      if (still()) vwFail(t("这个文档读不出来：{msg}", { msg: e.message || String(e) }), true);
+      const err = (e?.name === "AbortError" && s?.reason) ? s.reason : e;
+      closeViewerDocx(s);
+      if (still() && err?.name !== "AbortError") vwFail(t("这个文档读不出来：{msg}", { msg: err.message || String(err) }), true);
       return;
     }
     if (!still()) return;
-    const html = cleanHtml(r.value || "");
-    $("vw-body").innerHTML = `<div class="vw-doc"><article class="vw-docx bubble">${html || `<p class="dim">${t("（文档是空的）")}</p>`}</article></div>`;
+    // 只用 DOMParser 解析一次并原地迁入文档节点，省去 innerHTML 序列化 + 二次解析峰值内存
+    const body = cleanHtmlDoc(r?.html || "");
+    const wrap = document.createElement("div"); wrap.className = "vw-doc";
+    const art = document.createElement("article"); art.className = "vw-docx bubble";
+    if (body.childNodes.length) {
+      const frag = document.createDocumentFragment();
+      while (body.firstChild) frag.appendChild(document.adoptNode(body.firstChild));
+      art.appendChild(frag);
+    } else {
+      art.innerHTML = `<p class="dim">${t("（文档是空的）")}</p>`;
+    }
+    wrap.appendChild(art);
+    $("vw-body").replaceChildren(wrap);
     // 目录之类的页内链接：在查看器里滚过去，别去改页面地址
-    $("vw-body").querySelector(".vw-docx").addEventListener("click", (e) => {
+    art.addEventListener("click", (e) => {
       const l = e.target.closest("a[href^=\"#\"]"); if (!l) return;
       e.preventDefault();
-      const id = decodeURIComponent(l.getAttribute("href").slice(1));
+      const raw = l.getAttribute("href").slice(1);
+      let id = raw; try { id = decodeURIComponent(raw); } catch {}
       const to = id && [...$("vw-body").querySelectorAll("[id],a[name]")].find((n) => n.id === id || n.getAttribute("name") === id);
       if (to) to.scrollIntoView({ block: "start" });
     });
@@ -346,13 +410,14 @@
       }
       return;
     }
-    if (!still()) return;
+    if (!still()) { try { p1?.cleanup?.(); } catch {} return; }
     VW.pdf = doc;
     const vp = p1.getViewport({ scale: 1 });
-    VW.pdfRatio = vp.height / vp.width;
+    VW.pdfRatio = vwPdfClampRatio(vp.height / vp.width);
+    try { p1.cleanup?.(); } catch {}
     $("vw-body").innerHTML = `<div class="vw-pdf" style="position:relative"><div class="vw-pages"></div></div><div class="vw-pageno tiny"></div>`;
     const scroller = $("vw-body").querySelector(".vw-pdf"), pages = scroller.firstElementChild;
-    const layout = VW.pdfLayout = { scroller, rows: [], label: $("vw-body").querySelector(".vw-pageno"), width: 0 };
+    const layout = VW.pdfLayout = { scroller, rows: [], label: $("vw-body").querySelector(".vw-pageno"), width: 0, queue: [], active: 0 };
     // 页数封顶：每页一个占位节点，几万页的 PDF（页数也能伪造）会把界面卡死（11-04 报告 三）
     const PDF_MAX_PAGES = 3000, np = Math.min(doc.numPages, PDF_MAX_PAGES);
     for (let i = 1; i <= np; i++) {
@@ -366,7 +431,7 @@
     layout.observer = new IntersectionObserver((ents) => {
       if (VW.pdfLayout !== layout) return;
       for (const en of ents) {
-        if (en.isIntersecting) vwPdfRender(en.target);
+        if (en.isIntersecting) vwPdfEnqueue(layout, en.target);
         else vwPdfRelease(en.target);
       }
     }, { root: scroller, rootMargin: "1200px 0px" });
@@ -382,6 +447,26 @@
     vwPdfRelayout();
   }
 
+  const PDF_CONCURRENCY = 2;
+  const vwPdfClampRatio = (r) => (Number.isFinite(r) && r > 0) ? Math.min(10, Math.max(0.15, r)) : 1.414;
+  function vwPdfEnqueue(layout, h) {
+    if (!layout || VW.pdfLayout !== layout || h.dataset.state) return;
+    h.dataset.state = "queued";
+    layout.queue.push(h);
+    vwPdfDrain(layout);
+  }
+  function vwPdfDrain(layout) {
+    while (VW.pdfLayout === layout && layout.active < PDF_CONCURRENCY && layout.queue.length) {
+      const h = layout.queue.shift();
+      if (!h || h.dataset.state !== "queued") continue;
+      layout.active++;
+      vwPdfRender(h, layout).finally(() => {
+        layout.active--;
+        if (VW.pdfLayout === layout) vwPdfDrain(layout);
+      });
+    }
+  }
+
   const vwPdfWidth = (scroller) => Math.max(1, Math.floor((scroller.clientWidth - 16) * VW.zoom));
   function vwPdfRelayout() {
     const layout = VW.pdfLayout;
@@ -390,9 +475,10 @@
     scroller.classList.toggle("wide", VW.zoom > 1);
     if (layout.width === w) return;
     layout.width = w;
+    layout.queue.length = 0;
     const keep = scroller.scrollTop / Math.max(1, scroller.scrollHeight);
     for (const h of rows) {
-      const ratio = Number(h.dataset.ratio) || VW.pdfRatio;
+      const ratio = vwPdfClampRatio(Number(h.dataset.ratio) || VW.pdfRatio);
       h.style.width = w + "px";
       h.style.height = Math.round(w * ratio) + "px";
       if (h.dataset.state) vwPdfRelease(h);
@@ -403,33 +489,37 @@
     vwPdfPageNo();
   }
 
-  async function vwPdfRender(h) {
-    if (h.dataset.state) return;
+  async function vwPdfRender(h, layout) {
+    if (h.dataset.state && h.dataset.state !== "queued") return;
     h.dataset.state = "busy";
     const doc = VW.pdf, gen = h._gen || 0;
+    let page = null;
     try {
-      const page = await doc.getPage(Number(h.dataset.n));
+      page = await doc.getPage(Number(h.dataset.n));
       // 等页面解析的工夫里这页已经离屏 / 重新排版被释放了：别再建画布，不然离屏的画布一直留着（#134）
       if (VW.pdf !== doc || (h._gen || 0) !== gen) return;
+      h._page = page;
       const v1 = page.getViewport({ scale: 1 });
-      const ratio = v1.height / v1.width;
+      const ratio = vwPdfClampRatio(v1.height / v1.width);
       if (ratio !== (Number(h.dataset.ratio) || VW.pdfRatio)) {
         h.dataset.ratio = ratio;
-        const layout = VW.pdfLayout;
-        h.style.height = Math.round(layout.width * ratio) + "px";
-        if (!layout.frame) layout.frame = requestAnimationFrame(() => {
-          layout.frame = 0;
-          if (VW.pdfLayout === layout) vwPdfPageNo();
-        });
+        const curLayout = VW.pdfLayout;
+        if (curLayout) {
+          h.style.height = Math.round(curLayout.width * ratio) + "px";
+          if (!curLayout.frame) curLayout.frame = requestAnimationFrame(() => {
+            curLayout.frame = 0;
+            if (VW.pdfLayout === curLayout) vwPdfPageNo();
+          });
+        }
       }
       // 画布像素封顶：放大很多倍时别分配几百 MB 的画布
       const dpr = Math.min(window.devicePixelRatio || 1, 3);
-      let scale = (h.clientWidth / v1.width) * dpr;
+      let scale = (h.clientWidth / Math.max(1, v1.width)) * dpr;
       const maxPx = 16e6;
-      if (v1.width * v1.height * scale * scale > maxPx) scale = Math.sqrt(maxPx / (v1.width * v1.height));
+      if (v1.width * v1.height * scale * scale > maxPx) scale = Math.sqrt(maxPx / Math.max(1, v1.width * v1.height));
       const vp = page.getViewport({ scale });
       const c = document.createElement("canvas");
-      c.width = Math.floor(vp.width); c.height = Math.floor(vp.height);
+      c.width = Math.max(1, Math.floor(vp.width)); c.height = Math.max(1, Math.floor(vp.height));
       h.replaceChildren(c);
       h._task = page.render({ canvas: c, canvasContext: c.getContext("2d"), viewport: vp });
       await h._task.promise;
@@ -450,9 +540,14 @@
       const btn = document.createElement("button");
       btn.className = "btn ghost sm";
       btn.textContent = t("重试");
-      btn.addEventListener("click", () => { h.dataset.state = ""; h.replaceChildren(); vwPdfRender(h); });
+      btn.addEventListener("click", () => { h.dataset.state = ""; h.replaceChildren(); vwPdfEnqueue(layout || VW.pdfLayout, h); });
       box.append(msg, btn);
       h.appendChild(box);
+    } finally {
+      h._task = null;
+      if (h._page === page) h._page = null;
+      // 渲染完成或取消后释放 PDF.js 页内解码缓冲（图片、字体、指令流），画布位图不受影响
+      try { page?.cleanup?.(); } catch {}
     }
   }
 
@@ -460,6 +555,7 @@
     h._gen = (h._gen || 0) + 1;   // 在途的 vwPdfRender 据此作废
     try { h._task?.cancel(); } catch {}
     h._task = null;
+    if (h._page) { try { h._page.cleanup?.(); } catch {} h._page = null; }
     const c = h.querySelector("canvas");
     if (c) { c.width = c.height = 0; c.remove(); }
     h.dataset.state = "";
@@ -484,6 +580,7 @@
     const { pdfLayout: layout, pdfTask: task } = VW;
     VW.pdf = VW.pdfLayout = VW.pdfTask = null;
     if (layout) {
+      if (layout.queue) layout.queue.length = 0;
       layout.observer.disconnect(); layout.resize.disconnect();
       clearTimeout(layout.timer); cancelAnimationFrame(layout.frame);
       layout.scroller.removeEventListener("scroll", vwPdfPageNo);
@@ -504,13 +601,14 @@
     VW.gen = (VW.gen || 0) + 1;    // 关了：还在途的读取 / 转换回来也别再往正文里写
     closeViewerSheet();
     closeViewerPdf();
+    closeViewerDocx();
     vwMdStop();          // 长 Markdown 的分段 observer：以前要等下一次预览才断（审查 #49 P3-7）
     vwDropEd();
     gutStop();           // 行号栏的 ResizeObserver 与量过的行文本：关了查看器还挂在页面上（FIND-026）
     clearTimeout(VW.wt);
     vwHtmlStop();
     stopPaneMedia($("vw-body"));
-    VW.text = ""; VW.wb = VW.sheets = null; VW.arc = null;   // 大文本、工作簿、压缩包会话别跟着查看器一直挂在内存里（#56）
+    VW.text = ""; VW.wb = VW.sheets = null; VW.arc = null; VW.gitMarks = null; VW.git = null;   // 大文本、工作簿、压缩包会话、Git 标记别跟着查看器一直挂在内存里（#56）
     MO.hide(viewerEl, MO.paneOut(), 170, () => { $("vw-body").innerHTML = ""; });   // 内容等滑出去了再清，别先白一下
     fsViewerChanged(origin, false);
   }

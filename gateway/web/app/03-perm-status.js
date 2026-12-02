@@ -20,12 +20,16 @@
 
   function permRules(p) {
     const out = [];
-    for (const s of p.suggestions || []) {
-      if (s.type === "addRules") for (const r of s.rules || []) out.push(r.ruleContent ? `${r.toolName}(${r.ruleContent})` : r.toolName);
+    for (const s of (Array.isArray(p?.suggestions) ? p.suggestions : [])) {
+      if (s && typeof s === "object" && s.type === "addRules") {
+        for (const r of (Array.isArray(s.rules) ? s.rules : [])) {
+          if (r && typeof r === "object" && r.toolName) out.push(r.ruleContent ? `${r.toolName}(${r.ruleContent})` : r.toolName);
+        }
+      }
     }
     return out;
   }
-  const permSuggestsEdits = (p) => (p.suggestions || []).some((s) => s.type === "setMode" && s.mode === "acceptEdits");
+  const permSuggestsEdits = (p) => (Array.isArray(p?.suggestions) ? p.suggestions : []).some((s) => s && typeof s === "object" && s.type === "setMode" && s.mode === "acceptEdits");
 
   // 别叫 diffHtml：各段拼在同一个作用域里，16 段版本面板的 diffHtml(text) 会把它盖掉，
   // 权限卡上 Edit 的新内容就不显示了，人可能在看不到要写什么的情况下点了允许（审查 #49 P1-1）
@@ -162,6 +166,7 @@
       const rv = runViews.get(runId);
       (rv?.av ? rv.av.bubble : liveEl).appendChild(el);
     }
+    if (typeof syncCardFlags === "function") syncCardFlags(el.parentNode);
     el.addEventListener("click", (e) => {
       const b = e.target.closest("button");
       if (!b || el.classList.contains("done")) return;
@@ -233,6 +238,7 @@
       : behavior === "deny" ? (o.expired ? t("超时") : o.interrupt ? t("✗ 已拒绝并停止") : p.tool === "ExitPlanMode" ? t("↩ 已退回修改") : t("✗ 已拒绝"))
       : behavior === "cancel" ? t("已撤回") : behavior === "stopped" ? t("已停止（这一轮结束了）") : t("已失效");
     const tc = p.toolUseId && TOOL_CARDS.get(p.toolUseId);
+    const prevParent = it.el ? it.el.parentNode : null;
     if (it.el && tc && tc.el && tc.el.isConnected && p.tool !== "ExitPlanMode" && p.tool !== "AskUserQuestion") {
       const tag = document.createElement("span");
       tag.className = "perm-tag " + (behavior === "allow" ? "ok" : "no");
@@ -251,8 +257,11 @@
       if (p.tool !== "ExitPlanMode" && p.tool !== "AskUserQuestion") it.el.querySelector(".perm-body").remove();
       it.el.querySelectorAll(".perm-acts, .perm-deny").forEach((x) => x.remove());
       it.el.querySelectorAll("input").forEach((x) => { x.disabled = true; });
-      it.el.querySelector(".perm-head").innerHTML = `<span class="perm-res">${label}</span><span class="perm-tool">${esc(p.tool)}</span><span class="tool-arg">${esc(String(what).slice(0, 90))}</span>`;
+      const ph = it.el.querySelector(".perm-head"), arg = String(what).replace(/\s+/g, " ").trim().slice(0, 90);
+      ph.classList?.toggle("has-arg", !!arg);
+      ph.innerHTML = `<span class="perm-res">${label}</span><span class="perm-tool">${esc(p.tool)}</span><span class="tool-arg">${esc(arg)}</span>`;
     }
+    if (typeof syncCardFlags === "function" && prevParent) syncCardFlags(prevParent);
     renderPermBar();
   }
 
@@ -273,16 +282,22 @@
     if (old && old.el && old.el.isConnected) return;      // 重放来的重复事件
     // 缺 input 的事件：preview、权限条、提问卡都会读 p.input.*，以前一处抛错就整张卡 busy 卡死（0.6.9 审计 196-前端注入.1）
     if (!ev.input || typeof ev.input !== "object" || Array.isArray(ev.input)) ev = Object.assign({}, ev, { input: {} });
-    const it = { p: ev, runId: ev.runId, el: null, done: false, form: old && old.form };
+    // 先成功建卡再入 PERMS：畸形输入导致建卡失败时，绝不在 PERMS 里留下 {done:false, el:null} 僵尸项引发级联崩溃和死锁
+    let el;
+    try { el = PermCard(ev, ev.runId); }
+    catch {
+      const safeEv = Object.assign({}, ev, { input: {}, suggestions: [] });
+      try { el = PermCard(safeEv, ev.runId); ev = safeEv; } catch { return; }
+    }
+    const it = { p: ev, runId: ev.runId, el, done: false, form: old && old.form };
     PERMS.set(ev.id, it);
-    it.el = PermCard(ev, ev.runId);
     if (it.form) permFormRestore(it.el, it.form);
     const keep = () => { it.form = permFormRead(it.el); };
     it.el.addEventListener("input", keep); it.el.addEventListener("change", keep);
     it.el.addEventListener("click", (e) => { if (e.target.closest(".pa-more")) keep(); });
     renderPermBar();
     scrollDown();
-    askNotice([{ id: ev.id, runId: ev.runId }]);
+    if (!(typeof busReplay === "boolean" && busReplay)) askNotice([{ id: ev.id, runId: ev.runId }]);
   }
 
   /** 整页盖着对话时有新的确认请求：权限条和状态栏都被盖住了，弹一条带「查看」的提示，别让这一轮无声等着（#175-1）。
@@ -348,9 +363,12 @@
       ${x.blocked && x.status !== "completed" ? `<span class="rs-meta">${t("等 {ids}", { ids: x.blocked.map((b) => "#" + esc(b)).join(" ") })}</span>` : ""}</div>`).join("")}</div>`;
     return `<div class="rs-tasks${all ? " ok" : ""}">${head}${rows}</div>`;
   }
+  const bgStopping = new Set();
   function renderRunStrip() {
     const g = view.goal && !(view.goal.done && view.goal.at <= view.goalHide) ? view.goal : null;
     const bg = (srv.run && srv.run.bgList) || [];
+    const liveTaskIds = new Set(bg.map((x) => x && String(x.id || "")));
+    for (const tid of [...bgStopping]) if (!liveTaskIds.has(tid)) bgStopping.delete(tid);
     // 清单的折叠管整条：收起时目标、后台任务（包括不能单独折叠的单个任务）一起收起，展开再全露出来
     let html = "";
     if (g && g.active) {
@@ -388,7 +406,7 @@
       };
       // 后台任务：只有一个时直接一行带「停止」；多个时默认折成一行（数量 + 最新那个），点开看全部，列表过长自己滚
       const row = (x) => `<div class="rs-row rs-bg"><span class="rs-kind">${esc(BG_KIND(x.type))}</span>
-        <span class="rs-txt">${esc(x.desc || x.id)}</span>${bgMeta(x)}<button class="rs-stop" data-task="${esc(x.id)}">${t("停止")}</button></div>`;
+        <span class="rs-txt">${esc(x.desc || x.id)}</span>${bgMeta(x)}<button class="rs-stop" data-task="${esc(x.id)}"${bgStopping.has(String(x.id || "")) ? " disabled" : ""}>${t("停止")}</button></div>`;
       if (bg.length === 1) html += `<div class="rs-bgs">${row(bg[0])}</div>`;
       else {
         const last = bg[bg.length - 1];
@@ -423,11 +441,12 @@
       if (by) { const x = runStrip.querySelector(".rs-blist"); if (x) x.scrollTop = by; }
     }
     runStrip.classList.toggle("hidden", !html);
-    // 目标或后台任务进行中：每秒刷新计时；别的情况停掉
-    const needTick = (g && g.active && g.setAt) || bg.some((x) => x && (x.startedAt > 0 || (x.oneShot && x.expiresAt > Date.now())));
+    // 目标或后台任务可见且进行中：每秒刷新计时；折叠或页面不可见时停掉节省电量
+    const needTick = !fold && !document.hidden && ((g && g.active && g.setAt) || bg.some((x) => x && (x.startedAt > 0 || (x.oneShot && x.expiresAt > Date.now()))));
     if (needTick) { if (!goalTick) goalTick = setInterval(renderRunStrip, 1000); }
     else if (goalTick) { clearInterval(goalTick); goalTick = null; }
   }
+  document.addEventListener("visibilitychange", () => { if (!document.hidden) renderRunStrip(); else if (goalTick) { clearInterval(goalTick); goalTick = null; } });
   // 点 ✕ 收起的清单 / 目标记录按会话记在 localStorage，重开 App 不再冒出来（只留最近 50 个会话）
   function stripHidden() { try { return JSON.parse(localStorage.getItem("cc.stripHide") || "{}"); } catch { return {}; } }
   function saveStripHidden() {
@@ -458,12 +477,15 @@
     if (b.classList.contains("rs-stop") && srv.run) {
       // 输入已关时停不了单个任务，只能整轮结束：不止一个就先说清楚
       if (srv.run.sealed && srv.run.bg > 1 && !confirm(t("这一轮已经收不进指令，只能把 {n} 个后台任务一起停掉。继续？", { n: srv.run.bg }))) return;
+      const tid = String(b.dataset.task || "");
+      bgStopping.add(tid);
       b.disabled = true;
-      api("/api/task/stop", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ runId: srv.run.id, taskId: b.dataset.task }) })
-        .catch((err) => { b.disabled = false; toast(err.message, true); });
+      api("/api/task/stop", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ runId: srv.run.id, taskId: tid }) })
+        .catch((err) => { bgStopping.delete(tid); b.disabled = false; toast(err.message, true); });
     }
   });
 
+  const simplePerm = (it) => !it.p.guard && it.p.tool !== "ExitPlanMode" && it.p.tool !== "AskUserQuestion";
   function renderPermBar() {
     const list = pendingPerms();
     permBar.classList.toggle("hidden", !list.length && !state.settings.permNotice);
@@ -478,19 +500,19 @@
     // 敏感卡（guard）不能当成 simple、不进「全部允许」（0.6.9 审计 195-B.3）。但全部放行模式下弹出来的只剩敏感卡，
     // 底部条一个「允许」都没有（用户 11-09）：单个敏感卡带上卡片同一句风险说明再给「允许」；
     // 用户级配置 / 项目配置两种的选项不是允许拒绝（保留撤销、记住），仍只给「查看」
-    const f = list[0].p, simple = (it) => !it.p.guard && it.p.tool !== "ExitPlanMode" && it.p.tool !== "AskUserQuestion";
+    const f = list[0].p, simple = simplePerm;
     const quick = (it) => simple(it) || (!!it.p.guard && it.p.tool !== "ExitPlanMode" && it.p.tool !== "AskUserQuestion" && it.p.guard.cat !== "userconf" && it.p.guard.cat !== "project");
     const what = f.tool === "Bash" ? f.input.command : (f.input.file_path || f.input.url || f.input.query || "");
     permBar.innerHTML = `
       <div class="pb-main">
         ${list.length > 1 ? `<span class="pb-n">${t("第 {i}/{n} 个", { i: 1, n: list.length })}</span>` : ""}
-        <span class="pb-txt${f.guard ? " wrap" : ""}">${uiI("pause")}${f.tool === "ExitPlanMode" ? t("计划待批准") : f.tool === "AskUserQuestion" ? t("Claude 想问你") : t("Claude 在等你确认") + " · "}${simple(list[0]) ? `<b>${esc(f.tool)}</b> <span class="mono">${esc(String(what || "").slice(0, 80))}</span>`
+        <span class="pb-txt${f.guard ? " wrap" : ""}">${uiI("pause")}${f.tool === "ExitPlanMode" ? t("计划待批准") : f.tool === "AskUserQuestion" ? t("Claude 想问你") : t("Claude 在等你确认") + " · "}${simple(list[0]) ? `<b>${esc(f.tool)}</b> <span class="mono">${esc(String(what || "").replace(/\s+/g, " ").trim().slice(0, 80))}</span>`
           : quick(list[0]) ? `<b>${t("敏感操作")}</b> ${esc(permGuardWhat(f.guard, f.input))}` : ""}</span>
         ${quick(list[0]) ? `<button class="pb-allow primary" data-id="${esc(String(f.id))}">${t("允许")}</button>` : ""}
         <button class="pb-view">${t("查看")}</button>
       </div>
       ${list.length > 1 ? `<div class="pb-more">${t("还有 {n} 项", { n: list.length - 1 })}
-        ${list.every(simple) ? `<button class="pb-all">${t("全部允许")}</button>` : ""}</div>` : ""}`;
+        ${list.every(simple) ? `<button class="pb-all" data-ids="${esc(JSON.stringify(list.map((x) => String(x.p.id))))}">${t("全部允许")}</button>` : ""}</div>` : ""}`;
     setStatus(t("等你确认…"), "warn");
     permWaiting = true;
   }
@@ -520,7 +542,15 @@
     }
     // 只放条上显示的那一张：渲染后列表变了（新来一张排到前面）也不会顺手放掉没看到的卡
     if (b.classList.contains("pb-allow")) { const it = list.find((x) => String(x.p.id) === b.dataset.id); return it ? permAnswer(it.p.id, { behavior: "allow" }) : renderPermBar(); }
-    if (b.classList.contains("pb-all")) list.forEach((it) => permAnswer(it.p.id, { behavior: "allow" }));
+    // 只放渲染时快照里且仍通过 simplePerm() 复检的卡，防止毫秒级并发窗口静默放行新到的敏感操作或命令
+    if (b.classList.contains("pb-all")) {
+      let allowIds = null;
+      try { const a = JSON.parse(b.dataset.ids || "[]"); if (Array.isArray(a)) allowIds = new Set(a.map(String)); } catch {}
+      if (!allowIds || !allowIds.size) return renderPermBar();
+      const targets = list.filter((it) => allowIds.has(String(it.p.id)) && simplePerm(it));
+      if (!targets.length) return renderPermBar();
+      targets.forEach((it) => permAnswer(it.p.id, { behavior: "allow" }));
+    }
   });
 
   // 顶栏（输入框下）的权限标签：点开切模式，对应官方 TUI 的 Shift+Tab
@@ -613,6 +643,7 @@
   // 删一条消息：提问只删这一条；回复删整条（连同它的工具调用和结果）。改的是会话记录本身，Claude 下一轮就看不到了。
   // 删完直接从界面上拿掉（不重载，滚动位置不跳）；提示条上能撤销最近一次
   async function deleteMsg(msgEl, which) {
+    if (deleteMsg._busy) return;
     const sid = view.sessionId;
     if (!sid) return toast(t("这个会话还没存下来，答完一轮再删"), true);
     if (isBusy()) return toast(t("正在生成，等它答完再删"), true);
@@ -627,6 +658,7 @@
     const pages = [...histPages()], gen = view.gen;
     const offs = [view.next, view.cursor, ...pages.flatMap((p) => [p.dataset.from, p.dataset.to])].filter((x) => x != null && x !== "").map(Number);
     if (!confirm(which === "user" ? t("删掉这条提问？Claude 之后就看不到它了（它的回复保留）。") : t("删掉这条回复？连同它的工具调用和结果一起删，Claude 之后就看不到了。"))) return;
+    deleteMsg._busy = true;
     try {
       const r = await api("/api/session/" + encodeURIComponent(sid) + "/delmsg", {
         method: "POST", headers: { "content-type": "application/json" },
@@ -646,8 +678,13 @@
         // 它后面那几条回复（到下一条提问为止）成了没有提问的回复：标上，之后不许单独删
         const all = [...chatEl.querySelectorAll(".msg")];
         for (const m of all.slice(all.indexOf(msgEl) + 1)) { if (m.classList.contains("user")) break; if (m.classList.contains("bot")) m.dataset.orphan = "1"; }
-        userTextOf.delete(msgEl); msgEl.remove();
-      } else if (here) msgEl.remove();
+        userTextOf.delete(msgEl);
+        if (typeof dropCards === "function") dropCards(msgEl);
+        msgEl.remove();
+      } else if (here) {
+        if (typeof dropCards === "function") dropCards(msgEl);
+        msgEl.remove();
+      }
       toastAct(here ? t("已删除") : t("已在原来那个会话里删除"), t("撤销"), async () => {
         try {
           await api("/api/session/" + encodeURIComponent(sid) + "/undodel", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ undo: r.undo }) });
@@ -656,6 +693,7 @@
         } catch (e) { toast(e.message, true); }
       });
     } catch (e) { toast(e.message, true); }
+    finally { deleteMsg._busy = false; }
   }
 
   // 分叉：保留到这条回复为止的对话，另起一个会话接着聊；原会话不动。
@@ -932,10 +970,12 @@
 
   // ── 生成计时：从网关记下的开始时刻算（同一台机器的时钟），断线重连接上的那一轮也对得上 ──
   function fmtDur(ms, fine) {
+    if (!Number.isFinite(ms)) return "0s";
     const s = Math.max(0, ms / 1000);
-    if (s < 60) return (fine ? s.toFixed(1) : Math.floor(s)) + "s";
-    const m = Math.floor(s / 60);
-    if (m < 60) return m + "m " + String(Math.floor(s % 60)).padStart(2, "0") + "s";
+    if (s < (fine ? 59.95 : 60)) return (fine ? s.toFixed(1) : Math.floor(s)) + "s";
+    const totalSec = fine ? Math.round(s) : Math.floor(s);
+    const m = Math.floor(totalSec / 60);
+    if (m < 60) return m + "m " + String(totalSec % 60).padStart(2, "0") + "s";
     return Math.floor(m / 60) + "h " + String(m % 60).padStart(2, "0") + "m";
   }
   function RunTimer(startedAt) {
@@ -972,7 +1012,7 @@
     return el;
   }
   /** 历史页：一段 transcript 条目 → 一个 .page 容器 */
-  function renderItems(items) {
+  function renderItems(items, { hasAgents = false } = {}) {
     const page = document.createElement("div");
     page.className = "page";
     let av = null;
@@ -998,7 +1038,7 @@
     // 联络簿先到、卡片所在的这页后到：子代理卡要挂在已经接进文档的工具卡后面（agCardFor 认 isConnected），
     // 这时 page 还没接上 —— 调用方拿到 page 都是当场同步接上的，等到微任务再补建（#95 01-004）
     if (agTools.length) queueMicrotask(() => { for (const id of agTools) if (AG.byTool.has(id)) agTouch(agCardFor(id)); });
-    if (view.sessionId && items.some((m) => m.sub)) agLoad(view.sessionId);
+    if (view.sessionId && (hasAgents || items.some((m) => m.sub))) agLoad(view.sessionId);
     return page;
   }
 

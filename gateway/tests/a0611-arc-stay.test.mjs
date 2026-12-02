@@ -31,9 +31,11 @@ test("关查看器：未改的压缩包不重列，变更时只刷新包内当�
   assert.deepEqual(calls, [["chapter", true, true, stat]]);
 });
 
-test("进压缩包时清掉 qRemote：清过滤词不会回头 fsLoad", () => {
-  const body = src06.slice(src06.indexOf("async function arcOpen("), src06.indexOf("async function arcLoad("));
-  assert.ok(body.includes("state.fs.qRemote = false;"));
+test("进压缩包成功后清掉 qRemote：清过滤词不会回头 fsLoad，且失败时不破坏外层搜索", () => {
+  const openBody = src06.slice(src06.indexOf("async function arcOpen("), src06.indexOf("async function arcLoad("));
+  const loadBody = src06.slice(src06.indexOf("async function arcLoad("), src06.indexOf("function arcUp("));
+  assert.ok(!openBody.includes("state.fs.qRemote = false;"), "arcOpen 阶段不可过早清除外层 qRemote");
+  assert.ok(loadBody.includes("state.fs.qRemote = false;"), "arcLoad 成功后应清除 qRemote");
 });
 
 test("隐藏项开关在压缩包里不触发 fsLoad", () => {

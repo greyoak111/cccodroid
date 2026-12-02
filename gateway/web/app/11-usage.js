@@ -387,8 +387,11 @@
     usSeen = s;
     return true;
   }
-  // 回来可能跨了午夜或换了时区，先按新的本地时间分组，不等请求回来。
-  function usRebase() { if (pageVisible("usage") && us.raw && usDayMoved()) { usBuild(); usPaint(); usRepaint(); } }
+  // 回来可能跨了午夜或换了时区，先按新的本地时间分组，不等请求回来；切后台时清掉轮询定时器
+  function usRebase() {
+    if (document.hidden) { clearTimeout(us.poll); us.poll = 0; return; }
+    if (pageVisible("usage") && us.raw && usDayMoved()) { usBuild(); usPaint(); usRepaint(); }
+  }
   document.addEventListener("visibilitychange", usRebase);
   async function usImport(auto) {
     if (us.busy) return;

@@ -203,21 +203,69 @@
   // 气泡里照样画成文件卡片（不出缩略图）
   //   认准后面那段固定文字（05-composer.js attRef），路径按最短匹配取：文件名里带「 · 」「]」也不截错
   const BIG_REF = "\\[附件：(\\/[^\\n]+?) · [^\\n·，\\]]+，文件较大没有直接读入，需要时按路径读取\\]"; /* i18n-ignore */
-  // 文件名带空白时发送端写成 @"…"（05-composer.js attAt）：这里也要当成一条引用拆出来，
-  // 否则气泡里会露出一串 @路径，文件卡片也没有（0.6.9 审计 195-D.2）
-  const AT_REF = '@"(?:[^"\\\\]|\\\\.)*"';
-  const REF1 = "(?:" + AT_REF + "|@\\/\\S+|" + BIG_REF + ")", REF_TAIL = new RegExp(REF1 + "(?:\\s+" + REF1 + ")*\\s*$");
+  // 线性逆向扫描（O(N)），根治回溯正则 O(2^N) ReDoS；保留 BIG_REF 供 18f-lineage-profile.js 复用
+  const BIG_HEAD = "[附件：/", BIG_TAIL = "，文件较大没有直接读入，需要时按路径读取]"; /* i18n-ignore */
+  const isWs = (ch) => ch === " " || ch === "\t" || ch === "\n" || ch === "\r" || ch === "\f" || ch === "\v" || /\s/.test(ch);
   function splitRefs(text) {
-    const m = REF_TAIL.exec(text || "");
-    if (!m) return [text, []];
-    const refs = [...m[0].matchAll(new RegExp(REF1, "g"))].map(([r, big]) =>
-      big ? { p: big, big: true } : r.startsWith('@"') ? { p: r.slice(2, -1).replace(/\\(\\|"|n|r|t)/g, (_, c) => (c === "n" ? "\n" : c === "r" ? "\r" : c === "t" ? "\t" : c)) } : { p: r.slice(1) });
-    return [text.slice(0, m.index).trimEnd(), refs];
+    const s = String(text || "");
+    let end = s.length;
+    while (end > 0 && isWs(s[end - 1])) end--;
+    if (!end) return [text, []];
+    const refs = [];
+    let best = s.length;
+    const bsBefore = (idx) => { let k = 0; for (let i = idx - 1; i >= 0 && s[i] === "\\"; i--) k++; return k; };
+    while (end > 0) {
+      let cut = -1, item = null;
+      if (s[end - 1] === "]" && end >= BIG_HEAD.length + BIG_TAIL.length + 4 && s.slice(end - BIG_TAIL.length, end) === BIG_TAIL) {
+        const sizeEnd = end - BIG_TAIL.length;
+        const lineStart = s.lastIndexOf("\n", sizeEnd - 1) + 1;
+        const sep = s.lastIndexOf(" · ", sizeEnd - 1);
+        if (sep >= lineStart + BIG_HEAD.length) {
+          const sizePart = s.slice(sep + 3, sizeEnd);
+          if (sizePart.length && !/[\n·，\]]/.test(sizePart)) {
+            const headPos = s.lastIndexOf(BIG_HEAD, sep - 1);
+            if (headPos >= lineStart) {
+              cut = headPos;
+              item = { p: s.slice(headPos + BIG_HEAD.length - 1, sep), big: true };
+            }
+          }
+        }
+      }
+      if (!item && s[end - 1] === '"' && bsBefore(end - 1) % 2 === 0) {
+        for (let j = end - 2; j >= 1; j--) {
+          if (s[j] === '"' && bsBefore(j) % 2 === 0) {
+            if (s[j - 1] === "@") {
+              cut = j - 1;
+              item = { p: s.slice(j + 1, end - 1).replace(/\\(\\|"|n|r|t)/g, (_, c) => (c === "n" ? "\n" : c === "r" ? "\r" : c === "t" ? "\t" : c)) };
+            }
+            break;
+          }
+        }
+      }
+      if (!item) {
+        let ws = end;
+        while (ws > 0 && !isWs(s[ws - 1])) ws--;
+        const at = s.indexOf("@/", ws);
+        if (at >= ws && at + 2 < end) {
+          cut = at;
+          item = { p: s.slice(at + 1, end) };
+        }
+      }
+      if (!item) break;
+      refs.push(item);
+      best = cut;
+      if (cut === 0 || !isWs(s[cut - 1])) break;
+      end = cut;
+      while (end > 0 && isWs(s[end - 1])) end--;
+    }
+    if (!refs.length) return [text, []];
+    refs.reverse();
+    return [s.slice(0, best).trimEnd(), refs];
   }
   function refsHtml(refs) {
     const FILE = '<svg class="ui-i" viewBox="0 0 24 24" aria-hidden="true"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5"/></svg>';
     return `<div class="u-refs">${refs.map(({ p, big }) => !big && IMG_RE.test(p)
-      ? `<button class="u-ref img" data-p="${esc(p)}"><img src="${fileUrl(p)}" alt="" loading="lazy"></button>`
+      ? `<button class="u-ref img" data-p="${esc(p)}"><img src="${fileUrl(p)}" alt="" loading="lazy" decoding="async"></button>`
       : `<button class="u-ref" data-p="${esc(p)}">${FILE}<span>${esc(p.split("/").pop())}</span></button>`).join("")}</div>`;
   }
   function renderUser(text, parent, uuid) {
@@ -271,11 +319,22 @@
     // 围栏开闭的判据必须与 renderMdLines 一致（BUG-UIFS-003）：开块允许带 info string（```js）；
     // 块里只有不带 info 的围栏才是收尾，否则代码里以 ``` 开头的一行（如 ```js）会被当成收尾，
     // 切段器在代码块中间冻一段，收尾时 tail 又从代码内容中间开始渲染，排版就跟一次性渲染对不上了。
-    const scan = /^[ \t]*```[^\n]*$|^[ \t]*(\$\$|\\\[|\\\])\s*$/gm;
+    const scan = /^[ \t]*```[^\n]*$|^[ \t]*(\$\$|\\\[|\\\])[ \t]*$/gm;
     scan.lastIndex = from;   // from 只会落在代码块外的空行处，从这里起状态一定是「没开块」
     let open = null, regionStart = from, best = -1, m;
+    // 列表中间的空行不切：切开后前后两段各自渲染，子项就接不回父项下面了（嵌套列表，见 renderMdLines）。
+    // 空行后面是缩进行或列表项、前面也是列表项或缩进行，就算还在列表里；正文还没来（空行在末尾）时也先不切
+    const LI = /^[ \t]*(?:[-*+]|\d+[.)])\s/, IND = /^[ \t]+\S/;
+    const inList = (i) => {
+      const ps = s.lastIndexOf("\n", i - 1), pv = s.slice(ps + 1, i);
+      if (!LI.test(pv) && !IND.test(pv)) return false;
+      let j = i; while (s[j] === "\n") j++;
+      const e = s.indexOf("\n", j), nx = s.slice(j, e < 0 ? s.length : e);
+      return !nx || LI.test(nx) || IND.test(nx);
+    };
     const consider = (a, b) => {
-      const i = s.lastIndexOf("\n\n", b - 1);
+      let i = s.lastIndexOf("\n\n", b - 1);
+      while (i >= a && i > from && inList(i)) i = s.lastIndexOf("\n\n", i - 1);
       if (i >= a && i > from) best = i;
     };
     while ((m = scan.exec(s))) {
@@ -283,10 +342,10 @@
       if (/^[ \t]*```/.test(line)) {
         if (open === "math") continue;                       // 公式块里的 ``` 是内容
         if (open === "code") {
-          if (/^\s*```\s*$/.test(line)) { open = null; regionStart = m.index + line.length; }
+          if (/^[ \t]*```[ \t]*$/.test(line)) { open = null; regionStart = m.index + line.length; }
           continue;                                          // 带 info 的 ```（```js）是代码内容
         }
-        if (/^\s*```\s*([^\s`]*)(?:\s+.*)?$/.test(line)) { consider(regionStart, m.index); open = "code"; }
+        if (/^[ \t]*```[ \t]*([^\s`]*)(?:[ \t]+.*)?$/.test(line)) { consider(regionStart, m.index); open = "code"; }
         continue;
       }
       const tok = m[1];
@@ -302,6 +361,119 @@
     return best;
   }
 
+  // ── 流式尾巴：只换变了的节点 + 同步套用高亮/公式 ────────────────────
+  const SYNC_IN = new Set(["OL", "UL", "LI", "BLOCKQUOTE", "TABLE", "THEAD", "TBODY", "TR"]);
+  const HL_CACHE = new Map(), HL_BUDGET = 400000;
+  let hlSize = 0;
+  const hlPut = (k, v) => {
+    const sz = k.length + (v ? v.length : 0);
+    if (sz > HL_BUDGET / 8) return v;
+    while (hlSize + sz > HL_BUDGET && HL_CACHE.size) {
+      const [ok, ov] = HL_CACHE.entries().next().value;
+      HL_CACHE.delete(ok); hlSize -= ok.length + (ov ? ov.length : 0);
+    }
+    HL_CACHE.set(k, v); hlSize += sz; return v;
+  };
+  const sameAttrs = (a, b) => {
+    const x = a.attributes, y = b.attributes;
+    if (x.length !== y.length) return false;
+    for (const at of y) if (a.getAttribute(at.name) !== at.value) return false;
+    return true;
+  };
+  function syncKids(dst, src, depth) {
+    let o = dst.firstChild;
+    for (const n of [...src.childNodes]) {
+      const raw = n.nodeType === 1 ? n.outerHTML : n.nodeValue;
+      if (o && o.nodeType === n.nodeType && o._raw === raw) { o = o.nextSibling; continue; }
+      if (o && depth < 4 && n.nodeType === 1 && o.nodeType === 1 && o.nodeName === n.nodeName
+          && (SYNC_IN.has(n.nodeName) || n.classList.contains("tbl-wrap")) && sameAttrs(o, n)) {
+        syncKids(o, n, depth + 1); o._raw = raw; o = o.nextSibling; continue;
+      }
+      n._raw = raw;
+      if (o) { const nx = o.nextSibling; dst.replaceChild(n, o); o = nx; } else dst.appendChild(n);
+    }
+    while (o) { const nx = o.nextSibling; o.remove(); o = nx; }
+  }
+  function fenceOpen(s) {
+    const scan = /^[ \t]*```[^\n]*$|^[ \t]*(\$\$|\\\[|\\\])[ \t]*$/gm;
+    let open = null, m;
+    while ((m = scan.exec(s))) {
+      const line = m[0];
+      if (/^[ \t]*```/.test(line)) {
+        if (open === "math") continue;
+        if (open === "code") { if (/^[ \t]*```[ \t]*$/.test(line)) open = null; continue; }
+        if (/^[ \t]*```[ \t]*([^\s`]*)(?:[ \t]+.*)?$/.test(line)) open = "code";
+        continue;
+      }
+      if (open === "code") continue;
+      if (!open) { if (m[1] !== "\\]") open = "math"; }
+      else if (m[1] === "$$" || m[1] === "\\]") open = null;
+    }
+    return open === "code";
+  }
+  function hlText(H, lang, text) {
+    const k = lang + "\0" + text, hit = HL_CACHE.get(k);
+    if (hit !== undefined) return hit;
+    let v = null;
+    try { v = H.highlight(text, { language: lang, ignoreIllegals: true }).value; } catch {}
+    return hlPut(k, v);
+  }
+  let openHl = { k: "", v: null };
+  function hlOpen(H, lang, head) {
+    const k = lang + "\0" + head;
+    if (openHl.k !== k) {
+      let v = null;
+      try { v = H.highlight(head, { language: lang, ignoreIllegals: true }).value; } catch {}
+      openHl = { k, v };
+    }
+    return openHl.v;
+  }
+  function quickEnhance(el, openLast) {
+    el._openLast = !!openLast;
+    if (el.querySelector("code[data-lang]:not(.hlq)")) {
+      const H = window.hljs;
+      if (!H) loadScript("/vendor/hljs/highlight.min.js").then(() => { if (el.isConnected) quickEnhance(el, el._openLast); }).catch(() => {});
+      else {
+        const all = el.querySelectorAll("pre code"), last = all[all.length - 1];
+        for (const c of el.querySelectorAll("code[data-lang]:not(.hlq)")) {
+          const isOpenTail = !!(openLast && c === last);
+          if (!isOpenTail) c.classList.add("hlq");
+          const lang = c.dataset.lang, text = c.textContent;
+          if (!H.getLanguage(lang) || !codeHighlightable(text, true)) continue;
+          let html;
+          if (isOpenTail) {
+            const cut = text.lastIndexOf("\n"), head = cut < 0 ? "" : text.slice(0, cut);
+            const hh = head ? hlOpen(H, lang, head) : "";
+            if (hh == null) continue;
+            html = (head ? hh + "\n" : "") + esc(text.slice(cut + 1));
+          } else html = hlText(H, lang, text);
+          if (html != null) c.innerHTML = html;
+        }
+      }
+    }
+    if (el.querySelector(".math:not(.k)")) {
+      const K = window.katex;
+      if (!K) loadScript("/vendor/katex/katex.min.js", "/vendor/katex/katex.min.css").then(() => { if (el.isConnected) quickEnhance(el, el._openLast); }).catch(() => {});
+      else for (const m of el.querySelectorAll(".math:not(.k)")) {
+        m.classList.add("k");
+        const d = m.classList.contains("math-d"), k = (d ? "$D\0" : "$I\0") + m.dataset.tex;
+        let h = HL_CACHE.get(k);
+        if (h === undefined) {
+          h = null;
+          try { h = K.renderToString(m.dataset.tex, { displayMode: d, throwOnError: false, output: "html" }); } catch {}
+          hlPut(k, h);
+        }
+        if (h != null) m.innerHTML = h;
+      }
+    }
+  }
+  function streamTail(tail, src) {
+    const tpl = document.createElement("template");
+    tpl.innerHTML = renderMd(src);
+    syncKids(tail, tpl.content, 0);
+    quickEnhance(tail, fenceOpen(src));
+  }
+
   // 匀速吐字：厂商常常一口吐一大段（几十上百字），原样贴上去就是一顿一顿地跳。
   // 收到的先进缓冲，每 STREAM_TICK 吐一截；积压越多吐得越快（约 STREAM_STEPS 步追平），不会越落越远。
   // 只管显示，text 永远是收全了的；回复结束 / 切到后台时一次补齐
@@ -312,7 +484,7 @@
     const frozen = document.createElement("div"), tail = document.createElement("div");
     el.append(frozen, tail);
     parent.appendChild(el);
-    let text = "", fz = 0, timer = 0, shown = 0, ending = false, hlAt = 0, disposed = false;
+    let text = "", fz = 0, timer = 0, shown = 0, ending = false, disposed = false;
     el._src = () => text;   // 书签：没有 uuid 时按正文开头去文件里认领
 
     function paint(final) {
@@ -333,16 +505,16 @@
           fz = idx;
           sl.into = c;
         }
-        tail.innerHTML = renderMd(vis.slice(fz));   // 光标不跟在每段正文后面：整条回复只留一个，见 AssistantView 的 liveTail
-        // 未闭合的尾块会反复换 DOM：限频之外再按字数/行数降级，长代码先显示原文。
-        if (Date.now() - hlAt > 300) { hlAt = Date.now(); enhanceMd(tail, true); }
+        // 光标不跟在每段正文后面：整条回复只留一个，见 AssistantView 的 liveTail
+        // 只换变了的节点、当帧套上缓存的高亮/公式（见 streamTail）；长代码仍按流式预算先显示原文
+        streamTail(tail, vis.slice(fz));
         sl();
       } else {
         const sl = keepX();
         setHtml(tail, renderMd(vis.slice(fz)));
         sl();
       }
-      scrollDown();
+      if (live && el.isConnected) scrollDown();
     }
     // 记下 tail 里各个代码块 / 表格的横向位置，重画后按顺序还回去；sl.into = 这次新冻结的那块（排在 tail 前面）
     function keepX() {
@@ -362,15 +534,17 @@
       paint(false);
       if (shown < text.length || ending) timer = setTimeout(tick, STREAM_TICK);
     }
-    const kick = () => { if (disposed) return; if (busReplay) REPLAY_FLUSH.add(flushNow); if (!timer) timer = setTimeout(tick, STREAM_TICK); };
+    // 整轮重放：正文直接整段、攒到 sync 一次画；增量续传（busCatchup）不攒，照常吐字（tick 按剩余量自适应提速追平）
+    const batch = () => busReplay && !(typeof busCatchup === "boolean" && busCatchup);
+    const kick = () => { if (disposed) return; if (batch()) REPLAY_FLUSH.add(flushNow); if (!timer) timer = setTimeout(tick, STREAM_TICK); };
     function flushNow() { if (timer && el.isConnected) { shown = text.length; paint(ending); } }
-    // 释放链（dropCards）：流到一半切会话/换页，tick 不能继续在新会话里滚屏
-    function dispose() { if (disposed) return; disposed = true; if (timer) { clearTimeout(timer); timer = 0; } text = ""; shown = 0; CHAT_BLOCKS.delete(el); }
+    // 释放链（dropCards）：流到一半切会话/换页，tick 不能继续在新会话里滚屏，也不能残留进 REPLAY_FLUSH
+    function dispose() { if (disposed) return; disposed = true; if (timer) { clearTimeout(timer); timer = 0; } if (typeof REPLAY_FLUSH !== "undefined") REPLAY_FLUSH.delete(flushNow); text = ""; shown = 0; CHAT_BLOCKS.delete(el); }
     return trackChatBlock({
       kind: "text",
-      append(t) { if (disposed) return; text += t; if (busReplay) shown = text.length; kick(); },
+      append(t) { if (disposed) return; text += t; if (batch()) shown = text.length; kick(); },
       // 整段正文（没有逐字增量的厂商）重放时同样直接整段显示，不再从头吐一遍（审查 #48 06-06 / F8）
-      set(t) { if (disposed) return; text = t; if (live) { shown = busReplay ? text.length : Math.min(shown, text.length); kick(); } else paint(true); },
+      set(t) { if (disposed) return; text = t; if (live) { shown = batch() ? text.length : Math.min(shown, text.length); kick(); } else paint(true); },
       finish() { if (disposed || !live) return; if (shown >= text.length) paint(true); else { ending = true; kick(); } },
       /** 从末尾删掉 n 个字（流断了、那半截不算数）；冻结的段落可能也在里面，整块重画 */
       drop(n) { if (disposed) return 0; text = text.slice(0, Math.max(0, text.length - n)); shown = Math.min(shown, text.length); frozen.innerHTML = ""; fz = 0; paint(!live); return text.length; },
@@ -474,6 +648,8 @@
   /** 收着的子代理过程里的一步：只记数据，不建 DOM。子代理正在跑时每一步都会来，十几个子代理各几百步，
    *  全建成卡片就是几千个节点常驻页面（展开过程时才 realize 成真卡片，见 ToolBlock 的 openSub）。
    *  孙代理的步骤挂在它下面同样记着；结果、汇报、状态都按调用顺序存，展开时原样重放 */
+  // 折叠子代理步骤缓存封顶：单条结果正文最多留 64K 字符，避免长会话几百个折叠子步撑爆堆内存
+  const LAZY_TEXT_CAP = 65536;
   function LazyCard(id, name, input, live) {
     const calls = [];
     const c = { kind: "tool", lazy: true, id, name, input, live, calls, disposed: false, isAgent: name === "Agent" || name === "Task",
@@ -481,6 +657,10 @@
     for (const k of ["result", "subText", "subProgress", "subDone", "stop", "fail", "finish", "subLazy"]) {
       c[k] = (...a) => {
         if (c.disposed) return;
+        if ((k === "result" || k === "subText") && typeof a[k === "result" ? 1 : 0] === "string") {
+          const idx = k === "result" ? 1 : 0;
+          if (a[idx].length > LAZY_TEXT_CAP) a = a.slice(), a[idx] = a[idx].slice(0, LAZY_TEXT_CAP) + "\n…";
+        }
         if (calls[calls.length - 1]?.[0] === k && ["subText", "subProgress", "subLazy", "finish"].includes(k)) calls[calls.length - 1][1] = a;
         else calls.push([k, a]);
         if (k === "result") {
@@ -521,7 +701,8 @@
   function realize(c, list) {
     if (c.disposed) return null;
     const host = c.host, reveal = c.reveal, bind = c.bind;
-    const b = ToolBlock(list, c.id, c.name, c.input, c.live);
+    const hasQueuedRes = c.calls.some(([k]) => k === "result");
+    const b = ToolBlock(list, c.id, c.name, c.input, c.live, hasQueuedRes ? { skipPendingResult: true } : null);
     bind?.(b);
     const replay = (from, to) => {
       for (const [k, a] of from.calls) {
@@ -535,7 +716,23 @@
     return b;
   }
 
-  function ToolBlock(parent, id, name, input, live) {
+  function syncCardFlags(from) {
+    const stop = typeof chatEl !== "undefined" ? chatEl : null;
+    for (let el = from; el && el !== stop; el = el.parentNode) {
+      if (!el.classList) continue;
+      if (el.classList.contains("tool-sub")) {
+        el.classList.toggle("has-perm", !!el.querySelector(".perm:not(.done)"));
+      } else if (el.classList.contains("tool")) {
+        el.classList.toggle("is-box", el.classList.contains("open") || !!el.querySelector(".tool-peek, .tool-sub.open, .perm:not(.done)"));
+      } else if (el.classList.contains("tgroup")) {
+        el.classList.toggle("has-perm", !!el.querySelector(".perm:not(.done)"));
+        el.classList.toggle("has-focus", !!el.querySelector(".tool.open, .tool-peek"));
+      }
+    }
+  }
+  // 实化懒卡时 replay 会把早到的结果一次补上：卡片本来就是刚出现，这一下不放「完成」动效（只添合成层抖动）
+  let toolMoQuiet = 0;
+  function ToolBlock(parent, id, name, input, live, opts = null) {
     let disposed = false;
     const card = document.createElement("div");
     card.className = "tool";
@@ -560,7 +757,7 @@
       sub = { box, list: box.lastChild, label: box.querySelector(".ts-label"), now: box.querySelector(".ts-now"), n: 0, textEl: null, text: null, lazy: null, queue: [], kids: [] };
       box.firstChild.addEventListener("click", (e) => {
         e.stopPropagation();
-        if (box.classList.contains("open")) box.classList.remove("open");
+        if (box.classList.contains("open")) { box.classList.remove("open"); syncCardFlags(box); }
         else openSub();
       });
       subLabel();
@@ -571,6 +768,7 @@
       if (disposed) return;
       const s = subArea();
       s.box.classList.add("open");
+      syncCardFlags(s.box);
       // 一次只建最近 SUB_SHOW 步（200 步全建要卡半秒多，压测实测），更早的点一下再建，插在最前面
       if (s.queue.length) {
         const q = s.queue; s.queue = [];
@@ -611,6 +809,7 @@
       if (disposed || e.target.closest(".fpath")) return;          // 点的是"打开文件"，交给对话区的委托
       card.classList.toggle("open");
       if (card.classList.contains("open")) build();
+      syncCardFlags(card);
     });
     const api = {
       kind: "tool",
@@ -625,7 +824,9 @@
         api.state = ok ? "ok" : "err";
         st.className = "tool-state " + (ok ? "ok" : "err");
         st.textContent = ok ? t("完成") : t("失败");
-        if (live && !busReplay) { MO.play(st, "mo-tick", 1400, repeat); if (ok) MO.play(card, "mo-ok", 1400, repeat); }
+        if (live && !busReplay && !toolMoQuiet && !(ok && typeof api.quiet === "function" && api.quiet())) {
+          MO.play(st, "mo-tick", 1400, repeat); if (ok) MO.play(card, "mo-ok", 1400, repeat);
+        }
         // 后台子代理：工具结果只是「已启动」，真正跑完靠 sub_done
         // 状态也记成在跑：不然步骤组的摘要按「完成」算（审查 #48 UI07-03）
         if (isAgent && ok && /^Async agent launched/.test(result.text) && !(sub && sub.done)) {
@@ -657,10 +858,11 @@
               if (e.target.tagName !== "IMG") return;
               e.stopPropagation();
               e.target.closest(".inline-img")?.remove();
-              if (!peek.querySelector(".inline-img")) { peek.remove(); api.onChange && api.onChange(); }
+              if (!peek.querySelector(".inline-img")) { peek.remove(); syncCardFlags(card); api.onChange && api.onChange(); }
             }, true);
           }
         }
+        syncCardFlags(card);
         api.onChange && api.onChange();
       },
       // 停了这一轮：后台子代理（结果只是「已启动」）和它过程里还在跑的步骤也一起收成「中断」，别一直转圈计时（审查 #48 UI07-01）
@@ -798,14 +1000,19 @@
     if (id) {
       TOOL_CARDS.set(id, api);
       // 结果已经先到过（结果排在调用前面、或者这页刚被裁掉又补回来）：当场贴上，别留一个默认成功的空卡（#120-4）
-      const res = TOOL_RESULTS.get(id);
-      if (res) api.result(res.ok, res.text);
+      // realize() 构造时由 LazyCard.replay() 按原顺序重放，跳过此处防二次执行
+      if (!opts?.skipPendingResult) {
+        const res = TOOL_RESULTS.get(id);
+        if (res) api.result(res.ok, res.text);
+      }
     }
     trackChatBlock(api);
     return api;
   }
   // 折叠组只存调用数据；展开也只挂一页。失败、图片和权限所在条目单独保留，不能被分页藏住。
   const TOOL_GROUP_PAGE = 40;
+  // 步骤组的重画在实时轮次里按帧合批，并行多次工具调用不再一帧反复重排 DOM 和重写组头
+  const TG_SUM = 1, TG_DRAW = 4, TG_ATT = 8;
   function ToolGroup(parent) {
     const el = document.createElement("div");
     el.className = "tgroup single";
@@ -814,25 +1021,48 @@
     const head = el.firstChild, body = el.lastChild, entries = [], members = [], pinned = new Set(), shown = new Set(), counts = { run: 0, err: 0, unknown: 0, ok: 0 };
     const older = document.createElement("button"), newer = document.createElement("button");
     for (const b of [older, newer]) { b.type = "button"; b.className = "ts-older tg-page"; b.hidden = true; body.appendChild(b); }
-    let key = "", disposed = false, start = 0, follow = true, drawing = false, batching = false;
+    let key = "", disposed = false, start = 0, follow = true, drawing = false, batching = false, isLive = false, dirty = 0, raf = 0;
     const attention = new Set();
     const stash = document.createDocumentFragment();
     const showing = () => members.length < 2 || el.classList.contains("open");
+    const setText = (n, s) => { if (n._t !== s) { n.textContent = s; n._t = s; } };
+    const deferPaint = () => isLive && !busReplay && typeof requestAnimationFrame === "function";
+    function paint(f) {
+      if (disposed) return;
+      if (!deferPaint()) return paintNow(f);
+      dirty |= f;
+      if (raf) return;
+      raf = -1;
+      const id = requestAnimationFrame(flushPaint);
+      if (raf === -1) raf = id;
+    }
+    function flushPaint() {
+      raf = 0;
+      const f = dirty; dirty = 0;
+      if (!disposed && f) paintNow(f);
+    }
+    function paintNow(f) {
+      const drew = f & TG_ATT ? flushAttention() : false;
+      if (!drew && (f & TG_DRAW)) draw();
+      if (f & TG_SUM) summary();
+    }
+    const quietDone = () => !showing();
     function mount(e) {
       if (!e.box) { e.box = document.createElement("div"); e.box.className = "tg-entry"; }
       if (e.block.lazy) {
         if (e.mounting) return e.box;
         let b;
-        e.mounting = true;
-        try { b = realize(e.block, e.box); } finally { e.mounting = false; }
+        e.mounting = true; toolMoQuiet++;
+        try { b = realize(e.block, e.box); } finally { e.mounting = false; toolMoQuiet--; }
         if (!b) return;
-        e.block = b; b.host = el; b.reveal = () => reveal(e); b.onChange = () => changed(e);
-        if (b.state !== e.state) { counts[e.state]--; counts[b.state]++; e.state = b.state; }
+        e.block = b; b.host = el; b.reveal = () => reveal(e); b.onChange = () => changed(e); b.quiet = quietDone;
+        if (b.state !== e.state) { counts[e.state]--; counts[b.state]++; e.state = b.state; if (!batching) paint(TG_SUM); }
       } else if (e.block.el?.parentNode !== e.box) e.box.appendChild(e.block.el);
       return e.box;
     }
     function draw() {
       if (disposed || drawing) return;
+      dirty &= ~TG_DRAW;
       drawing = true;
       if (follow) start = Math.max(0, entries.length - TOOL_GROUP_PAGE);
       start = Math.max(0, Math.min(start, Math.max(0, entries.length - TOOL_GROUP_PAGE)));
@@ -851,19 +1081,31 @@
         if (box) { shown.add(e); next = box; }
       }
       older.hidden = !visible || !start; newer.hidden = !visible || end >= entries.length;
-      older.textContent = t("更早的 {n} 步", { n: start });
-      newer.textContent = t("下一步") + " · " + t("{n} 个步骤", { n: entries.length - end });
+      setText(older, t("更早的 {n} 步", { n: start }));
+      setText(newer, t("下一步") + " · " + t("{n} 个步骤", { n: entries.length - end }));
       drawing = false;
+      syncCardFlags(el);
     }
+    // 组头各段只建一次，之后原地改字与类名，避免每步重建节点重启转圈动画
+    let hd = null;
     function summary() {
+      dirty &= ~TG_SUM;
       const n = members.length;
       el.classList.toggle("single", n < 2);
       if (n < 2) return;
       const last = members[n - 1].block;
       const [cls, label] = counts.run ? ["run", t("运行中")] : counts.err ? ["err", t("有失败")] : counts.unknown ? ["unknown", t("状态未知")] : ["ok", t("完成")];
-      const html = `<span class="chev">▶</span><span class="tg-count">${esc(t("{n} 个步骤", { n }))}</span>` +
-        `<span class="tool-arg">${esc(last.name + (last.summary ? " " + last.summary : ""))}</span><span class="tool-state ${cls}">${esc(label)}</span>`;
-      if (head._html !== html) { head.innerHTML = html; head._html = html; }
+      if (!hd) {
+        head.textContent = "";
+        const mk = (c) => { const s = document.createElement("span"); s.className = c; head.appendChild(s); return s; };
+        mk("chev").textContent = "▶";
+        hd = { count: mk("tg-count"), arg: mk("tool-arg"), state: mk("tool-state") };
+      }
+      setText(hd.count, t("{n} 个步骤", { n }));
+      setText(hd.arg, last.name + (last.summary ? " " + last.summary : ""));
+      const sc = "tool-state " + cls;
+      if (hd.state._c !== sc) { hd.state.className = sc; hd.state._c = sc; }
+      setText(hd.state, label);
     }
     function changed(e) {
       // replay 会同步汇报子卡/结果；等新卡接管 entry 后由 mount 一次校准，不能重入实化。
@@ -872,14 +1114,15 @@
       if (state !== e.state) { counts[e.state]--; counts[state]++; e.state = state; }
       const show = e.block.lazy ? e.block.attention : e.block.el?.classList.contains("open") || e.block.el?.querySelector(".tool.open, .tool-peek");
       if (show) attention.add(e);
-      if (!batching) { flushAttention(); summary(); }
+      if (!batching) paint(TG_SUM | (attention.size ? TG_ATT : 0));
     }
     function flushAttention() {
-      if (!attention.size) return;
+      if (!attention.size) return false;
       const pending = [...attention]; attention.clear();
       for (const e of pending) { pinned.add(e); mount(e); }
       if (!el.classList.contains("shut")) el.classList.add("open");
       draw();
+      return true;
     }
     function reveal(e) {
       if (disposed) return null;
@@ -897,8 +1140,15 @@
       el.classList.toggle("open", !open); el.classList.toggle("shut", open); foldSet(key, !open);
       if (open) {
         for (const root of [body, stash]) {
-          root.querySelectorAll(".tool.open, .tool-sub.open").forEach((x) => x.classList.remove("open"));
+          const parents = new Set();
+          root.querySelectorAll(".tool.open, .tool-sub.open").forEach((x) => {
+            x.classList.remove("open");
+            x.classList.remove("is-box");
+            const p = x.parentElement?.closest(".tool");
+            if (p) parents.add(p);
+          });
           root.querySelectorAll("details[open]").forEach((d) => { d.open = false; });
+          parents.forEach((p) => syncCardFlags(p));
         }
       }
       draw();
@@ -906,7 +1156,9 @@
     const dispose = () => {
       if (disposed) return;
       disposed = true;
-      for (const e of entries) { e.block.onChange = null; e.block.reveal = null; e.block.dispose?.(); e.box?.remove(); }
+      if (raf > 0 && typeof cancelAnimationFrame === "function") cancelAnimationFrame(raf);
+      raf = 0; dirty = 0;
+      for (const e of entries) { e.block.onChange = null; e.block.reveal = null; e.block.quiet = null; e.block.dispose?.(); e.box?.remove(); }
       entries.length = members.length = 0; pinned.clear(); shown.clear(); attention.clear(); stash.replaceChildren(); CHAT_BLOCKS.delete(el);
     };
     function add(m) {
@@ -930,7 +1182,8 @@
         const sub = c.sub; c.sub = (...a) => { const child = sub(...a); if (child) bind(child, [...path, child.id]); return child; };
       };
       bind(m);
-      summary(); if (showing() || members.length <= 2) draw();
+      m.quiet = quietDone;
+      paint(TG_SUM | (showing() || members.length <= 2 ? TG_DRAW : 0));
       return e;
     }
     return trackChatBlock({
@@ -940,6 +1193,7 @@
       pause() { for (const e of entries) e.block.pause?.(); },
       resume() { for (const e of entries) e.block.resume?.(); },
       tool(id, name, input, live) {
+        if (live) isLive = true;
         const m = LazyCard(id, name, input, live), e = add(m);
         if (!e) return null;
         if (id && !m.disposed) TOOL_CARDS.set(id, m);
@@ -951,7 +1205,7 @@
       addThink(b) {
         if (disposed) { b.dispose?.(); return; }
         const e = { block: b, box: null, at: entries.length }; entries.push(e);
-        if (showing()) draw(); else { mount(e); stash.appendChild(e.box); }
+        if (showing()) paint(TG_DRAW); else { mount(e); stash.appendChild(e.box); }
       },
       finish() { if (disposed) return; batching = true; for (const e of entries) e.block.finish?.(); batching = false; flushAttention(); summary(); },
       stop() { if (disposed) return; batching = true; for (const e of entries) if (e.block.kind === "think") e.block.finish(); for (const e of members) e.block.stop(); batching = false; flushAttention(); summary(); },

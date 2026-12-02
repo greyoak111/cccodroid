@@ -34,15 +34,18 @@
 
   // 目录超过 1000 项时网关只回前 1000 项并带 truncated；搜索改成让网关先过滤再截断，
   // 不然只能搜到前 1000 项里的（195-C.5、196 输入域第 9 条）
-  let fsQSeq = 0, fsQTimer = 0, fsPickSeq = 0;
+  let fsQSeq = 0, fsQTimer = 0, fsPickSeq = 0, fsTypedSeq = 0;
   // 文件/压缩包面板当前这一层的归属。A → B → A 也不是原来的那一层。
-  let fsHere = () => false;
+  let fsHere = () => false, fsPending = () => false;
   function fsListRequest() {
     clearTimeout(fsQTimer); fsQSeq++;
     const ok = latest("fs");
-    return () => ok() && !filesEl.classList.contains("hidden");
+    const here = () => ok() && !filesEl.classList.contains("hidden");
+    fsPending = here;
+    return here;
   }
   async function fsLoad(p, { keepSel = false, keepQ = false, keepMulti = false } = {}) {
+    const typedAtStart = fsTypedSeq;
     const ok = fsListRequest();  // 先点的目录响应慢、后到：别把人带回旧目录（审查 C-004 / #49 P3-1）
     try {
       const r = await api(`/api/files?path=${encodeURIComponent(p)}` +
@@ -50,6 +53,7 @@
       if (!ok()) return;
       // 读不了（没权限、不存在）网关回 200 带 error：不能当成空目录（审查 C-003）
       if (r.error) throw new Error(r.error);
+      fsPending = () => false;
       Object.assign(state.fs, {
         path: r.path, parent: r.parent, entries: r.entries || [], roots: r.roots || [],
         truncated: !!r.truncated, qRemote: false,
@@ -58,13 +62,19 @@
       state.fs.arc = null;
       if (!keepSel) state.fs.sel = null;
       if (!keepMulti) state.fs.multi?.clear();
-      // 刷新时保留搜索词：关闭查看器、重命名之后的自动刷新不该把过滤清掉（196 查看器域第 4 条）
-      if (!keepQ) { $("fs-search").value = state.fs.q = ""; }
+      // 刷新时保留搜索词：关闭查看器、重命名之后的自动刷新不该把过滤清掉（196 查看器域第 4 条）；
+      // 加载期间用户新输入的搜索词也不得被异步完成强行清回 ""
+      if (!keepQ && fsTypedSeq === typedAtStart) { $("fs-search").value = state.fs.q = ""; }
       renderFs();
+      clearTimeout(fsQTimer);
       if (state.fs.q && state.fs.truncated) fsSearchNow(state.fs.q);
       return ok;
     } catch (e) {
-      if (ok()) { fsHere = ok; toast(t("打开目录失败：{msg}", { msg: e.message }), true); }
+      if (ok()) {
+        fsPending = () => false; fsHere = ok;
+        if (state.fs.arc && !state.fs.arc.info) state.fs.arc = null;
+        toast(t("打开目录失败：{msg}", { msg: e.message }), true);
+      }
     }
   }
 
@@ -85,8 +95,11 @@
   }
   function fsSearchTyped(v) {
     clearTimeout(fsQTimer);
-    if (!fsHere()) { $("fs-search").value = state.fs.q; return; }
+    if (!fsHere() && !fsPending()) { $("fs-search").value = state.fs.q; return; }
+    fsTypedSeq++;
     state.fs.q = v;
+    // 目录切换加载在途时，state.fs.path/qRemote 仍指向旧目录：只记录新搜索词，等新目录落定后再过滤，避免拿旧路径重发 fsLoad 顶掉新目录
+    if (fsPending() && !fsHere()) return;
     if (!v) {
       if (state.fs.qRemote) return fsLoad(state.fs.path, { keepSel: true, keepQ: true });
       return renderFs();
@@ -131,6 +144,7 @@
         const t = document.createElement("img");
         t.className = "fs-thumb";
         t.loading = "lazy";
+        t.decoding = "async";
         t.src = fileUrl(state.fs.path.replace(/\/$/, "") + "/" + e.name);
         el.querySelector(".fs-row").prepend(t);
         el.querySelector(".fs-ico").remove();
@@ -332,7 +346,7 @@
   const badName = (n) => !n || n === "." || n === ".." || /[\/\0]/.test(n);
   async function fsCreate(dir) {
     const here = fsHere, base = state.fs.path;
-    if (!here() || !base) return;
+    if (!here() || !base || state.fs.arc) return;
     const name = (prompt(dir ? t("新文件夹名称") : t("新文件名称（改后缀就是别的类型）"), dir ? t("新建文件夹") : t("新建文本") + ".txt") || "").trim();
     if (!name) return;
     if (badName(name)) return toast(t("名称里不能有 /"), true);
@@ -391,7 +405,7 @@
       else toast(t("已删除 {n} 项", { n: deleted.size }));
     } finally {
       fsDeleting = false;
-      if (delBtn) delBtn.disabled = false;
+      fsSelectionBar();
     }
   }
   $("fs-del").addEventListener("click", () => { if (state.fs.multi) fsDelete([...state.fs.multi]); });
@@ -450,9 +464,11 @@
   }
 
   function renderArcBar() {
-    const bar = $("fs-arcbar"), arc = state.fs.arc;
-    bar.classList.toggle("hidden", !arc);
-    if (!arc) { bar.innerHTML = ""; return; }
+    const bar = $("fs-arcbar"), arc = state.fs.arc, ready = !!(arc && arc.info);
+    bar.classList.toggle("hidden", !ready);
+    if ($("fs-newfile")) $("fs-newfile").disabled = !!arc;
+    if ($("fs-mkdir")) $("fs-mkdir").disabled = !!arc;
+    if (!ready) { bar.innerHTML = ""; return; }
     const i = arc.info;
     const encSel = i.kind === "zip" && i.legacy
       ? `<select class="fs-arcenc" aria-label="${esc(t("文件名编码"))}" title="${esc(t("文件名乱码就换一个编码"))}">${(arc.encodings || ["auto"]).map((x) =>
@@ -470,7 +486,6 @@
   async function arcOpen(path) {
     if (!fsHere()) return;
     state.fs.sel = null;
-    state.fs.qRemote = false;   // 外面那层大目录按网关搜索过：进了包再清过滤词别回头 fsLoad（会把人踢出压缩包）
     const stamp = state.fs.entries.find(e => fullPathOf(e) === path);
     state.fs.arc = { path, name: path.split("/").pop(), dir: "", enc: "auto", password: "", info: null, stamp };
     await arcLoad("");
@@ -478,6 +493,7 @@
   async function arcLoad(dir, { keepSel = false, keepQ = false, keepMulti = false, stamp } = {}) {
     const arc = state.fs.arc;
     if (!arc) return;
+    const typedAtStart = fsTypedSeq;
     const ok = fsListRequest();
     let r;
     try {
@@ -486,6 +502,7 @@
       r = await arcPost("list", { path: arc.path, dir, enc: arc.enc, password: arc.password || undefined });
     } catch (e) {
       if (!ok()) return;
+      fsPending = () => false;
       fsHere = ok;
       if (!arc.info) { state.fs.arc = null; renderFs(); }
       return toast(e.status === 501 ? t("这个版本没带 7-Zip，打不开这种压缩包") : t("打不开压缩包：{msg}", { msg: e.message }), true);
@@ -494,17 +511,19 @@
     if (r.needPassword) {
       const pw = await arcAskPassword(arc.name, r.wrongPassword && arc.password);
       if (!ok()) return;
-      if (pw == null) { fsHere = ok; if (!arc.info) { state.fs.arc = null; renderFs(); } return; }
+      if (pw == null) { fsPending = () => false; fsHere = ok; if (!arc.info) { state.fs.arc = null; renderFs(); } return; }
       arc.password = pw;
       return arcLoad(dir, { keepSel, keepQ, keepMulti, stamp });
     }
+    fsPending = () => false;
     fsHere = ok;
+    state.fs.qRemote = false;   // 成功进入压缩包后再清外层远端搜索标记，失败时不破坏外层搜索（P2-33）
     if (stamp) arc.stamp = stamp;
     Object.assign(arc, { dir: r.dir, info: r, truncated: r.truncated });
     state.fs.entries = r.entries;
     if (!keepSel) state.fs.sel = null;
     if (!keepMulti) state.fs.multi?.clear();
-    if (!keepQ) $("fs-search").value = state.fs.q = "";
+    if (!keepQ && fsTypedSeq === typedAtStart) $("fs-search").value = state.fs.q = "";
     renderFs();
   }
   function arcUp() {

@@ -75,6 +75,25 @@ export function rangeOf(header, size) {
 }
 
 /** 二进制安全的体读取（readBody 走 utf8，会把图片读坏） */
+export async function fetchBufCapped(r, max = 8 * 1024 * 1024) {
+  const len = Number(r.headers.get("content-length") || 0);
+  if (len > max) { try { await r.body?.cancel(); } catch {} throw new Error("response too large"); }
+  if (!r.body) {
+    const b = Buffer.from(await r.arrayBuffer());
+    if (b.length > max) throw new Error("response too large");
+    return b;
+  }
+  const chunks = [];
+  let n = 0;
+  for await (const c of r.body) {
+    const buf = Buffer.isBuffer(c) ? c : Buffer.from(c);
+    n += buf.length;
+    if (n > max) { try { await r.body.cancel(); } catch {} throw new Error("response too large"); }
+    chunks.push(buf);
+  }
+  return Buffer.concat(chunks, n);
+}
+
 /** 读 fetch 的响应体，超过 max 字节就断开报错：厂商端点出问题、或配置指到奇怪的地址时，别一口气读进几百 MB（审查 v0.5.7 L5） */
 export async function fetchText(r, max = 8 * 1024 * 1024) {
   const len = Number(r.headers.get("content-length") || 0);
@@ -153,7 +172,7 @@ export function sendJson(res, code, obj) {
 // 界面自己的静态文件：不许别的站点把它套进 frame（界面内部的 iframe 同源，不受影响），不让浏览器猜类型。
 // CSP 只管脚本（审查 H1）：界面所有脚本都是同源文件、没有内联脚本和内联事件，所以 script-src 'self' 不碍事，
 // 而 XSS 要用的 <img onerror>、javascript: 链接、内联 <script> 全被拦 —— 万一哪天转义漏了一处，也到不了「调网关跑命令」那一步。
-// 留着 unsafe-eval：打开 docx 的 mammoth 里有 new Function（它不吃页面内容，留着不削弱上面那条）；wasm-unsafe-eval 给 pdf.js 的解码器。
+// mammoth 已移入独立 Worker（/office/docx-worker.js），主页面不再需要 unsafe-eval；wasm-unsafe-eval 留给 pdf.js 解码器。
 // 图片、样式、iframe 不收紧：外链图、预览窗格（另一个端口）都要用，收紧了容易误伤，换来的防护不大。
 // 连接和表单只许同源（审查 10-30 第九份 中2）：界面的 fetch / EventSource 全是网关自己的路径，data: / blob: 留给截图转文件；
 // 这样哪怕有一处转义漏了，脚本也没法把会话内容 fetch 到外面去
@@ -161,7 +180,7 @@ export function sendJson(res, code, obj) {
 const STATIC_SAFE = {
   "x-content-type-options": "nosniff",
   "referrer-policy": "no-referrer",
-  "content-security-policy": "frame-ancestors 'none'; script-src 'self' 'unsafe-eval' 'wasm-unsafe-eval'; connect-src 'self' data: blob:; form-action 'self'; object-src 'none'; base-uri 'none'",
+  "content-security-policy": "frame-ancestors 'none'; script-src 'self' 'wasm-unsafe-eval'; connect-src 'self' data: blob:; form-action 'self'; object-src 'none'; base-uri 'none'",
 };
 const macHdr = (req, data) => {
   const m = staticMac(req.headers["x-cc-nonce"], String(req.url || ""), data, localAddr(req));
@@ -241,6 +260,16 @@ export function readBody(req) {
   });
 }
 
+export async function readJsonObj(req, res, max) {
+  let raw;
+  try { raw = max ? (await readBodyBuf(req, max)).toString("utf8") : await readBody(req); }
+  catch (e) { sendJson(res, e.status || 400, { error: e.message || "bad body" }); return null; }
+  let b;
+  try { b = JSON.parse(raw || "{}"); } catch { sendJson(res, 400, { error: "bad json" }); return null; }
+  if (!b || typeof b !== "object" || Array.isArray(b)) { sendJson(res, 400, { error: "bad json" }); return null; }
+  return b;
+}
+
 // 路由函数没认领这个请求时返回它，交给下一个
 export const NEXT = Symbol("next");
 /** 解网址里的一段：畸形的 %xx 返回空串（不抛 URIError 成 500，审查 v0513b 低-6） */
@@ -251,10 +280,14 @@ export const dec = (s) => { try { return decodeURIComponent(s); } catch { return
 // 等它的那一路就停在半路（事件流的补发发不出 sync、代理暂停了上游就再也不续）；同样的字节换成 Buffer 写就正常（0.6.9 审计 #187，本机复现过）
 /** 写一条；写满了就等对端收走再回来。drain 万一不来，待写字节清空也算（同上，多一道保险），连接断了直接回 */
 export function writePaced(res, chunk) {
-  if (res.write(typeof chunk === "string" ? Buffer.from(chunk) : chunk)) return null;
+  if (res.destroyed || res.writableEnded) return null;
+  let ok = true;
+  try { ok = res.write(typeof chunk === "string" ? Buffer.from(chunk) : chunk); } catch { return null; }
+  if (ok) return null;
   return new Promise((r) => {
-    const go = () => { clearInterval(t); res.off("drain", go); res.off("close", go); r(); };
-    const t = setInterval(() => { if (res.destroyed || res.writableLength === 0) go(); }, 200);
-    res.once("drain", go); res.once("close", go);
+    const go = () => { clearInterval(t); res.off("drain", go); res.off("close", go); res.off("error", go); r(); };
+    const t = setInterval(() => { if (res.destroyed || res.writableEnded || res.writableLength === 0) go(); }, 200);
+    t.unref?.();
+    res.once("drain", go); res.once("close", go); res.once("error", go);
   });
 }

@@ -4,10 +4,12 @@
   // 一个代理一行（孙代理缩进），底下一条联络线「谁 → 谁 · 为什么事」，只露最近 3 条。
   // 卡片只跟「代理数 + 3 条联络」有关，子代理走了多少步都不进这里；点哪一行才去展开那个代理的过程。
   const AG = {
-    agents: new Map(),     // agentId → { id, tool, name, parent, by, depth, status, at, endAt, lastAt, steps, now, why, brief, report }
+    agents: new Map(),     // agentId → { id, tool, name, parent, by, depth, status, at, runAt, endAt, lastAt, steps, now, why, brief, report }
     byTool: new Map(),     // Agent 工具调用 id → agent
     msgs: new Map(),       // mid → { mid, from, to, why, file, ok, err, at }
     cards: new Map(),      // 顶层 Agent 工具调用 id → 卡片
+    pending: new Map(),    // agentId → 尚未 spawn 就先到的 done/resume 队列（跨轮/重连不丢，P0-13）
+    summaries: [],         // [{ ids: Set, file }] 按批次记录汇总链接，不串无关卡片（P2-5）
     summary: null,
     loaded: null,          // 历史记录取过没有（会话号）
     dirty: new Set(),
@@ -20,6 +22,7 @@
 
   function agReset() {
     AG.agents.clear(); AG.byTool.clear(); AG.msgs.clear(); AG.cards.clear();
+    AG.pending.clear(); AG.summaries.length = 0;
     AG.summary = null; AG.loaded = null; AG.dirty.clear();
   }
   const agTouch = (card) => {
@@ -37,15 +40,23 @@
       let a = AG.agents.get(r.id);
       if (!a) {
         a = { id: r.id, tool: r.tool, name: r.name || "agent", parent: r.parent || null, by: r.by || "main", depth: r.depth || 1,
-              status: "running", at, endAt: 0, lastAt: at, steps: 0, now: "", why: "", brief: r.file || null, report: null };
+              status: "running", at, runAt: at, endAt: 0, lastAt: at, steps: 0, now: "", why: "", brief: r.file || null, report: null };
         AG.agents.set(a.id, a);
         if (a.tool) AG.byTool.set(a.tool, a);
+      } else if (r.file && !a.brief) {
+        a.brief = r.file;
       }
       if (!a.parent) { const had = AG.cards.size; const c = agCardFor(a.tool); if (fresh && c && AG.cards.size > had && c.tools.size === 1) MO.play(c.el, "mo-in-rise", 1400); }   // 卡片头一回出现：浮上来
+      if (AG.pending.has(a.id)) {
+        const queued = AG.pending.get(a.id);
+        AG.pending.delete(a.id);
+        for (const q of queued) agApply(q, av);
+      }
       return agTouch(agCardOf(a));
     }
     if (r.k === "msg") {
       if (!AG.msgs.has(r.mid)) AG.msgs.set(r.mid, { mid: r.mid, from: r.from, to: r.to, why: r.why || "", file: r.file || null, ok: null, err: null, at });
+      else if (r.file && !AG.msgs.get(r.mid).file) AG.msgs.get(r.mid).file = r.file;
       return agTouchMsg(AG.msgs.get(r.mid));
     }
     if (r.k === "msg_ok") {
@@ -56,31 +67,57 @@
       return agTouchMsg(m);
     }
     const a = AG.agents.get(r.id);
+    if ((r.k === "done" || r.k === "resume") && !a && r.id) {
+      // 跨轮次 / 异步 loadOlder 期间先到的 done/resume 暂存，待 spawn/agLoad 到达后补消费；同时直达已挂载工具卡（P0-13）
+      const q = AG.pending.get(r.id) || [];
+      if (q.length < 16) q.push({ ...r, at });
+      AG.pending.set(r.id, q);
+      const tc = TOOL_CARDS.get(r.id);
+      if (r.k === "done") {
+        const st = (r.status || "done") === "done" ? "completed" : r.status;
+        if (tc?.subDone) tc.subDone(st);
+        else if (typeof SUB_DONE_PENDING !== "undefined") SUB_DONE_PENDING.set(r.id, st);
+      } else if (r.k === "resume") {
+        tc?.subResume?.();
+      }
+      return;
+    }
     if (r.k === "done" && a) {
       if (at < a.lastAt) return;
       a.lastAt = at; a.status = r.status || "done"; a.endAt = at; a.why = r.why || ""; a.report = r.file || a.report; a.now = "";
       if (r.steps > a.steps) a.steps = r.steps;
       if (a.by === "main" && av) av.mark("← " + a.name + " " + (a.status === "done" ? t("完成") : a.status === "stopped" ? t("已停止") : t("失败")));
-      // 后台子代理的 Agent 卡（结果只是「已启动」）跟着收：翻历史时没有 sub_done 事件，不然一直标「后台运行」。
-      // 成功结束的也要收：以前把 done 排除了，成功的后台代理翻历史时一直挂着「后台运行」（#95 01-003）；
-      // 前台代理的卡本来就是「完成」，不用碰（碰了会凭空长出一块空的「子代理过程」）
+      // 后台子代理的 Agent 卡（结果只是「已启动」）跟着收；若此前被主停止临时标成 err（中断），收到权威 done 也要纠回（P0-14）
       const tc = a.parent ? null : TOOL_CARDS.get(a.tool);
-      if (tc?.subDone && (a.status !== "done" || tc.state === "run")) tc.subDone(a.status === "done" ? "completed" : a.status);
+      if (tc?.subDone && (a.status !== "done" || tc.state === "run" || tc.state === "err")) tc.subDone(a.status === "done" ? "completed" : a.status);
       return agTouch(agCardOf(a));
     }
     if (r.k === "resume" && a) {
       if (at < a.lastAt) return;
-      a.lastAt = at; a.status = "running"; a.endAt = 0;
+      a.lastAt = at; a.status = "running"; a.runAt = at; a.endAt = 0;
+      const tc = a.parent ? null : TOOL_CARDS.get(a.tool);
+      tc?.subResume?.();
       return agTouch(agCardOf(a));
     }
     if (r.k === "summary") {
       AG.summary = r.file || null;
+      if (r.file && Array.isArray(r.ids) && r.ids.length) {
+        AG.summaries.push({ ids: new Set(r.ids), file: r.file });
+      }
       for (const id of r.ids || []) { const x = AG.agents.get(id); if (x) agTouch(agCardOf(x)); }
     }
   }
-  /** 这一轮被停了：还标着在跑的代理都收成「已停止」，卡片别一直转圈计时（审查 #48 UI07-01） */
-  function agStopAll(at) {
-    for (const a of AG.agents.values()) if (a.status === "running") { a.status = "stopped"; a.endAt = at || Date.now(); a.now = ""; agTouch(agCardOf(a)); }
+  /** 这一轮被停了：只收未受后端活跃池保护（keepIds 之外）的在跑代理，并同步收口对应工具卡（P0-14） */
+  function agStopAll(at, { keepIds = null } = {}) {
+    const tEnd = at || Date.now();
+    for (const a of AG.agents.values()) {
+      if (a.status !== "running") continue;
+      if (keepIds && keepIds.has(a.id)) continue;
+      a.status = "stopped"; a.endAt = tEnd; a.now = "";
+      const tc = a.parent ? null : TOOL_CARDS.get(a.tool);
+      if (tc?.subDone && tc.state === "run") tc.subDone("stopped");
+      agTouch(agCardOf(a));
+    }
   }
   const agTouchMsg = (m) => { for (const id of [m.from, m.to]) { const a = AG.agents.get(id); if (a) agTouch(agCardOf(a)); } };
 
@@ -89,8 +126,9 @@
     const a = AG.byTool.get(parentTool);
     if (!a) return;
     a.steps++;
-    const s = summarizeTool(name, input);
-    a.now = name + (s ? " " + s : "");
+    const dName = typeof displayToolName === "function" ? displayToolName(name, input) : name;
+    const s = summarizeTool(dName, input);
+    a.now = dName + (s ? " " + s : "");
     agTouch(agCardOf(a));
   }
 
@@ -154,12 +192,12 @@
         for (const a of members()) if (a.status === "running") {
           any = true;
           const c = rows.querySelector(`.agr[data-id="${CSS.escape(a.id)}"] .agr-c`);
-          if (c) c.textContent = [a.steps ? t("{n} 步", { n: a.steps }) : "", fmtDur(t1 - a.at)].filter(Boolean).join(" · ");
+          if (c) c.textContent = [a.steps ? t("{n} 步", { n: a.steps }) : "", fmtDur(t1 - (a.runAt || a.at))].filter(Boolean).join(" · ");
         }
         if (any) card.tick = setTimeout(tick, 1000);
       }, 1000);
       rows.innerHTML = ms.map((a) => {
-        const dur = a.endAt ? fmtDur(a.endAt - a.at) : a.status === "running" ? fmtDur(now - a.at) : "";
+        const dur = a.endAt ? fmtDur(a.endAt - (a.runAt || a.at)) : a.status === "running" ? fmtDur(now - (a.runAt || a.at)) : "";
         const meta = [a.steps ? t("{n} 步", { n: a.steps }) : "", dur].filter(Boolean).join(" · ");
         const line2 = a.status === "running" ? a.now : a.why;
         const links = [a.brief ? `<a class="fpath agr-f" href="#" data-path="${esc(a.brief)}">${esc(t("交代"))}</a>` : "",
@@ -172,13 +210,14 @@
       const ids = new Set(ms.map((a) => a.id));
       const list = [...AG.msgs.values()].filter((m) => ids.has(m.from) || ids.has(m.to));
       const shown = allMsgs ? list : list.slice(-AG_RECENT);
-      const sumOk = AG.summary && ms.every((a) => a.status !== "running");
+      const batchSum = AG.summaries.find((s) => [...ids].some((id) => s.ids.has(id)))?.file || (!AG.summaries.length ? AG.summary : null);
+      const sumOk = batchSum && ms.every((a) => a.status !== "running");
       feed.innerHTML = (list.length > AG_RECENT ? `<button class="agc-more" type="button">${esc(allMsgs ? t("收起") : t("联络 {n} 条", { n: list.length }))}</button>` : "") +
         shown.map((m) => `<div class="agf${m.ok === false ? " no" : ""}" data-from="${esc(m.from)}">` +
           `<span class="agf-w">${esc(agName(m.from))} → ${esc(agName(m.to))}</span><span class="agf-y">${esc(m.why)}</span>` +
           (m.ok === false ? `<span class="agf-x" title="${esc(m.err || "")}">${esc(t("未送达"))}</span>` : "") +
           (m.file ? `<a class="fpath agf-f" href="#" data-path="${esc(m.file)}" title="${esc(t("在查看器中打开"))}">${uiI("clip")}</a>` : "") + `</div>`).join("") +
-        (sumOk ? `<div class="agc-sum"><a class="fpath" href="#" data-path="${esc(AG.summary)}">${esc(t("汇总"))}</a></div>` : "");
+        (sumOk ? `<div class="agc-sum"><a class="fpath" href="#" data-path="${esc(batchSum)}">${esc(t("汇总"))}</a></div>` : "");
     }
     el.addEventListener("click", (e) => {
       if (e.target.closest(".fpath")) return;            // 交代 / 汇报 / 长消息：交给对话区的路径委托
@@ -210,7 +249,8 @@
       // 用户手动收起过的组带着 shut，样式里它压过 open：显式点代理去看就把它一并去掉，记下的折叠偏好不动（#153-3）
       const grp = card.el.closest(".tgroup");
       if (grp) { grp.classList.add("open"); grp.classList.remove("shut"); }
-      card.openSub?.();
+      if (card.hasSub?.()) card.openSub?.();
+      else card.openBody?.();
       up = card;
     }
     card.el.scrollIntoView({ block: "center", behavior: "smooth" });

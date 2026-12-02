@@ -3156,4 +3156,8 @@ window.I18N_DICT["id"] = {
   "保存不调用远端模型，也不切换当前会话。": "Menyimpan tidak memanggil model jarak jauh atau mengalihkan sesi saat ini.",
   "遇到了什么": "Apa yang terjadi",
   "API Key": "API Key",
+  "改动文件过多，仅显示前 {n} 项": "Terlalu banyak file yang berubah; hanya menampilkan {n} item pertama",
+  "差异内容过长，仅显示前一部分": "Diff terlalu panjang; hanya menampilkan bagian awal",
+  "这个文档内部展开后太大，请切换「原版式」转 PDF 预览，或用外部应用打开。": "Dokumen ini terlalu besar saat dibuka. Beralih ke \"Tata letak asli\" untuk pratinjau PDF, atau buka di aplikasi eksternal.",
+  "部分会话目录暂时无法读取，相关书签已保留。": "Sebagian direktori sesi sementara tidak dapat dibaca; marka buku terkait tetap dipertahankan.",
 };

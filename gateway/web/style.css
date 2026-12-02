@@ -1,7 +1,7 @@
 /* Claude CLI · 图形化入口 */
 
 /* PDF 使用现有底部面板和主题；文件名、完整路径在窄屏也能换行。 */
-#pdf-tools{position:fixed;inset:0;z-index:90;background:var(--scrim);display:flex;align-items:flex-end}
+#pdf-tools{position:fixed;inset:0;z-index:100;background:var(--scrim);display:flex;align-items:flex-end}
 #pdf-tools .pdf-form{width:100%;max-width:720px;max-height:calc(100dvh - var(--safe-t, 0px) - 12px);margin-inline:auto;overflow-y:auto;padding:16px 16px calc(var(--safe-b, 0px) + 16px);box-sizing:border-box}
 .pdf-form .field{margin-block:14px}
 .pdf-form .field input,.pdf-form .field select{width:100%;box-sizing:border-box}
@@ -204,6 +204,8 @@ html[data-skin="zhuyue"] #ctxbar:not(.warn):not(.danger) #ctxfill{background:lin
 .bubble strong{color:var(--strong);font-weight:600}
 .bubble hr{border:0;border-top:1px solid var(--line);margin:12px 0}
 .bubble blockquote{margin:8px 0;padding:2px 0;padding-inline-start:12px;border-inline-start:3px solid var(--accent-dim);color:var(--fg2)}
+.bubble blockquote > :first-child{margin-top:0}
+.bubble blockquote > :last-child{margin-bottom:0}
 
 code{
   background:var(--bg3);border:0;border-radius:5px;
@@ -292,11 +294,11 @@ td{color:var(--fg2)}
 .tg-head .chev{color:var(--fg3);font-size:10px;transition:transform .15s}
 .tg-count{color:var(--fg);font-weight:600;flex:0 0 auto}
 .tgroup.single .tg-head{display:none}
-.tgroup:not(.single):not(.open):not(:has(.perm:not(.done),.tool.open,.tool-peek)) .tg-body{display:none}
-.tgroup.open .tg-head .chev,.tgroup:has(.perm:not(.done),.tool.open,.tool-peek) .tg-head .chev{transform:rotate(90deg)}
+.tgroup:not(.single):not(.open):not(.has-perm):not(.has-focus) .tg-body{display:none}
+.tgroup.open .tg-head .chev,.tgroup.has-perm .tg-head .chev,.tgroup.has-focus .tg-head .chev{transform:rotate(90deg)}
 /* 用户亲手收起的组：图片预览、展开着的卡都不再撑开它；只有待确认的权限卡还能把它摊开 */
-.tgroup.shut:not(.single):not(:has(.perm:not(.done))) .tg-body{display:none}
-.tgroup.shut:not(:has(.perm:not(.done))) .tg-head .chev{transform:none}
+.tgroup.shut:not(.single):not(.has-perm) .tg-body{display:none}
+.tgroup.shut:not(.has-perm) .tg-head .chev{transform:none}
 .tg-body>.think,.tg-entry>.think{margin:6px 0}
 .tg-page[hidden]{display:none}
 .tg-page{display:block;width:100%;text-align:start}
@@ -312,14 +314,14 @@ td{color:var(--fg2)}
 .tool.open .tool-body{display:block}
 .tool-body pre{margin:0;background:transparent;border:0;padding:0;max-height:340px;overflow:auto}
 .tool-sub{border-top:1px solid var(--tool-sep)}
-.ts-head{display:flex;align-items:center;gap:8px;width:100%;padding:5px 10px 5px 18px;background:none;border:0;color:var(--fg2);font-size:12px;text-align:left;cursor:pointer}
+.ts-head{display:flex;align-items:center;gap:8px;width:100%;padding-block:5px;padding-inline:18px 10px;background:none;border:0;color:var(--fg2);font-size:12px;text-align:start;cursor:pointer}
 .ts-head .chev{color:var(--fg3);font-size:9px;transition:transform .15s}
 .ts-label{flex:0 0 auto}
-.ts-list{display:none;padding:0 8px 6px 18px}
-.tool-sub.open .ts-list,.tool-sub:has(.perm:not(.done)) .ts-list{display:block}
-.tool-sub.open .ts-head .chev,.tool-sub:has(.perm:not(.done)) .ts-head .chev{transform:rotate(90deg)}
+.ts-list{display:none;padding-block:0 6px;padding-inline:18px 8px}
+.tool-sub.open .ts-list,.tool-sub.has-perm .ts-list{display:block}
+.tool-sub.open .ts-head .chev,.tool-sub.has-perm .ts-head .chev{transform:rotate(90deg)}
 .ts-list .tool{margin:4px 0}
-.ts-text{font-size:13px;border-left:2px solid var(--tool-line);padding:2px 0 2px 10px;margin:6px 0 2px;color:var(--fg2);max-height:320px;overflow:auto}
+.ts-text{font-size:13px;border-inline-start:2px solid var(--tool-line);padding-block:2px;padding-inline:10px 0;margin:6px 0 2px;color:var(--fg2);max-height:320px;overflow:auto}
 .tool-body .lbl{font-size:10.5px;color:var(--fg3);margin:6px 0 3px;letter-spacing:.4px}
 
 /* 系统/命令结果 */
@@ -370,12 +372,12 @@ td{color:var(--fg2)}
 .mini-btn svg{width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round}
 #btn-send{
   width:38px;height:38px;flex:0 0 38px;border:0;border-radius:50%;
-  background:var(--accent);color:var(--on-accent);display:grid;place-items:center;transition:opacity .15s,background .15s;
+  background:var(--accent-btn);color:var(--on-accent);display:grid;place-items:center;transition:opacity .15s,background .15s;
 }
 #btn-send:disabled{opacity:.35}
 #btn-send svg{width:19px;height:19px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
 #btn-send .ico-stop{display:none}
-#btn-send.busy{background:var(--accent)}   /* 停止键与发送键同色，只换图标；红色留给真正的错误 */
+#btn-send.busy{background:var(--accent-btn)}   /* 停止键与发送键同色，只换图标；红色留给真正的错误 */
 /* 插话键：忙碌且输入框有字时出现，坐落在 ⏹ 左边 */
 #btn-interject{
   width:34px;height:34px;flex:0 0 34px;border:1px solid var(--accent-dim);border-radius:50%;
@@ -468,7 +470,7 @@ td{color:var(--fg2)}
 .perm.done .tool-arg{flex:1}
 .perm-tag{font-size:11px;flex:0 0 auto;white-space:nowrap}
 .perm-tag.ok{color:var(--ok)} .perm-tag.no{color:var(--err)}
-#perm-menu{position:fixed;z-index:70;background:var(--bg2);border:1px solid var(--line);border-radius:12px;padding:4px;display:flex;flex-direction:column;min-width:240px;max-width:min(340px,calc(100vw - 16px));box-shadow:0 8px 24px rgba(0,0,0,.35)}
+#perm-menu{position:fixed;z-index:80;background:var(--bg2);border:1px solid var(--line);border-radius:12px;padding:4px;display:flex;flex-direction:column;min-width:240px;max-width:min(340px,calc(100vw - 16px));box-shadow:0 8px 24px rgba(0,0,0,.35)}
 #perm-menu button{background:none;border:none;color:var(--fg);text-align:left;padding:8px 10px;border-radius:8px;font-size:13px}
 #perm-menu button small{display:block;color:var(--fg3);font-size:11.5px;margin-top:2px}
 #perm-menu button.cur{background:var(--bg3)}
@@ -481,7 +483,7 @@ td{color:var(--fg2)}
 #popup{
   position:fixed;left:10px;right:10px;bottom:calc(var(--safe-b) + 78px);
   max-height:46vh;background:var(--bg2);border:1px solid var(--line);
-  border-radius:14px;z-index:60;display:flex;flex-direction:column;overflow:hidden;
+  border-radius:14px;z-index:78;display:flex;flex-direction:column;overflow:hidden;
   box-shadow:0 -8px 30px var(--shadow);animation:fade .14s;
 }
 #popup-head{
@@ -498,7 +500,7 @@ td{color:var(--fg2)}
 .pgroup{padding:7px 10px 3px;font-size:10.5px;color:var(--fg3);letter-spacing:.5px}
 
 /* ── 抽屉 ── */
-#drawer{position:fixed;inset:0;z-index:50;background:var(--scrim);backdrop-filter:blur(2px)}
+#drawer{position:fixed;inset:0;z-index:70;background:var(--scrim);backdrop-filter:blur(2px)}
 /* 侧栏从左边滑出（菜单键在左上角）；内容自上而下：标题 / 新对话 / 去哪 / 对话列表，账户行贴底 */
 .drawer-panel{
   position:absolute;top:0;inset-inline-start:0;bottom:0;width:var(--dw,min(340px,86vw));
@@ -580,7 +582,7 @@ html:not([data-skin="goucheng"][data-theme="light"]) #gp-row{display:none}
 .nav-badge{display:inline-flex;align-items:center;gap:5px;font-size:12px;line-height:1;color:var(--fg3);font-weight:400;flex:none;white-space:nowrap}
 .nav-badge i{width:6px;height:6px;border-radius:50%;background:var(--ok);animation:sr-pulse 1.4s infinite}
 /* 弹出菜单：长按会话、账户行 */
-.pop-menu{position:fixed;z-index:95;min-width:220px;max-width:min(320px,calc(100vw - 16px));background:var(--bg);border:1px solid var(--line);
+.pop-menu{position:fixed;z-index:105;min-width:220px;max-width:min(320px,calc(100vw - 16px));background:var(--bg);border:1px solid var(--line);
   border-radius:14px;box-shadow:0 10px 32px var(--shadow);padding:6px;animation:fade .12s}
 .pop-menu button{display:flex;align-items:center;gap:10px;width:100%;padding:8px 10px;border:0;border-radius:9px;background:none;color:var(--fg);
   font:inherit;font-size:14px;text-align:start;cursor:pointer}
@@ -704,7 +706,7 @@ a.weblink{overflow-wrap:anywhere}
 .pill{font-size:10px;background:var(--bg4);border-radius:9px;padding:1px 7px;color:var(--fg3);margin-inline-start:4px}
 
 /* 快捷面板 */
-#sheet{position:fixed;inset:0;z-index:55;background:var(--scrim);display:flex;align-items:flex-end}
+#sheet{position:fixed;inset:0;z-index:75;background:var(--scrim);display:flex;align-items:flex-end}
 .sheet-panel{
   width:100%;background:var(--bg2);border-top-left-radius:18px;border-top-right-radius:18px;
   padding:10px 12px calc(var(--safe-b) + 14px);animation:up .18s ease;
@@ -720,7 +722,7 @@ a.weblink{overflow-wrap:anywhere}
 
 /* 模型与思考强度的快速切换（点输入栏下的模型名） */
 #model-chip{cursor:pointer}
-#model-pick,#ccv-pick,#arc-dlg{position:fixed;inset:0;z-index:56;background:var(--scrim);display:flex;align-items:flex-end}
+#model-pick,#ccv-pick,#arc-dlg{position:fixed;inset:0;z-index:76;background:var(--scrim);display:flex;align-items:flex-end}
 .mp-panel{max-height:min(80%,620px);display:flex;flex-direction:column;max-width:720px;margin:0 auto}
 .mp-head{display:flex;align-items:center;justify-content:space-between;padding:2px 4px 6px}
 .mp-x{background:none;border:0;color:var(--fg3);font-size:16px;padding:6px 10px}
@@ -746,7 +748,7 @@ a.weblink{overflow-wrap:anywhere}
 #toast{
   position:fixed;left:50%;bottom:calc(var(--safe-b) + 88px);transform:translateX(-50%);
   background:var(--bg3);border:1px solid var(--line);color:var(--fg);
-  padding:9px 16px;border-radius:11px;font-size:13.5px;z-index:80;
+  padding:9px 16px;border-radius:11px;font-size:13.5px;z-index:250;
   box-shadow:0 6px 26px var(--shadow);animation:fade .18s;max-width:86vw;text-align:center;
 }
 #toast.err{border-color:var(--err-line);color:var(--err-fg)}
@@ -770,7 +772,7 @@ a.weblink{overflow-wrap:anywhere}
 
 /* ── 图片查看器 ── */
 #lightbox{
-  position:fixed;inset:0;z-index:90;background:rgba(0,0,0,.94);   /* 对比度：固定 */
+  position:fixed;inset:0;z-index:120;background:rgba(0,0,0,.94);   /* 对比度：固定 */
   display:flex;flex-direction:column;align-items:center;justify-content:center;gap:12px;
 }
 #lightbox-img{max-width:96vw;max-height:82vh;object-fit:contain;border-radius:8px}
@@ -807,7 +809,7 @@ a.weblink{overflow-wrap:anywhere}
 
 /* 拖放提示 */
 #dropzone{
-  position:fixed;inset:0;z-index:85;background:var(--veil);
+  position:fixed;inset:0;z-index:95;background:var(--veil);
   backdrop-filter:blur(3px);display:grid;place-items:center;pointer-events:none;
 }
 #dropzone>div{
@@ -817,7 +819,7 @@ a.weblink{overflow-wrap:anywhere}
 
 /* ── 看得见：文件浏览器 ── */
 #files{
-  position:fixed;inset:0;z-index:70;background:var(--bg);
+  position:fixed;inset:0;z-index:50;background:var(--bg);
   display:flex;flex-direction:column;
   padding:var(--safe-tp) 10px calc(var(--safe-b) + 8px);
 }
@@ -998,11 +1000,11 @@ html[dir="rtl"] .bubble code,html[dir="rtl"] .bubble pre,html[dir="rtl"] .mono{d
 
 /* ── 终端 ── */
 #term,#term-textview{
-  position:fixed;inset:0;z-index:72;background:var(--bg);
+  position:fixed;inset:0;z-index:52;background:var(--bg);
   display:flex;flex-direction:column;
   padding:var(--safe-tp) 6px calc(var(--safe-b) + 4px);
 }
-#term-textview{z-index:73}
+#term-textview{z-index:53}
 .term-head{display:flex;align-items:center;gap:4px;margin-bottom:6px}
 #term-textview .term-head .tiny{flex:1;margin:0}
 #term-textview .term-head .btn{width:auto;margin:0;flex:0 0 auto}
@@ -1064,7 +1066,7 @@ html[dir="rtl"] .bubble code,html[dir="rtl"] .bubble pre,html[dir="rtl"] .mono{d
 
 /* ── 文件查看 / 编辑 ── */
 #viewer{
-  position:fixed;inset:0;z-index:71;background:var(--bg);
+  position:fixed;inset:0;z-index:51;background:var(--bg);
   display:flex;flex-direction:column;
   padding:var(--safe-tp) 8px calc(var(--safe-b) + 6px);
 }
@@ -1100,6 +1102,7 @@ html[dir="rtl"] .bubble code,html[dir="rtl"] .bubble pre,html[dir="rtl"] .mono{d
 .vw-gut{flex:0 0 auto;position:relative;overflow:hidden;border-right:1px solid var(--line);user-select:none;-webkit-user-select:none}
 .vw-gut-in{position:absolute;left:0;right:0;top:0;will-change:transform}
 .vw-gut .gl{position:absolute;right:7px;font-size:10.5px;color:var(--fg3);font-family:ui-monospace,monospace;opacity:.75}
+.vw-gut .gl.hi{color:var(--accent);font-weight:700;opacity:1}
 .vw-gut .gm{position:absolute;left:1px;width:4px;border-radius:2px;cursor:pointer}
 .vw-gut .gm::after{content:"";position:absolute;left:-2px;right:-8px;top:-3px;bottom:-3px}
 .vw-gut .gm.add{background:var(--ok)}
@@ -1167,10 +1170,10 @@ html.has-right body{padding-inline-end:var(--rw)}
 html.dock-l #drawer{inset-inline-end:auto;width:var(--lw);background:none;backdrop-filter:none;z-index:40}
 html.dock-l .drawer-panel{inset:0;width:auto;animation:none;border-inline-start:0;border-inline-end:1px solid var(--line)}
 html.has-right #files,html.has-right #viewer,html.has-right #git,html.has-right #term,html.has-right #term-textview{
-  inset-inline-start:auto;width:var(--rw);border-inline-start:1px solid var(--line);z-index:70;
+  inset-inline-start:auto;width:var(--rw);border-inline-start:1px solid var(--line);z-index:40;
 }
-html.has-right #files.ws-top,html.has-right #viewer.ws-top,html.has-right #git.ws-top,html.has-right #term.ws-top{z-index:71}
-html.has-right #term-textview{z-index:73}
+html.has-right #files.ws-top,html.has-right #viewer.ws-top,html.has-right #git.ws-top,html.has-right #term.ws-top{z-index:41}
+html.has-right #term-textview{z-index:43}
 html.term-under #term-textview{display:none}
 html.has-right #files{padding:var(--safe-tp) 12px calc(var(--safe-b) + 8px)}
 html.has-right #popup{inset-inline-end:calc(var(--rw) + 22px)}
@@ -1178,7 +1181,7 @@ html.ws-multi #files,html.ws-multi #viewer,html.ws-multi #git,html.ws-multi #ter
 #ws-tabs{display:none}
 html.ws-multi #ws-tabs{
   display:flex;gap:4px;position:fixed;top:var(--safe-tp);inset-inline-end:8px;
-  width:calc(var(--rw) - 16px);z-index:74;overflow-x:auto;
+  width:calc(var(--rw) - 16px);z-index:44;overflow-x:auto;
 }
 .ws-tab{
   flex:0 0 auto;padding:5px 14px;border-radius:9px;border:1px solid var(--line);
@@ -1188,7 +1191,7 @@ html.ws-multi #ws-tabs{
 #ws-split{display:none}
 html.has-right #ws-split{
   display:block;position:fixed;top:0;bottom:0;inset-inline-end:calc(var(--rw) - 6px);width:12px;
-  z-index:75;cursor:col-resize;touch-action:none;
+  z-index:45;cursor:col-resize;touch-action:none;
 }
 html.has-right #ws-split::after{
   content:"";position:absolute;top:50%;left:4px;width:4px;height:44px;margin-top:-22px;
@@ -1208,10 +1211,10 @@ html.dock-l #side-split:hover::after{background:var(--line)}
 html.side-drag #side-split::after{background:var(--accent)}
 html.side-drag,html.ws-drag{user-select:none;-webkit-user-select:none}
 html.ws-drag body{user-select:none}
-#browser{position:fixed;inset:0;z-index:72;background:var(--bg);display:flex;flex-direction:column;padding-bottom:var(--safe-b)}
+#browser{position:fixed;inset:0;z-index:52;background:var(--bg);display:flex;flex-direction:column;padding-bottom:var(--safe-b)}
 #browser-slot{flex:1;min-height:0}
-html.has-right #browser{inset-inline-start:auto;width:var(--rw);border-inline-start:1px solid var(--line);z-index:70}
-html.has-right #browser.ws-top{z-index:71}
+html.has-right #browser{inset-inline-start:auto;width:var(--rw);border-inline-start:1px solid var(--line);z-index:40}
+html.has-right #browser.ws-top{z-index:41}
 html.ws-multi #browser{padding-top:calc(var(--safe-tp) + 38px)}
 html:not(.ws-multi) #browser{padding-top:var(--safe-tp)}
 /* 窗格窄时，文件浏览器的预览别跟列表并排（原规则按整个窗口宽度判断） */
@@ -1271,7 +1274,7 @@ html[dir="rtl"] .field select{background-position:12px 50%,17px 50%}   /* 从右
 .bill-grid span:nth-child(odd){color:var(--fg3)}
 
 /* ── git 面板 ── */
-#git{position:fixed;inset:0;z-index:71;background:var(--bg);display:flex;flex-direction:column;padding:var(--safe-tp) 8px calc(var(--safe-b) + 6px)}
+#git{position:fixed;inset:0;z-index:51;background:var(--bg);display:flex;flex-direction:column;padding:var(--safe-tp) 8px calc(var(--safe-b) + 6px)}
 #git-body{flex:1;min-height:0;overflow:auto;-webkit-overflow-scrolling:touch}
 .git-tabs{display:flex;gap:6px;margin:0 0 8px}
 .git-tab{flex:0 0 auto;padding:5px 14px;border-radius:9px;border:1px solid var(--line);background:none;color:var(--fg2);font:inherit;font-size:13px}
@@ -1718,8 +1721,8 @@ input[type=checkbox].sw::after{content:"";position:absolute;top:3px;inset-inline
 input[type=checkbox].sw:checked{background:var(--accent)}
 input[type=checkbox].sw:checked::after{inset-inline-start:21px;background:var(--on-accent)}   /* 逐月深色强调色是白：滑块跟着变黑，不然看不见 */
 input[type=checkbox].sw:disabled{opacity:.45;cursor:default}
-/* 窄：控件掉到说明下面整行 */
-#tab-settings.set-one .srow:has(.sc select),#tab-settings.set-one .srow:has(.sc input:not(.sw):not(.narrow)){flex-direction:column;align-items:stretch;gap:8px}
+/* 窄：控件掉到说明下面整行（竖排必须 nowrap，防 Blink 按 min-content 虚撑 .sl 高度或横溢） */
+#tab-settings.set-one .srow:has(.sc select),#tab-settings.set-one .srow:has(.sc input:not(.sw):not(.narrow)){flex-direction:column;align-items:stretch;flex-wrap:nowrap;gap:8px}
 #tab-settings.set-one .srow .sc{max-width:none}
 #tab-settings.set-one .srow .sc select,#tab-settings.set-one .srow .sc input:not(.sw):not(.narrow){width:100%}
 /* 窄屏 */
@@ -1927,7 +1930,7 @@ html[data-theme="light"]{--panel:#fff}
 .side-brand{font-weight:700;padding-inline-start:6px}
 
 /* 设置弹窗：宽屏居中 860×640；窄屏铺满、从右推入 */
-#set-ov{position:fixed;inset:0;z-index:56;background:var(--scrim);display:flex;align-items:center;justify-content:center;animation:fade .15s}
+#set-ov{position:fixed;inset:0;z-index:90;background:var(--scrim);display:flex;align-items:center;justify-content:center;animation:fade .15s}
 .set-sheet{background:var(--bg);width:min(860px,calc(100vw - 32px));height:min(640px,calc(100vh - 32px));border-radius:18px;
   box-shadow:0 20px 60px var(--shadow);overflow:hidden;display:flex;flex-direction:column;min-height:0}
 .set-shead{display:flex;align-items:center;gap:6px;padding:10px 8px;border-bottom:1px solid var(--line);flex:none}
@@ -1968,7 +1971,7 @@ html[data-theme="light"]{--panel:#fff}
 .seg{display:inline-flex;background:var(--bg3);border-radius:10px;padding:2px;flex-wrap:nowrap}
 .seg button{padding:4px 10px;border:0;border-radius:8px;background:none;font:inherit;font-size:13px;color:var(--fg2);white-space:nowrap;cursor:pointer}
 .seg button.on{background:var(--panel);color:var(--fg);box-shadow:0 1px 3px var(--shadow);font-weight:500}
-.seg-scroll{overflow-x:auto;overflow-y:hidden;white-space:nowrap;overscroll-behavior-x:contain;touch-action:pan-x;scrollbar-width:none;-webkit-overflow-scrolling:touch;max-width:100%;min-width:0}
+.seg-scroll{overflow-x:auto;overflow-y:hidden;white-space:nowrap;overscroll-behavior-x:contain;touch-action:pan-x pan-y;scrollbar-width:none;-webkit-overflow-scrolling:touch;max-width:100%;min-width:0}
 .seg-scroll::-webkit-scrollbar{display:none}
 #tab-settings .sc select{width:auto;min-width:0;max-width:220px;padding:5px 30px 5px 8px;font-size:15px}
 
@@ -2475,7 +2478,7 @@ textarea.pj-field{min-height:89px;resize:vertical;line-height:1.618}
 #proj-chip .pj-fold svg.ei{width:13px;height:13px}
 
 /* 弹层：宽屏居中卡片（宽 560，高不超过 宽×φ 和屏高），窄屏整页推入 */
-.pj-ov{position:fixed;inset:0;z-index:85;display:flex;align-items:center;justify-content:center;background:var(--scrim,rgba(0,0,0,.4));animation:fade .15s}
+.pj-ov{position:fixed;inset:0;z-index:95;display:flex;align-items:center;justify-content:center;background:var(--scrim,rgba(0,0,0,.4));animation:fade .15s}
 .pj-ov.narrow{background:var(--bg);align-items:stretch;animation:pjpush .22s ease}
 @keyframes pjpush{from{transform:translateX(24px);opacity:.4}to{transform:none;opacity:1}}
 .pj-sheet{background:var(--bg);display:flex;flex-direction:column;min-height:0;width:min(560px,calc(100vw - 32px));max-height:min(906px,calc(100vh - 2 * (var(--safe-t) + 16px)));border-radius:18px;box-shadow:0 20px 60px var(--shadow);overflow:hidden}
@@ -2530,7 +2533,7 @@ textarea.pj-field{min-height:89px;resize:vertical;line-height:1.618}
 .pj-smain .panel > .row b{font-weight:500;font-size:14px}
 .pj-smain .panel > .row select{flex:none;max-width:55%}
 .pj-quiet{width:8em!important;flex:none}
-#toast{z-index:96}
+#toast{z-index:250}
 #pages .panel > .row select{min-width:9.5em}
 .pj-sfoot .btn.pj-try{margin-inline-end:auto}
 /* 插件 / MCP 搜索框在 .field 里：别被 .field>label 的块级和 .field input 的边框底色覆盖 */
@@ -2597,9 +2600,9 @@ html.has-right #files,html.has-right #viewer,html.has-right #git,html.has-right 
 html:not(.dock-l) .drawer-panel{border-start-end-radius:var(--g4);border-end-end-radius:var(--g4)}
 /* 设置卡片是模态：遮罩盖住整个窗口（侧栏、右侧窗格一起压暗），卡片浮在所有窗格之上、居中；
    之前 z 56 低于窗格的 70，宽屏开着终端时卡片被窗格切掉一截 */
-#set-ov{z-index:80}
-/* Claude Code 版本选单是从设置里开的，得压在设置卡片（80）之上；原先 56，打开了却被设置挡在下面，像是选不了 */
-#ccv-pick,#arc-dlg{z-index:90}
+#set-ov{z-index:90}
+/* Claude Code 版本选单是从设置里开的，得压在设置卡片（90）之上；原先 56，打开了却被设置挡在下面，像是选不了 */
+#ccv-pick,#arc-dlg{z-index:100}
 .pj-card{-webkit-touch-callout:none;user-select:none;-webkit-user-select:none}
 
 /* ── 字体（自带，不受系统字体主题影响）──────────────────────────────
@@ -2746,7 +2749,7 @@ html.pg-on #ctxbar{visibility:hidden}   /* 整页盖着时不露会话的用量�
 #ctxctx:not(:empty) + #ctxq::before{content:"·";margin:0 6px;color:var(--fg3)}
 #ctxq.warm{color:color-mix(in srgb,var(--ctx-warn) 70%,var(--fg))}
 #ctxq.hot{color:color-mix(in srgb,var(--ctx-err) 75%,var(--fg));font-weight:600}
-.qcard{position:fixed;z-index:90;box-sizing:border-box;overflow:auto;background:var(--bg);border:1px solid var(--line);border-radius:14px;
+.qcard{position:fixed;z-index:100;box-sizing:border-box;overflow:auto;background:var(--bg);border:1px solid var(--line);border-radius:14px;
   box-shadow:0 10px 32px var(--shadow);padding:12px 14px;animation:fade .12s;font-size:13px}
 .qc-h{display:flex;align-items:center;gap:8px;margin-bottom:4px}
 .qc-h .grow,.qb-row summary .grow{flex:1;min-width:0}
@@ -2989,7 +2992,7 @@ html.pg-lineage #page-body{overflow:hidden;padding:0}
 #page-body > #tab-lineage{max-width:none;height:100%;display:flex;flex-direction:column}
 .lin-tools{display:flex;align-items:center;gap:10px;padding:8px 16px;flex:none}
 /* 项目切换条：项目一多就溢出，自己横滚（规则 9）；只吃横向手势、滚到头不外传，右缘渐隐提示还有 */
-.lin-tools .seg-scroll{flex:0 1 auto;min-width:0;overflow-x:auto;touch-action:pan-x;overscroll-behavior-x:contain;scrollbar-width:none;
+.lin-tools .seg-scroll{flex:0 1 auto;min-width:0;overflow-x:auto;touch-action:pan-x pan-y;overscroll-behavior-x:contain;scrollbar-width:none;
   -webkit-mask-image:linear-gradient(90deg,#000 calc(100% - 20px),transparent);mask-image:linear-gradient(90deg,#000 calc(100% - 20px),transparent)}
 .lin-tools .seg-scroll::-webkit-scrollbar{display:none}
 .lin-tools .seg{white-space:nowrap;margin-inline-end:16px}
@@ -3125,10 +3128,14 @@ html[dir="rtl"] .lmap .lm-card,html[dir="rtl"] .lmap .lm-now{direction:rtl}
 /* 侧栏：遮罩淡入、面板弹出、条目错开跟上；收起时滑回去（常驻左栏不放） */
 html[data-motion="on"]:not(.dock-l) .drawer-panel{animation:mo-drawer var(--mo-snap) linear}
 /* 关了动效（或跟随系统「减少动态效果」）：动效系统之前就有的几处老动画、顶栏折叠的过渡也一起关（审查 #48 A10-01） */
-html[data-motion="off"] :is(.drawer-panel,.sheet-panel,#set-ov,.pj-ov,.msg,#popup,.pop-menu,#toast,.mp-panel,.qcard,.msg.hit-flash .bubble,.ch-sep.hit-flash,.bm-hit){animation:none}
-html[data-motion="off"] #sheet.pop .sheet-panel{animation:none}   /* 宽屏浮卡那条老规则带 id，上面一条压不住（审查 #52 A10-01） */
-html[data-motion="off"] :is(.wl-mark path,.wl-mark circle){animation:none;stroke-dashoffset:0;opacity:1}   /* 「减少动态效果」的待确认-4：首屏标识的描线也直接画好 */
+html[data-motion="off"] :is(.drawer-panel,.sheet-panel,#set-ov,.pj-ov,.msg,#popup,.pop-menu,#toast,.mp-panel,.qcard,.msg.hit-flash .bubble,.ch-sep.hit-flash,.bm-hit,.cursor,.sr-dot,.nav-badge i,#sub-title.live::before){animation:none!important}
+html[data-motion="off"] :is(.tool-state.run::before,#upd-last.checking::before){animation:none!important}
+html[data-motion="off"] #sheet.pop .sheet-panel{animation:none!important}   /* 宽屏浮卡那条老规则带 id，上面一条压不住（审查 #52 A10-01） */
+html[data-motion="off"] :is(.wl-mark path,.wl-mark circle){animation:none!important;stroke-dashoffset:0;opacity:1}   /* 「减少动态效果」的待确认-4：首屏标识的描线也直接画好 */
 html[data-motion="off"] :is(#tb-tools,#tb-tools *,#btn-more path){transition:none!important}
+@media (prefers-reduced-motion:reduce){
+  :is(.cursor,.dots span,.sr-dot,.nav-badge i,#sub-title.live::before,.tool-state.run::before,#upd-last.checking::before){animation:none!important}
+}
 html[data-motion="on"]:not(.dock-l)[dir="rtl"] .drawer-panel{animation-name:mo-drawer-r}
 html[data-motion="on"] #drawer.mo-enter{animation:mo-fade-in calc(.2s * var(--mo-x,1)) ease-out}
 html[data-motion="on"] #drawer.mo-items .mo-st{animation:mo-item var(--mo-soft) linear both;animation-delay:calc((70ms + var(--i,0) * 45ms) * var(--mo-x,1))}
@@ -3305,7 +3312,7 @@ html.fold-table:not(.wel) #composer{min-height:var(--fbelow);box-sizing:border-b
 .agc-st{display:flex;gap:8px;margin-inline-start:auto;flex:0 1 auto;min-width:0}
 .agc:not(.open) .agc-body{display:none}
 .agc-rows{border-top:1px solid var(--tool-sep)}
-.agr{padding:6px 10px 6px calc(10px + var(--d,0) * 16px);cursor:pointer;font-size:12.5px;min-width:0}
+.agr{padding-block:6px;padding-inline:calc(10px + var(--d,0) * 16px) 10px;cursor:pointer;font-size:12.5px;min-width:0}
 .agr + .agr{border-top:1px solid var(--tool-sep)}
 .agr-1,.agr-2{display:flex;align-items:center;gap:8px;min-width:0}
 .agr-dot{width:7px;height:7px;border-radius:50%;flex:0 0 auto;background:var(--fg3)}
@@ -3365,9 +3372,8 @@ html[data-motion="on"] .tool.mo-flash::after{content:"";position:absolute;inset:
 #tb-pins:empty{display:none}
 #topbar .tb-off{display:none !important}
 /* 列表占满整行、「恢复默认」挪到下面靠右：窄屏俄语时三段选择放不进左栏，被裁掉一截（审查 #49 待确认-6，溢出探针 ru@360） */
-.tb-row{align-items:flex-start;flex-wrap:wrap;row-gap:8px}
-.tb-row>.sl{flex-basis:100%}
-.tb-row>.sc{margin-inline-start:auto}
+#tab-settings .set-cat .srow.tb-row{flex-direction:column;align-items:stretch;flex-wrap:nowrap;gap:8px}
+#tab-settings .set-cat .srow.tb-row>.sc{margin-inline-start:auto;max-width:none}
 .tb-list{margin-top:8px;display:flex;flex-direction:column;border:1px solid var(--line);border-radius:10px;overflow:hidden;background:var(--panel)}
 .tb-item{display:flex;flex-wrap:wrap;align-items:center;gap:8px;padding:5px 8px 5px 2px;border-bottom:1px solid var(--line);background:var(--panel);position:relative}
 .tb-item:last-child{border-bottom:0}
@@ -3616,10 +3622,13 @@ html[data-skin="goucheng"] #bridge-config-panel .bc-card{box-shadow:4px 4px 0 va
 .sr-only{position:absolute!important;width:1px;height:1px;margin:-1px;padding:0;overflow:hidden;clip:rect(0 0 0 0);clip-path:inset(50%);white-space:nowrap;border:0}
 /* L.2 图片查看器恒为黑底：浅色主题下说明文字和按钮也要用浅色（原先是 --fg2 深灰压在黑底上） */
 #lightbox-cap{color:#e9e4d8}
-#lightbox .btn.ghost{background:rgba(255,255,255,.12);color:#f2eee5;border-color:#7a7469;box-shadow:none}
-#lightbox .btn.ghost:active{background:rgba(255,255,255,.22)}
-/* L.3 RTL 下返回箭头、设置分类箭头要镜像 */
-html[dir="rtl"] #set-back svg,html[dir="rtl"] .pj-back svg,html[dir="rtl"] .set-cats .chev{transform:scaleX(-1)}
+#lightbox .btn.ghost{background:rgba(255,255,255,.12);color:#f2eee5;border-color:#7a7469;box-shadow:none} /* 对比度：固定 */
+#lightbox .btn.ghost:active{background:rgba(255,255,255,.22)} /* 对比度：固定 */
+/* L.3 RTL 下返回箭头、收起侧栏、设置分类与折叠箭头要镜像 */
+html[dir="rtl"] #set-back svg,html[dir="rtl"] .pj-back svg,html[dir="rtl"] .set-cats .chev,html[dir="rtl"] #btn-close-drawer svg,html[dir="rtl"] svg.ei.pj-go,html[dir="rtl"] .pj-col svg.ei,html[dir="rtl"] .agc-head .chev{transform:scaleX(-1)}
+html[dir="rtl"] .pj-col[aria-expanded="true"] svg.ei,html[dir="rtl"] .agc.open .agc-head .chev{transform:rotate(90deg)}
+html[dir="rtl"] .sess-grp.folded .chev,html[dir="rtl"] #tab-sessions .sess-grp.folded .chev{transform:rotate(90deg)}
+html[dir="rtl"].tb-open #btn-more svg{transform:scaleX(-1)}
 /* L.4 RTL 下权限菜单文字靠右（原规则写死 text-align:left） */
 html[dir="rtl"] #perm-menu button{text-align:right}
 /* L.6 正文字号「特大」也作用于代码块 / 表格 / 思考块 / 工具卡：按 --fs-chat 换算，默认字号下大小不变 */
@@ -3682,9 +3691,9 @@ html[dir="rtl"] #ctxbar:is(.warn,.danger) #ctxtxt{background:linear-gradient(270
 #pages .panel > .row.pj-row{flex-wrap:wrap;row-gap:6px}
 #pages .panel > .row.pj-row[data-task] > .grow{flex:1 1 12em;min-width:12em}
 
-/* 设置：窄屏分段 / 按钮行整行落下；宽屏放不下时分段按钮折行；长单词可断 */
-#tab-settings.set-one .srow:has(.sc .seg){flex-direction:column;align-items:stretch;gap:8px}
-#tab-settings.set-one .srow:has(.sc .btn){flex-direction:column;align-items:stretch;gap:8px}
+/* 设置：窄屏分段 / 按钮行整行落下（竖排一律 nowrap，防 column+wrap 虚撑 .sl 高度）；宽屏放不下时分段按钮折行；长单词可断 */
+#tab-settings.set-one .srow:has(.sc .seg){flex-direction:column;align-items:stretch;flex-wrap:nowrap;gap:8px}
+#tab-settings.set-one .srow:has(.sc .btn){flex-direction:column;align-items:stretch;flex-wrap:nowrap;gap:8px}
 #tab-settings.set-one .srow:has(.sc .seg) > .sc,
 #tab-settings.set-one .srow:has(.sc .btn) > .sc{max-width:none}
 #tab-settings.set-one .srow .sc select{max-width:none}
@@ -3744,3 +3753,17 @@ html[dir="rtl"] :is(.tool-arg,.perm-path,.missing-img){direction:ltr;text-align:
 .pj-mem-note{margin:2px 2px 10px}
 .pj-smain .panel > .row.pj-row{cursor:pointer}
 .pj-mem-md{padding:4px 2px 8px;overflow-wrap:anywhere}
+
+/* ── 全局键盘焦点环：仅键盘导航显出，触屏点击不留框 ── */
+:focus:not(:focus-visible){outline:0}
+:focus-visible,
+button:focus-visible,
+a:focus-visible,
+summary:focus-visible,
+[tabindex]:focus-visible,
+input:focus-visible,
+select:focus-visible,
+textarea:focus-visible,
+input[type=checkbox].sw:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.seg button:focus-visible{outline-offset:-2px}
+[data-fr]:focus-visible,#input:focus-visible,.searchbox input:focus-visible{outline:0}

@@ -5,11 +5,12 @@
   const BMK = { sid: null, items: [] };   // 当前会话的书签，给按钮上色用
   async function loadMarks() {
     const sid = view.sessionId;
+    const ok = latest("marks");
     BMK.sid = sid; BMK.items = [];
     if (!sid) return;
     try {
       const r = await api("/api/bookmarks?session=" + encodeURIComponent(sid));
-      if (view.sessionId === sid) { BMK.items = r.items || []; paintMarks(); }
+      if (ok() && view.sessionId === sid) { BMK.items = r.items || []; paintMarks(); }
     } catch {}
   }
   const isUserMsg = (msg) => msg.classList.contains("user");
@@ -74,8 +75,11 @@
       const uu = msgUuids(msg), mine = BMK.items.filter((b) => uu.includes(b.uuid));
       if (mine.length) {   // 已经有：再点一下取消
         try { await post("/api/bookmarks/del", { ids: mine.map((b) => b.id) }); } catch (e) { return toast(e.message, true); }
-        BMK.items = BMK.items.filter((b) => !mine.includes(b));
-        paintMarks(msg); bmTick(msg);
+        if (view.sessionId === sid) {
+          const drop = new Set(mine.map((b) => b.id));
+          BMK.items = BMK.items.filter((b) => !drop.has(b.id));
+          paintMarks(msg); bmTick(msg);
+        }
         return toast(t("已取消书签"));
       }
       const tg = topIn(msg);
@@ -105,7 +109,10 @@
         });
         // 刚答完的回复界面上没有 uuid：网关认领到了就补上，之后按钮状态、再点取消都靠它
         if (!uuid && r.item) (user ? msg : tg.box).dataset.uuid = r.item.uuid;
-        if (sid === view.sessionId && r.item) { BMK.items.push(r.item); paintMarks(msg); bmTick(msg); }
+        if (sid === view.sessionId && r.item) {
+          if (!BMK.items.some((x) => x.id === r.item.id)) BMK.items.push(r.item);
+          paintMarks(msg); bmTick(msg);
+        }
         toast(t("已加书签"));
       } catch (e) {
         toast(e.status === 409 ? t("这个会话的书签已满 {n} 个，先删掉一些", { n: (e.body && e.body.limit) || 50 })
@@ -166,12 +173,13 @@
     if (!ok()) return;
     const items = (r.items || []).sort((a, b) => b.at - a.at);
     setPageSub("bookmarks", t("{n} 个", { n: items.length }));
-    if (!items.length) { box.innerHTML = `<div class="panel">${emptyRow(t("暂无书签。点击消息下方的书签图标即可添加。"))}</div>`; box._items = []; return; }
+    const warn = r.unreadable ? `<div class="tiny" style="margin:0 0 10px;color:var(--warn)">${esc(t("部分会话目录暂时无法读取，相关书签已保留。"))}</div>` : "";
+    if (!items.length) { box.innerHTML = warn + `<div class="panel">${emptyRow(t("暂无书签。点击消息下方的书签图标即可添加。"))}</div>`; box._items = []; return; }
     // 按会话分组，组的先后看组里最新的那个
     const groups = new Map();
     for (const b of items) { if (!groups.has(b.sid)) groups.set(b.sid, []); groups.get(b.sid).push(b); }
     const titleOf = (sid, fb) => ((state.sessions || []).find((s) => s.id === sid) || {}).title || fb || t("（无标题）");
-    box.innerHTML = [...groups].map(([sid, bs]) => `<div class="pj-sec"><span class="grow">${esc(titleOf(sid, bs[0].title))}</span></div>
+    box.innerHTML = warn + [...groups].map(([sid, bs]) => `<div class="pj-sec"><span class="grow">${esc(titleOf(sid, bs[0].title))}</span></div>
       <div class="panel">${bs.map((b) => `<div class="row pj-row bm-row" data-bm="${esc(b.id)}"><div class="grow"><div class="t1 bm-ex">${esc(b.excerpt || "…")}</div>
         <div class="muted pj-sub">${esc((b.role === "user" ? t("提问") : t("回复")) + " · " + relTime(b.at))}</div></div>
         <button class="bm-del" data-del="${esc(b.id)}" aria-label="${esc(t("删除"))}"><svg viewBox="0 0 24 24">${BM_DEL}</svg></button></div>`).join("")}</div>`).join("");

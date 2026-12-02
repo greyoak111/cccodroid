@@ -1,28 +1,37 @@
   // ── 侧栏 / 整页 ───────────────────────────────────────────────────
   // 侧栏（#drawer）只放：新对话、去哪（导航）、对话列表、账户行。设置 / 能力 / 扩展 / 用量 / 帮助是主区域的整页（#pages），
   // 宽屏时侧栏和右侧窗格都留着、整页只占对话那一块；窄屏整页盖住对话，返回键回到对话。
-  function openDrawer(tab, sub) {
+  function refreshDrawerData(tab) {
+    refreshStatus();
+    loadSessions();
+    if (!tab) loadCaps();
+    loadProjects(); loadSched();
+  }
+  function openDrawer(tab, sub, opts) {
     if (tab && tab !== "sessions") return openPage(tab, sub);
     if (window.CCLayout && CCLayout.expand && CCLayout.expand()) return;   // 三栏收起时：回到常驻，布局层会回调这里把内容填上
     OV.closeAll();
     MO.cancel(drawerEl);
     // 收到一半又打开：从停下的位置用弹簧弹回来，别跳
     const back = drawerEl._moShut ? drawerEl._moShut() : null;
+    drawerEl._gestureReset?.();
     const wasHidden = drawerEl.classList.contains("hidden");
+    // 手机竖屏打开侧栏时先收起输入区焦点，避免软键盘在用户首点会话时失焦弹回导致列表位错
+    if (wasHidden && !(window.CCLayout && CCLayout.docked())) {
+      const ae = document.activeElement;
+      if (ae && !drawerEl.contains(ae) && typeof ae.blur === "function" && (ae.tagName === "TEXTAREA" || ae.tagName === "INPUT")) ae.blur();
+    }
     if (back != null) MO.spring(drawerEl.querySelector(".drawer-panel"), "snap", (p) => ({ transform: `translateX(${back * (1 - p)}px)` }));
     drawerEl.classList.remove("hidden");
-    refreshStatus();
-    loadSessions();
-    if (!tab) loadCaps();
     renderSideNav();
-    loadProjects(); loadSched();
-    // 条目一个接一个跟上（点菜单键、横滑拉出都放）；点菜单键的再加遮罩淡入、面板弹出 ——
-    // 横滑拉出的面板跟着手指走（手势把面板动画关了），松手由手势那边用弹簧落定。常驻左栏不放
+    const deferRefresh = !!(opts && opts.deferRefresh);
+    if (!deferRefresh) refreshDrawerData(tab);
+    // 点菜单键打开时播放条目的错开与淡入；横滑拉出期间跳过错开动画与首帧并发拉取，避免跟手拖动首帧卡顿
     const panel = drawerEl.querySelector(".drawer-panel");
-    if (wasHidden && MO.on() && panel && !(window.CCLayout && CCLayout.docked())) {
+    if (!deferRefresh && wasHidden && MO.on() && panel && !(window.CCLayout && CCLayout.docked())) {
       MO.stagger(drawerEl.querySelectorAll(".side-new, .side-nav > .nav-item, .side-recent > :is(h4, .sr-item)"), 14);
-      MO.play(drawerEl, "mo-items", 1600);
-      if (panel.style.animation !== "none") MO.play(drawerEl, "mo-enter", 1400);
+      MO.play(drawerEl, "mo-items", 1600, false);
+      if (panel.style.animation !== "none") MO.play(drawerEl, "mo-enter", 1400, false);
     }
   }
   // 三栏宽屏时侧栏常驻在左边：开会话之类顺手的关闭不收它，只有用户点收起 / 菜单键（force）才收
@@ -68,10 +77,12 @@
     const ease = fling ? "cubic-bezier(.2,.7,.3,1)" : "cubic-bezier(.4,0,.2,1)";
     const a = panel.animate([{ transform: `translateX(${x0}px)` }, { transform: `translateX(${side * w}px)` }], { duration: dur, easing: ease, fill: "forwards" });
     // 遮罩底色和毛玻璃一起褪（毛玻璃一开始就关掉的话，背景会「突然一清」）；不对整个 #drawer 做透明度 —— 那会连面板一起淡、旧 WebView 上留残影
-    const b = drawerEl.animate([{ backgroundColor: bg, backdropFilter: bf }, { backgroundColor: "transparent", backdropFilter: "blur(0px)" }], { duration: dur, easing: "linear", fill: "forwards" });
+    // 毛玻璃单独走 steps(4)：和拖动时一样只换 4 档，别让 WebView 每帧重新模糊整屏
+    const b = drawerEl.animate([{ backgroundColor: bg }, { backgroundColor: "transparent" }], { duration: dur, easing: "linear", fill: "forwards" });
+    const bfa = drawerEl.animate([{ backdropFilter: bf }, { backdropFilter: "blur(0px)" }], { duration: dur, easing: "steps(4, end)", fill: "forwards" });
     const clean = () => {
       drawerEl._moShut = null; drawerEl._moLeave = null; drawerEl.classList.remove("mo-shut");
-      a.cancel(); b.cancel();
+      a.cancel(); b.cancel(); bfa.cancel();
       panel.style.animation = panel.style.transition = panel.style.transform = "";
       drawerEl.style.transition = drawerEl.style.backdropFilter = drawerEl.style.background = "";
     };
@@ -485,10 +496,15 @@
       if (!confirm(t("退出这台设备上的 Claude 账户登录？"))) return;
       const r = await post("/api/login/logout").catch((e) => ({ ok: false, output: e.message }));
       toast(r.ok ? t("已退出登录") : t("退出失败：{msg}", { msg: r.output || r.message || "" }), !r.ok);
-      // 立刻换成「登录账户」，不用等下一次状态查询（0.6.9 审计 195-G.3）
+      // 立刻换成「登录账户」并同步清理额度与设置页卡片（0.6.9 审计 195-G.3）
       if (r.ok) { acctLogged = false; acctEmail = ""; acctWeek = null; }
       acctEmailAt = 0;
       refreshStatus();
+      if (r.ok) {
+        if (typeof qbLoad === "function") qbLoad();
+        if (typeof loadQuota === "function") loadQuota().catch(() => {});
+        if (state.provView && typeof renderProvCard === "function") renderProvCard();
+      }
     } });
     else if (st.keyMode === "login" && acctLogged === false) items.push("hr", { label: t("登录账户"), icon: SM.swap, fn: () => openPage("settings", "provider") });
     if (st.keyMode === "login") { acctEmailAt = 0; paintAcct(st); }

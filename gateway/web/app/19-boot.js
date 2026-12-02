@@ -184,7 +184,8 @@
       setStatus(t("正在连接网关…")); refreshStatus();
     };
   }
-  async function refreshStatus() {
+  async function refreshStatus(opts) {
+    const bootRetry = (opts && opts.bootRetry) || 0;
     const ok = latest("status");   // 迟到的旧快照不许把厂商 / 安全模式 / 状态文字画回去（0.6.9 审计 195-BB.3）
     try {
       const s = await api("/api/status", { timeout: 10000 });
@@ -236,9 +237,10 @@
         `${t("工作区")}   ${s.workspace}`;
       if (es && !srv.connected) {
         // SSE 断了但 HTTP 还通：这里以前画成「就绪」，把「正在重连」盖掉（0.6.9 审计 195-BB.2）。
-        // 同时用 /api/state 补一份快照，别让徽标、权限条、工具卡冻结在断线前
+        // 同时经统一对账入口补一份快照，带序号/版本守卫避免迟到 HTTP 覆写更新的 SSE 状态
         setStatus(t("连接中断，重连中…（后台继续生成）"), "warn");
-        api("/api/state").then(applyState).catch(() => {});
+        if (typeof syncStateAndReconcile === "function") syncStateAndReconcile();
+        else api("/api/state").then(applyState).catch(() => {});
       } else if (!s.busy) {
         // 官方账户实际没登录（或上次问到时没登）就别再说「就绪」：一发消息就失败（0.6.9 审计 195-G.3）
         setStatus(needLogin ? t("需要登录账户") : s.ready && s.hasKey ? t("就绪") : s.hasKey ? t("运行时缺失") : t("需要配置密钥"),
@@ -252,10 +254,20 @@
         srv.foreign = true;
         clearTimeout(busWatch); busWatch = 0;
         if (es) { try { es.close(); } catch {} es = null; }
+        if (typeof busOpenAt === "number") busOpenAt = 0;
+        if (typeof clearBusLag === "function") clearBusLag();
+        if (typeof clearResumeTail === "function") clearResumeTail();
+        if (typeof resetReplayState === "function") resetReplayState();
         clearStatusRetry();
         $("status-box").textContent = t("请在 cccodroid 应用里打开");
         setStatus(t("请在 cccodroid 应用里打开"), "warn");
         return;
+      }
+      // 首次冷启动瞬时 502 / 网络抖动：静默重试，避免页面刚打开就闪红「网关离线」又立刻重连
+      if (bootRetry > 0 && e.status !== 403) {
+        await new Promise((r) => setTimeout(r, 500));
+        if (!ok()) return;
+        return refreshStatus({ bootRetry: bootRetry - 1 });
       }
       $("status-box").textContent = t("无法连接网关：{msg}", { msg: e.message });
       setStatus(t("网关离线：{msg} · 点这里重试", { msg: e.message }), "err");
@@ -361,9 +373,9 @@
         const v = s.el.scrollTop, moved = dy > 0 ? Math.min(s.lo, v) < s.top - 8 : Math.max(s.hi, v) > s.top + 8;
         if (moved) { sus = 0; return; }
         const now = Date.now();
-        sus = now - susAt < 20000 ? sus + 1 : 1; susAt = now;
+        sus = now - susAt < 30000 ? sus + 1 : 1; susAt = now;
         (window.__touchLog || []).push("freeze? " + sus);
-        if (sus < 2) return;
+        if (sus < 3) return;   // 30 秒内连续 3 次才算（以前 20 秒 2 次，误判时代价是整页重载）
         sus = 0;
         const last = Number(sessionStorage.getItem(FZ_AT)) || 0;
         if (now - last < 60000) toast(t("滚动卡住时，长按顶栏标题约 0.6 秒可恢复"), true);   // 刚自动救过一次，别来回跳
@@ -382,22 +394,35 @@
     const panel = drawerEl.querySelector(".drawer-panel");
     if (!panel) return;
     const rtl = () => document.documentElement.dir === "rtl";
+    // 起手处有「已经往里滚过」的横向内容（代码块、表格…）：横滑归它，不拉侧栏。
+    // 先看 scrollLeft（没滚过的是 0，LTR 滚过 > 0、RTL 滚过 < 0），只有滚过的才去算样式：
+    // 以前逐级 getComputedStyle，流式输出时每次按下都强制整页样式重算，主线程一忙滚动起步就慢
     const hScrollable = (el) => {
       for (; el && el !== document.body; el = el.parentElement)
-        if (el.scrollWidth > el.clientWidth + 2 && /auto|scroll/.test(getComputedStyle(el).overflowX)
-            && (rtl() ? el.scrollLeft < 0 : el.scrollLeft > 0)) return true;
+        if (el.scrollLeft !== 0 && (rtl() ? el.scrollLeft < 0 : el.scrollLeft > 0)
+            && el.scrollWidth > el.clientWidth + 2 && /auto|scroll/.test(getComputedStyle(el).overflowX)) return true;
       return false;
     };
     let g = null;
     // 遮罩跟着手指由浅到深（只改 #drawer 的底色，别动 opacity —— 那会让侧栏本身也半透明）
-    // 毛玻璃也跟着手指由无到有（原来拖动时关着、松手才一下打开，背景「突然一虚」—— 群友 10-27）
-    const scrim = (k) => { drawerEl.style.background = `color-mix(in srgb, var(--scrim) ${Math.round(k * 100)}%, transparent)`; drawerEl.style.backdropFilter = k >= 1 ? "" : `blur(${(2 * k).toFixed(2)}px)`; };
-    const reset = () => { panel.style.transition = ""; panel.style.transform = ""; drawerEl.style.transition = ""; drawerEl.style.background = ""; drawerEl.style.backdropFilter = ""; };
+    // 模糊半径按 4 档量化：每帧改 backdrop-filter 会让 WebView 每帧重新模糊整屏，量化后一次拖动只换几次
+    let scrimBlur = "";
+    const scrim = (k) => {
+      drawerEl.style.background = `color-mix(in srgb, var(--scrim) ${Math.round(k * 100)}%, transparent)`;
+      const b = k >= 1 ? "" : `blur(${Math.round(k * 4) / 2}px)`;
+      if (b !== scrimBlur || drawerEl.style.backdropFilter !== b) { scrimBlur = b; drawerEl.style.backdropFilter = b; }
+    };
+    let settleTimer = 0;
+    const reset = () => { clearTimeout(settleTimer); settleTimer = 0; panel.style.transition = ""; panel.style.transform = ""; drawerEl.style.transition = ""; drawerEl.style.background = ""; drawerEl.style.backdropFilter = ""; scrimBlur = ""; };
+    drawerEl._gestureReset = () => { if (!g?.on) { panel.style.animation = ""; reset(); } };
     // 手势开出来的侧栏把滑入动画关了（不然展开后再播一遍）；收起时还原，下次点菜单键照常有动画
-    new MutationObserver(() => { if (drawerEl.classList.contains("hidden")) { panel.style.animation = ""; reset(); } })
-      .observe(drawerEl, { attributes: true, attributeFilter: ["class"] });
+    new MutationObserver(() => {
+      if (drawerEl.classList.contains("hidden")) { panel.style.animation = ""; reset(); }
+      else if (drawerEl.classList.contains("mo-shut")) { clearTimeout(settleTimer); settleTimer = 0; }
+    }).observe(drawerEl, { attributes: true, attributeFilter: ["class"] });
     const zones = [chatEl, $("composer"), $("wl-below")].filter(Boolean);
     const onStart = (e) => {
+      clearTimeout(settleTimer); settleTimer = 0;
       g = null;
       if (e.touches.length !== 1 || !drawerEl.classList.contains("hidden") || !$("pages").classList.contains("hidden")) return;
       if ((window.CCLayout && CCLayout.docked()) || OV.top() || document.querySelector("#sheet:not(.hidden), #popup:not(.hidden)")) return;
@@ -449,7 +474,8 @@
         panel.style.transform = open ? "translateX(0)" : `translateX(${(rtl() ? 1 : -1) * s.w}px)`;
       }
       scrim(open ? 0.999 : 0);
-      setTimeout(() => { if (open) reset(); else closeDrawer(true); }, 190);
+      clearTimeout(settleTimer);
+      settleTimer = setTimeout(() => { settleTimer = 0; if (open) reset(); else closeDrawer(true); }, 190);
     };
     for (const z of zones) {
       z.addEventListener("touchstart", onStart, { passive: true });
@@ -468,6 +494,7 @@
       return false;
     };
     drawerEl.addEventListener("touchstart", (e) => {
+      clearTimeout(settleTimer); settleTimer = 0;
       c = null;
       if (e.touches.length !== 1 || drawerEl.classList.contains("hidden") || (window.CCLayout && CCLayout.docked()) || OV.top()) return;
       if (e.target.closest("textarea,input,select,.drawer-split") || String(getSelection() || "").length || hScrollableIn(e.target)) return;
@@ -502,7 +529,8 @@
       drawerEl.style.transition = "background-color .18s ease";
       panel.style.transform = shut ? `translateX(${(rtl() ? 1 : -1) * s.w}px)` : "translateX(0)";
       scrim(shut ? 0 : 0.999);
-      setTimeout(() => { if (shut) closeDrawer(true); else reset(); }, 190);
+      clearTimeout(settleTimer);
+      settleTimer = setTimeout(() => { settleTimer = 0; if (shut) closeDrawer(true); else reset(); }, 190);
     };
     drawerEl.addEventListener("touchend", endClose, { passive: true });
     drawerEl.addEventListener("touchcancel", endClose, { passive: true });
@@ -514,20 +542,20 @@
     const open = (id) => !$(id).classList.contains("hidden") && !$(id)._moLeave;   // 正在退场的不算开着，返回键往下一层走
     if (OV.back()) return true;     // 菜单、速览卡、弹层：关最上面那个
     const steps = [
-      ["lightbox", () => MO.hide($("lightbox"), "mo-out-fade")],
-      ["set-ov", setBack],             // 设置是模态（z80），盖在右侧窗格上面：先关它，别把底下看不见的窗格关了（审查 V-01）
+      ["lightbox", closeLightbox],
+      ["set-ov", setBack],             // 设置是模态（z90），盖在浮层与窗格上面：先关它（审查 V-01 / P1-40）
+      ["popup", hidePopup],
+      ["sheet", () => MO.hide($("sheet"), "mo-out-sheet")],
+      ["drawer", closeDrawer],
       ["term-textview", () => $("term-textview").classList.add("hidden")],
       ["browser", closeBrowser],
       ["term", closeTerm],
       ["git", closeGit],
       ["viewer", closeViewer],          // 有未保存修改会先问；选了不丢弃也算处理过，别把界面退到后台
       ["files", closeFiles],
-      ["popup", hidePopup],
-      ["sheet", () => MO.hide($("sheet"), "mo-out-sheet")],
-      ["drawer", closeDrawer],
       ["lin-prof", linProfBack],        // 脉络的剖面：一轮 → 一章 → 钻进来之前的会话 → 收起，再往下才关整页
-      // 项目 / 定时任务的详情：先回列表，再关整页
-      ["pages", () => { if (curPage === "projects" && PJ.cur) { PJ.cur = null; PJ.detail = null; renderProjects(); } else if (curPage === "sched" && SC.cur) { SC.cur = null; SC.detail = null; renderSched(); } else closePage(); }],
+      // 项目 / 定时任务的详情：先回列表，再关整页（项目详情含未保存指令确认）
+      ["pages", () => { if (curPage === "projects" && PJ.cur) { if (typeof leaveProjectDetail === "function") leaveProjectDetail(); else { PJ.cur = null; PJ.detail = null; renderProjects(); } } else if (curPage === "sched" && SC.cur) { SC.cur = null; SC.detail = null; renderSched(); } else closePage(); }],
     ];
     // 宽屏：文件 / 查看器 / 终端并排停在右边，先关最近打开的那个，而不是按 z-index；常驻的侧栏不算浮层
     const L = window.CCLayout;
@@ -558,11 +586,12 @@
     updateCtx(state.ctxUsed, state.ctxTotal);
     setStatus(t("正在连接网关…"));
 
-    await refreshStatus();
+    await refreshStatus({ bootRetry: 2 });
     // 本地不知道用哪条，就问网关「最近真正跑过哪条会话」—— 总比默默开个新会话强；
     // 用户在 /api/status 回来之前已经自己点了新对话 / 打开过会话，就不接（FIND-003，规则见 04 的 adoptLastSession）
     adoptLastSession(state.serverStatus?.lastSessionId);
-    connectBus(false);                   // hello 到了就会去取历史 / 接上正在跑的那一轮
+    // 等 refreshStatus 期间用户若已主动切会话或回前台建了 SSE，绝不能再强拆重连
+    if (!es) connectBus(false);                   // hello 到了就会去取历史 / 接上正在跑的那一轮
 
     await Promise.all([loadSettings(), loadCaps(), loadSessions()]);
     // 启动时网关没起来 / 接口闪断：loadSettings 自己把错吞了，基础设置会长期停在默认值。

@@ -18,8 +18,13 @@
     if (ev.costUsd) bits.push("$" + ev.costUsd.toFixed(4));
     return bits.join(" · ");
   }
-  function statLive(runId) { statStop(); statRun = runId; statIv = setInterval(statPaint, 1000); statPaint(); }
+  function statLive(runId) { statStop(); statRun = runId; if (!document.hidden) statIv = setInterval(statPaint, 1000); statPaint(); }
   function statStop() { clearInterval(statIv); statIv = 0; statRun = null; }
+  document.addEventListener("visibilitychange", () => {
+    if (!statRun) return;
+    if (document.hidden) { clearInterval(statIv); statIv = 0; }
+    else { if (!statIv) statIv = setInterval(statPaint, 1000); statPaint(); }
+  });
   function statSave(sid, text) {
     if (!sid) return;
     delete statLast[sid];
@@ -42,24 +47,41 @@
    *  记的是「到达时刻」不是产生时刻：重放的是连上那一刻的快照，可能比随后发出的历史请求读到的旧一点，
    *  但那之后新来的 usage 会排在 sync 后面补到，最终收敛到最新值，只差一瞬。
    *  重放期间先攒着，到 sync 只落最后一个，不把旧轮次的数一个个闪一遍（#88） */
-  let replayCtx = null;
+  let replayCtx = null, replayEnded = false;
   function liveCtx(used, total) {
     if (busReplay) { replayCtx = [used, total]; return; }
     view.ctxAt = Date.now();
     updateCtx(used, total);
   }
+  /** 主动切会话 / 整轮重连前对称清掉未完成的重放态，不触发滚底和权限重绘（避免 .replaying 遮罩或 guard2 残留） */
+  function resetReplayState() {
+    clearTimeout(endReplay.guard); clearTimeout(endReplay.guard2);
+    REPLAY_FLUSH.clear();
+    replayCtx = null;
+    replayEnded = false;
+    busReplay = false;
+    if (typeof busCatchup === "boolean") busCatchup = false;
+    liveEl.classList.remove("replaying");
+  }
   /** 续不上的重连：网关接着整轮重放。重放的是已经说过的过程（旧错误、已处理的确认卡、半截正文）：
    *  实时区先遮着，到 sync 一次揭开（#88）。sync 迟迟不来：2.5 秒先揭开（重放特别长时边放边看，同以前）；
    *  15 秒还没来（连接断在重放中途、再没续上）就按到头收尾，别让用量一直攒着不上屏、新回复不吐字 */
-  function beginReplay() {
+  function beginReplay(opts) {
+    const mask = !opts || opts.mask !== false;
+    if (typeof busCatchup === "boolean") busCatchup = !mask && !!(opts && opts.smooth);
     if (scrollRaf) { cancelAnimationFrame(scrollRaf); scrollRaf = 0; } // 不让旧轮次排的工具跟底挡住新一轮重放的跟底
     busReplay = true;
     // 新一轮重放开始：上一代没等到 sync 的用量缓冲作废。留着的话下一次 sync 会把旧值当成
     // 「刚更新的实时用量」写进视图，还把随后正确的历史用量挡在外面（0.6.9 #191-3）
     replayCtx = null;
-    liveEl.classList.add("replaying");
+    replayEnded = false;
     clearTimeout(endReplay.guard); clearTimeout(endReplay.guard2);
-    endReplay.guard = setTimeout(() => liveEl.classList.remove("replaying"), 2500);
+    if (mask) {
+      liveEl.classList.add("replaying");
+      endReplay.guard = setTimeout(() => liveEl.classList.remove("replaying"), 2500);
+    } else {
+      liveEl.classList.remove("replaying");
+    }
     endReplay.guard2 = setTimeout(() => { if (busReplay) endReplay(); }, 15000);
   }
   /** 整轮重放到头（sync）：攒着的正文一次画完、用量落定、遮着的实时区揭开，最后统一定位一次 */
@@ -70,9 +92,14 @@
     for (const f of REPLAY_FLUSH) f();
     REPLAY_FLUSH.clear();
     busReplay = false;
+    if (typeof busCatchup === "boolean") busCatchup = false;
     if (replayCtx) { const [u, tot] = replayCtx; replayCtx = null; liveCtx(u, tot); }
     liveEl.classList.remove("replaying");
     syncLivePerms();
+    if (typeof replayEnded === "boolean" && replayEnded) {
+      replayEnded = false;
+      if (typeof loadSessions === "function") loadSessions();
+    }
     // 补画排下的那次 rAF 不要了：下面这次同步定位就到底
     if (scrollRaf) { cancelAnimationFrame(scrollRaf); scrollRaf = 0; }
     scrollDown();
@@ -241,7 +268,6 @@
     view.pendNav = null;      // 用户明确打开某一页：上一次在途的锚点 / 续读意图不再适用
     resetView(id);
     if (!id) showWelcome();   // 新会话当场画首屏，不等重连回来——中间空着那一下就是闪
-    showFailNote(id);         // 切走期间它在后台失败了：回到这个会话时把网关层的报错补在最新处（FIND-006）
     view.jumpQ = id && jumpQ ? jumpQ : "";   // 从搜索结果点进来：历史加载完后跳到命中的那条
     view.jumpPages = 0;
     view.anchor = id && anchor ? anchor : "";
@@ -329,7 +355,7 @@
     catch (e) { if (gen === view.gen) { view.loading = false; toast(t("读取历史失败：{msg}", { msg: e.message }), true); } return; }
     if (gen !== view.gen) return;
     view.loading = false;
-    const page = renderItems(r.items || []);
+    const page = renderItems(r.items || [], { hasAgents: !!r.hasAgents });
     page.dataset.from = after; page.dataset.to = r.next;
     histEl.appendChild(page);
     view.next = r.next < r.size ? r.next : null;
@@ -379,6 +405,8 @@
       if (e.status === 404 && initial) {
         // 记着的会话已经不在了（删掉了 / 清过数据）：当新会话处理，回到欢迎页，别挂一条让人摸不着头脑的提示
         view.pendNav = null;
+        histEl.querySelector(".hist-loading")?.remove();
+        if (typeof draftSwap === "function") draftSwap(id, null);
         view.sessionId = null;
         view.title = ""; paintTitle(); renderSessions();   // 标题、侧栏高亮也别还挂着那个会话（审查 #48 S08-04）
         // 会话已经没了：上下文用量、钉住的型号跟着清零，别带进新对话还跨重启保存（0.6.9 审计 196-本地状态.1）
@@ -406,7 +434,7 @@
     const fresh = view.liveAt < sent;
     if (initial && fresh && "goal" in r) { view.goal = r.goal || null; renderRunStrip(); }
     if (initial && fresh && "tasks" in r) { view.tasks = r.tasks || null; renderRunStrip(); }
-    const page = renderItems(r.items || []);
+    const page = renderItems(r.items || [], { hasAgents: !!r.hasAgents });
     page.dataset.from = r.cursor;
     page.dataset.to = fwd ? r.next : initial ? r.size : before;
     olderEl.textContent = t("加载更早的消息");
@@ -635,6 +663,7 @@
 
   // ── 事件总线 ──────────────────────────────────────────────────────
   let es = null, lastEventId = "", helloCount = 0, busWatch = 0, busDropped = false;   // busDropped：上一条连接断过（不是换视图的主动重放）
+  let lastBusAt = Date.now(), busOpenAt = 0, lastStateSyncAt = 0;
 
   let busDownAt = 0, busKick = 0;
   // 自己重拨的等待：1.5 秒起步翻倍，封顶 30 秒——网关长期不在时不再每 1.5 秒敲一次（FIND-037）。
@@ -650,47 +679,74 @@
     busProbeAt = now;
     api("/api/status").catch(() => { if (!srv.connected && !srv.foreign) { gwDeadAt = Date.now(); setStatus(t("网关离线"), "err"); } });
   }
-  function connectBus(resume) {
+  function handleBusDrop(cur, reason) {
+    if (!cur || es !== cur || cur.dead) return;
+    cur.dead = true;
+    busOpenAt = 0;
+    busDropped = true;
+    if (typeof clearBusLag === "function") clearBusLag();
+    if (typeof busReplay === "boolean" && busReplay && typeof endReplay === "function") endReplay();
+    setConn(false);
+    // 一直连不上：多半是通知栏点了「停止」、网关服务没了，界面还开着就请壳把它拉起来（11-05 报告；服务在跑时壳那边什么也不做）
+    const now = Date.now();
+    if (!busDownAt) busDownAt = now;
+    if (now - busDownAt > 4000 && now - busKick > 10000 && !document.hidden && window.CCApp && window.CCApp.ensureGateway) { busKick = now; try { window.CCApp.ensureGateway(); } catch {} }
+    // 不让浏览器按服务端的 retry: 1500 一直原地重拨：关掉这条，自己按退避再拨（FIND-037）；拨上由 onopen 复位
+    try { cur.close(); } catch {}
+    clearTimeout(busWatch);
+    busWatch = setTimeout(() => connectBus(true, reason), busRetryDelay(busRetryN++));
+    probeGateway();
+  }
+  function abortHungBus(reason) { handleBusDrop(es, reason); }
+  function connectBus(resume, reason, idleMs) {
     // 新的连接已经由用户在开头：把上一轮排着的重拨定时器取消，否则过一会儿它会把刚建好的连接再断一次（0.6.9 审计 195-P.6）
     clearTimeout(busWatch); busWatch = 0;
+    if (typeof clearBusLag === "function") clearBusLag();
+    // 主动替换旧连接不会触发 es.onerror：对称收口未完成的重放态，避免 .replaying 或 busReplay 悬空
+    if (resume) {
+      if (typeof busReplay === "boolean" && busReplay && typeof endReplay === "function") endReplay();
+    } else {
+      busDropped = false;
+      if (typeof clearResumeTail === "function") clearResumeTail();
+      if (typeof resetReplayState === "function") resetReplayState();
+    }
     if (es) { try { es.close(); } catch {} }
+    busOpenAt = 0;
     if (srv.foreign) { es = null; return; }   // 浏览器从别的地址打开：/api 必然 403，别一直重拨（195-G.6）
     // 换视图要整轮重放：旧视图的游标作废，免得重拨时又带着它续传，新视图缺东西（审查 #50 S2-05）
     if (!resume) { lastEventId = ""; busRetryN = 0; }
     // 整轮重放时带上正在看的会话 / 轮次：网关先放它们，别的会话的长轮排后面（#188）
     const focus = !resume || !lastEventId ? [view.sessionId ? "focus=" + encodeURIComponent(view.sessionId) : "", view.runIds.size ? "run=" + encodeURIComponent([...view.runIds].slice(-64).join(",")) : ""].filter(Boolean).join("&") : "";
-    const url = "/api/events" + (resume && lastEventId ? "?since=" + encodeURIComponent(lastEventId) : focus ? "?" + focus : "");
+    if (typeof busPinging === "number") { busPinging = 0; busCid = ""; }
+    const whyQ = typeof reason === "string" && reason ? "why=" + encodeURIComponent(reason) + (idleMs > 0 ? "&idle=" + Math.round(idleMs) : "") : "";
+    const baseQ = resume && lastEventId ? "since=" + encodeURIComponent(lastEventId) : focus;
+    const qs = [baseQ, whyQ].filter(Boolean).join("&");
+    const url = "/api/events" + (qs ? "?" + qs : "");
+    busOpenAt = Date.now();
     const cur = es = new EventSource(url);
     // 关掉 / 换掉的旧连接上排队的事件还可能派发（OBS-002）：只认当前这条、且没被自己关掉。
     // 这里不把全局 es 置空：19-boot 的 refreshStatus 用 es && !srv.connected 判断「SSE 断、HTTP 通」
     cur.dead = false;
     es.onmessage = (m) => {
       if (es !== cur || cur.dead) return;
+      lastBusAt = Date.now();
+      busOpenAt = 0;   // 真正收到首帧（hello / 数据）才算握手完全通畅，兜住 onopen 后半开无帧的盲区
+      const probeVars = typeof busPinging === "number";
+      if (probeVars) busPinging = 0;
       if (m.lastEventId) lastEventId = m.lastEventId;
       let ev; try { ev = JSON.parse(m.data); } catch { return; }
+      if (ev && ev.type === "hello" && probeVars) busCid = typeof ev.cid === "string" ? ev.cid : "";
+      if (ev && ev.type === "pong") return;
       try { onBus(ev); } catch (e) { console.error(e); }
     };
     es.onopen = () => {
       if (es !== cur || cur.dead) return;
+      lastBusAt = Date.now();
       busRetryN = 0;
       gwDeadAt = 0;   // 连上了就是活的：断线文案从「生成不受影响」重新算
       clearTimeout(busWatch); busWatch = 0; busDownAt = 0; setConn(true);
     };
-    es.onerror = () => {
-      if (es !== cur || cur.dead) return;
-      cur.dead = true;
-      busDropped = true;
-      setConn(false);
-      // 一直连不上：多半是通知栏点了「停止」、网关服务没了，界面还开着就请壳把它拉起来（11-05 报告；服务在跑时壳那边什么也不做）
-      const now = Date.now();
-      if (!busDownAt) busDownAt = now;
-      if (now - busDownAt > 4000 && now - busKick > 10000 && !document.hidden && window.CCApp && window.CCApp.ensureGateway) { busKick = now; try { window.CCApp.ensureGateway(); } catch {} }
-      // 不让浏览器按服务端的 retry: 1500 一直原地重拨：关掉这条，自己按退避再拨（FIND-037）；拨上由 onopen 复位
-      try { cur.close(); } catch {}
-      clearTimeout(busWatch);
-      busWatch = setTimeout(() => connectBus(true), busRetryDelay(busRetryN++));
-      probeGateway();
-    };
+    es.onerror = () => handleBusDrop(cur);
   }
   function setConn(ok) {
     srv.connected = ok;
@@ -703,20 +759,84 @@
   /** 回前台把界面状态和网关对一遍（FIND-017）。HTTP 快照可能先于 SSE 尾帧到：
    *  忙闲和队列立即更新，气泡留给 SSE 收尾；如果流仍不派发，才超时退回历史。 */
   const RESUME_TAIL_MS = 2000;
-  let resumeRead = 0, resumeTail = 0, stateRev = 0;
-  function reconcileRunViews(askedAt, gen) {
+  // BUS_PING_MS：探针等回音的时间；BUS_IDLE_PING_MS：看得见的状态下多久没任何消息才去探（网关 10s 一次 hb，35s = 连丢 3 次）
+  const BUS_CONNECT_STALL_MS = 15000, BUS_LAG_GRACE_MS = 1500, STATE_SYNC_MS = 8000, BUS_PING_MS = 3000, BUS_IDLE_PING_MS = 35000;
+  let resumeRead = 0, resumeTail = 0, stateRev = 0, stateSyncSeq = 0;
+  let busCid = "", busPinging = 0, busPingSeq = 0, visibleSince = Date.now();
+  let busLagTimer = 0, busLagBoot = "", busLagSeq = 0, busLagStartSeq = 0;
+  function parseBusCursor(id) {
+    const m = typeof id === "string" && /^([0-9a-z]+)\.(\d+)$/.exec(id);
+    return m ? { boot: m[1], seq: Number(m[2]) } : null;
+  }
+  function clearBusLag() {
+    if (busLagTimer) { clearTimeout(busLagTimer); busLagTimer = 0; }
+    busLagBoot = ""; busLagSeq = 0; busLagStartSeq = 0;
+  }
+  function clearResumeTail() {
+    if (resumeTail) { clearTimeout(resumeTail); resumeTail = 0; }
+  }
+  function checkBusLag(s, gen) {
+    if (!s || srv.foreign || document.hidden) return;
+    if (typeof s.busBoot !== "string" || !s.busBoot || typeof s.busSeq !== "number") return;
+    if (typeof busReplay === "boolean" && busReplay) return;
+    if (typeof busOpenAt === "number" && busOpenAt > 0) return;
+    if (!es || es.readyState !== 1) return;
+    const cur = typeof lastEventId === "string" ? parseBusCursor(lastEventId) : null;
+    if (!cur) return;
+    if (s.busBoot !== cur.boot) {
+      clearBusLag();
+      if (typeof lastBusAt === "number") lastBusAt = Date.now();
+      if (typeof busDropped === "boolean") busDropped = true;
+      connectBus(true, "boot");
+      return;
+    }
+    if (s.busSeq <= cur.seq) {
+      if (busLagTimer && busLagBoot === s.busBoot) clearBusLag();
+      return;
+    }
+    if (busLagTimer && busLagBoot === s.busBoot) {
+      if (cur.seq <= busLagStartSeq) {
+        if (s.busSeq > busLagSeq) busLagSeq = s.busSeq;
+        return;
+      }
+    }
+    clearBusLag();
+    busLagBoot = s.busBoot;
+    busLagSeq = s.busSeq;
+    busLagStartSeq = cur.seq;
+    busLagTimer = setTimeout(() => {
+      const tBoot = busLagBoot, tSeq = busLagSeq, tStart = busLagStartSeq;
+      busLagTimer = 0; busLagBoot = ""; busLagSeq = 0; busLagStartSeq = 0;
+      if (gen !== view.gen || document.hidden || srv.foreign) return;
+      if (typeof busReplay === "boolean" && busReplay) return;
+      if (!es || es.readyState !== 1) return;
+      const nowCur = typeof lastEventId === "string" ? parseBusCursor(lastEventId) : null;
+      if (!nowCur) return;
+      if (nowCur.boot === tBoot && nowCur.seq <= tStart && nowCur.seq < tSeq) {
+        if (typeof lastBusAt === "number") lastBusAt = Date.now();
+        if (typeof busDropped === "boolean") busDropped = true;
+        connectBus(true, "lag");
+      }
+    }, BUS_LAG_GRACE_MS);
+  }
+  function reconcileRunViews(askedAt, gen, deferN = 0) {
     const live = new Set(srv.runs.map((r) => r.id));
     const missing = [...runViews].filter(([id, rv]) => rv.av && rv.startedAt && rv.startedAt < askedAt && !live.has(id));
     if (!missing.length) return;
+    clearTimeout(resumeTail);
     resumeTail = setTimeout(() => {
       resumeTail = 0;
       if (gen !== view.gen || document.hidden) return;
+      // 若增量续传或重放正在进行中（如 checkBusLag 刚触发 why=lag），顺延让 run_end 正常落位，不提前掐断降级整轮重放
+      const catching = (typeof busReplay === "boolean" && busReplay) || (typeof busOpenAt === "number" && busOpenAt > 0);
+      if (catching && deferN < 2) return reconcileRunViews(askedAt, gen, deferN + 1);
       const now = new Set(srv.runs.map((r) => r.id));
       let recover = false;
       for (const [id, rv] of missing) {
         if (runViews.get(id) !== rv || now.has(id)) continue;   // 已收到 run_end，或新的状态里仍有这一轮
         rv.timer?.stop();
-        rv.av.finish();
+        rv.av.finish(!view.sessionId, false);
+        if (!view.sessionId && typeof agStopAll === "function") agStopAll(Date.now());
         if (rv.av.empty) rv.av.remove();
         runViews.set(id, { startedAt: rv.startedAt, out: rv.out });
         runSid.delete(id);
@@ -728,18 +848,73 @@
       if (recover && view.sessionId) connectBus(false);
     }, RESUME_TAIL_MS);
   }
+  function hasLiveRunView() {
+    for (const rv of runViews.values()) if (rv && rv.av) return true;
+    return false;
+  }
+  function syncStateAndReconcile(read) {
+    const askedAt = Date.now(), gen = view.gen, rev = stateRev, syncSeq = ++stateSyncSeq;
+    if (typeof lastStateSyncAt === "number") lastStateSyncAt = askedAt;
+    if (typeof api === "function") {
+      api("/api/state").then((s) => {
+        if (!s || typeof s !== "object" || syncSeq !== stateSyncSeq || (read != null && read !== resumeRead) || gen !== view.gen || document.hidden) return;
+        if (rev !== stateRev) return;   // 期间 SSE 已送达更新状态：丢弃迟到 HTTP 快照，也不拿旧快照做对账与滞后判断
+        applyState(s);
+        if (typeof reconcileRunViews === "function") reconcileRunViews(askedAt, gen);
+        checkBusLag(s, gen);
+      }).catch(() => {});
+    }
+  }
+  function probeBus(why) {
+    if (busPinging || srv.foreign || document.hidden || !es || es.readyState !== 1) return;
+    if (typeof busOpenAt === "number" && busOpenAt > 0) return;
+    if (typeof busReplay === "boolean" && busReplay && why !== "idle") return;
+    if (!busCid && why !== "idle") return;
+    const cur = es, n = busPinging = ++busPingSeq;
+    const idle = Date.now() - lastBusAt;
+    const fail = (reason) => {
+      if (busPinging !== n || es !== cur || cur.dead || document.hidden) return;
+      busPinging = 0;
+      lastBusAt = Date.now();
+      busDropped = true;
+      connectBus(true, reason, idle);
+      syncStateAndReconcile();
+    };
+    if (busCid && typeof api === "function") {
+      api("/api/bus/ping?cid=" + encodeURIComponent(busCid) + "&n=" + n, { timeout: BUS_PING_MS })
+        .then((r) => { if (r && r.attached === false) fail("gone"); })
+        .catch(() => {});
+    }
+    setTimeout(() => fail("stall"), BUS_PING_MS);
+  }
   document.addEventListener("visibilitychange", () => {
     const read = ++resumeRead;
-    clearTimeout(resumeTail); resumeTail = 0;
-    if (document.hidden) return;
-    const askedAt = Date.now(), gen = view.gen, rev = stateRev;
-    api("/api/state").then((s) => {
-      if (!s || typeof s !== "object" || read !== resumeRead || gen !== view.gen || document.hidden) return;
-      if (rev === stateRev) applyState(s);   // 不用迟到的 HTTP 快照覆盖期间收到的 SSE 状态
-      reconcileRunViews(askedAt, gen);
-    }).catch(() => {});
-    if (!es || es.readyState !== 1) connectBus(true);
+    ++stateSyncSeq;
+    clearResumeTail();
+    clearBusLag();
+    if (document.hidden) { busPinging = 0; return; }
+    visibleSince = Date.now();
+    syncStateAndReconcile(read);
+    if (!es || es.readyState !== 1) {
+      if (typeof lastBusAt === "number") lastBusAt = Date.now();
+      connectBus(true, "vis");
+      return;
+    }
+    probeBus("resume");
   });
+  if (typeof setInterval === "function") setInterval(() => {
+    if (document.hidden || srv.foreign) return;
+    const now = Date.now();
+    if (es && (es.readyState === 0 || es.readyState === 1) && typeof busOpenAt === "number" && busOpenAt > 0 && now - busOpenAt > BUS_CONNECT_STALL_MS) {
+      if (typeof lastBusAt === "number") lastBusAt = now;
+      const why = es.readyState === 0 ? "connecting" : "nohello";
+      if (typeof abortHungBus === "function") abortHungBus(why);
+      else { busOpenAt = 0; if (typeof busDropped === "boolean") busDropped = true; connectBus(true, why); }
+      return;
+    }
+    if (srv.connected && es && es.readyState === 1 && now - Math.max(lastBusAt, visibleSince) > BUS_IDLE_PING_MS) probeBus("idle");
+    if (hasLiveRunView() && typeof lastStateSyncAt === "number" && now - lastStateSyncAt > STATE_SYNC_MS) syncStateAndReconcile();
+  }, 5000);
 
   // ── 维护者通知（经 cccodroid.net，网关验过签；见 gw/notices.mjs）：和更新说明同样的居中卡片 ──
   // 什么时候弹（用户 10-22 定）：正在用的时候不弹；打开应用、或从后台切回来时才看一眼。
@@ -909,6 +1084,15 @@
       case "run_end": refreshQuota(); return onRunEnd(ev);
       case "quota": case "billing": return refreshQuota();
       case "perm_mode":
+        if (ev.runId) {
+          const hit = srv.runs?.find((r) => r && r.id === ev.runId);
+          if (hit) hit.permMode = ev.mode;
+          if ((srv.run && srv.run.id === ev.runId) || (typeof view !== "undefined" && view.runIds?.has(ev.runId))) {
+            setPermChip(ev.mode);
+          }
+          refreshPlanActs();
+          return;
+        }
         state.settings.permissionMode = ev.mode;
         setPermChip(ev.mode);
         if ($("set-perm")) $("set-perm").value = ev.mode;
@@ -978,7 +1162,9 @@
   }
 
   function onHello(ev) {
+    const CATCHUP_SMOOTH_MAX = 400;   // 增量续传积压超过这么多条（长时间断开）就不逐字追了，按批一次落位
     helloCount++;
+    if (typeof clearBusLag === "function") clearBusLag();
     // 网关重启而 WebView 没刷新时 helloCount>1：boot 变了，按「刚打开」处理被中断的会话，
     // 否则「继续」卡只在会话列表里，眼前这页什么也没有（0.6.9 审计 195 恢复链）
     const bootRestart = helloCount > 1 && !!ev.boot && !!view.gwBoot && ev.boot !== view.gwBoot;
@@ -990,6 +1176,8 @@
       return;
     }
     if (ev.uiTag) uiTag = ev.uiTag;
+    const catchup = !!ev.resume && Number(ev.catchup) > 0;
+    if (catchup) beginReplay({ mask: false, smooth: !document.hidden && Number(ev.catchup) <= CATCHUP_SMOOTH_MAX });
     // 认领没建会话的草稿（#171/#172）：只在首次连接（重载、重开 App）或点了侧栏「没建会话的新对话」时做；
     // 平常点「新对话」是一张白纸，不把别的草稿拽进来
     const adoptDrafts = helloCount === 1 || view.adoptDrafts;
@@ -1006,7 +1194,11 @@
       if (typeof adoptLastSession === "function") adoptLastSession(ev.lastSessionId);
       if (typeof refreshStatus === "function") refreshStatus().catch(() => {});
     }
-    if (ev.resume) { calmStatus(t("已连接")); return; }
+    if (ev.resume) {
+      if (!catchup && typeof busReplay === "boolean" && busReplay && typeof endReplay === "function") endReplay();
+      calmStatus(t("已连接"));
+      return;
+    }
     beginReplay();
 
     // 续不上（首次连接 / 网关重启过 / 断太久）：本视图从头来 —— 历史重新取，
@@ -1022,7 +1214,7 @@
       view.sessionId = sid1;
       if (!sid1) view.runIds.add(ev.run.id);
       saveUiState();
-    } else if ((helloCount === 1 || bootRestart) && !ev.run && !view.sessionId && intrList(ev.interrupted).pop()?.sessionId) {
+    } else if ((helloCount === 1 || bootRestart) && !ev.run && !view.sessionId && !view.userNav && intrList(ev.interrupted).pop()?.sessionId) {
       // 刚打开、上一轮是被系统杀掉的：直接回到最近开始的那个会话，「继续」卡就挂在它底下；其余的在会话列表里标着
       // （最近那轮还没建会话就留在新会话页，「重发」卡在这里）
       const sid1 = intrList(ev.interrupted).pop().sessionId;
@@ -1059,11 +1251,18 @@
     if (sid) loadOlder(true);
     else if (!adopted && !(ev.run && keepRuns.has(ev.run.id))) showWelcome();
     renderInterrupted(ev.interrupted);   // resetView 清掉了 liveEl，重挂一次
+    // 后台失败提示（FIND-006）放到 onHello resetView 之后挂载，防止刚挂上就被 onHello 抹空
+    if (sid && typeof showFailNote === "function") showFailNote(sid);
     calmStatus(t("已连接"));
   }
-  /** 「已连接」「就绪」这类平静的状态：这个会话正在生成时不许盖掉「生成中」（审查 #51 第4项） */
+  /** 「已连接」「就绪」这类平静的状态：本会话在生成、等确认、有后台任务或别会话在跑时，不许把更具体的状态盖掉（审查 #51 第4项） */
   function calmStatus(text) {
-    if (isBusy()) setStatus(t("生成中…"), "live"); else setStatus(text, "ok");
+    const hasPerm = srv.runs?.some((r) => r.perms && r.perms.length) || (typeof PERMS !== "undefined" && [...PERMS.values()].some((it) => !it.done));
+    if (hasPerm) return;
+    if (isBusy()) setStatus(t("生成中…"), "live");
+    else if (srv.run?.idle) setStatus(idleStatus(srv.run.bg), "ok");
+    else if (srv.runs?.some((r) => !r.idle)) setStatus(t("另有 {n} 个会话在生成", { n: srv.runs.filter((r) => !r.idle).length }), "ok");
+    else setStatus(text, "ok");
   }
 
   // 这一轮画出来的消息记下 run 号；收尾时标上存没存稳（加书签时数「后面同样的话」要用，审查 #52 S2-02）
@@ -1072,10 +1271,26 @@
   // 更早的内容重开会话时照样从会话记录读回来；用户正在往上翻就不动，免得脚下被抽走
   const LIVE_MAX = 80;
   function trimLive() {
-    if (!stick) return;
+    // 窗口式看历史（view.next != null）时 #live 藏在后面，不能裁掉刚落盘的边界消息导致向下滚动断层
+    if (!stick || view.next != null) return;
     const done = [...liveEl.children].filter((el) => el.classList.contains("msg") && el.dataset.done);
     if (done.length <= LIVE_MAX) return;
-    for (const m of done.slice(0, done.length - LIVE_MAX)) { dropCards(m); m.remove(); }
+    const drop = done.slice(0, done.length - LIVE_MAX);
+    const removedRuns = new Set();
+    for (const m of drop) {
+      if (m.dataset.run) removedRuns.add(m.dataset.run);
+      dropCards(m); m.remove();
+    }
+    // 已被完全裁离 #live 且已收尾的旧轮次一并从 runViews/view.runIds 清理，防止长会话 Map 无限涨
+    if (removedRuns.size) {
+      const aliveRuns = new Set();
+      for (const el of liveEl.children) if (el.dataset?.run) aliveRuns.add(el.dataset.run);
+      for (const rid of removedRuns) {
+        if (aliveRuns.has(rid)) continue;
+        const rv = runViews.get(rid);
+        if (rv && !rv.av) { runViews.delete(rid); view.runIds.delete(rid); }
+      }
+    }
   }
   function onRunEnd(ev) {
     // retired：答完了、只剩后台任务，用户点了停止 / 立即发送把它整轮结束——回答是完整的，不算中断
@@ -1127,7 +1342,8 @@
     if (rv) srSay(ev.failed || ev.isError ? t("回复出错") : cut ? t("已中断") : t("回复完成"));
     trimLive();
     scrollDown();
-    loadSessions();
+    if (typeof busReplay === "boolean" && busReplay) replayEnded = true;
+    else loadSessions();
     if (!state.caps?.slashCommands?.length) loadCaps();
     // 一轮收尾：气泡已经画完，runViews 里只留开始时间给历史去重回用；计时器、输出计数和 AssistantView
     // 连同它攥着的工具卡闭包一起放掉，长会话不再一轮压一轮（FIND-042）
@@ -1320,8 +1536,16 @@
     view.runIds.delete(runId);
     for (const [cid, rid] of view.cidRuns) if (rid === runId) { view.cidRuns.delete(cid); view.cids.delete(cid); }
     const rv = runViews.get(runId);
-    if (rv) { rv.timer?.stop(); rv.av?.remove(); runViews.delete(runId); }
-    for (const m of chatEl.querySelectorAll(`.msg[data-run="${CSS.escape(runId)}"]`)) m.remove();
+    if (rv) {
+      rv.timer?.stop();
+      if (rv.av?.msgEl && typeof dropCards === "function") dropCards(rv.av.msgEl);
+      rv.av?.remove();
+      runViews.delete(runId);
+    }
+    for (const m of chatEl.querySelectorAll(`.msg[data-run="${CSS.escape(runId)}"]`)) {
+      if (typeof dropCards === "function") dropCards(m);
+      m.remove();
+    }
     for (const [id, it] of PERMS) if (it.runId === runId) { it.el?.remove(); PERMS.delete(id); }
     if (srv.run?.id === runId) { srv.run = null; pickViewRun(); }
     renderPermBar(); renderRunStrip(); renderQueue(); syncInterject();

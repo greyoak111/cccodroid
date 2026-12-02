@@ -151,7 +151,7 @@ function terminalHarness() {
   }
   const ctx = vm.createContext({
     TERM,
-    document: { documentElement: root, createElement: () => ({ className: '' }) },
+    document: { documentElement: root, createElement: () => ({ className: '', addEventListener() {} }) },
     window: { Terminal, FitAddon: { FitAddon: class {} } },
     $: id => { assert.equal(id, 'term-screens'); return { appendChild() {} }; },
     getComputedStyle: el => { assert.equal(el, root); themeReads++; return { getPropertyValue: key => colors[key] || '' }; },

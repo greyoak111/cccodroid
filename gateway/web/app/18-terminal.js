@@ -50,8 +50,17 @@
   // 首次加载 xterm 时连点两下顶栏入口：两次都拿到空列表、各建一个终端（审查 UI05-004）
   // 收起后再打开：上一次已经作废，重新开一次（closeTerm 清掉了 TERM.opening）
   function openTerm(opts = {}) {
-    if (TERM.opening) { MO.cancel(termEl); termEl.classList.remove("hidden"); raisePane("term"); return TERM.opening; }
-    const p = openTerm0(opts).finally(() => { if (TERM.opening === p) TERM.opening = null; });
+    if (TERM.opening) {
+      MO.cancel(termEl); termEl.classList.remove("hidden"); raisePane("term");
+      if (opts.cwd) TERM.pendCwd = opts.cwd;
+      return TERM.opening;
+    }
+    const p = openTerm0(opts).finally(() => {
+      if (TERM.opening === p) TERM.opening = null;
+      const cwd = TERM.pendCwd;
+      TERM.pendCwd = null;
+      if (cwd && !termEl.classList.contains("hidden") && !termEl._moLeave) openTerm({ cwd });
+    });
     return (TERM.opening = p);
   }
   async function openTerm0(opts = {}) {
@@ -79,20 +88,40 @@
   }
 
   function closeTerm() {
-    TERM.gen++; TERM.opening = null;
+    TERM.gen++; TERM.opening = null; TERM.pendCwd = null;
+    if (typeof tkStop === "function") tkStop();
     $("term-textview").classList.add("hidden");
     MO.hide(termEl, MO.paneOut());
     TERM.inst.get(TERM.cur)?.xt.blur();
     for (const a of TERM.inst.values()) termDetach(a);   // 收起了就不占连接，下次打开重连回放
   }
 
+  function disposeTermInst(id) {
+    const a = TERM.inst.get(id);
+    if (!a) return;
+    termDetach(a);
+    clearTimeout(a.timer); a.timer = 0;
+    clearTimeout(a.rt); a.rt = 0;
+    clearTimeout(a.outTimer); a.outTimer = 0;
+    clearTimeout(a.reconnTimer); a.reconnTimer = 0;
+    a.ro?.disconnect(); a.xt.dispose(); a.el.remove();
+    TERM.inst.delete(id);
+  }
+
   /** 手动登录：开一个新终端，网关替你敲好 claude auth login；授权码贴给 claude 自己的提示 */
   async function openLoginTerm(method) {
     const gen = ++TERM.gen;
+    TERM.opening = null; TERM.pendCwd = null;
     MO.cancel(termEl); termEl.classList.remove("hidden"); raisePane("term");
     try { await loadXterm(); } catch (e) { toast(t("终端组件加载失败：{msg}", { msg: e.message }), true); return; }
     if (gen !== TERM.gen) return;
-    try { const r = await api("/api/term/list"); if (gen !== TERM.gen) return; TERM.list = (r.terms || []).filter((x) => x.alive || TERM.inst.has(x.id)); } catch {}
+    try {
+      const r = await api("/api/term/list");
+      if (gen !== TERM.gen) return;
+      TERM.list = (r.terms || []).filter((x) => x.alive || TERM.inst.has(x.id));
+      const keep = new Set(TERM.list.map((x) => x.id));
+      for (const oldId of [...TERM.inst.keys()]) if (!keep.has(oldId)) disposeTermInst(oldId);
+    } catch {}
     if (gen !== TERM.gen) return;
     await newTerm({ gen, login: method === "console" ? "console" : true });
   }
@@ -112,9 +141,12 @@
     let r;
     try { r = await api("/api/term/new", { method: "POST", body: JSON.stringify({ cols, rows, ...(opts.login ? { login: opts.login } : {}), ...(opts.cwd ? { cwd: opts.cwd } : {}) }) }); }
     catch (e) { toast(t("新建终端失败：{msg}", { msg: e.message }), true); return; }
-    TERM.list.push(r.term);
-    // 建的途中面板被收起了：终端已经在网关那边，留在标签里，下次打开时再连（不给藏着的面板挂输出流、抢焦点）
-    if (gen !== TERM.gen) return;
+    // 建的途中面板被收起或切代：不重复 push 已有标签，也不给藏着的面板挂输出流（P2-31）
+    if (gen !== TERM.gen) {
+      if (r.term && !TERM.list.some((x) => x.id === r.term.id)) TERM.list.push(r.term);
+      return;
+    }
+    if (r.term && !TERM.list.some((x) => x.id === r.term.id)) TERM.list.push(r.term);
     TERM.cur = r.term.id;
     renderTermTabs();
     showTerm(r.term.id);
@@ -138,14 +170,23 @@
     // 关闭失败（网关出错）不能当成关掉了：标签和输出一删，里面的程序却还在跑，人也不知道（审查 C-008）
     // 404 = 网关已经不认识这个终端（重启过），本来就没了，照常清掉
     // 先断本地的输出流再发 kill：连接池满的时候 kill 请求排在它后面，等它就永远等不到（审查 #49 P2-7）
+    const gen = TERM.gen;
     const a = TERM.inst.get(id);
     if (a) termDetach(a);
     try { await api(`/api/term/${encodeURIComponent(id)}/kill`, { method: "POST", body: "{}" }); }
-    catch (e) { if (e.status !== 404) { toast(t("关闭终端失败：{msg}", { msg: e.message }), true); if (a && TERM.cur === id) termAttach(a); return; } }
-    if (a) { a.ro?.disconnect(); a.xt.dispose(); a.el.remove(); TERM.inst.delete(id); }
+    catch (e) {
+      if (e.status !== 404) {
+        toast(t("关闭终端失败：{msg}", { msg: e.message }), true);
+        if (gen === TERM.gen && a && termCurrent(a)) termAttach(a);
+        return;
+      }
+    }
+    disposeTermInst(id);
     TERM.list = TERM.list.filter((y) => y.id !== id);
     if (TERM.cur === id) TERM.cur = TERM.list.length ? TERM.list[TERM.list.length - 1].id : null;
     renderTermTabs();
+    // kill 在途期间面板若已收起，绝不能给隐藏面板私开新 SSE
+    if (gen !== TERM.gen || termEl.classList.contains("hidden") || termEl._moLeave) return;
     if (TERM.cur) showTerm(TERM.cur); else closeTerm();
   }
 
@@ -163,6 +204,13 @@
     });
   }
 
+  /** 幂等剥离括号粘贴控制序列（防嵌套序列如 \x1b[2\x1b[201~01~ 绕过单次正则，及系统原生粘贴绕过） */
+  function cleanTermPaste(s) {
+    let cur = String(s || ""), prev;
+    do { prev = cur; cur = cur.replace(/\x1b\[20[01]~/g, ""); } while (cur !== prev);
+    return cur;
+  }
+
   function mountTerm(id) {
     const el = document.createElement("div");
     el.className = "term-screen";
@@ -174,9 +222,18 @@
       // claude 打的 OSC 8 超链接（登录授权页等）：交给系统浏览器，别在 WebView 里开
       linkHandler: { activate: (e, uri) => openExternal(uri), allowNonHttpProtocols: false },
     });
+    if (typeof xt.paste === "function") { const rawPaste = xt.paste.bind(xt); xt.paste = (data) => rawPaste(cleanTermPaste(data)); }
     const fit = new window.FitAddon.FitAddon();
     xt.loadAddon(fit);
     xt.open(el);
+    // 系统键盘粘贴 / 长按粘贴 / Ctrl+Shift+V 同样走幂等过滤，防括号粘贴逃逸执行命令
+    el.addEventListener("paste", (e) => {
+      const text = e.clipboardData?.getData("text/plain");
+      if (text == null) return;
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      if (text) xt.paste(text);
+    }, true);
     const a = { id, el, xt, fit, es: null, ro: null, q: "", sending: Promise.resolve(), timer: 0, cols: 0, rows: 0,
       pendingOut: "", outTimer: 0 };
     TERM.inst.set(id, a);
@@ -262,7 +319,7 @@
     a.cols = a.rows = 0;   // 再连上时补发一次 resize（195-H.1）
   }
   function termAttach(a) {
-    if (a.es || a.exited) return;
+    if (a.es || a.exited || !termCurrent(a)) return;
     if (a.reconnTimer) { clearTimeout(a.reconnTimer); a.reconnTimer = 0; }
     const { id, xt } = a;
     const es = new EventSource(`/api/term/${encodeURIComponent(id)}/stream`);
@@ -302,21 +359,25 @@
       if (x) { x.alive = false; x.code = code; renderTermTabs(); }
     });
     // EventSource 收到 HTTP 502/503 会直接进入 CLOSED：先探 /api/term/list 确认终端真不在才判死，否则退避重连
-    let lost = false;
-    es.onopen = () => { lost = false; a.closedRetries = 0; };
+    es.onopen = () => {
+      a.lost = false;
+      a.closedRetries = 0;
+      const x = TERM.list.find((y) => y.id === id);
+      if (x && !a.exited && !x.alive) { x.alive = true; renderTermTabs(); }
+    };
     es.onerror = () => {
       if (a.es !== es) return;   // 已关闭或换过连接，不补提示
       if (es.readyState === EventSource.CLOSED) {
         a.es = null; es.close();
-        if (!lost) { lost = true; termOutput(a, "\r\n\x1b[2m" + t("[与网关的连接断了，正在重连…]") + "\x1b[0m\r\n"); }
+        if (!a.lost) { a.lost = true; termOutput(a, "\r\n\x1b[2m" + t("[与网关的连接断了，正在重连…]") + "\x1b[0m\r\n"); }
         const gen = TERM.gen;
         const wait = Math.min(5000, 1000 * (++a.closedRetries || (a.closedRetries = 1)));
         a.reconnTimer = setTimeout(async () => {
           a.reconnTimer = 0;
-          if (gen !== TERM.gen || a.es || a.exited || !TERM.inst.has(id)) return;
+          if (gen !== TERM.gen || a.es || a.exited || !TERM.inst.has(id) || !termCurrent(a)) return;
           try {
             const r = await api("/api/term/list");
-            if (gen !== TERM.gen || a.es || a.exited || !TERM.inst.has(id)) return;
+            if (gen !== TERM.gen || a.es || a.exited || !TERM.inst.has(id) || !termCurrent(a)) return;
             const found = (r.terms || []).find((y) => y.id === id);
             if (!found || found.alive === false) {
               a.exited = true;
@@ -338,7 +399,7 @@
         }, wait);
         return;
       }
-      if (!lost) { lost = true; termOutput(a, "\r\n\x1b[2m" + t("[与网关的连接断了，正在重连…]") + "\x1b[0m\r\n"); }
+      if (!a.lost) { a.lost = true; termOutput(a, "\r\n\x1b[2m" + t("[与网关的连接断了，正在重连…]") + "\x1b[0m\r\n"); }
     };
   }
 
@@ -513,8 +574,8 @@
       try { s = await navigator.clipboard.readText(); } catch {}
       if (gen !== TERM.gen || !termCurrent(a) || termCovered()) return;
       if (!s) s = prompt(t("粘贴到终端：")) || "";
-      // 剪贴板里自带的括号粘贴结束标记会提前结束粘贴，后面的内容被 shell 当命令执行（199-4.02）：去掉
-      if (s) a.xt.paste(s.replace(/\x1b\[20[01]~/g, ""));
+      // 剪贴板里自带的括号粘贴结束标记会提前结束粘贴，后面的内容被 shell 当命令执行（199-4.02）：幂等去掉
+      if (s) a.xt.paste(cleanTermPaste(s));
       return a.xt.focus();
     }
     // 方向键在应用光标模式（vim、less…）下要换成 ESC O x

@@ -108,6 +108,6 @@ test("lazy highlighting skips code removed by a later tail paint", async () => {
 
 test("live tail invokes the streaming rather than final budget", () => {
   const chat = fs.readFileSync(path.join(web, "app/02-chat-view.js"), "utf8");
-  assert.match(chat, /enhanceMd\(tail, true\)/);
+  assert.match(chat, /codeHighlightable\(text, true\)/);
   assert.ok(core.includes("window.hljs.highlight(text, { language: lang, ignoreIllegals: true })"));
 });

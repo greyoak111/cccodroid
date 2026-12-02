@@ -86,8 +86,8 @@ test("权限卡：缺 input 不再卡死；生效模式以网关回的 mode 为�
 
 test("底部确认条：单张敏感卡带风险说明给「允许」，配置类与计划/提问不给，「全部允许」不含敏感卡（用户 11-09）", () => {
   const line = (re) => { const m = src03.match(re); assert.ok(m, String(re)); return m[0]; };
-  const simpleSrc = line(/simple = \(it\) => [^;]+;/), quickSrc = line(/const quick = \(it\) => [^;]+;/);
-  const quick = new Function(`const ${simpleSrc} ${quickSrc} return quick;`)();
+  const simpleSrc = line(/simplePerm = \(it\) => [^;]+;/), quickSrc = line(/const quick = \(it\) => [^;]+;/);
+  const quick = new Function(`const ${simpleSrc} const simple = simplePerm; ${quickSrc} return quick;`)();
   const P = (tool, guard) => ({ p: { tool, guard, input: {} } });
   assert.equal(quick(P("Bash")), true);
   assert.equal(quick(P("mcp__device__clipboard_read", { cat: "device:clipboard", what: "" })), true);
@@ -96,9 +96,9 @@ test("底部确认条：单张敏感卡带风险说明给「允许」，配置�
   assert.equal(quick(P("Bash", { cat: "project", what: "/w" })), false);
   assert.equal(quick(P("ExitPlanMode")), false);
   assert.equal(quick(P("AskUserQuestion")), false);
-  // 条上要有卡片同一句风险说明；「全部允许」仍按 simple（不含敏感卡）
+  // 条上要有卡片同一句风险说明；「全部允许」仍按 simple（不含敏感卡）且带 data-ids 防 TOCTOU
   assert.ok(src03.includes('quick(list[0]) ? `<b>${t("敏感操作")}</b> ${esc(permGuardWhat(f.guard, f.input))}`'));
-  assert.ok(src03.includes('${list.every(simple) ? `<button class="pb-all">'));
+  assert.ok(src03.includes('${list.every(simple) ? `<button class="pb-all" data-ids='));
 });
 
 test("复制失败不再假报成功（两处调用点都看返回值）", () => {
@@ -173,8 +173,10 @@ test("移动端：从输入区按钮起手不算抽屉手势", () => {
 });
 
 test("app.js 加载失败时静态壳给重试提示（#182 S-02 网页端半）", () => {
-  assert.ok(indexHtml.includes("界面加载失败，点此重试"));
-  assert.ok(indexHtml.includes("location.reload()"));
+  const bootGuard = read("boot-guard.js");
+  assert.ok(indexHtml.includes('<script src="/boot-guard.js"></script>'));
+  assert.ok(bootGuard.includes("界面加载失败，点此重试"));
+  assert.ok(bootGuard.includes("location.reload()"));
 });
 
 test("f1 新增文案：九种语言的词典里都有（暂存的 i18n-f1.json 已灌进词典、移出仓库）", () => {

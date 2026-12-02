@@ -9,7 +9,7 @@ const has = (text, re, label) => assert.match(text, re, label);
 
 test("195-O.9 退出登录成功后刷新状态与额度；登录状态查询失败不清掉已显示的额度", () => {
   const s = src("09-settings.js");
-  has(s, /if \(r\.ok\) \{ refreshStatus\(\); qbLoad\(\); loadQuota\(\)\.catch/, "退出成功要撤额度");
+  has(s, /if \(r\.ok\) \{\s*refreshStatus\(\); qbLoad\(\); loadQuota\(\)\.catch/, "退出成功要撤额度");
   has(s, /if \(failed && QB\.cur && QB\.cur\.id === cur\.id\) return QB\.cur;/, "查询失败保留旧额度");
   has(s, /try \{ st = await api\("\/api\/login\/status"\); \} catch \{ failed = true; \}/, "区分失败与未登录");
 });
@@ -91,7 +91,7 @@ test("v0.7.12 会话里点 APK 直接走安装，不进压缩包浏览（.apk �
   has(s, /return vwInstallApk\(r\.path\);/, "APK 点开直接安装");
   has(s, /r\.kind === "archive"/, "APK 分支在压缩包浏览之前");
   // 真正比一次顺序：openPath 函数体里，安装分支必须先于 openViewer 出现
-  const a = s.indexOf("async function openPath(p) {"), b = s.indexOf("const onPathLink = ", a);
+  const a = s.indexOf("async function openPath(p"), b = s.indexOf("const onPathLink = ", a);
   assert.ok(a >= 0 && b > a, "openPath 与 onPathLink 边界");
   const body = s.slice(a, b);
   const iInst = body.indexOf("vwInstallApk"), iVw = body.indexOf("openViewer(");

@@ -134,17 +134,18 @@ if (/[?&](t|k)=/.test(location.search) || /[#&]k=/.test(location.hash)) history.
       stack.push({ el, kind, anchor: o.anchor || null, onClose: o.onClose, place: o.place, keep: !!o.keep, cover: !!o.cover, w0: innerWidth, from });
       sync();
       if (kind === "modal" && !again) requestAnimationFrame(() => { if (find(el) && top() === el) focusInto(el); });
-      if (!again) MO.enterOv(el, o.anchor);
+      if (!again) MO.enterOv(el, Array.isArray(o.anchor) ? o.anchor[0] : o.anchor);
       return el;
     }
+    const anchorHit = (a, t) => Array.isArray(a) ? a.some((x) => x && x.contains && x.contains(t)) : !!(a && a.contains && a.contains(t));
     // 锚点上开着的菜单（同一个按钮再点 = 收起）
-    const at = (anchor) => { const it = anchor && live().find((x) => x.anchor === anchor); return it ? it.el : null; };
+    const at = (anchor) => { const it = anchor && live().find((x) => x.anchor === anchor || (Array.isArray(x.anchor) && x.anchor.includes(anchor))); return it ? it.el : null; };
     const top = () => { const s = live(); return s.length ? s[s.length - 1].el : null; };
     function back() { const el = top(); if (!el) return false; close(el); return true; }
     // 点外面：从上往下关菜单，碰到点中的那层就停（菜单开在弹层里时，点弹层只关菜单）
     addEventListener("pointerdown", (e) => {
       for (const it of live().slice().reverse()) {
-        if (it.el.contains(e.target) || (it.anchor && it.anchor.contains && it.anchor.contains(e.target))) return;
+        if (it.el.contains(e.target) || anchorHit(it.anchor, e.target)) return;
         if (it.kind !== "menu") return;
         drop(it);
       }
@@ -243,7 +244,7 @@ if (/[?&](t|k)=/.test(location.search) || /[#&]k=/.test(location.hash)) history.
     function apply() {
       const p = pref(), v = p === "on" || (p === "auto" && !reduce.matches) ? "on" : "off";
       if (root.dataset.motion !== v) root.dataset.motion = v;
-      document.querySelectorAll("#seg-motion [data-mo]").forEach((b) => b.classList.toggle("on", b.dataset.mo === p));
+      document.querySelectorAll("#seg-motion [data-mo]").forEach((b) => { const on = b.dataset.mo === p; b.classList.toggle("on", on); b.setAttribute("aria-pressed", String(on)); });
     }
     function set(v) { try { localStorage.setItem("cc.motion", v); } catch {} apply(); }
     /** 现算帧播一次弹簧（给不挂 CSS 类的零散小件）：fn(p) → 样式对象；播完清掉，样式回到原样 */
@@ -320,9 +321,11 @@ if (/[?&](t|k)=/.test(location.search) || /[#&]k=/.test(location.hash)) history.
         break;
       }
       // 垫在下面：上面那个必须是定位元素才压得住替身（静态元素的 z-index 不起作用，fixed 的替身反倒画在它上面）
+      // 引用计数保存原始行内样式：250ms 内连切两次时，后一次不能把前一次垫上去的临时底色当成「原样」写死
       let lift = null;
       if (!above && top) {
-        lift = { pos: top.style.position, z: top.style.zIndex, bg: top.style.backgroundColor };
+        lift = top._moLift || (top._moLift = { n: 0, pos: top.style.position, z: top.style.zIndex, bg: top.style.backgroundColor });
+        lift.n++;
         { const b = solidBg(top); if (b) top.style.backgroundColor = b; }   // 透明底的新内容挡不住身后的替身（项目页换层同理）
         if (getComputedStyle(top).position === "static") top.style.position = "relative";
         if (!top.style.zIndex) top.style.zIndex = "1";
@@ -335,7 +338,17 @@ if (/[?&](t|k)=/.test(location.search) || /[#&]k=/.test(location.hash)) history.
         drop: [{ opacity: 1, transform: "none" }, { opacity: 0, transform: "translateY(16px)" }] }[kind];
       const dur = kind === "back" ? ms("snap") * .5 : k(170);
       const a = g.animate(fr, { duration: dur, easing: kind === "back" ? "cubic-bezier(.2,.8,.2,1)" : OUT, fill: "forwards" });
-      const fin = () => { g.remove(); if (lift) { top.style.position = lift.pos; top.style.zIndex = lift.z; top.style.backgroundColor = lift.bg; top.classList.remove("mo-lift"); } };
+      let done = false;
+      const fin = () => {
+        if (done) return;
+        done = true;
+        g.remove();
+        if (lift && --lift.n <= 0) {
+          delete top._moLift;
+          top.style.position = lift.pos; top.style.zIndex = lift.z; top.style.backgroundColor = lift.bg;
+          top.classList.remove("mo-lift");
+        }
+      };
       a.finished.then(fin, fin);
     }
     function unfrom(el) { el.style.removeProperty("--mo-from"); el.style.removeProperty("--mo-op"); }
@@ -522,7 +535,13 @@ if (/[?&](t|k)=/.test(location.search) || /[#&]k=/.test(location.hash)) history.
   }
   const shareIco = () => `<svg class="ico-share" viewBox="0 0 24 24">${ICONS.share}</svg>`;
 
-  function setStatus(text, cls) { chatStatus = [text, cls || ""]; if (!curPage) { subEl.textContent = text + (cls === "ok" ? archSub() : ""); subEl.className = cls || ""; } }
+  function syncSubRow() {
+    const row = $("sub-row"), ctx = $("sub-ctx");
+    if (!row) return;
+    row.classList.toggle("has-ctx", !!ctx && !ctx.classList.contains("hidden"));
+    row.classList.toggle("is-alert", subEl.classList.contains("err") || subEl.classList.contains("warn"));
+  }
+  function setStatus(text, cls) { chatStatus = [text, cls || ""]; if (!curPage) { subEl.textContent = text + (cls === "ok" ? archSub() : ""); subEl.className = cls || ""; syncSubRow(); } }
 
   // ── 跨刷新要记住的东西 ────────────────────────────────────────────
   //  界面代码一变网关就会让前端自动 reload（uiTag 机制）。要是会话号只存在内存里，
@@ -551,6 +570,9 @@ if (/[?&](t|k)=/.test(location.search) || /[#&]k=/.test(location.hash)) history.
   let stick = true, progTop = -1, touching = false, touchEndAt = 0;
   // 网关整轮重放（切会话 / 重连续不上）期间为真，到 sync 为止：那些是已经说过的话，正文直接整段显示，不再匀速吐一遍（#36）
   let busReplay = false;
+  // 前台小断线的增量续传（resume 且积压不多、页面可见）：其余照重放规矩（不弹动效、不抢状态、权限卡攒到 sync），
+  // 只有正文照常匀速吐字追上来，不再攒到 sync 一次砸出整坨
+  let busCatchup = false;
   // 重放期间等着画的正文：到 sync 一次画完再定位，别先按半截布局滚、正文随后再撑高（#88）
   const REPLAY_FLUSH = new Set();
   // 这次打开应用后进过的会话：再切回来不重播入场动画
@@ -629,7 +651,21 @@ if (/[?&](t|k)=/.test(location.search) || /[#&]k=/.test(location.hash)) history.
   // 默认给足长操作（LibreOffice 转换、组件安装之类）；要更快失败 / 知道会跑很久的调用自己传 { timeout }，0 = 不设上限。
   // 上传（/api/upload）和下载另走 fetch / 链接，不经过这里。
   const API_TIMEOUT = 10 * 60 * 1000;
+  // 冷启动易并发的只读接口前端单飞复用：避免同一时刻多处同时发 GET /api/login/status 或 /api/models
+  // 占满 WebView 的 6 条同源连接池，把历史会话与消息列表堵在队列里
+  const API_INFLIGHT = new Map();
+  const API_COALESCE = new Set(["/api/login/status", "/api/models"]);
   async function api(path, opts) {
+    const method = String((opts && opts.method) || "GET").toUpperCase();
+    if (method !== "GET") API_INFLIGHT.clear();
+    const canCoalesce = API_COALESCE.has(path) && (!opts || (method === "GET" && !opts.body && !opts.signal && opts.timeout === undefined));
+    if (canCoalesce && API_INFLIGHT.has(path)) return API_INFLIGHT.get(path);
+    const run = apiOnce(path, opts);
+    if (!canCoalesce) return run;
+    API_INFLIGHT.set(path, run);
+    return run.finally(() => { if (API_INFLIGHT.get(path) === run) API_INFLIGHT.delete(path); });
+  }
+  async function apiOnce(path, opts) {
     // X-CC-Lang：网关据此选提示语的语言（网关侧本地化见 claude-apk/i18n/HANDOFF.md）
     opts = Object.assign({}, opts);
     opts.headers = Object.assign({ "X-CC-Lang": I18N.lang }, opts.headers);
@@ -666,12 +702,14 @@ if (/[?&](t|k)=/.test(location.search) || /[#&]k=/.test(location.hash)) history.
   //   uiGet(键, 旧的 localStorage 键)：新位置没有就读旧位置（cc.navPins 这类以前存在本地的），写只写新位置。
   //   启动时 uiSync() 拉一次网关的：和镜像不一样就以网关为准，再通知各处重画（cc:ui 事件）
   const UIS = { d: (() => { try { const j = JSON.parse(localStorage.getItem("cc.ui")); return j && typeof j === "object" ? j : {}; } catch { return {}; } })() };
+  const uiKeyVer = new Map();
   function uiGet(k, legacy) {
     if (UIS.d[k] !== undefined) return UIS.d[k];
     if (legacy) { try { const v = JSON.parse(localStorage.getItem(legacy)); if (v != null) return v; } catch {} }
     return undefined;
   }
   function uiSet(k, v) {
+    uiKeyVer.set(k, (uiKeyVer.get(k) || 0) + 1);
     if (v == null) delete UIS.d[k]; else UIS.d[k] = v;
     try { localStorage.setItem("cc.ui", JSON.stringify(UIS.d)); } catch {}
     // 网关没存上：这里先显示的新样子只是本地镜像，重开会被网关的旧值盖回去，要说一声（#133）
@@ -698,16 +736,24 @@ if (/[?&](t|k)=/.test(location.search) || /[#&]k=/.test(location.hash)) history.
     e.preventDefault(); e.stopPropagation();
     EXT_OK.add(b.dataset.src);
     const i = document.createElement("img");
-    i.className = "md-img"; i.src = b.dataset.src; i.alt = b.dataset.alt || ""; i.referrerPolicy = "no-referrer";
+    i.className = "md-img"; i.src = b.dataset.src; i.alt = b.dataset.alt || ""; i.decoding = "async"; i.referrerPolicy = "no-referrer";
     b.replaceWith(i);
   }, true);
   async function uiSync() {
+    const snap = new Map(uiKeyVer);
     const d = await api("/api/ui").catch(() => null); if (!d || typeof d !== "object") return;
     for (const k of ["__proto__", "constructor", "prototype"]) if (Object.prototype.hasOwnProperty.call(d, k)) delete d[k];   // Object.assign 遇到它会改原型（11-03 审查 I-5）
     // 网关还没有、本地有（升级上来的第一次）：把本地的推上去，别被空的盖掉
     const up = {}; for (const k of Object.keys(UIS.d)) if (d[k] === undefined) up[k] = UIS.d[k];
     if (Object.keys(up).length) api("/api/ui", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(up) }).catch(() => {});
     const next = Object.assign({}, d, up);
+    // 在途期间被用户 uiSet 改过的键保留最新本地值，不被旧快照覆写（P2-26）
+    for (const [k, v] of uiKeyVer) {
+      if (snap.get(k) !== v) {
+        if (Object.prototype.hasOwnProperty.call(UIS.d, k)) next[k] = UIS.d[k];
+        else delete next[k];
+      }
+    }
     const changed = Object.keys(Object.assign({}, next, UIS.d)).filter((k) => JSON.stringify(next[k]) !== JSON.stringify(UIS.d[k]));
     if (!changed.length) return;
     UIS.d = next;
@@ -756,17 +802,23 @@ if (/[?&](t|k)=/.test(location.search) || /[#&]k=/.test(location.hash)) history.
   // file:// 网址 → 本机路径：模型常把路径包成 [路径](file:///…)，原样显示点不开。传进来的是转义过的文本；
   // %xx 先解码，解出引号、尖括号、控制字符的不认（要进 data-path 属性），返回转义好的路径或 null
   const fileUrlPath = (u) => {
+    if (!u || String(u).includes("\u0000")) return null;
     let p = u.replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&quot;/g, '"').replace(/&amp;/g, "&");
     try { p = decodeURIComponent(p); } catch { return null; }
     return /^\/[^/]/.test(p) && !/["'<>&`\u0000-\u001f]/.test(p) ? esc(p.replace(/:\d+(?::\d+)?$/, "")) : null;
   };
-  const pathLink = (p, line, label) =>
-    `<a class="fpath" data-path="${p}" href="#" title="${t("在查看器中打开")}">${label || p + (line || "")}</a>`;
+  // 带行号的（a.js:42、[a.js](/x/a.js#L42-L50)）记进 data-line：点开查看器滚到那一行
+  const pathLink = (p, line, label) => {
+    let ln = (/^:(\d+)/.exec(line || "") || [])[1] || "";
+    const rawP = p, h = /#L(\d+)(?:-L?\d+)?$/.exec(p);
+    if (h) { p = p.slice(0, h.index); ln = ln || h[1]; }
+    return `<a class="fpath" data-path="${p}" href="#" title="${t("在查看器中打开")}"${ln ? ` data-line="${ln}"` : ""}>${label || rawP + (line || "")}</a>`;
+  };
   // 行内公式：$…$、\(…\)、行内的 $$…$$。先于转义从原文里抠出来（换成 \u0001N\u0001），代码片段里的不认。
   // $ 的规矩照 pandoc：开头 $ 后面不能是空格；收尾 $ 前面不能是空格、后面不能紧跟数字或字母，
   // 中间不许再有 $。这样 $5 到 $10、$PATH:$HOME、$HOME 这类都不会被当成公式。
   function holdMath(s, keep) {
-    const put = (tex, raw) => "\u0001" + (keep.push(`<span class="math" data-tex="${esc(tex)}">${esc(raw)}</span>`) - 1) + "\u0001";
+    const put = (tex, raw) => "\u0001" + (keep.push({ tex, raw }) - 1) + "\u0001";
     return s.split(/(`[^`\n]+`)/).map((seg, i) => {
       if (i % 2) return seg;
       seg = seg.replace(/\$\$([^$\n]+?)\$\$/g, (raw, tex) => put(tex, raw))
@@ -803,36 +855,41 @@ if (/[?&](t|k)=/.test(location.search) || /[#&]k=/.test(location.hash)) history.
     // 这样 **`代码`** 这种跨着片段的加粗也能配上对，片段里的 * 也不会被当成强调
     const keep = [];
     const hold = (h) => "\u0000" + (keep.push(h) - 1) + "\u0000";
-    return esc(s)
-      // 图片：只有调用方给了解析函数（查看器预览按文件所在目录解析相对路径）才渲染；聊天里不认
-      .replace(/!\[([^\]]*)\]\(([^)\s]+)\)/g, (all, alt, u) =>
-        { if (!mdImg) return all;
-          const r = mdImg(u.replace(/&amp;/g, "&"));
-          if (typeof r === "object") return hold(`<button type="button" class="md-img-ext" data-src="${esc(r.src)}" data-alt="${alt}">${esc(r.label)}</button>`);
-          const src = safeImgSrc(r);
-          return src ? hold(`<img class="md-img" src="${esc(src)}" alt="${alt}" loading="lazy" referrerpolicy="no-referrer">`) : all; })
+    // 属性值里绝不展开 <span class="math">（双引号/尖括号会破坏 DOM 属性），仅还原为转义后的源码文本
+    const mathPlain = (x) => String(x).replace(/\u0001(\d+)\u0001/g, (_, n) => esc(maths[n].raw));
+    const mathRaw = (x) => String(x).replace(/\u0001(\d+)\u0001/g, (_, n) => maths[n].raw);
+    const mathSpan = (m) => `<span class="math" data-tex="${esc(m.tex)}">${esc(m.raw)}</span>`;
+    let out = esc(s)
+      // 代码片段先于图片/链接占位：避免行内代码里的 `![alt](x.png)` 被当成真实图片，也避免 \u0000 占位符落进属性里破坏边界
       .replace(/`([^`\n]+)`/g, (_, c) => {
         const m = c.match(/^((?:\/storage|\/sdcard|\/data|\/mnt)(?:\/[^\n]*?))(:\d+(?::\d+)?)?$/);
         const w = !m && wroteOf(c);
         return hold(m ? `<code>${pathLink(m[1], m[2], c)}</code>` : w ? `<code>${pathLink(w, "", c)}</code>` : `<code>${c}</code>`);
       })
-      // 链接里的路径按完整括号配平来取（0.6.9 审计 195-C.1），%xx 解码后进 data-path；
+      // 图片：只有调用方给了解析函数（查看器预览按文件所在目录解析相对路径）才渲染；聊天里不认
+      .replace(/!\[([^\]]*)\]\(([^)\s\u0000]+)\)/g, (all, alt, u) =>
+        { if (!mdImg) return all;
+          const r = mdImg(mathRaw(u).replace(/&amp;/g, "&"));
+          if (typeof r === "object") return hold(`<button type="button" class="md-img-ext" data-src="${esc(r.src)}" data-alt="${mathPlain(alt).replace(/\u0000/g, "")}">${esc(r.label)}</button>`);
+          const src = safeImgSrc(r);
+          return src ? hold(`<img class="md-img" src="${esc(src)}" alt="${mathPlain(alt).replace(/\u0000/g, "")}" loading="lazy" decoding="async" referrerpolicy="no-referrer">`) : all; })
+      // 链接里的路径按完整括号配平来取（0.6.9 审计 195-C.1），%xx 解码后进 data-path；禁止 \u0000 进 URL 破坏 href/data-path 属性边界
       // 带空格/括号的路径用 Markdown 的尖括号写法：[说明](</sdcard/My Files/a.pdf>)
-      .replace(/\[([^\]]+)\]\(&lt;(\/[^\n]*?)&gt;\)/g, (all, l, u) => { const p = fileUrlPath(u); return p ? hold(pathLink(p, "", l)) : all; })
-      .replace(/\[([^\]]+)\]\((\/(?:[^()\s]|\([^()\s]*\))+)\)/g, (all, l, u) => { const p = fileUrlPath(u); return p ? hold(pathLink(p, "", l)) : all; })
-      .replace(/\[([^\]]+)\]\(file:\/\/(\/(?:[^()\s]|\([^()\s]*\))+)\)/g, (all, l, u) => { const p = fileUrlPath(u); return p ? hold(pathLink(p, "", l)) : all; })
-      .replace(/\[([^\]]+)\]\((https?:\/\/(?:[^()\s]|\([^()\s]*\))+)\)/g, (_, l, u) => hold(`<a class="weblink" href="${u}" target="_blank" rel="noopener">${l}</a>`))
+      .replace(/\[([^\]]+)\]\(&lt;(\/[^\n\u0000]*?)&gt;\)/g, (all, l, u) => { const p = fileUrlPath(mathPlain(u)); return p ? hold(pathLink(p, "", l)) : all; })
+      .replace(/\[([^\]]+)\]\((\/(?:[^()\s\u0000]|\([^()\s\u0000]*\))+)\)/g, (all, l, u) => { const p = fileUrlPath(mathPlain(u)); return p ? hold(pathLink(p, "", l)) : all; })
+      .replace(/\[([^\]]+)\]\(file:\/\/(\/(?:[^()\s\u0000]|\([^()\s\u0000]*\))+)\)/g, (all, l, u) => { const p = fileUrlPath(mathPlain(u)); return p ? hold(pathLink(p, "", l)) : all; })
+      .replace(/\[([^\]]+)\]\((https?:\/\/(?:[^()\s\u0000]|\([^()\s\u0000]*\))+)\)/g, (_, l, u) => hold(`<a class="weblink" href="${mathPlain(u)}" target="_blank" rel="noopener">${l}</a>`))
       // 裸网址也能点（本机开发服务 http://127.0.0.1:端口 最常见）；句末标点不算
       .replace(/https?:\/\/[^\s<>"'`）)】」，。；、\u0000]+/g, (u) => {
         // 结尾的 * 也不算：**http://…** 这种加粗包着的网址，不然 ** 会进链接、点开 404
         const tail = (u.match(/[.,;:!?*]+$/) || [""])[0];
-        const h = u.slice(0, u.length - tail.length);
+        const h = mathPlain(u.slice(0, u.length - tail.length));
         return hold(`<a class="weblink" href="${h}" target="_blank" rel="noopener">${h}</a>`) + tail;
       })
       // 裸 file:///… 也认；句末标点、加粗的 * 不算（! ? 留着，文件名里可能有）；:行号 照 PATH_RE 显示在链接里
       .replace(/(^|[\s(（:：,，、;'"`“*])file:\/\/(\/[^\s<>"'`）)】」，。；、\u0000]+)/g, (all, pre, u) => {
         const tail = (u.match(/[.,;:*]+$/) || [""])[0], body = u.slice(0, u.length - tail.length);
-        const p = fileUrlPath(body);
+        const p = fileUrlPath(mathPlain(body));
         return p ? pre + hold(pathLink(p, (body.match(/:\d+(?::\d+)?$/) || [""])[0])) + tail : all;
       })
       .replace(PATH_SPACE_RE, (_, pre, p, line) => {
@@ -847,9 +904,11 @@ if (/[?&](t|k)=/.test(location.search) || /[#&]k=/.test(location.hash)) history.
       .replace(/\*\*\*([^*\n]+)\*\*\*/g, "<strong><em>$1</em></strong>")
       .replace(/\*\*([^*\n]+)\*\*/g, "<strong>$1</strong>")
       .replace(/(^|[\s(])\*([^*\n]+)\*/g, "$1<em>$2</em>")
-      .replace(/~~([^~\n]+)~~/g, "<del>$1</del>")
-      .replace(/\u0000(\d+)\u0000/g, (_, n) => keep[n])
-      .replace(/\u0001(\d+)\u0001/g, (_, n) => maths[n]);
+      .replace(/~~([^~\n]+)~~/g, "<del>$1</del>");
+    for (let pass = 0; pass < 3 && out.includes("\u0000"); pass++) {
+      out = out.replace(/\u0000(\d+)\u0000/g, (_, n) => keep[n]);
+    }
+    return out.replace(/\u0001(\d+)\u0001/g, (_, n) => mathSpan(maths[n]));
   }
 
   /** 支持标题/列表/表格/代码块/引用/分隔线；img(url) → 图片地址，给了才渲染 ![](…) */
@@ -866,85 +925,104 @@ if (/[?&](t|k)=/.test(location.search) || /[#&]k=/.test(location.hash)) history.
     + `<code${lang ? ` data-lang="${esc(lang.toLowerCase())}"` : ""}>${esc(buf.join("\n"))}</code></pre><button class="copy-btn">${t("复制")}</button></div>`;
   const mathBlock = (tex, raw) => `<div class="math math-d" data-tex="${esc(tex)}">${esc(raw)}</div>`;
   function renderMdLines(text) {
-    const lines = String(text).split("\n");
-    let out = "", inCode = false, codeBuf = [], codeLang = "", listType = null, inTable = false, tblRows = [];
-    let inMath = false, mathBuf = [];
+    const run = (src, depth) => {
+      const lines = String(src).split("\n");
+      let out = "", inCode = false, codeBuf = [], codeLang = "", inTable = false, tblRows = [];
+      let inMath = false, mathBuf = [], bqBuf = [];
 
-    const closeList = () => { if (listType) { out += `</${listType}>`; listType = null; } };
-    const flushTable = () => {
-      if (!inTable) return;
-      inTable = false;
-      if (!tblRows.length) return;
-      const cells = (r) => r.replace(/^\||\|$/g, "").split("|").map((c) => c.trim());
-      let html = '<div class="tbl-wrap"><table>';
-      tblRows.forEach((row, i) => {
-        if (/^\s*\|?[\s:|-]+\|?\s*$/.test(row) && i === 1) return;   // 分隔行
-        const tag = i === 0 ? "th" : "td";
-        html += "<tr>" + cells(row).map((c) => `<${tag}>${inlineMd(c)}</${tag}>`).join("") + "</tr>";
-      });
-      out += html + "</table></div>";
-      tblRows = [];
+      let lists = [], listGap = false;
+      const closeList = () => { while (lists.length) out += `</li></${lists.pop().type}>`; listGap = false; };
+      const indentOf = (s) => /^[ \t]*/.exec(s)[0].replace(/\t/g, "    ").length;
+      const listItem = (type, indent, startNum, li) => {
+        listGap = false;
+        while (lists.length && indent < lists[lists.length - 1].indent - 1) out += `</li></${lists.pop().type}>`;
+        const top = lists[lists.length - 1];
+        if (top && indent < top.indent + 2) {
+          if (top.type === type) { out += "</li>" + li; return; }
+          out += `</li></${lists.pop().type}>`;
+        }
+        out += (type === "ol" && startNum > 1 ? `<ol start="${startNum}">` : `<${type}>`) + li;
+        lists.push({ type, indent });
+      };
+      const flushTable = () => {
+        if (!inTable) return;
+        inTable = false;
+        if (!tblRows.length) return;
+        const cells = (r) => r.replace(/^\||\|$/g, "").split("|").map((c) => c.trim());
+        let html = '<div class="tbl-wrap"><table>';
+        tblRows.forEach((row, i) => {
+          if (i === 1 && /^[\s:|-]+$/.test(row)) return;   // 分隔行（先判 i === 1 且无重叠量词，避免长空格行 O(N²) 回溯）
+          const tag = i === 0 ? "th" : "td";
+          html += "<tr>" + cells(row).map((c) => `<${tag}>${inlineMd(c)}</${tag}>`).join("") + "</tr>";
+        });
+        out += html + "</table></div>";
+        tblRows = [];
+      };
+      const flushBq = () => {
+        if (!bqBuf.length) return;
+        const buf = bqBuf; bqBuf = [];
+        const body = depth < 8
+          ? run(buf.join("\n"), depth + 1)
+          : buf.map((l) => (l.trim() ? `<p>${inlineMd(l)}</p>` : "")).join("");
+        out += `<blockquote>${body}</blockquote>`;
+      };
+
+      for (const raw of lines) {
+        const fence = (inCode ? /^\s*```\s*$/ : /^\s*```\s*([^\s`]*)(?:\s+.*)?$/).exec(raw);
+        if (fence && !inMath) {
+          if (inCode) {
+            out += codeBlock(codeLang, codeBuf);
+            codeBuf = []; inCode = false;
+          } else { flushBq(); closeList(); flushTable(); inCode = true; codeLang = fence[1]; }
+          continue;
+        }
+        if (inCode) { codeBuf.push(raw); continue; }
+
+        // 公式块：独占一行的 $$…$$ / \[…\]，或者 $$ / \[ 开头、$$ / \] 收尾的多行
+        if (inMath) {
+          if (/^\s*(\$\$|\\\])\s*$/.test(raw)) { out += mathBlock(mathBuf.join("\n"), "$$" + mathBuf.join("\n") + "$$"); mathBuf = []; inMath = false; }
+          else mathBuf.push(raw);
+          continue;
+        }
+        const m1 = raw.match(/^\s*\$\$(.+?)\$\$\s*$/) || raw.match(/^\s*\\\[(.+?)\\\]\s*$/);
+        if (m1) { flushBq(); closeList(); flushTable(); out += mathBlock(m1[1], raw.trim()); continue; }
+        if (/^\s*(\$\$|\\\[)\s*$/.test(raw)) { flushBq(); closeList(); flushTable(); inMath = true; continue; }
+
+        if (/^\s*\|.*\|\s*$/.test(raw)) { flushBq(); closeList(); inTable = true; tblRows.push(raw.trim()); continue; }
+        flushTable();
+
+        const bq = raw.match(/^>\s?(.*)$/);
+        if (bq) { closeList(); bqBuf.push(bq[1]); continue; }
+        flushBq();
+
+        const h = raw.match(/^(#{1,4})\s+(.*)$/);
+        if (h) { closeList(); const lv = Math.min(h[1].length + 1, 4); out += `<h${lv}>${inlineMd(h[2])}</h${lv}>`; continue; }
+
+        if (/^\s*([-*_])\s*\1\s*\1[\s-*_]*$/.test(raw)) { closeList(); out += "<hr>"; continue; }
+
+        const ul = raw.match(/^\s*[-*+]\s+(.*)$/);
+        if (ul) {
+          const task = ul[1].match(/^\[([ xX])\]\s+(.*)$/);      // 任务清单 - [ ] / - [x]
+          listItem("ul", indentOf(raw), 0, task
+            ? `<li class="task"><input type="checkbox" disabled${task[1] === " " ? "" : " checked"}>${inlineMd(task[2])}`
+            : `<li>${inlineMd(ul[1])}`);
+          continue;
+        }
+        const ol = raw.match(/^\s*(\d+)[.)]\s+(.*)$/);
+        if (ol) { listItem("ol", indentOf(raw), Number(ol[1]), `<li>${inlineMd(ol[2])}`); continue; }
+
+        if (!raw.trim()) { if (lists.length) listGap = true; continue; }
+        // 列表项下面缩进的续行：仍属于这一项（空行隔开的另起一段）
+        if (lists.length && indentOf(raw) >= 2) { out += (listGap ? "<p>" : "<br>") + inlineMd(raw.trim()) + (listGap ? "</p>" : ""); listGap = false; continue; }
+        closeList();
+        out += `<p>${inlineMd(raw)}</p>`;
+      }
+      if (inCode && codeBuf.length) out += codeBlock(codeLang, codeBuf);
+      if (inMath && mathBuf.length) out += `<p>${esc("$$ " + mathBuf.join(" "))}</p>`;   // 流式中还没收尾的公式块，先按原文显示
+      flushBq(); flushTable(); closeList();
+      return out;
     };
-
-    for (const raw of lines) {
-      // 围栏后面可以带 info string（```js title="x"）：只把第一个词当语言，别因为后面还有字就认不出围栏，
-      // 否则正文会被当成代码、收尾围栏又把后面的正文吞进代码块（0.6.9 审计 196-聊天.6）。
-      // 代码块里只有不带 info 的围栏才算收尾，否则代码里以 ``` 开头的一行会被当成结束
-      const fence = (inCode ? /^\s*```\s*$/ : /^\s*```\s*([^\s`]*)(?:\s+.*)?$/).exec(raw);
-      if (fence && !inMath) {
-        if (inCode) {
-          out += codeBlock(codeLang, codeBuf);
-          codeBuf = []; inCode = false;
-        } else { closeList(); flushTable(); inCode = true; codeLang = fence[1]; }
-        continue;
-      }
-      if (inCode) { codeBuf.push(raw); continue; }
-
-      // 公式块：独占一行的 $$…$$ / \[…\]，或者 $$ / \[ 开头、$$ / \] 收尾的多行
-      if (inMath) {
-        if (/^\s*(\$\$|\\\])\s*$/.test(raw)) { out += mathBlock(mathBuf.join("\n"), "$$" + mathBuf.join("\n") + "$$"); mathBuf = []; inMath = false; }
-        else mathBuf.push(raw);
-        continue;
-      }
-      const m1 = raw.match(/^\s*\$\$(.+?)\$\$\s*$/) || raw.match(/^\s*\\\[(.+?)\\\]\s*$/);
-      if (m1) { closeList(); flushTable(); out += mathBlock(m1[1], raw.trim()); continue; }
-      if (/^\s*(\$\$|\\\[)\s*$/.test(raw)) { closeList(); flushTable(); inMath = true; continue; }
-
-      if (/^\s*\|.*\|\s*$/.test(raw)) { closeList(); inTable = true; tblRows.push(raw.trim()); continue; }
-      flushTable();
-
-      const h = raw.match(/^(#{1,4})\s+(.*)$/);
-      if (h) { closeList(); const lv = Math.min(h[1].length + 1, 4); out += `<h${lv}>${inlineMd(h[2])}</h${lv}>`; continue; }
-
-      if (/^\s*([-*_])\s*\1\s*\1[\s-*_]*$/.test(raw)) { closeList(); out += "<hr>"; continue; }
-
-      const bq = raw.match(/^>\s?(.*)$/);
-      if (bq) { closeList(); out += `<blockquote>${inlineMd(bq[1])}</blockquote>`; continue; }
-
-      const ul = raw.match(/^\s*[-*+]\s+(.*)$/);
-      if (ul) {
-        if (listType !== "ul") { closeList(); out += "<ul>"; listType = "ul"; }
-        const task = ul[1].match(/^\[([ xX])\]\s+(.*)$/);      // 任务清单 - [ ] / - [x]
-        out += task
-          ? `<li class="task"><input type="checkbox" disabled${task[1] === " " ? "" : " checked"}>${inlineMd(task[2])}</li>`
-          : `<li>${inlineMd(ul[1])}</li>`;
-        continue;
-      }
-      const ol = raw.match(/^\s*(\d+)[.)]\s+(.*)$/);
-      if (ol) {
-        // 带上起始编号：增量渲染会把一个列表切成几段，不带的话每段都从 1 数起
-        if (listType !== "ol") { closeList(); out += Number(ol[1]) > 1 ? `<ol start="${Number(ol[1])}">` : "<ol>"; listType = "ol"; }
-        out += `<li>${inlineMd(ol[2])}</li>`; continue;
-      }
-
-      if (!raw.trim()) { closeList(); continue; }
-      closeList();
-      out += `<p>${inlineMd(raw)}</p>`;
-    }
-    if (inCode && codeBuf.length) out += codeBlock(codeLang, codeBuf);
-    if (inMath && mathBuf.length) out += `<p>${esc("$$ " + mathBuf.join(" "))}</p>`;   // 流式中还没收尾的公式块，先按原文显示
-    flushTable(); closeList();
-    return out;
+    return run(text, 0);
   }
 
   // ── 本地图片内联（「拿出去」那条线）───────────────────────────────
@@ -961,6 +1039,7 @@ if (/[?&](t|k)=/.test(location.search) || /[#&]k=/.test(location.hash)) history.
     img.src = fileUrl(path);
     img.alt = path;
     img.loading = "lazy";
+    img.decoding = "async";
     img.addEventListener("click", () => openLightbox(path));
     img.addEventListener("error", () => {
       const a = document.createElement("a");
@@ -980,6 +1059,8 @@ if (/[?&](t|k)=/.test(location.search) || /[#&]k=/.test(location.hash)) history.
         if (!n.nodeValue || n.nodeValue.indexOf("/") < 0) return NodeFilter.FILTER_REJECT;
         for (let p = n.parentNode; p && p !== root; p = p.parentNode) {
           if (SKIP_TAGS.has(p.nodeName)) return NodeFilter.FILTER_REJECT;
+          // 行号代码表 / 行内 diff 是 div+span 拼的源码：里面的 "/assets/x.png" 是字面量，不能换成图
+          if (p.classList && (p.classList.contains("code-tbl") || p.classList.contains("tdiff"))) return NodeFilter.FILTER_REJECT;
         }
         return NodeFilter.FILTER_ACCEPT;
       },
@@ -1077,13 +1158,26 @@ if (/[?&](t|k)=/.test(location.search) || /[#&]k=/.test(location.hash)) history.
     $("lightbox-dl").innerHTML = shareIco() + esc(t("分享"));
     MO.cancel(lightboxEl); lightboxEl.classList.remove("hidden");
   }
+  function closeLightbox() {
+    if (lightboxEl.classList.contains("hidden")) return;
+    MO.hide(lightboxEl, "mo-out-fade", 170, () => {
+      if (lightboxEl.classList.contains("hidden")) {
+        $("lightbox-img").removeAttribute("src");
+        lightboxEl.dataset.path = "";
+      }
+    });
+  }
   lightboxEl.addEventListener("click", (e) => {
-    if (e.target === lightboxEl || e.target.id === "lightbox-close") MO.hide(lightboxEl, "mo-out-fade");
+    if (e.target === lightboxEl || e.target.id === "lightbox-close") closeLightbox();
     if (e.target.closest("#lightbox-dl")) shareFile(lightboxEl.dataset.path);
   });
   document.addEventListener("keydown", (e) => {
-    if (e.key === "Escape") MO.hide(lightboxEl, "mo-out-fade");
-  });
+    if (e.key === "Escape" && !lightboxEl.classList.contains("hidden")) {
+      e.preventDefault();
+      e.stopPropagation();
+      closeLightbox();
+    }
+  }, true);
 
   // 代码复制 + 图片点击（事件委托）
   const onCopyBtn = (e) => {
@@ -1098,7 +1192,7 @@ if (/[?&](t|k)=/.test(location.search) || /[#&]k=/.test(location.hash)) history.
   $("vw-body").addEventListener("click", onCopyBtn);   // 文件查看器里渲染的 Markdown 也有代码块
 
   // 回复 / 查看器里的本机路径：点了直接在应用内打开
-  async function openPath(p) {
+  async function openPath(p, line = 0) {
     const ok = typeof latest === "function" ? latest("openPath") : () => true;
     let r;
     try { r = await api("/api/file/stat?path=" + encodeURIComponent(p)); }
@@ -1119,13 +1213,13 @@ if (/[?&](t|k)=/.test(location.search) || /[#&]k=/.test(location.hash)) history.
     }
     // APK 也算压缩包（v0.7.9 起按 archive 分类），但会话里点它要的是安装，不是浏览包内（文件页有单独的「打开压缩包」按钮，两不耽误）
     if (r.kind === "archive" && /\.apk$/i.test(r.path) && canShare()) return vwInstallApk(r.path);
-    openViewer(r.path, r.kind, r.size);
+    openViewer(r.path, r.kind, r.size, line > 0 ? { line } : undefined);
   }
   const onPathLink = (e) => {
     const a = e.target.closest(".fpath");
     if (!a) return;
     e.preventDefault(); e.stopPropagation();
-    openPath(a.dataset.path);
+    openPath(a.dataset.path, +a.dataset.line || 0);
   };
   chatEl.addEventListener("click", onPathLink);
   $("vw-body").addEventListener("click", onPathLink);

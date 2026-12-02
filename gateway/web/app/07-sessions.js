@@ -14,7 +14,7 @@
       state.sessions = r.sessions || [];
       state.sessTotal = r.total || state.sessions.length;
       state.sessErr = "";
-      if (sess.q.trim()) resessSearch(); else renderSessions();
+      if (sess.q.trim() && curPage === "sessions") resessSearch(); else renderSessions();
       lineageDirty();
       return true;
     } catch (e) {
@@ -84,21 +84,37 @@
     return { n: runs.length + queue.length + intr.length, ask: runs.some((r) => r.perms && r.perms.length), live: runs.length > 0, intr: intr.length > 0 };
   }
   function liveSessCount() { return new Set(srv.runs.map((r) => r.sessionId).filter(Boolean)).size; }
+  /** 合并已落盘的 state.sessions 与「已拿到 sessionId 但列表还没刷到」的在跑轮次，避免新对话首轮切走后找不到入口 */
+  function sessionsWithLive() {
+    const base = state.sessions || [];
+    const seen = new Set(base.map((s) => s.id));
+    const extra = [];
+    for (const r of srv.runs || []) {
+      if (!r || !r.sessionId || seen.has(r.sessionId)) continue;
+      seen.add(r.sessionId);
+      const title = String(r.text || "").replace(/\s+/g, " ").trim().slice(0, 90) || t("新对话");
+      const ts = r.startedAt || Date.now();
+      extra.push({ id: r.sessionId, title, cwd: r.cwd || "", mtime: ts, created: ts, sizeKb: 0, pinned: 0, misc: false });
+    }
+    return extra.length ? [...extra, ...base] : base;
+  }
   function renderSessions() {
     renderSideRecent();
     renderSideNav();
     // 状态事件也会走这里；隐藏整页不建列表，重新进入时先画内存里的最新状态。
     if (!pageOn("sessions")) return;
     const box = $("session-list");
+    const setBox = (h) => { if (box._html !== h) { box._html = h; box.innerHTML = h; } };
     renderSessBar();
     $("sess-qbox").classList.toggle("hidden", sess.mode === "trash");
     $("sess-h").textContent = sess.mode === "trash" ? t("回收站") : t("对话");
     if (sess.mode === "trash") $("sess-flt-wrap").classList.add("hidden");
     if (sess.mode === "trash") return renderTrash(box);
     const q = sess.q.trim();
-    if (!q && !state.sessions.length) {
+    const allSessions = sessionsWithLive();
+    if (!q && !allSessions.length) {
       sess.visible = [];
-      box.innerHTML = state.sessErr ? sessErrRow() : '<div class="tiny">' + t("还没有历史会话。") + '</div>';
+      setBox(state.sessErr ? sessErrRow() : '<div class="tiny">' + t("还没有历史会话。") + '</div>');
       return;
     }
     // 空闲（答完了、只剩后台任务在跑）的不算「生成中」，单独标出来
@@ -114,15 +130,17 @@
     if (PJ.list.length) { FLT.none = [t("不在项目里"), (s) => !pjOfCwd(s.cwd)]; for (const p of PJ.list) FLT["p:" + p.id] = [p.name, (s) => { const q = pjOfCwd(s.cwd); return !!q && q.id === p.id; }]; }
     FLT.sched = [t("定时任务"), (s) => sids.has(s.id)];
     if (!FLT[sess.flt]) sess.flt = "all";
-    if (sess.flt !== "all" && !state.sessions.some(FLT[sess.flt][1])) sess.flt = "all";
-    $("sess-flt").innerHTML = Object.entries(FLT).filter(([k, f]) => k === "all" || state.sessions.some(f[1]))
+    if (sess.flt !== "all" && !allSessions.some(FLT[sess.flt][1])) sess.flt = "all";
+    $("sess-flt").innerHTML = Object.entries(FLT).filter(([k, f]) => k === "all" || allSessions.some(f[1]))
       .map(([k, f]) => `<button data-f="${esc(k)}" class="${sess.flt === k ? "on" : ""}">${esc(f[0])}</button>`).join("");
     $("sess-flt-wrap").classList.toggle("hidden", $("sess-flt").children.length < 2);
     const keep = FLT[sess.flt][1];
-    const nLive = state.sessions.filter(isLive).length;
+    const nLive = allSessions.filter(isLive).length;
     // 网关只给最近 150 个（加置顶）：数字和列表范围对得上，说清还有更早的（#178-3）
-    const more = Math.max(0, (state.sessTotal || 0) - state.sessions.length);
-    setPageSub("sessions", (more ? t("最近 {n} 个，共 {m} 个", { n: state.sessions.length, m: state.sessTotal }) : t("{n} 个", { n: state.sessions.length })) + (nLive ? " · " + t("{n} 个在跑", { n: nLive }) : ""));
+    const extraCount = allSessions.length - (state.sessions || []).length;
+    const totalCount = (state.sessTotal || (state.sessions || []).length) + extraCount;
+    const more = Math.max(0, totalCount - allSessions.length);
+    setPageSub("sessions", (more ? t("最近 {n} 个，共 {m} 个", { n: allSessions.length, m: totalCount }) : t("{n} 个", { n: allSessions.length })) + (nLive ? " · " + t("{n} 个在跑", { n: nLive }) : ""));
     // 一行一个：标题 + 等宽的时间/大小；点整行打开，「⋯」里是置顶、改名、导出、删除（和侧栏长按同一份菜单）
     const item = (s) => {
       const st = askSids.has(s.id) ? `<span class="badge warn">${t("等你确认")}</span>` : liveSids.has(s.id) ? `<span class="badge cur">${t("生成中")}</span>` : idleSids.has(s.id) ? `<span class="badge">${t("后台任务在跑")}</span>` : intrSids.has(s.id) ? `<span class="badge warn">${t("已中断")}</span>` : "";
@@ -150,16 +168,16 @@
       for (const s of state.sessions) if (!byId.has(s.id)) byId.set(s.id, s);
       const list = (sess.hits || state.sessions.filter((s) => s.title.toLowerCase().includes(needle))).filter((h) => keep(byId.get(h.id) || h));
       sess.visible = list.map((x) => x.id); pruneSel(); renderSessBar();
-      box.innerHTML = (sess.hitsErr
+      setBox((sess.hitsErr
           ? `<div class="tiny err">${esc(t("搜索失败：{msg}", { msg: sess.hitsErr }))} <button class="btn ghost sm" data-sess-search-retry>${esc(t("重试"))}</button></div>`
           : sess.hits ? "" : `<div class="tiny">${t("正在搜索对话内容…")}</div>`)
         + (list.length ? list.map(item).join("") : sess.hits ? `<div class="tiny">${t("没有找到包含「{q}」的会话。", { q: esc(q) })}</div>` : "")
-        + (sess.hits && sess.hitsTotal > sess.hits.length ? `<div class="tiny">${t("只显示前 {n} 个，一共命中 {m} 个，换个更具体的词试试", { n: sess.hits.length, m: sess.hitsTotal })}</div>` : "");
+        + (sess.hits && sess.hitsTotal > sess.hits.length ? `<div class="tiny">${t("只显示前 {n} 个，一共命中 {m} 个，换个更具体的词试试", { n: sess.hits.length, m: sess.hitsTotal })}</div>` : ""));
       return;
     }
     // 分组：置顶在最前，其余按时间；每组标题可点击折叠，收起时仍露出当前会话
     const groups = [];
-    const shown = state.sessions.filter(keep);
+    const shown = allSessions.filter(keep);
     const pins = shown.filter((s) => s.pinned);
     if (pins.length) groups.push({ key: "pin", label: t("置顶"), list: pins });
     // 杂项（测试、试模型这类用完即弃的）收在最后一组，组名右边可一键全移进回收站
@@ -184,7 +202,7 @@
     }
     if (more) html += `<div class="tiny">${t("更早的 {n} 个没列出来，搜索标题或内容能找到", { n: more })}
       <button class="btn ghost sm" data-sess-more>${esc(t("再显示 {n} 个", { n: Math.min(150, more) }))}</button></div>`;
-    box.innerHTML = (state.sessErr ? sessErrRow(true) : "") + html;
+    setBox((state.sessErr ? sessErrRow(true) : "") + html);
   }
 
   /** 选中的会话必须仍在当前可见集合里：筛选/折叠/刷新后把看不见的剪掉 */
@@ -277,8 +295,9 @@
   function renderTrash(box) {
     // 没读到和真的空分开说（#178-5）
     const err = sess.trashErr ? `<div class="tiny err">${esc(t("回收站没读到：{msg}", { msg: sess.trashErr }))} <button class="btn ghost sm" data-sess-retry>${esc(t("重试"))}</button></div>` : "";
-    if (!sess.trash.length) { box.innerHTML = err || '<div class="tiny">' + t("回收站是空的。") + '</div>'; return; }
-    box.innerHTML = err + sess.trash.map((m) => `
+    const next = !sess.trash.length
+      ? (err || '<div class="tiny">' + t("回收站是空的。") + '</div>')
+      : err + sess.trash.map((m) => `
       <div class="item" data-id="${esc(m.id)}">
         <div class="it-title">${esc(m.title || m.id)}</div>
         <div class="it-meta">
@@ -290,6 +309,7 @@
           <button data-a="purge">${t("彻底删除")}</button>
         </div>
       </div>`).join("");
+    if (box._html !== next) { box._html = next; box.innerHTML = next; }
   }
 
   /** 成功返回 true，失败返回错误（同 loadSessions，「刷新列表」在回收站里刷的是回收站） */

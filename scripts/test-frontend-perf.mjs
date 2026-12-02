@@ -12,6 +12,8 @@ import { once } from "node:events";
 import { startFrontendPerfServer } from "../gateway/tests/fixtures/frontend-perf-server.mjs";
 
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
+// 性能预算：门槛按本机无头 Chromium 基线留余量；更慢的机器可用环境变量放宽
+const BUDGET = { openMs: +process.env.PERF_OPEN_MS || 300, tickP95: +process.env.PERF_TICK_P95_MS || 20 };
 async function until(fn, label, timeout = 15000) {
   const end = Date.now() + timeout; let value;
   while (Date.now() < end) { value = await fn(); if (value) return value; await sleep(40); }
@@ -72,7 +74,7 @@ async function navigate(url) {
   await cdp.call("Page.navigate", { url });
   await until(() => loads > before, "fixture page load");
 }
-const check = (name, value, detail = {}) => { assert.ok(value, name + " " + JSON.stringify(detail)); checks.push({ name, ...detail }); console.log("PASS " + name); };
+const check = (name, value, detail = {}) => { assert.ok(value, name + " " + JSON.stringify(detail)); checks.push({ name, ...detail }); console.log("PASS " + name + (detail.budget ? " " + JSON.stringify(detail) : "")); };
 const evaluate = fn => cdp.eval("(" + fn.toString() + ")()");
 const click = selector => cdp.eval("document.querySelector(" + JSON.stringify(selector) + ").click()");
 async function openSession(sid, expected) {
@@ -81,7 +83,20 @@ async function openSession(sid, expected) {
 }
 try {
   fixture = await startFrontendPerfServer();
-  const clean = Object.fromEntries(Object.entries(process.env).filter(([k]) => !/^(CCAPP_|CLAUDE_CODE_|ANTHROPIC_)/.test(k)));
+  const LOADER_SHIM_VARS = process.env.CCAPP_EXEC === "loader"
+    ? new Set(["CCAPP_EXEC", "CCAPP_LD", "CCAPP_BIONIC_PRELOAD", "CCAPP_GLIBC_LIB", "CCAPP_GLIBC_PRELOAD"])
+    : new Set();
+  const clean = Object.fromEntries(Object.entries(process.env).filter(([k]) => LOADER_SHIM_VARS.has(k) || !/^(CCAPP_|CLAUDE_CODE_|ANTHROPIC_)/.test(k)));
+  const loaderBin = process.env.CCAPP_LOADER_BIN ? path.resolve(process.env.CCAPP_LOADER_BIN) : "";
+  if (clean.PATH) {
+    clean.PATH = clean.PATH.split(":").filter((d) => {
+      if (!d) return false;
+      const norm = path.resolve(d);
+      if (loaderBin && norm === loaderBin) return false;
+      if (path.basename(norm) === "loader-bin") return false;
+      return true;
+    }).join(":");
+  }
   const profile = path.join(tmp, "p");
   browser = spawn(process.env.CHROMIUM_BIN || "chromium-headless", [
     "--headless=new", "--no-sandbox", "--disable-gpu", "--disable-dev-shm-usage", "--no-zygote",
@@ -94,7 +109,10 @@ try {
   ], { env: { ...clean, HOME: tmp, TMPDIR: tmp }, stdio: ["ignore", "ignore", "pipe"], detached: true });
   browser.on("error", e => { launchError = e; }); browser.stderr.on("data", b => { stderr = (stderr + b).slice(-6000); });
   const port = await until(async () => {
-    if (launchError) throw launchError; if (browser.exitCode !== null) throw new Error("Chromium exited: " + stderr);
+    if (launchError) throw launchError;
+    if (browser.exitCode !== null || browser.signalCode !== null) {
+      throw new Error(`Chromium exited (code=${browser.exitCode}, signal=${browser.signalCode}): ${stderr}`);
+    }
     try { return Number((await fs.readFile(path.join(profile, "DevToolsActivePort"), "utf8")).split("\n")[0]); } catch { return false; }
   }, "Chromium startup");
   const targets = await (await fetch("http://127.0.0.1:" + port + "/json/list")).json();
@@ -115,7 +133,9 @@ try {
   const booted = await cdp.eval("!!(window.__cc?.srv.connected && __cc.state.sessions.length)");
   check("real app boots using only synthetic loopback APIs", booted && blocked.length === 0, { chromium: await cdp.eval("navigator.userAgent.match(/Chrome\\/([\\d.]+)/)?.[1]"), blocked });
 
-  await openSession("synthetic-tools", 760);
+  const open760 = await cdp.eval(`new Promise(res => { const at = performance.now(); __cc.openSession("synthetic-tools");
+    const poll = () => { const h = document.querySelector("#hist .tg-head"); if (h && h.textContent.includes("760")) res(performance.now() - at); else setTimeout(poll, 2); }; poll(); })`);
+  check(`760-step history opens within ${BUDGET.openMs}ms`, open760 < BUDGET.openMs, { budget: true, openMs: Math.round(open760) });
   check("760-step folded group creates no full card tree", await cdp.eval("document.querySelectorAll('#hist .tool').length <= 1"));
   await click("#hist .tg-head");
   const history = await evaluate(() => {
@@ -128,7 +148,9 @@ try {
     return { reachable: seen.size, maxCards };
   });
   check("all 760 steps remain reachable with forty-card windows", history.reachable === 760 && history.maxCards === 40, history);
-  const live = await evaluate(() => {
+  // 实时轮次的步骤组按帧合批：派完事件先等一帧再查 DOM
+  const live = await evaluate(async () => {
+    const frame = () => new Promise(r => requestAnimationFrame(() => r()));
     __cc.bus({ type: "run_start", runId: "synthetic-run", sessionId: "synthetic-tools", startedAt: Date.now(), text: "Synthetic live" });
     __cc.bus({ type: "tool_result", runId: "synthetic-run", id: "pre-result", ok: false, text: "Result before invocation" });
     __cc.bus({ type: "tool_use", runId: "synthetic-run", id: "pre-result", name: "Read", input: { path: "/synthetic/first" } });
@@ -136,6 +158,7 @@ try {
       __cc.bus({ type: "tool_use", runId: "synthetic-run", id: "live-" + i, name: "Read", input: { path: "/synthetic/" + i } });
       __cc.bus({ type: "tool_result", runId: "synthetic-run", id: "live-" + i, ok: true, text: "Done" });
     }
+    await frame();
     return [...document.querySelectorAll("#live .tool.open .tool-body")].some(el => el.textContent.includes("Result before invocation") && el.getClientRects().length);
   });
   check("result-before-invocation failure remains exposed after group growth", live);
@@ -148,23 +171,49 @@ try {
   });
   const nested = await evaluate(() => [...document.querySelectorAll("#live .tool-sub .perm")].filter(el => el.getClientRects().length).length);
   check("old and newly-created nested permission cards reveal their exact steps", nested === 2, { nested });
-  const lateChild = await evaluate(() => {
+  const lateChild = await evaluate(async () => {
+    const frame = () => new Promise(r => requestAnimationFrame(() => r()));
     __cc.bus({ type: "tool_use", runId: "synthetic-run", id: "late-parent", name: "Agent", input: { prompt: "Synthetic late child parent" } });
     __cc.bus({ type: "tool_use", runId: "synthetic-run", parent: "late-parent", id: "late-child", name: "Read", input: { path: "/synthetic/late-child" } });
+    await frame();
     const group = document.querySelector("#live .tgroup"), newer = [...group.querySelectorAll(".tg-page")].at(-1);
     for (let i = 0; i < 10 && !newer.hidden; i++) newer.click();
     const parent = [...document.querySelectorAll("#live .tool")].find(el => el.querySelector(".tool-arg")?.textContent === "Synthetic late child parent");
     parent.querySelector(".ts-head").click();
     const child = parent.querySelector(".tool-sub .tool");
     for (let i = 0; i < 60; i++) __cc.bus({ type: "tool_use", runId: "synthetic-run", id: "after-child-" + i, name: "Read", input: { path: "/synthetic/after-child-" + i } });
+    await frame();
     const parked = !parent.isConnected && !child.isConnected;
     __cc.bus({ type: "tool_result", runId: "synthetic-run", id: "late-child", ok: false, text: "Synthetic late child failure" });
+    await frame();
     const visible = child.isConnected && !!child.querySelector(".tool-body").getClientRects().length && child.textContent.includes("Synthetic late child failure");
     child.querySelector(".tool-head").click();
     __cc.bus({ type: "tool_use", runId: "synthetic-run", id: "after-dismiss", name: "Read", input: {} });
+    await frame();
     return { parked, visible, released: !parent.isConnected };
   });
   check("late nested failure remounts a parked parent and dismissing it releases the page exception", lateChild.parked && lateChild.visible && lateChild.released, lateChild);
+
+  const stream = await evaluate(() => new Promise(resolve => {
+    const real = window.setTimeout, ticks = [];
+    window.setTimeout = function (fn, ms, ...rest) {
+      if (ms === 33 && typeof fn === "function") { const f = fn; fn = function (...a) { const at = performance.now(); try { return f.apply(this, a); } finally { ticks.push(performance.now() - at); } }; }
+      return real.call(window, fn, ms, ...rest);
+    };
+    const para = i => `第 ${i} 段：**流式**正文和 \`inline code\`，再来一句长一点的中文描述用来撑开行宽，看看换行与冻结。\n\n- 列表项 ${i}\n  - 嵌套项\n\n`;
+    const code = "```js\n" + "const x = 1; // comment\n".repeat(20) + "```\n\n";
+    let i = 0;
+    const push = () => {
+      if (i < 240) { __cc.bus({ type: "delta", runId: "synthetic-run", text: i % 30 === 29 ? code : para(i) }); i++; real(push, 16); return; }
+      real(() => {
+        window.setTimeout = real;
+        const s = ticks.slice().sort((a, b) => a - b), q = p => +(s[Math.min(s.length - 1, Math.floor(s.length * p))] || 0).toFixed(2);
+        resolve({ ticks: s.length, p50: q(0.5), p95: q(0.95), max: +(s.at(-1) || 0).toFixed(2), chars: [...document.querySelectorAll("#live .txt")].at(-1)?.textContent.length || 0 });
+      }, 1500);
+    };
+    push();
+  }));
+  check(`streaming tick p95 stays under ${BUDGET.tickP95}ms on a long answer`, stream.ticks > 20 && stream.p95 < BUDGET.tickP95, { budget: true, ...stream });
 
   for (const outcome of ["success", "failure"]) {
     fixture.state.agentHold = true; fixture.state.agentFailure = outcome === "failure";

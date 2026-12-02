@@ -218,7 +218,13 @@
       const act = e.target.dataset && e.target.dataset.act;
       if (act === "login") startLogin(p, "claudeai");
       else if (act === "login-console") startLogin(p, "console");
-      else if (act === "cancel") post("/api/login/cancel").then(() => renderProvCard());
+      else if (act === "cancel") {
+        const mine = $("login-state");
+        stopLoginWatch();
+        post("/api/login/cancel")
+          .then(() => { if (state.provView === p.id && (!mine || mine === $("login-state"))) renderProvCard(); })
+          .catch((err) => { if (state.provView === p.id && (!mine || mine === $("login-state"))) toast((err && err.message) || "?", true); });
+      }
       else if (act === "logout") logout(p);
       else if (act === "use") useProvider(p);
     };
@@ -389,9 +395,12 @@
     try {
       const r = await post("/api/login/logout").catch((e) => ({ ok: false, output: e.message }));
       toast(r.ok ? t("已退出登录") : t("退出失败：{msg}", { msg: r.output || r.message || "" }), !r.ok);
-      renderProvCard();
-      // 退出成功后顶栏 / 用量页的额度要跟着撤掉，不能留着上一个账户的数（195-O.9）
-      if (r.ok) { refreshStatus(); qbLoad(); loadQuota().catch(() => {}); }
+      // 退出成功后顶栏 / 侧栏 / 用量页的账户与额度统一撤掉，不能留着上一个账户的数（195-O.9）
+      if (r.ok) {
+        refreshStatus(); qbLoad(); loadQuota().catch(() => {});
+        if (typeof acctLogged !== "undefined") { acctLogged = false; acctEmail = ""; acctWeek = null; acctEmailAt = 0; }
+      }
+      if (state.provView === p.id) renderProvCard();
     } finally { logout._busy = false; }
   }
 
@@ -613,7 +622,7 @@
     el.className = "qcard";
     el.setAttribute("role", "dialog");
     el.setAttribute("aria-label", t("额度速览"));   // 不抢焦点的浮卡，不是模态，不加 aria-modal
-    OV.open(el, { anchor: ctxBar, place: qcPlace, keep: true, onClose: () => { if (qcEl === el) qcEl = null; } });
+    OV.open(el, { anchor: [ctxBar, $("sub-ctx")], place: qcPlace, keep: true, onClose: () => { if (qcEl === el) qcEl = null; } });
     el.addEventListener("click", (e) => {
       const a = e.target.closest("[data-qc]");
       if (!a) return;

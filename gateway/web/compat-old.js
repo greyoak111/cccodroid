@@ -63,6 +63,43 @@
     }
     return s;
   }
+  function anchorBefore(s, from) {
+    // 若 :has(...) 位于 :is(..., :has(...)) / :where(...) / :not(...) 内部，先定位未闭合的 '('，
+    // 合并外层前缀与当前分支内的前置选择器，避免截出 ".tool:is(.open," 之类的非法选择器（P2-21）
+    let d = 0, openPos = -1;
+    for (let i = from - 1; i >= 0; i--) {
+      const c = s[i];
+      if (c === ")") d++;
+      else if (c === "(") {
+        if (d > 0) d--;
+        else { openPos = i; break; }
+      }
+    }
+    if (openPos < 0) {
+      const a = stripHas(s.slice(0, from)).replace(/[\s>+~,]+$/, "").trim();
+      return a || "*";
+    }
+    let branchStart = openPos + 1;
+    d = 0;
+    for (let i = from - 1; i > openPos; i--) {
+      const c = s[i];
+      if (c === ")") d++;
+      else if (c === "(") d--;
+      else if (d === 0 && c === ",") { branchStart = i + 1; break; }
+    }
+    const branch = stripHas(s.slice(branchStart, from)).trim();
+    let fnStart = openPos;
+    while (fnStart > 0 && /[a-zA-Z0-9_-]/.test(s[fnStart - 1])) fnStart--;
+    if (fnStart > 0 && s[fnStart - 1] === ":") fnStart--;
+    const rawOuter = s.slice(0, fnStart);
+    const hasComb = /[\s>+~]$/.test(rawOuter);
+    const outer = anchorBefore(s, fnStart);
+    if (!branch) return hasComb ? (outer === "*" ? "*" : outer + " *") : outer;
+    if (outer === "*" && !hasComb) return branch;
+    if (hasComb) return (outer === "*" ? "" : outer + " ") + branch;
+    if (/^[.#:[]/.test(branch)) return outer + branch;
+    return outer + " " + branch;
+  }
   function rewriteHas(sel) {
     let s = sel, k;
     while ((k = s.indexOf(":has(")) >= 0) {
@@ -72,10 +109,7 @@
       const notAt = s.lastIndexOf(":not(", k);
       const wrapped = notAt >= 0 && notAt + 5 === k && s[end + 1] === ")";
       const from = wrapped ? notAt : k;
-      // 挂在哪个元素上：往前找到顶层的空白或组合符，之间那段复合选择器就是它
-      let d = 0, b = from - 1;
-      for (; b >= 0; b--) { const c = s[b]; if (c === ")") d++; else if (c === "(") d--; else if (!d && /[\s>+~]/.test(c)) break; }
-      const anchor = stripHas(s.slice(0, from)).trim() || "*";
+      const anchor = anchorBefore(s, from);
       const attr = "data-cch" + SPECS.length;
       SPECS.push({ anchor, args: splitTop(args), attr });
       s = s.slice(0, from) + (wrapped ? `:not([${attr}])` : `[${attr}]`) + s.slice(wrapped ? end + 2 : end + 1);

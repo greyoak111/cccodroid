@@ -29,9 +29,8 @@
     if (!text) return;
     if (fromInput) draftLast = "";      // 发出去的不算「误删」：有的输入法清空后还会补一个空的 input 事件
     hidePopup();
-    backToLatest();                     // 正看着中间某一章：先回到最新，新消息才看得见
 
-    // 纯界面命令：不惊动 claude
+    // 纯界面命令：不惊动 claude（也不破坏当前阅读位）
     if (typed === "/clear" || typed === "/new") {
       if (fromInput) { inputEl.value = ""; autoGrow(); clearAttachments(true); }
       newConversation(t("已清空上下文，开始新会话"));
@@ -81,6 +80,7 @@
     }
 
     const cid = newCid();
+    backToLatest();
     view.cids.add(cid);
     lastSendAt = Date.now();   // 点下就记：run_start 可能比 POST 回执先到，等回执再记的话双击那一下会被当成「停止」（审查 v0.5.4 F1 残余）
     const sentAtt = fromInput ? state.attachments : [];
@@ -279,7 +279,21 @@
     dropReq("filepal");   // 在途的 @ 文件请求作废：整段换成 /xx 时它迟到会把命令面板盖成文件面板（审查 #52 A-CHAT-003）
     const caps = state.caps;
     // 常用指令（自己存的 commands/*.md）排在最前；说明是用户自己写的，不过翻译。没在筛选时顶上放一个「管理常用指令…」
-    const all = (caps?.slashCommands || []).filter((c) => !filter || c.name.includes(filter));
+    const now = Date.now();
+    if (!caps?.slashCommands?.length && !openCmdPalette._loading && now - (openCmdPalette._triedAt || 0) > 5000) {
+      openCmdPalette._loading = true;
+      openCmdPalette._triedAt = now;
+      loadCaps().finally(() => {
+        openCmdPalette._loading = false;
+        if (state.popup.mode === "cmd" && state.caps?.slashCommands?.length) {
+          const caret = inputEl.selectionStart ?? inputEl.value.length;
+          const m = inputEl.value.slice(0, caret).match(/(?:^|\s)\/([a-zA-Z0-9_-]*)$/);
+          if (m) openCmdPalette(m[1]);
+        }
+      });
+    }
+    const q = String(filter || "").toLowerCase();
+    const all = (caps?.slashCommands || []).filter((c) => !q || String(c.name || "").toLowerCase().includes(q) || String(c.desc || "").toLowerCase().includes(q));
     const cmds = all.filter((c) => c.custom).concat(all.filter((c) => !c.custom));
     const items = cmds.map((c) => ({ label: "/" + c.name, desc: c.custom ? [c.desc, c.hint].filter(Boolean).join(" · ") : c.desc ? t(c.desc) : "", cat: c.cat && t(c.cat), raw: c.name }));
     if (!filter) items.unshift({ label: t("管理常用指令…"), desc: t("把常发的长提示存成 /指令"), cat: t("常用指令"), raw: "", manage: true });
@@ -302,6 +316,8 @@
         cat: r.path,
         raw: e.name,
       }));
+      // 打了筛选词却一个都没匹配上：别只剩一个「..」挂着——回车会把它选上、改掉正文还跳到父目录
+      if (filter && !items.length) { hidePopup(); return; }
       if (r.parent && r.parent !== r.path) items.unshift({ label: "..", dir: true, cat: r.path, raw: ".." });
       showPopup("file", items, t("引用文件 · {path}", { path: r.path }));
     } catch (e) {
@@ -323,7 +339,8 @@
     try { inputEl.setSelectionRange(pos, pos); } catch {}
     draftPersistSoon();   // 程序性改的也要落盘：没有真的 input 事件，不排这一下就只有切会话 / pagehide 才存（UIFS-008）
   }
-  const CMD_TOKEN = /(^|\s)\/[a-zA-Z0-9_-]*$/, AT_TOKEN = /()@[^\s@]*$/;
+  // @ 前面得是开头、空白或标点/中文：user@gmail.com、a@b 里的 @ 不是引用文件，别弹补全、别被回车改写
+  const CMD_TOKEN = /(^|\s)\/[a-zA-Z0-9_-]*$/, AT_TOKEN = /(^|[^A-Za-z0-9._%+\-])@[^\s@]*$/;
 
   function applyPopupChoice(i) {
     const it = state.popup.items[i];
@@ -357,17 +374,50 @@
 
   // ── 输入框 ────────────────────────────────────────────────────────
   let growFrame = 0;
-  function autoGrow() {
+  const growState = { h: 0, base: 0, len: -1, nl: 0, w: 0 };
+  function countNl(s) { let n = 0, i = -1; while ((i = s.indexOf("\n", i + 1)) >= 0) n++; return n; }
+  function autoGrow(force = true) {
     if (growFrame) { cancelAnimationFrame(growFrame); growFrame = 0; }
+    const val = inputEl.value, w = inputEl.clientWidth || 0;
+    // 纯测高环境（单测替身无 value / 宽度）或显式强测：沿用先 auto 再量高
+    if (typeof val !== "string" || !w) {
+      inputEl.style.height = "auto";
+      const h = Math.min(inputEl.scrollHeight, 180);
+      inputEl.style.height = h + "px";
+      growState.h = h;
+      return;
+    }
+    const nl = countNl(val);
+    // 常规打字（force=false）：文字变长时绝不先塌缩成 height:auto 触发二次重排；没撑破当前高度直接 0 写入跳过
+    if (!force && growState.h > 0 && w === growState.w) {
+      if (val.length >= growState.len && nl >= growState.nl) {
+        if (growState.h >= 180) { growState.len = val.length; growState.nl = nl; return; }
+        const sh = inputEl.scrollHeight;
+        growState.len = val.length; growState.nl = nl;
+        if (sh <= growState.h) return;
+        const h = Math.min(sh, 180);
+        inputEl.style.height = h + "px";
+        growState.h = h;
+        if (typeof placePopupSoon === "function") placePopupSoon();
+        return;
+      }
+      if (growState.base > 0 && growState.h <= growState.base && nl === 0) {
+        growState.len = val.length; growState.nl = 0;
+        return;
+      }
+    }
     inputEl.style.height = "auto";
-    inputEl.style.height = Math.min(inputEl.scrollHeight, 180) + "px";
+    const h = Math.min(inputEl.scrollHeight, 180);
+    inputEl.style.height = h + "px";
+    const changed = h !== growState.h;
+    growState.h = h; growState.len = val.length; growState.nl = nl; growState.w = w;
+    if (nl === 0 && (val.length <= 2 ? (!growState.base || force) : (growState.base > 0 && h < growState.base))) growState.base = h;
+    if (changed && typeof placePopupSoon === "function") placePopupSoon();
   }
   // 同帧预编辑或连续 input 只合并测高；草稿、补全和光标仍按原事件处理。
   function growSoon() {
-    if (!growFrame) growFrame = requestAnimationFrame(() => { growFrame = 0; autoGrow(); });
+    if (!growFrame) growFrame = requestAnimationFrame(() => { growFrame = 0; autoGrow(false); });
   }
-  // 切换皮肤（如拾色把非首屏 #input 的上下 padding 调成 8px 以对齐 40px 发送键）或字号时重算行内高度，免得旧高度把单行文字压偏或裁切
-  new MutationObserver(() => autoGrow()).observe(document.documentElement, { attributes: true, attributeFilter: ["data-skin", "data-fs"] });
 
   /** 在光标处插入一段文本 */
   function insertAtCursor(s) {
@@ -426,7 +476,7 @@
 
     const cmdM = before.match(/(?:^|\s)\/([a-zA-Z0-9_-]*)$/);
     if (cmdM) { openCmdPalette(cmdM[1]); return; }
-    const atM = before.match(/@([^\s@]*)$/);
+    const atM = before.match(/(?:^|[^A-Za-z0-9._%+\-])@([^\s@]*)$/);
     if (atM) { openFilePalette(atM[1]); return; }
     hidePopup();
   });
@@ -456,6 +506,8 @@
     toast(enterSends() ? t("回车直接发送") : t("回车换行，Ctrl + 回车或点发送键发出"));
   });
   applyEnterKey();
+  // 切换皮肤（如拾色把非首屏 #input 的上下 padding 调成 8px 以对齐 40px 发送键）或字号时重算行内高度，免得旧高度把单行文字压偏或裁切
+  if (typeof MutationObserver === "function") new MutationObserver(() => autoGrow()).observe(document.documentElement, { attributes: true, attributeFilter: ["data-skin", "data-fs"] });
 
   // 粘贴：剪贴板里是图片就直接落盘成路径
   inputEl.addEventListener("paste", async (e) => {
@@ -564,8 +616,9 @@
   }
   function draftKeepSent(k, text, att, idem) {
     const all = draftsRead(), d = all[k] || { text: "", att: [] };
+    d.text = ""; d.att = [];
     d.lost = { text, att: normAtts(att || []), at: Date.now(), idem };
-    d.at = d.at || Date.now(); all[k] = d;
+    d.at = Date.now(); all[k] = d;
     return draftsSave(all);
   }
   /** 这条正文的重发：该会话 lost 槽里还是同一条、还没确认送到，就沿用原来的幂等键 */
@@ -611,12 +664,14 @@
   // 新会话（还没有会话号）的草稿在第一轮 init 时拿到会话号：同一代次里的空草稿就是那个会话的。
   // 上传 / 选择器回执按这个找回发起的会话，不然切走之后会落进空草稿、被下一个新会话带出来（#133）
   const DRAFT_ALIAS = new Map();   // 换草稿的代次 → 这一代的空草稿后来成了哪个会话
-  function draftAdopt(sid) {
+  function draftAdopt(sid, fromSid = "") {
     if (!sid) return;
     DRAFT_ALIAS.set(draftEpoch, sid);
-    // 「新对话」名下的草稿挪到这个会话：进程被杀后按会话号还能找回（0.6.9 审计 195-D.3）
-    const all = draftsRead(), d = all[""];
-    if (d && !all[sid]) { all[sid] = d; delete all[""]; draftsSave(all); }
+    // 「新对话」或已切换旧会话名下的草稿挪到这个会话：进程被杀后按会话号还能找回
+    const srcKey = fromSid || "";
+    if (srcKey === sid) return;
+    const all = draftsRead(), d = all[srcKey];
+    if (d && !all[sid]) { all[sid] = d; delete all[srcKey]; draftsSave(all); }
   }
   const draftOwner = (ep, key) => key || DRAFT_ALIAS.get(ep) || "";
   // 当前会话的草稿及时落盘：以前只在切会话 / pagehide 时写，App 被系统杀时正在打的字和附件都会丢（0.6.9 审计 195-D.3）

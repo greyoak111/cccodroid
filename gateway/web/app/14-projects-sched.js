@@ -417,8 +417,18 @@
     popMenu(anchor, [{ head: t("移到项目（会话记录跟着挪到项目目录）") }, { label: t("不放进项目"), icon: cur ? "" : PI.check, fn: () => mv(null) },
       ...PJ.list.map((p) => ({ label: p.name, icon: cur && cur.id === p.id ? PI.check : PI.folder, fn: () => mv(p.id) }))]);
     async function mv(pid) {
-      try { await jsend(`/api/sessions/${encodeURIComponent(id)}/move`, { projectId: pid }); toast(pid ? t("已移到「{n}」", { n: pjById(pid).name }) : t("已移出项目")); PJ.detail = null; if (curPage === "projects" && PJ.cur) renderProjects(); loadSessions(); loadProjects(); }
-      catch (err) { toast(err.message, true); }
+      try {
+        await jsend(`/api/sessions/${encodeURIComponent(id)}/move`, { projectId: pid });
+        toast(pid ? t("已移到「{n}」", { n: pjById(pid).name }) : t("已移出项目"));
+        if (view.sessionId === id) {
+          view.cwd = pid ? (pjById(pid)?.path || view.cwd) : (state.settings?.workspace || "");
+          paintProjChip();
+          refreshSessModel();
+        }
+        PJ.detail = null;
+        if (curPage === "projects" && PJ.cur) renderProjects();
+        loadSessions(); loadProjects();
+      } catch (err) { toast(err.message, true); }
     }
   }
 
@@ -591,14 +601,28 @@
     }
     const sw = e.target.closest("[data-sw]");
     if (sw) {
-      try { const r = await jsend("/api/sched/" + encodeURIComponent(sw.dataset.sw), { on: sw.checked }, "PATCH"); toast(sw.checked ? t("已打开：{f}", { f: freqText(r.task.freq) }) : t("已关掉")); if (SC.detail) SC.detail.task = { ...SC.detail.task, ...r.task }; }
-      catch (err) { sw.checked = !sw.checked; toast(err.message, true); }
+      const id = sw.dataset.sw, on = sw.checked;
+      try {
+        const r = await jsend("/api/sched/" + encodeURIComponent(id), { on }, "PATCH");
+        toast(on ? t("已打开：{f}", { f: freqText(r.task.freq) }) : t("已关掉"));
+        if (SC.detail?.task?.id === id) SC.detail.task = { ...SC.detail.task, ...r.task };
+      } catch (err) {
+        if (sw.isConnected) sw.checked = !on;
+        toast(err.message, true);
+      }
       return loadSched(true);
     }
     const ps = e.target.closest("[data-pause]");
-    if (ps && SC.detail && ps.value !== "until") {
-      try { const r = await jsend(`/api/sched/${encodeURIComponent(SC.detail.task.id)}/pause`, { mode: ps.value }); SC.detail.task = { ...SC.detail.task, ...r.task }; renderSched(); loadSched(true); }
-      catch (err) { toast(err.message, true); $("tab-sched")._taskHtml = null; renderSched(); }   // 控件已经改值：失效缓存，重画回真正的状态（审查 E11）
+    if (ps && SC.detail?.task && ps.value !== "until") {
+      const id = SC.detail.task.id, mode = ps.value;
+      try {
+        const r = await jsend(`/api/sched/${encodeURIComponent(id)}/pause`, { mode });
+        if (SC.detail?.task?.id === id) { SC.detail.task = { ...SC.detail.task, ...r.task }; renderSched(); }
+        loadSched(true);
+      } catch (err) {
+        toast(err.message, true);
+        if (SC.detail?.task?.id === id) { $("tab-sched")._taskHtml = null; renderSched(); }
+      }
     }
   });
   async function runTaskNow(x, trial, btn) {
@@ -833,10 +857,12 @@
   }
   function pausePageReads(name, leaving) {
     pageVisit++;
-    if (name === "usage") clearTimeout(us.poll);
+    if (name === "usage") { clearTimeout(us.poll); us.poll = 0; }
     if (name === "lineage") linPause(leaving);
     if (name === "ext") pauseExtReads();
     if (name === "sched") schedPollSet(false);
+    if (name === "changelog" && typeof CL !== "undefined") { clearTimeout(CL.pinT); CL.pinT = 0; CL.pin = null; }
+    if (name === "sessions" && typeof sessQT !== "undefined") { clearTimeout(sessQT); sessQT = 0; sessQN++; }
   }
   function resumePageReads(name) {
     if (!name || !pageVisible(name)) return;

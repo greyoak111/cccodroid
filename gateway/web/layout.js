@@ -80,6 +80,8 @@
   }
 
   let rz = 0;
+  const varCache = Object.create(null);
+  function setVar(k, v) { if (varCache[k] !== v) { varCache[k] = v; root.style.setProperty(k, v); } }
   function apply() {
     const w = innerWidth, h = innerHeight;
     land = h < SHORT && w > h && w >= LAND_W;
@@ -92,13 +94,13 @@
     root.classList.toggle("fold-split", fv.length > 0);
     root.classList.toggle("fold-half-v", halfV);
     root.classList.toggle("fold-table", !!fh);
-    root.style.setProperty("--fbelow", (fh ? Math.max(0, Math.round(h - fh.y - fh.h)) : 0) + "px");
+    setVar("--fbelow", (fh ? Math.max(0, Math.round(h - fh.y - fh.h)) : 0) + "px");
     // 近方形的大屏（折叠屏展开后横过来：折痕变横向、平放不分栏，宽只有 880 来）宽不到 W3，高也够，照平板排：侧栏常驻
     const sq = !land && !fv.length && w >= W2 && w < W3 && h >= SQ_H;
     const nt = land || fv.length || sq || w >= W3 ? 3 : w >= W2 ? 2 : 1;
     const was = tier, wasDocked = root.classList.contains("dock-l");
     tier = nt;
-    root.dataset.lay = String(tier);
+    if (root.dataset.lay !== String(tier)) root.dataset.lay = String(tier);
     root.classList.toggle("short", h < SHORT);
     root.classList.toggle("land", land);
     // 先看右侧开着哪些窗格：手机横屏放不下三栏时，开着窗格就让常驻侧栏让位
@@ -108,17 +110,17 @@
     rotate = open.length > 0 && (fv.length === 1 || (land || sq) && !fv.length && w < MIN_SIDE + MIN_CHAT + MIN_PANE);
 
     // 左侧常驻侧栏：进三栏时展开（除非用户收起过），退出三栏时收回去，别留一个盖满屏幕的抽屉
-    // 收常驻栏要赶在摘 dock-l 之前：摘掉后侧栏会先变回盖满屏的抽屉（整屏遮罩 + 毛玻璃）闪一帧
+    // 收常驻栏要赶在摘 dock-l 之前：摘掉后侧栏会先变回盖满屏的抽屉（整屏遮罩）闪一帧
     const dock = docked();
     if (!dock && wasDocked && hooks.closeDrawer) hooks.closeDrawer(true);
     root.classList.toggle("dock-l", dock);
     // 抽屉正在收（退场动画里）也算没开：不然收完把侧栏藏了，常驻位却还空着一条（审查 #48 NAV-01）
     if (dock && !wasDocked && (isOpen("drawer") === false || $("drawer")._moShut) && hooks.openDrawer) hooks.openDrawer();
     if (dock && !wasDocked && ready && hooks.dockIn) hooks.dockIn();   // 启动时那次不放
-    root.style.setProperty("--lw", leftWidth() + "px");
+    setVar("--lw", leftWidth() + "px");
     const gf = fv.length && dock && !(parseFloat(splitValue(fk(LS_LW))) > 0) ? (rtl() ? fv[fv.length - 1] : fv[0]) : null;
-    root.style.setProperty("--fgap", (gf ? Math.round(gf.w) : 0) + "px");
-    root.style.setProperty("--dw", drawerWidth() + "px");
+    setVar("--fgap", (gf ? Math.round(gf.w) : 0) + "px");
+    setVar("--dw", drawerWidth() + "px");
 
     // 右侧工作区
     const right = tier >= 2 && open.length > 0;
@@ -129,10 +131,10 @@
       const a = Math.round(fv[0].x), b = Math.round(fv[0].x + fv[0].w);
       if (rtl() ? !right : right) fpr = w - a; else fpl = b;
     }
-    root.style.setProperty("--fpl", fpl + "px");
-    root.style.setProperty("--fpr", fpr + "px");
+    setVar("--fpl", fpl + "px");
+    setVar("--fpr", fpr + "px");
     root.classList.toggle("ws-multi", right && open.length > 1);
-    root.style.setProperty("--rw", (right ? rightWidth() : 0) + "px");
+    setVar("--rw", (right ? rightWidth() : 0) + "px");
     const top = open[open.length - 1];
     for (const id of PANES) { const el = $(id); if (el) el.classList.toggle("ws-top", right && id === top); }
     // 终端被盖住：它的文本视图跟着让位（审查 UI05-002），键盘焦点也交出来，不然按键打进看不见的终端（UI05-001）
@@ -166,9 +168,13 @@
     if (r) CCApp.paneBounds(r[0], r[1], r[2], r[3]); else CCApp.paneBounds(0, 0, 0, 0);
   }
 
+  let lastTabs = "";
   function renderTabs(open, top) {
     const bar = $("ws-tabs");
     if (!bar) return;
+    const key = open.length < 2 ? "" : open.join(",") + "|" + top;
+    if (key === lastTabs) return;
+    lastTabs = key;
     bar.textContent = "";
     if (open.length < 2) return;
     for (const id of open) {
@@ -187,19 +193,24 @@
     apply();
   }
 
-  // 面板开关全由 app.js 改 hidden 类 —— 这里只盯着类的变化，不用去改每个 open / close 函数
+  // 面板开关全由 app.js 改 hidden 类 —— 这里只盯着 hidden 状态变化，动效类增删不触发全页 apply()
   function watch() {
     const mo = new MutationObserver((ms) => {
+      let dirty = false;
       for (const m of ms) {
         const id = m.target.id;
-        // 只认"由隐藏变打开"：ws-top 之类的类变化也会进来，别把它当成新打开
-        if (PANES.includes(id) && isOpen(id) && /\bhidden\b/.test(m.oldValue || "")) {
+        const wasHidden = /\bhidden\b/.test(m.oldValue || "");
+        const nowHidden = m.target.classList.contains("hidden");
+        if (wasHidden === nowHidden) continue;
+        dirty = true;
+        // 只认"由隐藏变打开"：ws-top / 动效类变化不进来
+        if (PANES.includes(id) && !nowHidden) {
           const i = recent.indexOf(id);
           if (i >= 0) recent.splice(i, 1);
           recent.push(id);
         }
       }
-      apply();
+      if (dirty) apply();
     });
     for (const id of PANES.concat(COVERS.filter((c) => c !== "drawer"), "drawer")) { const el = $(id); if (el) mo.observe(el, { attributes: true, attributeFilter: ["class"], attributeOldValue: true }); }
   }
@@ -228,7 +239,7 @@
         if (d.key !== key() || !active()) return;
         const [width, value] = measure(d.x);
         d.value = value;
-        root.style.setProperty(prop, width + "px");
+        setVar(prop, width + "px");
         if (!drawer) placeBrowser();
       });
     });
@@ -244,7 +255,7 @@
       root.classList.remove(cls);
       if (d.value == null) return;
       localStorage.setItem(d.key, d.value);
-      if (drawer) root.style.setProperty(prop, drawerWidth() + "px"); else apply();
+      if (drawer) setVar(prop, drawerWidth() + "px"); else apply();
     };
     for (const type of ["pointerup", "pointercancel", "lostpointercapture"]) s.addEventListener(type, end);
     if (drawer) s.addEventListener("click", (e) => e.stopPropagation()); // 别让点击漏到遮罩上把抽屉关了
@@ -307,7 +318,7 @@
     if (!row) return;
     row.classList.toggle("hidden", localStorage.getItem("cc_lay_fold_seen") !== "1");
     const on = localStorage.getItem(LS_FOLD) !== "0";
-    row.querySelectorAll("[data-fold-on]").forEach((b) => b.classList.toggle("on", (b.dataset.foldOn === "1") === on));
+    row.querySelectorAll("[data-fold-on]").forEach((b) => { const active = (b.dataset.foldOn === "1") === on; b.classList.toggle("on", active); b.setAttribute("aria-pressed", String(active)); });
   }
   document.addEventListener("click", (e) => {
     const b = e.target.closest && e.target.closest("#row-fold [data-fold-on]");

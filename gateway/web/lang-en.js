@@ -3190,4 +3190,8 @@ window.I18N_DICT.en = {
   "保存不调用远端模型，也不切换当前会话。": "Saving never calls remote models or switches the current session.",
   "遇到了什么": "What happened",
   "API Key": "API Key",
+  "改动文件过多，仅显示前 {n} 项": "Too many changed files; showing only the first {n}",
+  "差异内容过长，仅显示前一部分": "Diff is too long; showing only the beginning",
+  "这个文档内部展开后太大，请切换「原版式」转 PDF 预览，或用外部应用打开。": "This document expands too large to open safely. Switch to \"Original layout\" to preview as PDF, or open it in an external app.",
+  "部分会话目录暂时无法读取，相关书签已保留。": "Some session directories are temporarily unreadable; related bookmarks have been kept.",
 };
