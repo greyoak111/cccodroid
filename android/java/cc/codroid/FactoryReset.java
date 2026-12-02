@@ -114,11 +114,22 @@ final class FactoryReset {
             if (p != null) for (String k : JSON_PROJ) if (p.remove(k) != null) hit = true;
         }
         if (!hit) return false;
-        java.nio.file.Files.write(bak.toPath(), raw);
-        File tmp = new File(f.getPath() + ".reset-tmp");
-        java.nio.file.Files.write(tmp.toPath(), j.toString(1).getBytes(StandardCharsets.UTF_8));
-        try { Os.chmod(tmp.getPath(), 0600); } catch (Exception ignored) {}
-        Os.rename(tmp.getPath(), f.getPath());
+        try (java.io.FileOutputStream bo = new java.io.FileOutputStream(bak)) {
+            bo.write(raw);
+            bo.getFD().sync();
+        }
+        try { Os.chmod(bak.getPath(), 0600); } catch (Exception ignored) {}
+        File tmp = File.createTempFile(".claude.json.reset-", ".tmp", f.getParentFile());
+        try {
+            try (java.io.FileOutputStream to = new java.io.FileOutputStream(tmp)) {
+                to.write(j.toString(1).getBytes(StandardCharsets.UTF_8));
+                to.getFD().sync();
+            }
+            try { Os.chmod(tmp.getPath(), 0600); } catch (Exception ignored) {}
+            Os.rename(tmp.getPath(), f.getPath());
+        } finally {
+            if (tmp.exists()) tmp.delete();
+        }
         return true;
     }
 }

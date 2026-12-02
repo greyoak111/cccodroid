@@ -173,14 +173,46 @@ final class AppFiles {
         return bo.toByteArray();
     }
 
-    /** 整个按安装包重新铺一遍 */
+    /** 整个按安装包重新铺一遍：先铺到同级暂存目录并设可执行位，再原子换名，避免中途被杀留下半残 files/app（P2-06） */
     static synchronized void deploy(Context c, File app) throws Exception {
-        Installer.deleteTree(app);
-        copyAssetDir(c, "app", app);
-        // 原生小库与小程序已经搬进 APK 原生库目录（build.sh），lib/ 里只剩 execpath.cjs；照旧给可执行位无妨
-        for (String d : new String[]{"scripts", "bin", "pre", "lib"}) {
-            File[] fs = new File(app, d).listFiles();
-            if (fs != null) for (File f : fs) f.setExecutable(true, true);
+        File parent = app.getParentFile();
+        if (parent != null) {
+            parent.mkdirs();
+            File[] siblings = parent.listFiles();
+            String pfxStage = app.getName() + ".stage-", pfxOld = app.getName() + ".old-";
+            if (siblings != null) {
+                for (File s : siblings) {
+                    String n = s.getName();
+                    if (n.startsWith(pfxStage) || n.startsWith(pfxOld)) Installer.deleteTree(s);
+                }
+            }
+        }
+        String tag = String.valueOf(System.nanoTime());
+        File stage = new File(parent, app.getName() + ".stage-" + tag);
+        File old = new File(parent, app.getName() + ".old-" + tag);
+        try {
+            copyAssetDir(c, "app", stage);
+            // 原生小库与小程序已经搬进 APK 原生库目录（build.sh），lib/ 里只剩 execpath.cjs；照旧给可执行位无妨
+            for (String d : new String[]{"scripts", "bin", "pre", "lib"}) {
+                File[] fs = new File(stage, d).listFiles();
+                if (fs != null) for (File f : fs) f.setExecutable(true, true);
+            }
+            boolean movedOld = false;
+            if (app.exists()) {
+                if (!app.renameTo(old)) {
+                    Installer.deleteTree(app);
+                } else {
+                    movedOld = true;
+                }
+            }
+            if (!stage.renameTo(app)) {
+                if (movedOld) old.renameTo(app);
+                throw new java.io.IOException("rename " + stage + " -> " + app + " failed");
+            }
+            if (movedOld) Installer.deleteTree(old);
+        } catch (Exception e) {
+            Installer.deleteTree(stage);
+            throw e;
         }
     }
 

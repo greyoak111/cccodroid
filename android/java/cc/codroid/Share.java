@@ -196,7 +196,7 @@ public final class Share extends ContentProvider {
     }
 
     /** 路径是否在 root 目录内：同时比规范路径前缀与 (st_dev, st_ino) 目录身份，识别 /data/data/<pkg> ↔ /data/user/0/<pkg> 绑定挂载别名 */
-    private static boolean underDir(File cf, File root) {
+    static boolean underDir(File cf, File root) {
         if (root == null) return false;
         try {
             String p = cf.getPath(), rp = root.getCanonicalPath();
@@ -305,7 +305,7 @@ public final class Share extends ContentProvider {
     // ── 日志包 ──────────────────────────────────────────────────────────
     // 密钥、令牌、邮箱抹掉再打包。JSON 里键名像密钥的（apiKey、"token": …）整对抹掉，带数字、短值也算（审查 10-29 L17、v0.5.3 L23）。提问开头那几十个字网关日志里有，界面上发之前会提醒
     private static final Pattern SECRET = Pattern.compile(
-        "(sk-[A-Za-z0-9_\\-]{4,}|sk-ant-[A-Za-z0-9_\\-]+|gh[pousr]_[A-Za-z0-9]{8,}|Bearer\\s+[A-Za-z0-9._\\-]{8,}|\"[A-Za-z0-9_\\-]*(?i:key|token|secret|passw(?:or)?d|pin|auth(?:orization)?)[A-Za-z0-9_\\-]*\"\\s*:\\s*\"[^\"]+\"|cc_t_\\d+=[^;\\s]+|X-CC-Token:?\\s*\\S+)");
+        "(sk-[A-Za-z0-9_\\-]{4,}|sk-ant-[A-Za-z0-9_\\-]+|gh[pousr]_[A-Za-z0-9]{8,}|\\b(?:AIza[0-9A-Za-z_\\-]{20,}|hf_[0-9A-Za-z]{20,}|xai-[0-9A-Za-z_\\-]{20,}|tp-[0-9A-Za-z_\\-]{20,}|glpat-[0-9A-Za-z_\\-]{16,})|Bearer\\s+[A-Za-z0-9._\\-]{8,}|\"[A-Za-z0-9_\\-]*(?i:key|token|secret|passw(?:or)?d|pin|auth(?:orization)?)[A-Za-z0-9_\\-]*\"\\s*:\\s*\"[^\"]+\"|cc_t_\\d+=[^;\\s]+|X-CC-Token:?\\s*\\S+)");
     // 网址里带的口令参数（预览凭证 ?t=、外壳口令 ?k=、OAuth 回调 code= 之类）：日志里常有完整网址（审查 #49 待确认-7）
     private static final Pattern QSECRET = Pattern.compile("(?i)([?&#;](?:t|k|token|key|api_?key|code|state|access_token|refresh_token|id_token|auth|sig|signature|secret|password|pass|pwd)=)[^&#\\s'\"<>]+");
     // 网址里的账号口令：http://user:pass@host（自定义接口地址可能这么写）
@@ -434,9 +434,9 @@ public final class Share extends ContentProvider {
             ts[i] = new Thread(() -> res[k] = probeHost(env, curl, PROBE_HOSTS[k]), "probe");
             ts[i].start();
         }
-        long end = System.currentTimeMillis() + 15000;
+        long end = System.nanoTime() + 15_000_000_000L;
         for (int i = 0; i < ts.length; i++) {
-            try { ts[i].join(Math.max(1, end - System.currentTimeMillis())); } catch (InterruptedException ignored) {}
+            try { ts[i].join(Math.max(1, (end - System.nanoTime()) / 1_000_000L)); } catch (InterruptedException ignored) {}
             sb.append("  ").append(PROBE_HOSTS[i]).append("  ").append(res[i] != null ? res[i] : "（没来得及测完）").append('\n');
         }
     }

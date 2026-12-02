@@ -64,6 +64,9 @@ final class Updater {
     /** 最近一次校验的结果（给界面看） */
     private volatile JSONObject lastVerify;
     private volatile boolean repairing;    // 这次下载 / 安装是「修复」发起的（账本里分开记）
+    private volatile boolean devkitLaunching; // apply("devkit", true) 已切线程发起替换，待 MainActivity 接手进入 installing
+    private long devkitVerifyGen;          // 每次工具包安装 / 修复 / 下载 / 清理递增，防过期 upd-verify 线程覆盖新状态（Wave 3 5.3）
+    private static final String APP_TAG_RE = "v\\d+(\\.\\d+)*(?:-[0-9A-Za-z.+-]+)?";
 
     static final class Item {
         final String id, name;
@@ -134,7 +137,7 @@ final class Updater {
             long size = st.optLong("size");
             int vc = latest.isEmpty() || app.current.isEmpty() ? -1 : cmpVer(latest, app.current);
             boolean swap = vc == 0 && !st.optString("flavor", "").equals(flavor());
-            if (f.isFile() && f.length() == size && !url.isEmpty() && isSha(st.optString("sha256", "")) && st.optString("flavor", "").equals(wantFlavor()) && (vc > 0 || swap)) {
+            if (f.isFile() && size > 0 && f.length() == size && hasZipHeader(f) && !url.isEmpty() && isSha(st.optString("sha256", "")) && st.optString("flavor", "").equals(wantFlavor()) && (vc > 0 || swap)) {
                 app.file = f; app.size = size; app.url = url; app.sha = st.optString("sha256", "");
                 app.latest = latest;
                 app.set("ready", "");
@@ -162,7 +165,8 @@ final class Updater {
     }
 
     /** 清掉暂存工具包的落盘文件、待装记录、通知与内存计划（keepModules 非空时保留新清单里同文件名且同 sha256 的模块分块包供续用） */
-    private void clearStagedDevkit(JSONObject keepModules, String nextState) {
+    private synchronized void clearStagedDevkit(JSONObject keepModules, String nextState) {
+        devkitVerifyGen++;
         if (devkit.file != null) {
             devkit.file.delete();
             new File(devkit.file.getPath() + ".part").delete();
@@ -197,6 +201,7 @@ final class Updater {
         java.util.Set<String> s = new java.util.HashSet<>();
         if (mj == null) return s;
         JSONArray all = mj.optJSONArray("modules");
+        if (all == null) return s;
         for (int i = 0; i < all.length(); i++) {
             JSONObject gz = all.optJSONObject(i) == null ? null : all.optJSONObject(i).optJSONObject("gz");
             if (gz != null && !gz.optString("file").isEmpty() && !gz.optString("sha256").isEmpty())
@@ -207,13 +212,13 @@ final class Updater {
 
     /** 已下载待装的那份其实已经装上了（上次被打断、recover() 接着装完的）：删掉，别再装一遍 */
     synchronized void dropStagedIfInstalled() {
-        if (!"ready".equals(devkit.state) || devkit.sha == null || !devkit.sha.equals(installedDevkitSha())) return;
+        if (devkitLaunching || !"ready".equals(devkit.state) || devkit.sha == null || !devkit.sha.equals(installedDevkitSha())) return;
         clearStagedDevkit(null, "uptodate");
     }
 
     /** 预下载的工具包已被已装版本或升级后的 APK 钉子超越（如先预下 11.21.1、再升 APK 到钉 11.21.2）：直接丢弃清理，避免启动死循环与挡住检查新版 */
     synchronized boolean dropStagedIfOutdated() {
-        if (!"ready".equals(devkit.state)) return false;
+        if (devkitLaunching || !"ready".equals(devkit.state)) return false;
         String tag = tagOf(devkit.base), floor = devkitFloor();
         if (!stagedDevkitOutdated(tag, floor)) return false;
         Log.i(TAG, "丢弃过期的待装工具包 " + tag + "（基线 " + floor + "）");
@@ -243,11 +248,11 @@ final class Updater {
         }
     }
     /** stable / latest = 跟随官方渠道；pinned = 固定在 pinVer()，自动更新、检查更新都不动它（用户 10-22 定：不能强制绑最新） */
-    String channel() { String o = ovCh; return o != null ? o : prefs().getString("channel", "stable"); }
-    String pinVer() { String o = ovPin; return o != null ? o : prefs().getString("pin", ""); }
-    // 换渠道 / 固定版本在等用户确认降级时：新设置只放在内存里（见 set），确认了才写盘。
-    // 拒绝、出错、进程被杀，盘上都还是原来的设置（10-31 六轮核验：先写盘再回滚，挡不住并发请求和杀进程）
-    private volatile String ovCh, ovPin;
+    String channel() { return prefs().getString("channel", "stable"); }
+    String pinVer() { return prefs().getString("pin", ""); }
+    // checkClaude 串行锁与换渠道期延后复查标记：避免 upd-channel 在等待 Priv.confirm 期间与 upd-check 并发改写 claude.*（Law 10 / Meta-Pattern A）
+    private final Object claudeCheckLock = new Object();
+    private volatile boolean pendingClaudeRecheck = false;
     String latestClaude() { return claude.latest; }
     // claude.latest 是哪个渠道查出来的：拿 stable / latest 判降级时，得是同一个渠道的结果才作数
     private volatile String latestCh = "";
@@ -304,8 +309,18 @@ final class Updater {
         // 要的和装着的不一样：马上查一次，查到就照自动更新的规则下（用户在设置页点「安装」走系统确认）
         // 在途的那份不删不清（05-008）：下完 checkApkSigner 会按方案拒掉，之后的检查再按新方案找
         boolean moving = "downloading".equals(app.state) || "installing".equals(app.state);
-        if (!moving && app.file != null && !app.file.getName().endsWith("-" + wantFlavor() + ".apk")) { app.file.delete(); app.url = null; }
-        if (!"downloading".equals(app.state) && !"installing".equals(app.state)) app.set("unknown", "");
+        if (!moving) {
+            if (app.file != null && !app.file.getName().endsWith("-" + wantFlavor() + ".apk")) {
+                app.file.delete();
+                app.file = null;
+                app.url = null;
+            }
+            appWaiting = false;
+            appWaitingUser = false;
+            prefs().edit().remove("appStaged").apply();
+            try { ctx.getSystemService(NotificationManager.class).cancel(21); } catch (Exception ignored) {}
+            app.set("unknown", "");
+        }
         checkAsync(true);
         return null;
     }
@@ -330,47 +345,61 @@ final class Updater {
         if (!switching.compareAndSet(false, true)) { Log.i("cccodroid", "上一次换渠道还没完，这次不接"); return; }
         final String toCh = ch, toPin = pin;
         final String prevCh = prefs().getString("channel", "stable"), prevPin = prefs().getString("pin", "");
-        // 换渠道是用户明说要哪个版本：马上按新渠道查，版本对不上就直接换（切回 stable 也会换回 stable 的版本）
+        // 换渠道是用户明说要哪个版本：先探测目标版本、确认降级通过后再改偏好和 claude.*，避免 60s 确认窗内污染全局状态与并发 upd-check
         new Thread(() -> {
-            boolean keep = false;
+            boolean preserveError = false;
             try {
-                ovPin = toPin; ovCh = toCh;
-                checkClaude();
-                String to = claude.latest;
+                String to;
+                if ("pinned".equals(toCh)) {
+                    refreshCurrent();
+                    to = toPin;
+                } else {
+                    synchronized (claudeCheckLock) {
+                        refreshCurrent();
+                        to = probeClaudeOnline(toCh);
+                    }
+                }
                 // 只按版本判，不看状态：「安装中」时状态不更新，以前借这个跳过确认直接写盘（10-31 七轮核验）
                 boolean down = claudeDowngrade(to);
                 // 换渠道 / 固定版本落到比已装的旧：和 upd_apply 指定旧版本一样要用户点头（10-31 四轮复核：这是降级的另一条路）
                 if (down && !Priv.confirm(Tr.f("把 Claude Code 降级到 {0}", to), who, "upd:" + to)) {
                     Log.i("cccodroid", "没有允许降级到 " + to + "，设置不变");
-                } else if ("pinned".equals(toCh) && "available".equals(claude.state)) {
-                    // 固定到指定版本需先真正切换成功再落盘偏好：避免下载或安装报错时下拉框提前停在「固定 x.y.z」与实际已装版本脱节
-                    ovCh = null; ovPin = null;
-                    boolean okInstall;
-                    synchronized (Updater.this) {
-                        if ("downloading".equals(claude.state) || "installing".equals(claude.state)) okInstall = false;
-                        else { claude.set("installing", ""); okInstall = true; }
-                    }
-                    if (okInstall && installClaude(to) && toPin.equals(claude.current)) {
+                } else if ("pinned".equals(toCh)) {
+                    if (toPin.equals(claude.current)) {
                         prefs().edit().putString("channel", toCh).putString("pin", toPin).commit();
-                        keep = true;
+                        checkClaude();
                     } else {
-                        prefs().edit().putString("channel", prevCh).putString("pin", prevPin).commit();
-                        keep = true;
+                        // 固定到指定版本需先真正切换成功再落盘偏好：避免下载或安装报错时下拉框提前停在「固定 x.y.z」与实际已装版本脱节
+                        boolean okInstall;
+                        synchronized (Updater.this) {
+                            if ("downloading".equals(claude.state) || "installing".equals(claude.state)) okInstall = false;
+                            else { claude.set("installing", ""); okInstall = true; }
+                        }
+                        if (okInstall && installClaude(toPin) && toPin.equals(claude.current)) {
+                            prefs().edit().putString("channel", toCh).putString("pin", toPin).commit();
+                            checkClaude();
+                        } else {
+                            prefs().edit().putString("channel", prevCh).putString("pin", prevPin).commit();
+                            preserveError = true; // 保留 installClaude 写下的明确错误提示，不让后续 checkClaude 把错误冲掉
+                        }
                     }
                 } else {
                     prefs().edit().putString("channel", toCh).putString("pin", toPin).commit();
-                    keep = true;
-                    ovCh = null; ovPin = null;
+                    checkClaude();
                     if ("available".equals(claude.state)) apply("claude", true, to);   // 装的就是确认过的这一版
                 }
             } catch (Exception ex) {
                 // 查不到版本（断网）：stable / latest 的选择照样记下（比已装的旧时 claudeOlder 会挡住自动更新）；固定版本不查网，到不了这里
-                if (!"pinned".equals(toCh)) { prefs().edit().putString("channel", toCh).commit(); keep = true; }
+                if (!"pinned".equals(toCh)) { prefs().edit().putString("channel", toCh).commit(); }
                 claude.set("error", Tr.t("连不上 downloads.claude.ai：") + ex.getMessage());
+                preserveError = true;
             } finally {
-                ovCh = null; ovPin = null;
-                if (!keep) { try { checkClaude(); } catch (Exception ignored) {} }
+                boolean needRecheck = pendingClaudeRecheck;
+                pendingClaudeRecheck = false;
                 switching.set(false);
+                if (needRecheck && !preserveError) {
+                    try { checkClaude(); } catch (Exception ignored) {}
+                }
             }
         }, "upd-channel").start();
     }
@@ -523,7 +552,11 @@ final class Updater {
         String floor = downgradeFloorForInstall(tag, tagOf(installedDevkitBase()), pin != null ? pin.optString("tag", "") : "", false);
         if (floor != null && !allowDevkitDowngrade(tag, floor, Tr.t("从本地文件安装开发工具包")))
             throw new IOException(Tr.f("{0} 比现在装着的开发工具包旧，没有安装", tag));
-        devkit.set("installing", "");
+        synchronized (this) {
+            if (devkitMoving()) throw new IOException(Tr.t("工具包正在下载或安装，等它结束再试"));
+            devkitVerifyGen++;
+            devkit.set("installing", "");
+        }
         GatewayService.pause(true);
         try {
             for (int i = 0; i < 40 && pingGateway(); i++) Thread.sleep(250);
@@ -580,19 +613,50 @@ final class Updater {
                 rels = lists[1];
                 mirror = rels != null;
                 // GitHub 不通：应用本身改看镜像的发布列表；工具包没有镜像，如实说查不了（别报成"已是最新"）
-                if (rels == null) app.set("error", lastError);
-                if (pinnedInstalled()) devkit.set("uptodate", Tr.t("已是本应用配套的版本（GitHub 连不上，暂时查不了更新的）"));
-                else devkit.set("error", lastError);
+                // 持锁并避让 downloading/installing/verifying/ready，防止离线定时检查击穿校验与安装互斥
+                synchronized (this) {
+                    if (rels == null && canOverwriteAppOnCheck(app.state, appWaiting, devkitMoving())) {
+                        app.set("error", lastError);
+                    }
+                    if ("verifying".equals(devkit.state)) {
+                        recheckDevkit = true;
+                    } else if (canOverwriteDevkitOnCheck(devkit.state)) {
+                        if (pinnedInstalled()) devkit.set("uptodate", Tr.t("已是本应用配套的版本（GitHub 连不上，暂时查不了更新的）"));
+                        else devkit.set("error", lastError);
+                    }
+                }
             }
             if (rels != null) {
                 try { checkApp(rels); if (mirror && !"error".equals(app.state)) app.message = app.message.isEmpty() ? Tr.t("来自 cccodroid.net 镜像") : app.message + Tr.t(" · 来自 cccodroid.net 镜像"); }
-                catch (Exception e) { app.set("error", e.getMessage()); }
+                catch (Exception e) {
+                    synchronized (this) {
+                        if (canOverwriteAppOnCheck(app.state, appWaiting, devkitMoving())) app.set("error", e.getMessage());
+                    }
+                }
                 // 首装还没完成（工具包没装好）就别查工具包：那时读不到已装的模块，planModules 会按「整包用户」规划成全部模块，
                 // 自动更新在 Wi‑Fi 下把它们全下好，首装刚按勾选装完，启动流程又把这份「已下载的更新」装上 —— 勾了两个、装了八个（群友 10-24）
-                if (!env.devkitReady()) devkit.set("uptodate", Tr.t("首次安装进行中"));
-                else if (!mirror) try { checkDevkit(rels); } catch (Exception e) { if (!"ready".equals(devkit.state)) devkit.set("error", e.getMessage()); }
+                if (!env.devkitReady()) {
+                    synchronized (this) {
+                        if (canOverwriteDevkitOnCheck(devkit.state)) devkit.set("uptodate", Tr.t("首次安装进行中"));
+                    }
+                } else if (!mirror) {
+                    try { checkDevkit(rels); }
+                    catch (Exception e) {
+                        synchronized (this) {
+                            if (canOverwriteDevkitOnCheck(devkit.state)) devkit.set("error", e.getMessage());
+                        }
+                    }
+                }
             }
-            try { checkClaude(); } catch (Exception e) { claude.set("error", Tr.t("连不上 downloads.claude.ai：") + e.getMessage()); }
+            if (switching.get()) {
+                pendingClaudeRecheck = true;
+            } else {
+                try { checkClaude(); } catch (Exception e) {
+                    synchronized (this) {
+                        if (canOverwriteClaudeOnCheck(claude.state)) claude.set("error", Tr.t("连不上 downloads.claude.ai：") + e.getMessage());
+                    }
+                }
+            }
             long now = System.currentTimeMillis();
             android.content.SharedPreferences.Editor ed = prefs().edit().putLong("lastCheck", now);
             if (!manual) ed.putLong("lastAutoCheck", now);
@@ -627,10 +691,10 @@ final class Updater {
             t.setDaemon(true);
             t.start();
         }
-        long t0 = System.currentTimeMillis();
+        long t0 = android.os.SystemClock.elapsedRealtime();
         synchronized (lk) {
             for (;;) {
-                long el = System.currentTimeMillis() - t0;
+                long el = android.os.SystemClock.elapsedRealtime() - t0;
                 boolean mirOk = got[1] != null || got[2] != null, mirDone = mirOk || fin[1] && fin[2];
                 // GitHub 通了就用；GitHub 失败且镜像都有结果了就收；GitHub 挂过 15 秒、镜像确实拿到了列表才不等它。
                 // 镜像都不通时得接着等 GitHub（慢但能通的梯子），不能 15 秒就放弃
@@ -651,7 +715,7 @@ final class Updater {
             JSONObject r = rels.optJSONObject(i);
             if (r == null) continue;
             String tag = r.optString("tag_name");
-            if (!r.optBoolean("draft") && tag.matches("v\\d+(\\.\\d+)*")) return tag.substring(1);
+            if (!r.optBoolean("draft") && tag.matches(APP_TAG_RE)) return tag.substring(1);
         }
         return "0";
     }
@@ -667,7 +731,7 @@ final class Updater {
         for (int i = 0; i < rels.length(); i++) {
             JSONObject r = rels.getJSONObject(i);
             String tag = r.optString("tag_name");
-            if (r.optBoolean("draft") || !tag.matches("v\\d+(\\.\\d+)*")) continue;
+            if (r.optBoolean("draft") || !tag.matches(APP_TAG_RE)) continue;
             app.latest = tag.substring(1);
             String want = wantFlavor(), name = apkName(want);
             // 版本相同但要换一套（28 ↔ 36）：也算有更新，同版本号覆盖安装系统是认的
@@ -690,13 +754,38 @@ final class Updater {
                 if (!isSha(app.sha)) { app.sha = null; app.set("error", Tr.f("v{0} 的 {1} 没有 sha256 校验值，不下载", app.latest, name)); return; }
                 app.file = new File(env.files, "updates/cccodroid-" + app.latest + "-" + want + ".apk");
                 String note = swap ? Tr.f("换成 targetSdk {0} 的安装包", want) : r.optBoolean("prerelease") ? Tr.t("预览版") : "";
-                app.set(app.file.isFile() && app.file.length() == app.size ? "ready" : "available", note);
+                app.set(isReadyApk(app.file, app.size, app.sha) ? "ready" : "available", note);
                 return;
             }
             app.set("error", Tr.f("v{0} 里没有 {1}", app.latest, name));
             return;
         }
         app.set("uptodate", "");
+    }
+
+    static boolean hasZipHeader(File f) {
+        if (f == null || !f.isFile() || f.length() < 4) return false;
+        try (java.io.InputStream in = new java.io.FileInputStream(f)) {
+            byte[] h = new byte[4];
+            int n = 0;
+            while (n < 4) {
+                int r = in.read(h, n, 4 - n);
+                if (r <= 0) return false;
+                n += r;
+            }
+            return h[0] == 0x50 && h[1] == 0x4b && h[2] == 0x03 && h[3] == 0x04;
+        } catch (Exception e) { return false; }
+    }
+
+    /** 后台线程检查 updates/*.apk 是否确实完整可用：非空匹配长度、ZIP 头 PK\x03\x04，若提供期望 sha256 则同步核对 */
+    static boolean isReadyApk(File f, long expectedSize, String expectedSha) {
+        if (f == null || !f.isFile() || expectedSize <= 0 || f.length() != expectedSize) return false;
+        if (!hasZipHeader(f)) return false;
+        if (isSha(expectedSha)) {
+            try { return expectedSha.equals(Installer.sha256(f)); }
+            catch (Exception e) { return false; }
+        }
+        return true;
     }
 
     private void checkDevkit(JSONArray rels) throws Exception {
@@ -903,13 +992,9 @@ final class Updater {
         return ids;
     }
 
-    private void checkClaude() throws Exception {
-        // 版本号：官方 → cccodroid.net 镜像 → npm 镜像的 dist-tags（Anthropic 在 npm 上用同名的 stable / latest 标签）。
-        // 这里只是「有没有新版」；真正下载时 install-claude.mjs 会按官方清单的 sha256 或 npm 签名校验
+    /** 只探测远端目标渠道最新版本，不改写 claude.state/latestCh/claudeOlder */
+    private String probeClaudeOnline(String ch) throws Exception {
         String v = null, why = "";
-        claudeHeld = false;
-        // 固定版本时只顺带查 stable 到了哪一版（提示用），查不到也不算错
-        final String ch = pinned() ? "stable" : channel();
         String[] urls = { "https://downloads.claude.ai/claude-code-releases/" + ch, "https://cccodroid.net/claude-code/" + ch, "https://dl.cccodroid.net/claude-code/" + ch,
             "https://registry.npmmirror.com/-/package/@anthropic-ai%2fclaude-code-linux-arm64/dist-tags",
             "https://registry.npmjs.org/-/package/@anthropic-ai%2fclaude-code-linux-arm64/dist-tags" };
@@ -920,6 +1005,24 @@ final class Updater {
                 if (t.matches("\\d+\\.\\d+\\.\\d+.*")) { v = t; break; }
                 why = Tr.t("版本号不对：") + t;
             } catch (Exception ex) { if (why.isEmpty()) why = ex.getMessage(); }
+        }
+        if (v == null) throw new IOException(why);
+        return v;
+    }
+
+    private void checkClaude() throws Exception {
+        synchronized (claudeCheckLock) {
+        // 版本号：官方 → cccodroid.net 镜像 → npm 镜像的 dist-tags（Anthropic 在 npm 上用同名的 stable / latest 标签）。
+        // 这里只是「有没有新版」；真正下载时 install-claude.mjs 会按官方清单的 sha256 或 npm 签名校验
+        String v = null;
+        Exception checkErr = null;
+        claudeHeld = false;
+        // 固定版本时只顺带查 stable 到了哪一版（提示用），查不到也不算错
+        final String ch = pinned() ? "stable" : channel();
+        try {
+            v = probeClaudeOnline(ch);
+        } catch (Exception ex) {
+            checkErr = ex;
         }
         if (pinned()) {
             String pin = pinVer();
@@ -936,7 +1039,7 @@ final class Updater {
             }
             return;
         }
-        if (v == null) throw new IOException(why);
+        if (v == null) throw checkErr != null ? checkErr : new IOException(Tr.t("版本号不对："));
         claude.latest = v; latestCh = ch;
         // 用户在设置里卸了：只报「未安装」，不当成「有更新」（那样自动更新、换渠道都会把它装回去）
         if (env.claudeOff() && !env.claudeReady()) { if (!"installing".equals(claude.state)) claude.set("missing", ""); return; }
@@ -958,6 +1061,7 @@ final class Updater {
         // 当成「有更新」，点更新（或自动更新）就从头重下这一版，装之前按官方清单核 sha256
         if (!"installing".equals(claude.state) && new File(env.home, ".local/share/cccodroid/claude/current/.mismatch").isFile())
             claude.set("available", Tr.t("这一版与官方清单的 sha256 对不上，点更新重新下载"));
+        }
     }
 
     /** 渠道上的新版被标成有问题时为 true：autoApply 不装它 */
@@ -1060,7 +1164,7 @@ final class Updater {
         JSONObject r = new JSONObject();
         try {
             if (it == null) return r.put("ok", false).put("message", Tr.t("未知项 ") + id);
-            if ("downloading".equals(it.state) || "installing".equals(it.state)) return r.put("ok", true).put("message", Tr.t("进行中"));
+            if ("downloading".equals(it.state) || "installing".equals(it.state) || (it == devkit && devkitMoving())) return r.put("ok", true).put("message", Tr.t("进行中"));
             if (it == claude) {
                 String ver = version == null ? "" : version.trim();
                 if (!ver.isEmpty() && !ver.matches("stable|latest|\\d+\\.\\d+\\.\\d+[\\w.+-]*"))
@@ -1081,9 +1185,15 @@ final class Updater {
             }
             if ("ready".equals(it.state)) {
                 if (it == app) { app.set("installing", ""); new Thread(this::installApp, "upd-install").start(); return r.put("ok", true).put("message", Tr.t("正在安装")); }
-                if (user) { new Thread(this::startDevkitApply, "upd-devkit").start(); return r.put("ok", true).put("message", Tr.t("正在替换开发工具包")); }
+                if (user) {
+                    if (devkitLaunching) return r.put("ok", true).put("message", Tr.t("进行中"));
+                    devkitLaunching = true;
+                    new Thread(this::startDevkitApply, "upd-devkit").start();
+                    return r.put("ok", true).put("message", Tr.t("正在替换开发工具包"));
+                }
                 return r.put("ok", true).put("message", Tr.t("已下载，等待安装"));
             }
+            if (it == devkit) devkitVerifyGen++;
             it.set("downloading", "");
             new Thread(() -> download(it, user), "upd-dl-" + id).start();
             return r.put("ok", true).put("message", Tr.t("开始下载"));
@@ -1194,8 +1304,29 @@ final class Updater {
         return Build.VERSION.SDK_INT >= 28 ? pi.getLongVersionCode() : pi.versionCode;
     }
 
-    /** 工具包正在下载 / 替换：这时装 APK 会把它拦腰截断 */
-    boolean devkitMoving() { return "downloading".equals(devkit.state) || "installing".equals(devkit.state); }
+    /** 工具包正在下载 / 替换 / 校验：这时装 APK 或发起并发安装/修复/卸载会互相踩 */
+    static boolean isDevkitMovingState(String state) {
+        return "downloading".equals(state) || "installing".equals(state) || "verifying".equals(state);
+    }
+
+    static boolean canCommitVerifyResult(long startedGen, long currentGen, String currentState) {
+        return startedGen == currentGen && "verifying".equals(currentState);
+    }
+
+    /** 离线/异常检查路径覆盖状态前的统一避让守卫（与 checkApp/checkDevkit/checkClaude 保持对称） */
+    static boolean canOverwriteAppOnCheck(String state, boolean waiting, boolean devkitMoving) {
+        return !"downloading".equals(state) && !"installing".equals(state) && !waiting && !("ready".equals(state) && devkitMoving);
+    }
+
+    static boolean canOverwriteDevkitOnCheck(String state) {
+        return !isDevkitMovingState(state) && !"ready".equals(state);
+    }
+
+    static boolean canOverwriteClaudeOnCheck(String state) {
+        return !"installing".equals(state) && !"downloading".equals(state);
+    }
+
+    boolean devkitMoving() { return isDevkitMovingState(devkit.state) || devkitLaunching; }
 
     /** 推迟 APK，等工具包这一步走完（synchronized 防与 releaseApp 丢唤醒） */
     private synchronized boolean deferApp(boolean user) {
@@ -1294,10 +1425,22 @@ final class Updater {
     // ── 工具包替换 ───────────────────────────────────────────────────────
     boolean devkitStaged() { return "ready".equals(devkit.state) && devkit.file != null && devkit.file.isFile(); }
 
+    void cancelDevkitLaunch() { synchronized (this) { devkitLaunching = false; } releaseApp(); }
+
     /** 交给界面做：替换期间网关要停，界面切回安装进度页 */
     private void startDevkitApply() {
-        if (gatewayBusy()) { devkit.set("ready", Tr.t("有任务正在跑，等它结束再装")); releaseApp(); return; }
-        ctx.startActivity(MainActivity.internal(ctx, MainActivity.ACTION_APPLY_DEVKIT).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+        try {
+            if (gatewayBusy()) {
+                synchronized (this) { devkitLaunching = false; devkit.set("ready", Tr.t("有任务正在跑，等它结束再装")); }
+                releaseApp();
+                return;
+            }
+            ctx.startActivity(MainActivity.internal(ctx, MainActivity.ACTION_APPLY_DEVKIT).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+        } catch (Exception e) {
+            synchronized (this) { devkitLaunching = false; }
+            releaseApp();
+            Log.w(TAG, "startDevkitApply failed", e);
+        }
     }
 
     private static final class Unverified extends IOException {
@@ -1336,67 +1479,76 @@ final class Updater {
 
     /** interactive=false 用于冷启动 boot()：过期或降级的暂存包直接丢弃清理并返回 false，绝不在启动阶段弹确认框阻塞 */
     boolean applyDevkit(Installer ins, boolean interactive) throws Exception {
-        String tag = tagOf(devkit.base);
-        if (!interactive && stagedDevkitOutdated(tag, devkitFloor())) {
-            Log.i(TAG, "启动时跳过并清理过期的待装工具包 " + tag);
-            synchronized (this) { repairing = false; clearStagedDevkit(null, pinnedInstalled() ? "uptodate" : "unknown"); }
-            releaseApp();
-            return false;
-        }
-        JSONObject pin = devkitPin(ctx);
-        String floor = downgradeFloorForInstall(tag, tagOf(installedDevkitBase()), pin != null ? pin.optString("tag", "") : "", repairing);
-        if (floor != null) {
-            if (!interactive) {
-                Log.i(TAG, "启动时跳过降级工具包 " + tag + "（当前 " + floor + "）");
-                synchronized (this) { repairing = false; clearStagedDevkit(null, pinnedInstalled() ? "uptodate" : "unknown"); }
+        try {
+            String tag = tagOf(devkit.base);
+            if (!interactive && stagedDevkitOutdated(tag, devkitFloor())) {
+                Log.i(TAG, "启动时跳过并清理过期的待装工具包 " + tag);
+                synchronized (this) { repairing = false; devkitLaunching = false; clearStagedDevkit(null, pinnedInstalled() ? "uptodate" : "unknown"); }
                 releaseApp();
                 return false;
             }
-            if (!allowDevkitDowngrade(tag, floor, repairing ? Tr.t("修复开发工具包") : Tr.t("安装开发工具包"))) {
-                synchronized (this) { repairing = false; clearStagedDevkit(null, pinnedInstalled() ? "uptodate" : "unknown"); }
-                releaseApp();
-                throw new IOException(Tr.f("{0} 比现在装着的开发工具包旧，没有安装", tag));
+            JSONObject pin = devkitPin(ctx);
+            String floor = downgradeFloorForInstall(tag, tagOf(installedDevkitBase()), pin != null ? pin.optString("tag", "") : "", repairing);
+            if (floor != null) {
+                if (!interactive) {
+                    Log.i(TAG, "启动时跳过降级工具包 " + tag + "（当前 " + floor + "）");
+                    synchronized (this) { repairing = false; devkitLaunching = false; clearStagedDevkit(null, pinnedInstalled() ? "uptodate" : "unknown"); }
+                    releaseApp();
+                    return false;
+                }
+                if (!allowDevkitDowngrade(tag, floor, repairing ? Tr.t("修复开发工具包") : Tr.t("安装开发工具包"))) {
+                    synchronized (this) { repairing = false; devkitLaunching = false; clearStagedDevkit(null, pinnedInstalled() ? "uptodate" : "unknown"); }
+                    releaseApp();
+                    throw new IOException(Tr.f("{0} 比现在装着的开发工具包旧，没有安装", tag));
+                }
             }
-        }
-        devkit.set("installing", "");
-        try {
-            // 落盘以后可能过了好几天、经历过 APK 升级：装之前再核一遍，坏了就删掉重下，不拿它去换掉能用的旧版
-            ins.step(Tr.t("核对已下载的工具包…"));
-            if (devkit.modSha != null ? !devkit.modSha.equals(Installer.sha256(devkit.file)) : devkit.sha != null && !devkit.sha.equals(Installer.sha256(devkit.file))) {
+            synchronized (this) {
+                devkitVerifyGen++;
+                devkitLaunching = false;
+                devkit.set("installing", "");
+            }
+            try {
+                // 落盘以后可能过了好几天、经历过 APK 升级：装之前再核一遍，坏了就删掉重下，不拿它去换掉能用的旧版
+                ins.step(Tr.t("核对已下载的工具包…"));
+                if (devkit.modSha != null ? !devkit.modSha.equals(Installer.sha256(devkit.file)) : devkit.sha != null && !devkit.sha.equals(Installer.sha256(devkit.file))) {
+                    clearStagedDevkit(null, null);
+                    throw new IOException(Tr.t("已下载的工具包校验不通过，已删除；重新检查更新会再下一次"));
+                }
+                if (stagedFromPrefs) {
+                    try { verifyStaged(); }
+                    catch (Exception e) {
+                        // 连不上网核不了：留着下次再核；核出来不对：连同模块分块包一起清干净
+                        if (e instanceof Unverified) clearStagedDevkit(null, null);
+                        throw e;
+                    }
+                    stagedFromPrefs = false;
+                }
+            } catch (Exception e) { devkit.set("error", e.getMessage()); releaseApp(); throw e; }
+            GatewayService.pause(true);
+            try {
+                for (int i = 0; i < 40 && pingGateway(); i++) Thread.sleep(250);
+                if (devkit.modules != null) ins.installModules(devkit.modules, devkit.moduleIds, devkit.base, devkit.sha, false);
+                else ins.installDevkit(devkit.file.getPath(), devkit.base, devkit.sha, devkit.tarSha);
                 devkit.file.delete();
                 prefs().edit().remove("devkitStaged").apply();
-                throw new IOException(Tr.t("已下载的工具包校验不通过，已删除；重新检查更新会再下一次"));
+                refreshCurrent();
+                devkit.set("uptodate", "");
+                ctx.getSystemService(NotificationManager.class).cancel(20);
+                Ledger.add(env, repairing ? "repair" : "install", true, (repairing ? Tr.t("修复完成：重装 ") : Tr.t("已装上 ")) + tagOf(devkit.base),
+                    new JSONObject().put("sha256", devkit.sha));
+                return true;
+            } catch (Exception e) {
+                devkit.set("error", e.getMessage());
+                Ledger.add(env, repairing ? "repair" : "install", false, (repairing ? Tr.t("修复失败：") : Tr.t("安装失败：")) + e.getMessage(), null);
+                throw e;
+            } finally {
+                GatewayService.pause(false);
             }
-            if (stagedFromPrefs) {
-                try { verifyStaged(); }
-                catch (Exception e) {
-                    // 连不上网核不了：留着下次再核；核出来不对：删掉
-                    if (e instanceof Unverified) { devkit.file.delete(); prefs().edit().remove("devkitStaged").apply(); }
-                    throw e;
-                }
-                stagedFromPrefs = false;
-            }
-        } catch (Exception e) { devkit.set("error", e.getMessage()); releaseApp(); throw e; }
-        GatewayService.pause(true);
-        try {
-            for (int i = 0; i < 40 && pingGateway(); i++) Thread.sleep(250);
-            if (devkit.modules != null) ins.installModules(devkit.modules, devkit.moduleIds, devkit.base, devkit.sha, false);
-            else ins.installDevkit(devkit.file.getPath(), devkit.base, devkit.sha, devkit.tarSha);
-            devkit.file.delete();
-            prefs().edit().remove("devkitStaged").apply();
-            refreshCurrent();
-            devkit.set("uptodate", "");
-            ctx.getSystemService(NotificationManager.class).cancel(20);
-            Ledger.add(env, repairing ? "repair" : "install", true, (repairing ? Tr.t("修复完成：重装 ") : Tr.t("已装上 ")) + tagOf(devkit.base),
-                new JSONObject().put("sha256", devkit.sha));
-            return true;
-        } catch (Exception e) {
-            devkit.set("error", e.getMessage());
-            Ledger.add(env, repairing ? "repair" : "install", false, (repairing ? Tr.t("修复失败：") : Tr.t("安装失败：")) + e.getMessage(), null);
-            throw e;
         } finally {
-            repairing = false;
-            GatewayService.pause(false);
+            synchronized (this) {
+                repairing = false;
+                devkitLaunching = false;
+            }
             releaseApp();
         }
     }
@@ -1420,9 +1572,11 @@ final class Updater {
         try {
             if (!env.devkitReady()) return r.put("ok", false).put("message", Tr.t("开发工具包还没装好"));
             final String prev, prevMsg;
+            final long vGen;
             synchronized (this) {
-                if (devkitMoving() || "verifying".equals(devkit.state)) return r.put("ok", true).put("message", Tr.t("进行中"));
+                if (devkitMoving()) return r.put("ok", true).put("message", Tr.t("进行中"));
                 prev = devkit.state; prevMsg = devkit.message;
+                vGen = ++devkitVerifyGen;
                 devkit.set("verifying", full ? Tr.t("逐个文件核对哈希") : "");
                 devkit.done = 0; devkit.total = 0;
             }
@@ -1430,36 +1584,50 @@ final class Updater {
                 try {
                     JSONObject v = installer(devkit).verifyDevkit(full);
                     v.put("full", full).put("at", System.currentTimeMillis());
-                    lastVerify = v;
                     int nBad = v.optInt("missing") + v.optInt("changed");
+                    boolean manifest = v.optBoolean("manifest");
+                    boolean shouldRecheck = false;
+                    synchronized (this) {
+                        if (!canCommitVerifyResult(vGen, devkitVerifyGen, devkit.state)) {
+                            Log.i(TAG, "工具包校验结果已过时，忽略写回");
+                            return;
+                        }
+                        lastVerify = v;
+                        if (!manifest) {
+                            devkit.set(full ? "damaged" : prev, full ? Tr.t("这一版工具包没带文件清单，没法逐个核对；可以修复（重装同一版本）") : prevMsg);
+                            shouldRecheck = !full;
+                        } else if (nBad == 0) {
+                            // 之前是「出错」（多半是上次检查 / 下载没成功）也一样：装着的这份完好，就别再挂着出错和一个点了没用的「重试」
+                            devkit.set("damaged".equals(prev) || "error".equals(prev) ? "uptodate" : prev, full ? Tr.f("已核对 {0} 个文件，全部完好", v.optInt("total")) : prevMsg);
+                            shouldRecheck = true;
+                        } else {
+                            devkit.set("damaged", (v.optInt("missing") > 0 ? Tr.f("缺 {0} 个文件", v.optInt("missing")) : "")
+                                + (v.optInt("missing") > 0 && v.optInt("changed") > 0 ? "、" : "")
+                                + (v.optInt("changed") > 0 ? Tr.f("{0} 个文件内容不对", v.optInt("changed")) : "") + Tr.t("，点修复重装同一版本"));
+                        }
+                    }
                     // 启动时的快速自检每次都跑，没问题就不记，免得账本被刷满
-                    if (full || nBad > 0 || !v.optBoolean("manifest"))
-                        Ledger.add(env, "verify", v.optBoolean("manifest") && nBad == 0,
-                            (full ? Tr.t("完整校验") : Tr.t("快速自检")) + Tr.t("：") + (!v.optBoolean("manifest") ? Tr.t("没有文件清单，无法核对")
+                    if (full || nBad > 0 || !manifest)
+                        Ledger.add(env, "verify", manifest && nBad == 0,
+                            (full ? Tr.t("完整校验") : Tr.t("快速自检")) + Tr.t("：") + (!manifest ? Tr.t("没有文件清单，无法核对")
                                 : nBad == 0 ? Tr.f("{0} 个文件完好", v.optInt("total"))
                                 : Tr.f("缺 {0} 个、内容不对 {1} 个", v.optInt("missing"), v.optInt("changed"))),
                             new JSONObject().put("installed", tagOf(installedDevkitBase())).put("total", v.optInt("total"))
                                 .put("missing", v.optInt("missing")).put("changed", v.optInt("changed")).put("samples", v.optJSONArray("samples")));
-                    if (!v.optBoolean("manifest")) {
-                        devkit.set(full ? "damaged" : prev, full ? Tr.t("这一版工具包没带文件清单，没法逐个核对；可以修复（重装同一版本）") : prevMsg);
-                        if (!full) recheckAfterVerify();
-                        return;
-                    }
-                    int bad = v.optInt("missing") + v.optInt("changed");
-                    if (bad == 0) {
-                        // 之前是「出错」（多半是上次检查 / 下载没成功）也一样：装着的这份完好，就别再挂着出错和一个点了没用的「重试」
-                        devkit.set("damaged".equals(prev) || "error".equals(prev) ? "uptodate" : prev, full ? Tr.f("已核对 {0} 个文件，全部完好", v.optInt("total")) : prevMsg);
-                        recheckAfterVerify();
-                        return;
-                    }
-                    devkit.set("damaged", (v.optInt("missing") > 0 ? Tr.f("缺 {0} 个文件", v.optInt("missing")) : "")
-                        + (v.optInt("missing") > 0 && v.optInt("changed") > 0 ? "、" : "")
-                        + (v.optInt("changed") > 0 ? Tr.f("{0} 个文件内容不对", v.optInt("changed")) : "") + Tr.t("，点修复重装同一版本"));
-                    if (!full) notifyDamaged(v);
+                    if (shouldRecheck) recheckAfterVerify();
+                    if (!full && manifest && nBad > 0) notifyDamaged(v);
                 } catch (Exception e) {
-                    recheckDevkit = false;
-                    devkit.set("error", Tr.t("校验失败：") + e.getMessage());
-                    Ledger.add(env, "verify", false, Tr.t("校验失败：") + e.getMessage(), null);
+                    boolean committed = false;
+                    synchronized (this) {
+                        if (canCommitVerifyResult(vGen, devkitVerifyGen, devkit.state)) {
+                            recheckDevkit = false;
+                            devkit.set("error", Tr.t("校验失败：") + e.getMessage());
+                            committed = true;
+                        }
+                    }
+                    if (committed) Ledger.add(env, "verify", false, Tr.t("校验失败：") + e.getMessage(), null);
+                } finally {
+                    releaseApp();
                 }
             }, "upd-verify").start();
             return r.put("ok", true).put("message", full ? Tr.t("开始逐个核对（一两分钟）") : Tr.t("开始核对"));
@@ -1476,10 +1644,12 @@ final class Updater {
             if (devkitMoving()) {
                 try { return r.put("ok", true).put("message", Tr.t("进行中")); } catch (Exception ignored) { return r; }
             }
+            devkitVerifyGen++;
             devkit.set("downloading", "");
             repairing = true;
         }
         boolean started = false;
+        boolean touchedPlan = false;
         try {
             String base = installedDevkitBase();
             if (base.isEmpty()) base = pinnedDevkitBase();
@@ -1500,6 +1670,7 @@ final class Updater {
             if (!ctx.getPackageName().equals(lock.optString("target")) || lock.optInt("compat", 1) != DEVKIT_COMPAT)
                 return r.put("ok", false).put("message", Tr.f("{0} 与本版 cccodroid 不兼容", tagOf(base)));
             JSONObject gz = lock.getJSONObject("gz"), tar = lock.optJSONObject("tar");
+            touchedPlan = true;
             devkit.base = base; devkit.latest = tagOf(base);
             devkit.sha = gz.getString("sha256"); devkit.size = gz.getLong("bytes");
             devkit.tarSha = tar != null ? tar.optString("sha256", null) : null;
@@ -1526,8 +1697,10 @@ final class Updater {
             if (!started) {
                 synchronized (this) {
                     repairing = false;
+                    if (touchedPlan) dropDevkitPlan();
                     if ("downloading".equals(devkit.state)) devkit.set("error", r.optString("message", ""));
                 }
+                releaseApp();
             }
         }
     }
@@ -1596,7 +1769,45 @@ final class Updater {
         if (c != 0) return c;
         boolean sa = pa.length > 1, sb = pb.length > 1;
         if (sa != sb) return sa ? -1 : 1;
-        return sa ? cmpNums(pa[1], pb[1]) : 0;
+        return sa ? cmpPre(pa[1], pb[1]) : 0;
+    }
+
+    private static int cmpPre(String a, String b) {
+        String sa = a.split("\\+", 2)[0], sb = b.split("\\+", 2)[0];
+        String[] x = sa.split("\\."), y = sb.split("\\.");
+        int n = Math.min(x.length, y.length);
+        for (int i = 0; i < n; i++) {
+            int c = cmpPrePart(x[i], y[i]);
+            if (c != 0) return c;
+        }
+        return Integer.compare(x.length, y.length);
+    }
+
+    private static int cmpPrePart(String a, String b) {
+        int ia = 0, ib = 0, la = a.length(), lb = b.length();
+        while (ia < la && ib < lb) {
+            boolean da = Character.isDigit(a.charAt(ia)), db = Character.isDigit(b.charAt(ib));
+            if (da && db) {
+                int ja = ia, jb = ib;
+                while (ja < la && Character.isDigit(a.charAt(ja))) ja++;
+                while (jb < lb && Character.isDigit(b.charAt(jb))) jb++;
+                String p = a.substring(ia, ja).replaceFirst("^0+", "");
+                String q = b.substring(ib, jb).replaceFirst("^0+", "");
+                int c = p.length() != q.length() ? Integer.compare(p.length(), q.length()) : p.compareTo(q);
+                if (c != 0) return c < 0 ? -1 : 1;
+                ia = ja; ib = jb;
+            } else if (da != db) {
+                return da ? -1 : 1;
+            } else {
+                int ja = ia, jb = ib;
+                while (ja < la && !Character.isDigit(a.charAt(ja))) ja++;
+                while (jb < lb && !Character.isDigit(b.charAt(jb))) jb++;
+                int c = a.substring(ia, ja).compareToIgnoreCase(b.substring(ib, jb));
+                if (c != 0) return c < 0 ? -1 : 1;
+                ia = ja; ib = jb;
+            }
+        }
+        return Integer.compare(la - ia, lb - ib);
     }
 
     private static int cmpNums(String a, String b) {

@@ -50,6 +50,7 @@ final class Consent {
     private static final ArrayDeque<String[]> PENDING = new ArrayDeque<>();
     private static final Map<String, String[]> PAGE_REQUESTS = new java.util.HashMap<>();
     private static final Object LOCK = new Object();
+    private static final Object KS_LOCK = new Object();
     /** Google 硬件密钥认证根的公钥（SubjectPublicKeyInfo 的 SHA-256）：RSA 老根，和 2025 年起的 EC P-384 根。
      *  取自 https://android.googleapis.com/attestation/root（11-04） */
     static final java.util.Set<String> ROOTS = new java.util.HashSet<>(java.util.Arrays.asList(
@@ -143,39 +144,70 @@ final class Consent {
      * 用户刚在 cccodroid 自己的原生对话框里点了「允许」之后调（别的地方别调：这里不再问）。
      * 本次运行立即生效；能签名就排队弹锁屏验证，验过了存到下次启动
      */
+    private static final java.util.Map<String, Long> GEN = new java.util.HashMap<>();
+    private static final java.util.Map<String, Long> KEY_GEN = new java.util.HashMap<>();
+    private static long genSeq = 0;
+
+    private static long nextGenLocked(String name) {
+        long g = ++genSeq;
+        GEN.put(name, g);
+        return g;
+    }
+
     static void grant(Context c, String name, String value) {
         grant(c, name, value, null);
     }
 
     static void grant(Context c, String name, String value, String pageVisit) {
+        final long dropGen;
+        final boolean canPersist;
         synchronized (LOCK) {
+            dropGen = nextGenLocked(name);
             PAGE_REQUESTS.remove(name);
             if (verifiedGrant != null && verifiedGrant.name.equals(name)) verifiedGrant = null;
             MEM.put(name, value);
             // 旧签名先作废：值变了（读屏 自动 → 常开）不能让旧的那份还验得过
-            dropSaved(c, name);
-            if (!persistable(c)) return;
+            clearSavedPrefsLocked(c, name);
+            canPersist = persistable(c);
             PENDING.removeIf((x) -> x[0].equals(name));
-            String[] request = new String[]{name, value, pageVisit};
-            if (pageVisit != null) PAGE_REQUESTS.put(name, request);
-            PENDING.add(request);
+            if (canPersist) {
+                String[] request = new String[]{name, value, pageVisit, String.valueOf(dropGen)};
+                if (pageVisit != null) PAGE_REQUESTS.put(name, request);
+                PENDING.add(request);
+            }
         }
+        // 在 LOCK 锁外清理旧硬件钥匙，彻底消除 LOCK ↔ KS_LOCK 交叉死锁，且保证值变更时旧别名必被作废
+        dropKeyOutsideLock(name, dropGen);
+        if (!canPersist) return;
         try { c.startActivity(MainActivity.internal(c, MainActivity.ACTION_CONSENT).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)); }
         catch (Exception e) { Log.w(TAG, "弹不出锁屏验证", e); }
     }
 
     /** 关掉：内存、存档、钥匙一起清。不用验证 */
     static void revoke(Context c, String name) {
+        final long dropGen;
         synchronized (LOCK) {
+            dropGen = nextGenLocked(name);
             PAGE_REQUESTS.remove(name);
             if (verifiedGrant != null && verifiedGrant.name.equals(name)) verifiedGrant = null;
             MEM.remove(name);
             PENDING.removeIf((x) -> x[0].equals(name));
-            dropSaved(c, name);
+            clearSavedPrefsLocked(c, name);
+        }
+        dropKeyOutsideLock(name, dropGen);
+    }
+
+    private static void deleteKeyUpToGen(String name, long dropGen) {
+        synchronized (KS_LOCK) {
+            Long kg = KEY_GEN.get(name);
+            if (kg != null && kg > dropGen) return;   // 已有更新一代的 grant 完成生成钥匙，不误删新钥匙
+            try { KeyStore ks = KeyStore.getInstance("AndroidKeyStore"); ks.load(null); ks.deleteEntry(ALIAS + name); }
+            catch (Exception e) { Log.w(TAG, "删钥匙失败 " + name, e); }
+            KEY_GEN.put(name, dropGen);
         }
     }
 
-    private static void dropSaved(Context c, String name) {
+    private static void clearSavedPrefsLocked(Context c, String name) {
         PageConsent.removeMarker(name);
         BAD_SIG.remove(name);
         SharedPreferences p = sp(c);
@@ -185,9 +217,18 @@ final class Consent {
             p.edit().remove("page." + name).remove("v." + name).remove("s." + name).commit();
         }
         if (hasPage) PageConsent.pruneUnusedRootsAsync(c);
-        if (!hasLegacy) return;
-        try { KeyStore ks = KeyStore.getInstance("AndroidKeyStore"); ks.load(null); ks.deleteEntry(ALIAS + name); }
-        catch (Exception e) { Log.w(TAG, "删钥匙失败 " + name, e); }
+    }
+
+    private static void dropKeyOutsideLock(String name, long dropGen) {
+        // P1-03：不得因为同 UID 可改写的 consent.xml 缺失而跳过 KeyStore.deleteEntry，防止撤销后写回旧 xml 重放复权；
+        // 全程只拿 KS_LOCK 单锁（按代次防误删新钥匙），与 LOCK 完全解耦杜绝 ABBA 死锁导致的 UI ANR。
+        boolean onMain = false;
+        try { onMain = android.os.Looper.myLooper() == android.os.Looper.getMainLooper(); } catch (Throwable ignored) {}
+        if (onMain) {
+            new Thread(() -> deleteKeyUpToGen(name, dropGen), "consent-drop").start();
+        } else {
+            deleteKeyUpToGen(name, dropGen);
+        }
     }
 
     /** 老版本明文存的开关：一律不认（就是审查说的能被伪造的那份），删掉。返回删掉了几项，给更新说明 / 日志用 */
@@ -234,11 +275,13 @@ final class Consent {
     static void grantAfterVerification(Activity a, String name, String value, java.util.function.BooleanSupplier current,
             java.util.function.Consumer<Boolean> complete) {
         VerifiedGrant request = new VerifiedGrant(name, value, current, complete);
+        final long reqGen;
         synchronized (LOCK) {
             if (running || !PENDING.isEmpty() || !persistable(a) || !current.getAsBoolean() || MEM.containsKey(name)) {
                 complete.accept(false);
                 return;
             }
+            reqGen = nextGenLocked(name);
             verifiedGrant = request;
             running = true;
         }
@@ -249,7 +292,7 @@ final class Consent {
                     a.runOnUiThread(() -> finishVerifiedGrant(a, request, false));
                     return;
                 }
-                Signature signature = signing(a, name, value);
+                Signature signature = signing(a, name, value, reqGen);
                 a.runOnUiThread(() -> verifyGrant(a, request, signature));
             } catch (Exception e) {
                 Log.w(TAG, "无法准备续期验证", e);
@@ -314,20 +357,26 @@ final class Consent {
         runNext(a);
     }
 
-    private static Signature signing(Context c, String name, String value) throws Exception {
-        KeyPairGenerator g = KeyPairGenerator.getInstance(KeyProperties.KEY_ALGORITHM_EC, "AndroidKeyStore");
-        g.initialize(new KeyGenParameterSpec.Builder(ALIAS + name, KeyProperties.PURPOSE_SIGN | KeyProperties.PURPOSE_VERIFY)
-            .setDigests(KeyProperties.DIGEST_SHA256)
-            .setUserAuthenticationRequired(true)
-            .setUserAuthenticationParameters(0, KeyProperties.AUTH_BIOMETRIC_STRONG | KeyProperties.AUTH_DEVICE_CREDENTIAL)
-            .setInvalidatedByBiometricEnrollment(false)
-            .setAttestationChallenge(challenge(c, name, value))
-            .build());
-        PrivateKey k = g.generateKeyPair().getPrivate();
-        KeyStore ks = KeyStore.getInstance("AndroidKeyStore"); ks.load(null);
-        if (attested(c, ks, name, value) == null) {
-            try { ks.deleteEntry(ALIAS + name); } catch (Exception ignored) {}
-            return null;
+    private static Signature signing(Context c, String name, String value, long jobGen) throws Exception {
+        PrivateKey k;
+        synchronized (KS_LOCK) {
+            Long kg = KEY_GEN.get(name);
+            if (jobGen > 0 && kg != null && kg > jobGen) return null;
+            KeyPairGenerator g = KeyPairGenerator.getInstance(KeyProperties.KEY_ALGORITHM_EC, "AndroidKeyStore");
+            g.initialize(new KeyGenParameterSpec.Builder(ALIAS + name, KeyProperties.PURPOSE_SIGN | KeyProperties.PURPOSE_VERIFY)
+                .setDigests(KeyProperties.DIGEST_SHA256)
+                .setUserAuthenticationRequired(true)
+                .setUserAuthenticationParameters(0, KeyProperties.AUTH_BIOMETRIC_STRONG | KeyProperties.AUTH_DEVICE_CREDENTIAL)
+                .setInvalidatedByBiometricEnrollment(false)
+                .setAttestationChallenge(challenge(c, name, value))
+                .build());
+            k = g.generateKeyPair().getPrivate();
+            KeyStore ks = KeyStore.getInstance("AndroidKeyStore"); ks.load(null);
+            if (attested(c, ks, name, value) == null) {
+                try { ks.deleteEntry(ALIAS + name); } catch (Exception ignored) {}
+                return null;
+            }
+            if (jobGen > 0) KEY_GEN.put(name, jobGen);
         }
         Signature signature = Signature.getInstance("SHA256withECDSA");
         signature.initSign(k);
@@ -357,11 +406,24 @@ final class Consent {
             runPage(a, job);
             return;
         }
+        final long jobGen;
+        long parsedGen = 0;
+        try { if (job.length > 3 && job[3] != null) parsedGen = Long.parseLong(job[3]); } catch (Exception ignored) {}
+        jobGen = parsedGen;
         // 硬件密钥生成与认证链核对放到后台线程，完成后回主线程弹 BiometricPrompt，避免 StrongBox 机型主线程卡顿 0.5–3s
         new Thread(() -> {
             final Signature s;
             try {
-                s = signing(a, name, value);
+                if (jobGen > 0) {
+                    synchronized (KS_LOCK) {
+                        Long kg = KEY_GEN.get(name);
+                        if (kg != null && kg > jobGen) {
+                            a.runOnUiThread(() -> done(a, null));
+                            return;
+                        }
+                    }
+                }
+                s = signing(a, name, value, jobGen);
                 if (s == null) {
                     a.runOnUiThread(() -> done(a, Tr.f("这台设备做不了硬件密钥认证，「{0}」只在这次运行有效", label(name, value))));
                     return;
@@ -372,7 +434,17 @@ final class Consent {
                 return;
             }
             a.runOnUiThread(() -> {
-                if (a.isDestroyed() || a.isFinishing()) { synchronized (LOCK) { running = false; } return; }
+                if (a.isDestroyed() || a.isFinishing()) {
+                    synchronized (LOCK) {
+                        // P2-04：生成密钥期间 Activity 旋转/重建，将未完成的持久化任务放回队首等待新 Activity 恢复弹框
+                        if (value.equals(MEM.get(name))) {
+                            PENDING.removeIf((x) -> x[0].equals(name));
+                            PENDING.addFirst(job);
+                        }
+                        running = false;
+                    }
+                    return;
+                }
                 BiometricPrompt bp = new BiometricPrompt.Builder(a)
                     .setTitle(Tr.t("用锁屏验证保存这项设置"))
                     .setSubtitle(label(name, value))

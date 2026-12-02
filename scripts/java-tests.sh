@@ -42,6 +42,10 @@ if [ -f "$AJAR" ]; then
   java -cp "$OUT:$AJAR" cc.codroid.A11yProtectedPackageTest
   javac -encoding UTF-8 -nowarn -d "$OUT" -cp "$OUT:$AJAR" "$ROOT/android/tests/cc/codroid/UpdaterDevkitStagedTest.java"
   java -cp "$OUT:$AJAR" cc.codroid.UpdaterDevkitStagedTest
+  javac -encoding UTF-8 -nowarn -d "$OUT" -cp "$OUT:$AJAR" "$ROOT/android/tests/cc/codroid/Wave3SecurityTest.java"
+  java -cp "$OUT:$AJAR" cc.codroid.Wave3SecurityTest
+  javac -encoding UTF-8 -nowarn -d "$OUT" -cp "$OUT:$AJAR" "$ROOT/android/tests/cc/codroid/Wave5AndroidTest.java"
+  java -cp "$OUT:$AJAR" cc.codroid.Wave5AndroidTest
 else
   if [ "${ALLOW_NO_ANDROID_JAR:-0}" = "1" ] && [ "${CI:-}" != "true" ] && [ "${GITHUB_ACTIONS:-}" != "true" ]; then
     echo "⚠ 跳过依赖 android.jar 的 Java 测试（ALLOW_NO_ANDROID_JAR=1，仅限本机）" >&2

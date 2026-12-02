@@ -37,7 +37,25 @@ final class Ledger {
                 }
                 if (f.length() > 256 * 1024) {
                     List<String> lines = Files.readAllLines(f.toPath(), StandardCharsets.UTF_8);
-                    if (lines.size() > KEEP) Files.write(f.toPath(), lines.subList(lines.size() - KEEP, lines.size()), StandardCharsets.UTF_8);
+                    if (lines.size() > KEEP) {
+                        List<String> tail = lines.subList(lines.size() - KEEP, lines.size());
+                        File tmp = new File(f.getParentFile(), "." + f.getName() + ".tmp");
+                        try {
+                            try (FileOutputStream to = new FileOutputStream(tmp)) {
+                                for (String l : tail) to.write((l + "\n").getBytes(StandardCharsets.UTF_8));
+                                to.flush();
+                                try { to.getFD().sync(); } catch (Exception ignored) {}
+                            }
+                            if (!tmp.renameTo(f)) {
+                                Files.move(tmp.toPath(), f.toPath(),
+                                    java.nio.file.StandardCopyOption.REPLACE_EXISTING,
+                                    java.nio.file.StandardCopyOption.ATOMIC_MOVE);
+                            }
+                        } catch (Exception ex) {
+                            tmp.delete();
+                            throw ex;
+                        }
+                    }
                 }
             }
             Log.i("cccodroid-ledger", e.toString());

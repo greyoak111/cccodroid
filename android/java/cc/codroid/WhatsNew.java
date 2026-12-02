@@ -36,7 +36,7 @@ final class WhatsNew {
             PackageInfo p = c.getPackageManager().getPackageInfo(c.getPackageName(), 0);
             List<String> vs = pick(c.getAssets().list(DIR), p.versionName, prefs(c).getString(KEY, null), p.firstInstallTime == p.lastUpdateTime);
             if (vs == null) return "[]";
-            boolean zh = lang != null && lang.startsWith("zh");
+            boolean zh = "zh".equals(lang) || "zh-CN".equalsIgnoreCase(lang) || "zh-Hans".equalsIgnoreCase(lang);
             JSONArray out = new JSONArray();
             for (String v : vs) {
                 if (out.length() >= MAX) break;
@@ -54,16 +54,29 @@ final class WhatsNew {
     }
 
     /** 该显示哪几版的说明（新的在前）；全新安装返回 null。
-     *  比的是去掉预发布后缀的版本：开发版 0.6.12-dev.1 的说明文件就叫 v0.6.12，按语义化版本 0.6.12 > 0.6.12-dev.1，
-     *  以前会被当成「还没到」跳过，反倒把上一版 0.6.11（> 上次记的 0.6.11-dev.1）弹出来，开发版每次都落后一版（用户 11-09） */
+     *  当 assets/whatsnew 中存在该主版本的预发布说明（如 v0.1.17-beta1.*.md）时，按完整语义化版本比较，
+     *  避免 0.1.17-beta1 升正式版 0.1.17 时吞掉正式版更新说明；
+     *  若无对应预发布说明文件（如开发版 0.6.12-dev.1 共用 v0.6.12），回退按去掉后缀的主版本比较。 */
     static List<String> pick(String[] files, String curName, String seenName, boolean fresh) {
         if (seenName == null && fresh) return null;
-        String cur = base(curName), seen = seenName == null ? null : base(seenName);
-        List<String> vs = new ArrayList<>();
+        List<String> all = new ArrayList<>();
+        java.util.Set<String> basesWithPre = new java.util.HashSet<>();
+        java.util.Set<String> basesWithStable = new java.util.HashSet<>();
         for (String f : files == null ? new String[0] : files) {
             if (!f.startsWith("v") || !f.endsWith(".md")) continue;
             String v = f.substring(1, f.length() - 3).replaceFirst("\\.(zh|en)$", "");
-            if (vs.contains(v) || Updater.cmpVer(v, cur) > 0) continue;
+            if (!all.contains(v)) all.add(v);
+            if (v.indexOf('-') >= 0) basesWithPre.add(base(v));
+            else basesWithStable.add(v);
+        }
+        String cur = curName != null && curName.indexOf('-') >= 0 && !basesWithPre.contains(base(curName))
+            ? base(curName) : curName;
+        String seen = seenName == null ? null
+            : (seenName.indexOf('-') >= 0 && !basesWithPre.contains(base(seenName)) ? base(seenName) : seenName);
+        List<String> vs = new ArrayList<>();
+        for (String v : all) {
+            if (Updater.cmpVer(v, cur) > 0) continue;
+            if (v.indexOf('-') >= 0 && basesWithStable.contains(base(v)) && Updater.cmpVer(base(v), cur) <= 0) continue;
             if (seen == null ? Updater.cmpVer(v, cur) == 0 : Updater.cmpVer(v, seen) > 0) vs.add(v);
         }
         Collections.sort(vs, new Comparator<String>() {

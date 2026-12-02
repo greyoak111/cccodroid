@@ -440,7 +440,7 @@ final class ShizukuSetup {
                     if (s == null) { failNote(Tr.t("配对回了成功，但本机的无线调试不认我们的钥匙，配对可能被别的应用截了。到「无线调试」里取消多出来的配对设备，再重新配对")); return; }
                     adb(10, "disconnect", s);
                     markPaired();
-                    pairOk = 1; pairCheckedAt = System.currentTimeMillis();
+                    pairOk = 1; pairCheckedAt = android.os.SystemClock.elapsedRealtime();
                     cancelNote();
                     set("done", Tr.t("✓ 已重新配对。重启手机后会自动激活（需连着 Wi‑Fi）"));
                     return;
@@ -448,7 +448,7 @@ final class ShizukuSetup {
                 pairNote(Tr.t("✓ 配对成功，正在启动 Shizuku…"), false);
                 Thread.sleep(1500);
                 if (!connectAndStart(true)) { failNote(Tr.t("配对回了成功，但连不上无线调试：确认「无线调试」开关开着再点「激活」；还不行就到「无线调试」里取消多出来的配对设备，重新配对")); return; }
-                pairOk = 1; pairCheckedAt = System.currentTimeMillis();
+                pairOk = 1; pairCheckedAt = android.os.SystemClock.elapsedRealtime();
             } catch (Exception e) {
                 // 别只改状态：通知还停在常驻的「配对中…」，用户划不掉
                 failNote(Tr.t("配对出错：") + e.getMessage());
@@ -603,7 +603,11 @@ final class ShizukuSetup {
 
     /** 配对是否仍被信任：1 有效、0 失效、-1 没验证过 */
     private volatile int pairOk = -1;
-    private volatile long pairCheckedAt;
+    private volatile long pairCheckedAt = -1;
+    static final long PAIR_CHECK_COOLDOWN_MS = 5 * 60_000L;
+    static boolean pairCheckCooldownActive(long checkedAt, long nowMono) {
+        return checkedAt >= 0 && nowMono - checkedAt < PAIR_CHECK_COOLDOWN_MS;
+    }
 
     /**
      * 打开设置页时静默验证一次配对（最多 5 分钟一次）：删掉无线调试里的配对不会停掉正在跑的 Shizuku，
@@ -611,8 +615,9 @@ final class ShizukuSetup {
      */
     void verifyPairAsync() {
         if (!prefs().getBoolean("paired", false) || Build.VERSION.SDK_INT < 30 || busy) return;
-        if (System.currentTimeMillis() - pairCheckedAt < 5 * 60_000L || wirelessOn() == 0) return;
-        pairCheckedAt = System.currentTimeMillis();
+        long now = android.os.SystemClock.elapsedRealtime();
+        if (pairCheckCooldownActive(pairCheckedAt, now) || wirelessOn() == 0) return;
+        pairCheckedAt = now;
         new Thread(() -> {
             synchronized (this) { if (busy) return; busy = true; }
             try {
@@ -994,10 +999,11 @@ final class ShizukuSetup {
         NsdManager.DiscoveryListener l = new Disc(found, null);
         nm.discoverServices(type, NsdManager.PROTOCOL_DNS_SD, l);
         // 等到第一个出现后再多等 1 秒（同类服务一般一起冒出来），最多等 ms
-        long t0 = System.currentTimeMillis(), first = 0;
-        while (System.currentTimeMillis() - t0 < ms) {
-            if (first == 0 && !found.isEmpty()) first = System.currentTimeMillis();
-            if (first > 0 && System.currentTimeMillis() - first > 1000) break;
+        long t0 = android.os.SystemClock.elapsedRealtime(), first = -1;
+        while (android.os.SystemClock.elapsedRealtime() - t0 < ms) {
+            long now = android.os.SystemClock.elapsedRealtime();
+            if (first < 0 && !found.isEmpty()) first = now;
+            if (first >= 0 && now - first > 1000) break;
             Thread.sleep(100);
         }
         try { nm.stopServiceDiscovery(l); } catch (Exception ignored) {}
@@ -1132,6 +1138,12 @@ final class ShizukuSetup {
         catch (Exception e) { Log.w(TAG, "打不开设置页", e); }
     }
 
+    volatile boolean fullScreenDenied;
+
+    static boolean canUseFullScreen(int sdkInt, boolean nmAllowed) {
+        return sdkInt < 34 || nmAllowed;
+    }
+
     // ── 通知 ───────────────────────────────────────────────────────────
     private void pairNote(String text, boolean withInput) {
         Notification.Builder b = new Notification.Builder(ctx, CH)
@@ -1147,18 +1159,29 @@ final class ShizukuSetup {
             .setOngoing(withInput)
             .setTimeoutAfter(withInput ? 600_000 : 90_000);
         if (!withInput) { Bundle x = new Bundle(); x.putBoolean(EXTRA_PROGRESS, true); b.addExtras(x); }
+        NotificationManager nm = ctx.getSystemService(NotificationManager.class);
         if (withInput) {
             RemoteInput ri = new RemoteInput.Builder(Events.KEY_CODE).setLabel(Tr.t("6 位配对码 空格 端口")).build();
             int fl = PendingIntent.FLAG_UPDATE_CURRENT | (Build.VERSION.SDK_INT >= 31 ? PendingIntent.FLAG_MUTABLE : 0);
             PendingIntent pi = PendingIntent.getBroadcast(ctx, NOTE, new Intent(ctx, Events.class).setAction(Events.ACTION_PAIR), fl);
             b.addAction(new Notification.Action.Builder(null, Tr.t("填配对码"), pi).addRemoteInput(ri).build());
-            // 设置页会隐藏其他应用的悬浮窗（安卓 12 起防点击劫持，实测无线调试页也藏），所以输入只能放在通知里；
-            // 带 fullScreenIntent 的通知在亮屏使用中会一直悬在顶部、不自动收起 —— 配对码对话框和输入框同时在屏幕上
-            b.setFullScreenIntent(PendingIntent.getActivity(ctx, NOTE + 2,
-                MainActivity.internal(ctx, MainActivity.ACTION_SHIZUKU_NOOP).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
-                PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT), true);
+            b.setContentIntent(PendingIntent.getActivity(ctx, NOTE + 1,
+                MainActivity.internal(ctx, MainActivity.ACTION_SHIZUKU).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+                PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT));
+            boolean fsiOk = canUseFullScreen(Build.VERSION.SDK_INT, Build.VERSION.SDK_INT < 34 || nm.canUseFullScreenIntent());
+            if (fsiOk) {
+                fullScreenDenied = false;
+                // 设置页会隐藏其他应用的悬浮窗（安卓 12 起防点击劫持，实测无线调试页也藏），所以输入只能放在通知里；
+                // 带 fullScreenIntent 的通知在亮屏使用中会一直悬在顶部、不自动收起 —— 配对码对话框和输入框同时在屏幕上
+                b.setFullScreenIntent(PendingIntent.getActivity(ctx, NOTE + 2,
+                    MainActivity.internal(ctx, MainActivity.ACTION_SHIZUKU_NOOP).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+                    PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT), true);
+            } else {
+                fullScreenDenied = true;
+                Log.w(TAG, "USE_FULL_SCREEN_INTENT 未授予，降级为高优先级普通配对通知");
+            }
         }
-        ctx.getSystemService(NotificationManager.class).notify(NOTE, b.build());
+        nm.notify(NOTE, b.build());
     }
 
     private void failNote(String text) {

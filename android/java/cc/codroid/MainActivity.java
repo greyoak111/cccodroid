@@ -247,7 +247,26 @@ public class MainActivity extends Activity {
 
     @Override public void onRequestPermissionsResult(int code, String[] p, int[] r) {
         if (code == 1) boot();   // 没给也照样跑：工作区退回私有目录
-        else if (code == 2) askAllFiles();   // 通知权限问完，接着问共享存储（两个系统框别叠在一起）
+        else if (code == 2 && booted) askAllFiles();   // 通知权限问完，接着问共享存储（两个系统框别叠在一起）
+    }
+
+    private boolean askedNotifySession = false;
+
+    static boolean shouldRequestNotifyPerm(int sdkInt, int targetSdk, boolean granted, boolean askedSession, boolean askedPref) {
+        return sdkInt >= 33 && targetSdk >= 33 && !granted && !askedSession && !askedPref;
+    }
+
+    /** 首装下载开始前前置请求通知权限（不阻断首装流程，避免切后台时前台服务和进度通知被吞） */
+    private void preRequestNotifyPerm() {
+        SharedPreferences sp = getSharedPreferences("ui", MODE_PRIVATE);
+        boolean granted = Build.VERSION.SDK_INT < 33
+            || checkSelfPermission("android.permission.POST_NOTIFICATIONS") == PackageManager.PERMISSION_GRANTED;
+        if (shouldRequestNotifyPerm(Build.VERSION.SDK_INT, getApplicationInfo().targetSdkVersion,
+                granted, askedNotifySession, sp.getBoolean("askedNotifyPerm", false))) {
+            askedNotifySession = true;
+            sp.edit().putBoolean("askedNotifyPerm", true).apply();
+            requestPermissions(new String[]{"android.permission.POST_NOTIFICATIONS"}, 2);
+        }
     }
 
     /**
@@ -269,6 +288,8 @@ public class MainActivity extends Activity {
             ui.post(() -> stuck.setVisibility(View.VISIBLE));
             return;
         }
+        // 首装下载开始前（API 33+ 且未授权、未在本会话/历史请求过）前置请求通知权限，不阻断安装线程
+        if (!env.devkitReady()) preRequestNotifyPerm();
         // 先起前台服务再干活：安装要下载几百 MB，期间用户一切走，
         // 没有前台服务的进程几秒内就会被冻结/回收（实测切一下前台下载就断了）。
         GatewayService.start(this);
@@ -592,12 +613,40 @@ public class MainActivity extends Activity {
         guard(d, android.content.DialogInterface.BUTTON_POSITIVE);
     }
 
+    /** 根据 Priv.dialogKind 生成原生确认框的标题、正文与确认按钮文案（P3-03，便于单测直接覆盖） */
+    static String[] privDialogCopy(String kind, boolean apk, String cmd) {
+        boolean clipGet = "clip_get".equals(kind) || Tr.t("设备工具：读取剪贴板").equals(cmd),
+            clipSet = "clip_set".equals(kind), openUrl = "url".equals(kind),
+            devOpen = "dev_open".equals(kind), shareFile = "share_file".equals(kind),
+            screen = "screen".equals(kind), downgrade = "downgrade".equals(kind);
+        String title = clipGet ? Tr.t("允许读取剪贴板？")
+            : clipSet ? Tr.t("允许写入剪贴板？")
+            : openUrl ? Tr.t("用系统浏览器打开")
+            : devOpen ? Tr.t("设备工具：打开")
+            : shareFile ? Tr.t("设备工具") + " · share_file"
+            : screen ? Tr.t("允许 Claude 读屏和点按？")
+            : downgrade ? Tr.t("需要确认：") + Tr.t("更新")
+            : apk ? Tr.t("安装这个应用？")
+            : Tr.t("允许执行这条特权命令？");
+        String body = clipGet ? Tr.t("剪贴板里可能有你从别的应用复制的密码、验证码。不是你发起的就拒绝。")
+            : clipSet ? cmd + "\n\n" + Tr.t("确认后这段内容会覆盖系统剪贴板。不是你发起的就拒绝。")
+            : openUrl ? cmd + "\n\n" + Tr.t("确认后会用系统浏览器打开这个地址。不认识就拒绝。")
+            : (devOpen || shareFile || screen || downgrade) ? cmd
+            // 装 APK：正文是 Priv 从安装包里读出的应用名、包名、版本和文件位置
+            : apk ? cmd + "\n\n" + Tr.t("点「允许」后还会弹出系统的安装确认。不是你自己点的「安装」、或者不认识这个安装包，就拒绝。")
+            : cmd + "\n\n" + Tr.t("它会以 Shizuku（shell）身份运行，能装卸应用、改权限或系统设置。不认识这条命令就拒绝。");
+        String pos = (openUrl || devOpen) ? Tr.t("打开") : Tr.t("允许");
+        return new String[] { title, body, pos };
+    }
+
     /** 白名单以外的特权命令执行前问一句（见 Priv.ask / PrivRules）：关掉、按返回都算拒绝。
      *  按钮一秒后才能点，盖在上面的窗口挡着时不收触摸 —— 防止脚本抢在用户前面把「允许」点掉 */
     private void confirmPriv(String id, String cmd, String who, boolean trustable, boolean sess, String kind, boolean noAskBox, boolean apk) {
         if (id == null) return;
         boolean clipGet = "clip_get".equals(kind) || Tr.t("设备工具：读取剪贴板").equals(cmd),
-            clipSet = "clip_set".equals(kind), openUrl = "url".equals(kind);
+            clipSet = "clip_set".equals(kind), openUrl = "url".equals(kind),
+            devOpen = "dev_open".equals(kind), shareFile = "share_file".equals(kind),
+            screen = "screen".equals(kind), downgrade = "downgrade".equals(kind);
         // 发起方是按对方进程的环境变量认的，对方能伪造：只作参考
         String by = "claude".equals(who) ? "Claude" : "terminal".equals(who) ? Tr.t("终端") : "cc-mem".equals(who) ? "cc-mem" : "gateway".equals(who) ? Tr.t("cccodroid 网关接口（Claude 也能调用）") : Tr.t("不明程序");
         // 设置页打开「特权命令免确认」：整段是免责说明，标题和按钮换成对应的说法。按 Priv 给的来路认，不看正文（审查 0601 高-2）；
@@ -617,21 +666,13 @@ public class MainActivity extends Activity {
             return;
         }
         final boolean[] said = { false };
+        String[] copy = privDialogCopy(kind, apk, cmd);
         android.app.AlertDialog.Builder b = new android.app.AlertDialog.Builder(this)
-            .setTitle(clipGet ? Tr.t("允许读取剪贴板？")
-                : clipSet ? Tr.t("允许写入剪贴板？")
-                : openUrl ? Tr.t("用系统浏览器打开")
-                : apk ? Tr.t("安装这个应用？")
-                : Tr.t("允许执行这条特权命令？"))
-            .setMessage(Tr.t("发起方（自报，仅供参考）：") + by + "\n\n" + (clipGet ? Tr.t("剪贴板里可能有你从别的应用复制的密码、验证码。不是你发起的就拒绝。")
-                : clipSet ? cmd + "\n\n" + Tr.t("确认后这段内容会覆盖系统剪贴板。不是你发起的就拒绝。")
-                : openUrl ? cmd + "\n\n" + Tr.t("确认后会用系统浏览器打开这个地址。不认识就拒绝。")
-                // 装 APK：正文是 Priv 从安装包里读出的应用名、包名、版本和文件位置
-                : apk ? cmd + "\n\n" + Tr.t("点「允许」后还会弹出系统的安装确认。不是你自己点的「安装」、或者不认识这个安装包，就拒绝。")
-                : cmd + "\n\n" + Tr.t("它会以 Shizuku（shell）身份运行，能装卸应用、改权限或系统设置。不认识这条命令就拒绝。")))
+            .setTitle(copy[0])
+            .setMessage(Tr.t("发起方（自报，仅供参考）：") + by + "\n\n" + copy[1])
             .setNegativeButton(Tr.t("拒绝"), (x, w) -> { said[0] = true; Priv.answer(id, 0); });
-        // 这个会话后面的都允许（Claude 发来的才有）：勾上再点「允许」。只在内存里，应用重启就失效
-        final android.widget.CheckBox all = sess && !clipGet && !clipSet && !openUrl ? new android.widget.CheckBox(this) : null;
+        // 这个会话后面的都允许（Claude 发来的 Shizuku 命令才有）：勾上再点「允许」。只在内存里，应用重启就失效
+        final android.widget.CheckBox all = sess && !clipGet && !clipSet && !openUrl && !devOpen && !shareFile && !screen && !downgrade && !apk ? new android.widget.CheckBox(this) : null;
         boolean canRenew = Priv.renewalDuration(id) > 0;
         int[] durations = canRenew ? NoAskDuration.options() : new int[0];
         android.widget.Spinner duration = canRenew ? new android.widget.Spinner(this) : null;
@@ -671,7 +712,7 @@ public class MainActivity extends Activity {
             b.setView(box);
         }
         Runnable allow = () -> { said[0] = true; Priv.answer(id, all != null && all.isChecked() ? 3 : 1); };
-        b.setPositiveButton(openUrl ? Tr.t("打开") : Tr.t("允许"), (x, w) -> allow.run());
+        b.setPositiveButton(copy[2], (x, w) -> allow.run());
         if (canRenew) b.setNegativeButton(Tr.t("取消"), (x, w) -> { said[0] = true; Priv.answer(id, 0); });
         // 命令里引用了文件的，不给「不再问」：信任的是文字，文件内容随时能换（见 Priv.trustable）
         if (trustable) b.setNeutralButton(Tr.t("允许，这条命令 10 分钟内不再问"), (x, w) -> { said[0] = true; Priv.answer(id, 2); });
@@ -877,14 +918,18 @@ public class MainActivity extends Activity {
     }
     /** 收别的应用递来的流：单个最多 4 GB；60 秒没来新数据就关掉输入流（阻塞的 read 随之返回）、算失败；
      *  每写 64 MB 看一眼剩余空间，低于 512 MB 就停（审查 低12）。以前只有空间检查，一个不结束、或极慢的流能一直占着线程和存储（审查 v0.5.20 08-003） */
+    private static long monoMs() {
+        try { return android.os.SystemClock.elapsedRealtime(); }
+        catch (Throwable t) { return System.nanoTime() / 1_000_000L; }
+    }
     static final long SHARE_MAX = 4L << 30;
     static void copyIn(InputStream in, OutputStream o, java.io.File dir) throws java.io.IOException {
-        final java.util.concurrent.atomic.AtomicLong last = new java.util.concurrent.atomic.AtomicLong(System.currentTimeMillis());
+        final java.util.concurrent.atomic.AtomicLong last = new java.util.concurrent.atomic.AtomicLong(monoMs());
         final java.util.concurrent.atomic.AtomicBoolean stalled = new java.util.concurrent.atomic.AtomicBoolean(), done = new java.util.concurrent.atomic.AtomicBoolean();
         Thread dog = new Thread(() -> {
             while (!done.get()) {
                 try { Thread.sleep(2000); } catch (InterruptedException e) { return; }
-                if (!done.get() && System.currentTimeMillis() - last.get() > 60_000) { stalled.set(true); try { in.close(); } catch (Exception ignored) {} return; }
+                if (!done.get() && monoMs() - last.get() > 60_000) { stalled.set(true); try { in.close(); } catch (Exception ignored) {} return; }
             }
         }, "share-in-dog");
         dog.setDaemon(true);
@@ -894,7 +939,7 @@ public class MainActivity extends Activity {
             long w = 0, check = 0;
             for (int r; (r = in.read(buf)) >= 0; ) {
                 if (r == 0) continue;
-                last.set(System.currentTimeMillis());
+                last.set(monoMs());
                 o.write(buf, 0, r);
                 if ((w += r) > SHARE_MAX) throw new java.io.IOException(Tr.t("文件超过 4 GB，没收"));
                 if (w < check) continue;
@@ -909,15 +954,33 @@ public class MainActivity extends Activity {
     }
     /** 附件大小门限（与界面 05-composer.js 的 BIG_ATT 同值）：超过的不经网页上传 */
     static final long BIG_ATTACH = 20L << 20;
+    static boolean isOwnAuthority(String authority, String host, String pkg) {
+        if (pkg == null || pkg.isEmpty()) return false;
+        String p = pkg.toLowerCase(java.util.Locale.ROOT);
+        if (matchesOwnHost(host, p)) return true;
+        if (authority == null || authority.isEmpty()) return false;
+        int at = authority.lastIndexOf('@');
+        String stripped = at >= 0 ? authority.substring(at + 1) : authority;
+        int colon = stripped.indexOf(':');
+        if (colon >= 0) stripped = stripped.substring(0, colon);
+        return matchesOwnHost(stripped, p);
+    }
+
+    private static boolean matchesOwnHost(String h, String pLower) {
+        if (h == null || h.isEmpty()) return false;
+        String s = h.toLowerCase(java.util.Locale.ROOT);
+        return s.equals(pLower) || s.startsWith(pLower + ".");
+    }
+
     /** content:// 对应的共享存储真实路径（系统文件选择器、下载、媒体库常见的几种）；对不上、读不了、不在 /storage 下都给 null。
      *  只认共享存储：指向本应用私有目录的照旧走 openShared 的拦截 */
     private String realPath(Uri u) {
         try {
-            String p = null, sc = String.valueOf(u.getScheme());
-            if ("file".equals(sc)) p = u.getPath();
-            else if ("content".equals(sc)) {
+            String p = null, sc = u.getScheme();
+            if ("file".equalsIgnoreCase(sc)) p = u.getPath();
+            else if ("content".equalsIgnoreCase(sc)) {
+                if (isOwnAuthority(u.getAuthority(), u.getHost(), getPackageName())) return null;
                 String au = String.valueOf(u.getAuthority());
-                if (au.equals(getPackageName()) || au.startsWith(getPackageName() + ".")) return null;
                 if (android.provider.DocumentsContract.isDocumentUri(this, u)) {
                     String id = android.provider.DocumentsContract.getDocumentId(u);
                     if ("com.android.externalstorage.documents".equals(au) && id.indexOf(58) > 0) {
@@ -1001,15 +1064,14 @@ public class MainActivity extends Activity {
      *  file:///data/user/0/cc.codroid/files/home/.gateway-token 这种指向我们私有目录的、或我们自己 provider 的 content://，
      *  照收就等于把私有文件拷进 uploads 交出去。file:// 先打开、再按 /proc/self/fd 读真实路径判断，中途换软链也躲不过 */
     private InputStream openShared(android.net.Uri u) throws java.io.IOException {
-        String sc = String.valueOf(u.getScheme()).toLowerCase(java.util.Locale.ROOT);
-        if ("content".equals(sc)) {
-            String au = String.valueOf(u.getAuthority());
-            if (au.equals(getPackageName()) || au.startsWith(getPackageName() + ".")) throw new java.io.IOException(Tr.t("不收本应用私有目录里的文件"));
+        String sc = u.getScheme();
+        if ("content".equalsIgnoreCase(sc)) {
+            if (isOwnAuthority(u.getAuthority(), u.getHost(), getPackageName())) throw new java.io.IOException(Tr.t("不收本应用私有目录里的文件"));
             InputStream in = getContentResolver().openInputStream(u);
             if (in == null) throw new java.io.IOException(Tr.t("读不了这个文件"));
             return in;
         }
-        if (!"file".equals(sc) || u.getPath() == null) throw new java.io.IOException(Tr.t("读不了这个文件"));
+        if (!"file".equalsIgnoreCase(sc) || u.getPath() == null) throw new java.io.IOException(Tr.t("读不了这个文件"));
         android.os.ParcelFileDescriptor pfd = android.os.ParcelFileDescriptor.open(new File(u.getPath()), android.os.ParcelFileDescriptor.MODE_READ_ONLY);
         String real;
         try { real = android.system.Os.readlink("/proc/self/fd/" + pfd.getFd()); }
@@ -1434,6 +1496,7 @@ public class MainActivity extends Activity {
     }
     private void applyDevkitRun(Updater upd) {
         if (Updater.gatewayBusy()) {
+            upd.cancelDevkitLaunch();
             ui.post(() -> android.widget.Toast.makeText(this, Tr.t("有任务正在跑，等它结束再更新开发工具包"), android.widget.Toast.LENGTH_LONG).show());
             return;
         }
@@ -1445,7 +1508,7 @@ public class MainActivity extends Activity {
             shown.countDown();
         });
         try {
-            if (!awaitShown(shown)) return;
+            if (!awaitShown(shown)) { upd.cancelDevkitLaunch(); return; }
             say(Tr.t("更新开发工具包…"));
             upd.applyDevkit(new Installer(env, new Installer.Progress() {
                 public void step(String m) { say(m); }
@@ -1538,14 +1601,18 @@ public class MainActivity extends Activity {
     private boolean askNotifications() {
         android.app.NotificationManager nm = getSystemService(android.app.NotificationManager.class);
         SharedPreferences sp = getSharedPreferences("ui", MODE_PRIVATE);
+        boolean granted = Build.VERSION.SDK_INT < 33
+            || checkSelfPermission("android.permission.POST_NOTIFICATIONS") == PackageManager.PERMISSION_GRANTED;
         // targetSdk ≥ 33 的包可以直接弹系统的通知权限框（28 的包不行，见上）
-        if (Build.VERSION.SDK_INT >= 33 && getApplicationInfo().targetSdkVersion >= 33
-                && checkSelfPermission("android.permission.POST_NOTIFICATIONS") != PackageManager.PERMISSION_GRANTED
-                && !sp.getBoolean("askedNotifyPerm", false)) {
+        if (shouldRequestNotifyPerm(Build.VERSION.SDK_INT, getApplicationInfo().targetSdkVersion,
+                granted, askedNotifySession, sp.getBoolean("askedNotifyPerm", false))) {
+            askedNotifySession = true;
             sp.edit().putBoolean("askedNotifyPerm", true).apply();
             requestPermissions(new String[]{"android.permission.POST_NOTIFICATIONS"}, 2);
             return true;
         }
+        // 本会话已经请求过系统通知权限（如首装前置弹窗），不再立刻弹引导框骚扰用户
+        if (askedNotifySession) return false;
         if (nm.areNotificationsEnabled() || sp.getBoolean("askedNotifySettings", false)) return false;
         sp.edit().putBoolean("askedNotifySettings", true).apply();
         new android.app.AlertDialog.Builder(this)
@@ -1601,6 +1668,25 @@ public class MainActivity extends Activity {
     //  底部同理（安卓 11+）：手势条 / 三键导航那一截也画进去，高度经 --safe-b 交给页面，输入框、侧栏底的底色延伸下去；
     //  以前这里留白，那一截只能刷导航栏色，和侧栏、输入框的底色对不上，折叠屏上看着像界面短了一截。
     //  输入法弹起时仍由这里按键盘高度留白（adjustResize 的效果不变），这时 --safe-b 归 0。左右仍由这里留白。
+    /** 计算边到边安全区：[padLeft, insetTop, padRight, padBot, insetBot]（API 30+ 网页无输入法时底部交由 CSS --safe-b） */
+    static int[] computeEdgeInsets(int sdkInt, int sysL, int sysT, int sysR, int sysB,
+                                   int cutL, int cutT, int cutR, int cutB,
+                                   int imeB, boolean hasWeb) {
+        int padLeft = sysL, insetTop = sysT, padRight = sysR, padBot = sysB, insetBot = 0;
+        if (sdkInt >= 30) {
+            if (hasWeb) {
+                if (imeB > 0) padBot = Math.max(imeB, sysB);
+                else { padBot = 0; insetBot = sysB; }
+            }
+        } else if (sdkInt >= 28) {
+            padLeft = Math.max(padLeft, cutL);
+            insetTop = Math.max(insetTop, cutT);
+            padRight = Math.max(padRight, cutR);
+            padBot = Math.max(padBot, cutB);
+        }
+        return new int[] { padLeft, insetTop, padRight, padBot, insetBot };
+    }
+
     private int insetTop = 0, insetBot = 0;
     private void edgeToEdge() {
         getWindow().setStatusBarColor(Color.TRANSPARENT);
@@ -1614,20 +1700,34 @@ public class MainActivity extends Activity {
         }
         d.setSystemUiVisibility(d.getSystemUiVisibility() | f);
         root.setOnApplyWindowInsetsListener((v, in) -> {
-            insetTop = in.getSystemWindowInsetTop();
-            // LAYOUT_STABLE 下上面那个值在状态栏藏起来后仍报原高度；安卓 11+ 按状态栏当前是否可见取（加上挖孔）
-            if (android.os.Build.VERSION.SDK_INT >= 30)
-                insetTop = in.getInsets(android.view.WindowInsets.Type.statusBars() | android.view.WindowInsets.Type.displayCutout()).top;
-            // 安装页没有网页来避让，顶部、底部都由这里留白；界面起来以后交给 --safe-t / --safe-b
-            int padBot = in.getSystemWindowInsetBottom();
-            insetBot = 0;
-            if (android.os.Build.VERSION.SDK_INT >= 30 && web != null) {
-                int ime = in.getInsets(android.view.WindowInsets.Type.ime()).bottom;
-                int nav = in.getInsets(android.view.WindowInsets.Type.navigationBars()).bottom;
-                if (ime > 0) padBot = Math.max(ime, nav);
-                else { padBot = 0; insetBot = nav; }
+            int sysL, sysT, sysR, sysB, cutL = 0, cutT = 0, cutR = 0, cutB = 0, imeB = 0;
+            if (android.os.Build.VERSION.SDK_INT >= 30) {
+                android.graphics.Insets sys = in.getInsets(
+                    android.view.WindowInsets.Type.systemBars() | android.view.WindowInsets.Type.displayCutout());
+                sysL = sys.left; sysT = sys.top; sysR = sys.right; sysB = sys.bottom;
+                if (web != null) imeB = in.getInsets(android.view.WindowInsets.Type.ime()).bottom;
+            } else {
+                sysL = in.getSystemWindowInsetLeft();
+                sysT = in.getSystemWindowInsetTop();
+                sysR = in.getSystemWindowInsetRight();
+                sysB = in.getSystemWindowInsetBottom();
+                if (android.os.Build.VERSION.SDK_INT >= 28) {
+                    android.view.DisplayCutout dc = in.getDisplayCutout();
+                    if (dc != null) {
+                        cutL = dc.getSafeInsetLeft();
+                        cutT = dc.getSafeInsetTop();
+                        cutR = dc.getSafeInsetRight();
+                        cutB = dc.getSafeInsetBottom();
+                    }
+                }
             }
-            v.setPadding(in.getSystemWindowInsetLeft(), web == null ? insetTop : 0, in.getSystemWindowInsetRight(), padBot);
+            int[] res = computeEdgeInsets(android.os.Build.VERSION.SDK_INT, sysL, sysT, sysR, sysB,
+                cutL, cutT, cutR, cutB, imeB, web != null);
+            int padLeft = res[0], padRight = res[2], padBot = res[3];
+            insetTop = res[1];
+            insetBot = res[4];
+            // 安装页没有网页来避让，顶部、底部都由这里留白；界面起来以后交给 --safe-t / --safe-b
+            v.setPadding(padLeft, web == null ? insetTop : 0, padRight, padBot);
             pushInsets();
             return in.consumeSystemWindowInsets();
         });
@@ -2297,8 +2397,8 @@ public class MainActivity extends Activity {
         if (!GatewayService.serviceUp()) { android.util.Log.i("cccodroid", "界面要用网关，服务不在：拉起来"); GatewayService.start(this); }
         if (!reload || recovering) return;
         // 网关答话、页面却还是取不到（资源缺了、对不上 HMAC）：别一秒一次地重载下去，一分钟最多三次，之后停在等待页
-        long now = System.currentTimeMillis();
-        if (now - recoverAt[0] < 60000) { android.util.Log.w("cccodroid", "界面页面一直取不到，不再自动重新载入"); return; }
+        long now = monoMs();
+        if (recoverAt[0] > 0 && now - recoverAt[0] < 60000) { android.util.Log.w("cccodroid", "界面页面一直取不到，不再自动重新载入"); return; }
         System.arraycopy(recoverAt, 1, recoverAt, 0, 2); recoverAt[2] = now;
         recovering = true;
         new Thread(() -> {
@@ -2803,34 +2903,36 @@ public class MainActivity extends Activity {
     }
     static boolean localHost(String h) {
         if (h == null) return true;          // data: / blob: 之类没有主机，本来就不出网
-        h = h.toLowerCase(java.util.Locale.ROOT);
-        return h.equals("localhost") || h.equals("[::1]") || h.equals("::1") || loopbackV4(h) || isUiHost(h);
+        return isLoopbackHost(h) || loopbackV4(h.toLowerCase(java.util.Locale.ROOT)) || isUiHost(h);
+    }
+    /** 匹配指定 IPv4（支持 inet_aton 多种写法）或任意全写/缩写 IPv4-mapped IPv6（走 parseIpv6，不触发 DNS） */
+    private static boolean isMappedOrIpv4(String h, long targetIp) {
+        if (h == null) return false;
+        String s = h.trim().toLowerCase(java.util.Locale.ROOT);
+        if (s.isEmpty()) return false;
+        int[] v6 = parseIpv6(s);
+        if (v6 != null) {
+            int hi = (int) ((targetIp >>> 16) & 0xffffL);
+            int lo = (int) (targetIp & 0xffffL);
+            return v6[0] == 0 && v6[1] == 0 && v6[2] == 0 && v6[3] == 0 && v6[4] == 0 && v6[5] == 0xffff
+                && v6[6] == hi && v6[7] == lo;
+        }
+        if (s.startsWith("[::ffff:") && s.endsWith("]")) {
+            if (ipv4(s.substring(8, s.length() - 1)) == targetIp) return true;
+        }
+        return ipv4(s) == targetIp;
     }
     /** 是不是界面专用地址（Env.HOST：默认 127.0.0.2，个别设备回退 127.0.0.1，见 Env.checkHost）：
-     *  各种写法（2130706434、0x7f000002、127.2 …）浏览器都会规范成它，一并认 */
+     *  各种写法（2130706434、0x7f000002、127.2、[0:0:0:0:0:ffff:127.0.0.2] …）浏览器都会规范成它，一并认 */
     static boolean isUiHost(String h) {
-        if (h == null) return false;
-        h = h.toLowerCase(java.util.Locale.ROOT);
         boolean one = "127.0.0.1".equals(Env.HOST);
-        if (h.startsWith("[::ffff:")) {          // [::ffff:127.0.0.2] / [::ffff:7f00:2]
-            String t = h.substring(8, h.length() - (h.endsWith("]") ? 1 : 0));
-            if (t.equals(one ? "7f00:1" : "7f00:2")) return true;
-            h = t;
-        }
-        return ipv4(h) == (one ? 0x7f000001L : 0x7f000002L);
+        return isMappedOrIpv4(h, one ? 0x7f000001L : 0x7f000002L);
     }
-    /** 老界面专用地址 127.0.0.2（各种写法）。内置浏览器（BrowserPane）的拦截锚在这里，不跟 Env.HOST 的回退走：
+    /** 老界面专用地址 127.0.0.2（各种写法，含 IPv4-mapped IPv6 全写/缩写）。内置浏览器（BrowserPane）的拦截锚在这里，不跟 Env.HOST 的回退走：
      *  回退设备上界面地址是 127.0.0.1，内置浏览器还要能开本机 127.0.0.1 别的端口上的服务（本地开发服务器之类）。
      *  代价：回退设备上会话 Cookie 种在 127.0.0.1，用户自己去开那个地址时会带上它（11-14 交接 2.6 明示的安全代价，只在回退设备上存在） */
     static boolean isUiHostDot2(String h) {
-        if (h == null) return false;
-        h = h.toLowerCase(java.util.Locale.ROOT);
-        if (h.startsWith("[::ffff:")) {
-            String t = h.substring(8, h.length() - (h.endsWith("]") ? 1 : 0));
-            if (t.equals("7f00:2")) return true;
-            h = t;
-        }
-        return ipv4(h) == 0x7f000002L;
+        return isMappedOrIpv4(h, 0x7f000002L);
     }
     static android.webkit.WebResourceResponse unavailable() {
         return new android.webkit.WebResourceResponse("text/plain", "utf-8", 502, "Bad Gateway", null, new java.io.ByteArrayInputStream(new byte[0]));
@@ -2870,6 +2972,101 @@ public class MainActivity extends Activity {
         } catch (Exception e) { return false; }
     }
 
+    /** 解析 IPv6 字面量（可带方括号）为 8 组 16-bit 整数，不触发 DNS；非法格式返回 null */
+    static int[] parseIpv6(String host) {
+        if (host == null || host.isEmpty()) return null;
+        String s = host.trim();
+        if (s.startsWith("[") || s.endsWith("]")) {
+            if (!(s.startsWith("[") && s.endsWith("]"))) return null;
+            s = s.substring(1, s.length() - 1);
+        }
+        if (s.isEmpty() || s.indexOf('%') >= 0) return null;
+        int dc = s.indexOf("::");
+        if (dc >= 0 && s.indexOf("::", dc + 2) >= 0) return null;
+        if (dc < 0 && (s.startsWith(":") || s.endsWith(":"))) return null;
+        String leftStr = dc >= 0 ? s.substring(0, dc) : s;
+        String rightStr = dc >= 0 ? s.substring(dc + 2) : "";
+        if ((dc >= 0 && leftStr.startsWith(":")) || (dc >= 0 && rightStr.endsWith(":"))) return null;
+        String[] left = leftStr.isEmpty() ? new String[0] : leftStr.split(":", -1);
+        String[] right = rightStr.isEmpty() ? new String[0] : rightStr.split(":", -1);
+        int[] out = new int[8];
+        int lCount = 0;
+        for (int i = 0; i < left.length; i++) {
+            String seg = left[i];
+            if (seg.indexOf('.') >= 0) {
+                if (dc >= 0 || i != left.length - 1 || lCount + 2 != 8) return null;
+                int[] v4 = parseStrictIpv4(seg);
+                if (v4 == null) return null;
+                out[lCount++] = (v4[0] << 8) | v4[1];
+                out[lCount++] = (v4[2] << 8) | v4[3];
+            } else {
+                int val = parseHex16(seg);
+                if (val < 0 || lCount >= 8) return null;
+                out[lCount++] = val;
+            }
+        }
+        int[] rVals = new int[8];
+        int rCount = 0;
+        for (int i = 0; i < right.length; i++) {
+            String seg = right[i];
+            if (seg.indexOf('.') >= 0) {
+                if (i != right.length - 1 || rCount + 2 > 8) return null;
+                int[] v4 = parseStrictIpv4(seg);
+                if (v4 == null) return null;
+                rVals[rCount++] = (v4[0] << 8) | v4[1];
+                rVals[rCount++] = (v4[2] << 8) | v4[3];
+            } else {
+                int val = parseHex16(seg);
+                if (val < 0 || rCount >= 8) return null;
+                rVals[rCount++] = val;
+            }
+        }
+        if (dc < 0) return lCount == 8 ? out : null;
+        if (lCount + rCount >= 8) return null;
+        for (int i = 0; i < rCount; i++) out[8 - rCount + i] = rVals[i];
+        return out;
+    }
+
+    private static int parseHex16(String seg) {
+        if (seg == null || seg.isEmpty() || seg.length() > 4) return -1;
+        int v = 0;
+        for (int i = 0; i < seg.length(); i++) {
+            int d = Character.digit(seg.charAt(i), 16);
+            if (d < 0) return -1;
+            v = (v << 4) | d;
+        }
+        return v;
+    }
+
+    private static int[] parseStrictIpv4(String s) {
+        String[] p = s.split("\\.", -1);
+        if (p.length != 4) return null;
+        int[] out = new int[4];
+        for (int i = 0; i < 4; i++) {
+            if (p[i].isEmpty() || p[i].length() > 3) return null;
+            for (int j = 0; j < p[i].length(); j++) if (p[i].charAt(j) < '0' || p[i].charAt(j) > '9') return null;
+            int v = Integer.parseInt(p[i]);
+            if (v < 0 || v > 255) return null;
+            out[i] = v;
+        }
+        return out;
+    }
+
+    /** 纯 Java 回环主机判断（不触发 DNS）：支持 127.0.0.1、localhost/localhost.（忽略大小写）、全写/缩写 ::1、::ffff:127.0.0.1 */
+    static boolean isLoopbackHost(String host) {
+        if (host == null) return false;
+        String h = host.trim().toLowerCase(java.util.Locale.ROOT);
+        if (h.isEmpty()) return false;
+        if ("localhost".equals(h) || "localhost.".equals(h) || "127.0.0.1".equals(h)) return true;
+        int[] v6 = parseIpv6(h);
+        if (v6 == null) return false;
+        if (v6[0] == 0 && v6[1] == 0 && v6[2] == 0 && v6[3] == 0 && v6[4] == 0 && v6[5] == 0 && v6[6] == 0 && v6[7] == 1) {
+            return true;
+        }
+        return v6[0] == 0 && v6[1] == 0 && v6[2] == 0 && v6[3] == 0 && v6[4] == 0 && v6[5] == 0xffff
+            && v6[6] == 0x7f00 && v6[7] == 0x0001;
+    }
+
     static boolean isGatewayUrl(String url) {
         if (url == null || url.isEmpty()) return false;
         try {
@@ -2877,8 +3074,13 @@ public class MainActivity extends Activity {
             String h = u.getHost();
             if (h == null) return false;
             h = h.toLowerCase(java.util.Locale.ROOT);
-            boolean local = h.equals("localhost") || h.endsWith(".localhost") || h.equals("[::1]") || h.equals("::1")
-                || h.equals("[::]") || h.equals("::") || h.startsWith("[::ffff:") || loopbackV4(h);
+            String hNoDot = h.endsWith(".") ? h.substring(0, h.length() - 1) : h;
+            int[] v6 = parseIpv6(h);
+            boolean v6Local = v6 != null && (
+                (v6[0] == 0 && v6[1] == 0 && v6[2] == 0 && v6[3] == 0 && v6[4] == 0 && v6[5] == 0 && v6[6] == 0 && (v6[7] == 0 || v6[7] == 1))
+                || (v6[0] == 0 && v6[1] == 0 && v6[2] == 0 && v6[3] == 0 && v6[4] == 0 && v6[5] == 0xffff && ((v6[6] >>> 8) == 127 || (v6[6] == 0 && v6[7] == 0)))
+            );
+            boolean local = isLoopbackHost(h) || hNoDot.endsWith(".localhost") || v6Local || loopbackV4(h);
             return local && u.getPort() == Env.PORT;
         } catch (Exception e) { return true; }
     }
@@ -2894,12 +3096,16 @@ public class MainActivity extends Activity {
      *  界面会以本应用身份把工作区里任意文件读出来交给页面（再随对话送去模型）。正常应用给的云盘 / 共享存储 URI 不受影响。 */
     private static boolean ownUri(android.content.Context c, Uri u) {
         if (u == null) return false;
-        String a = u.getAuthority(), pkg = c.getPackageName();
-        if (a != null && (a.equals(pkg) || a.startsWith(pkg + "."))) return true;
-        if ("file".equals(u.getScheme())) {
+        if (isOwnAuthority(u.getAuthority(), u.getHost(), c.getPackageName())) return true;
+        if ("file".equalsIgnoreCase(u.getScheme())) {
             try {
-                String p = new File(u.getPath()).getCanonicalPath(), d = c.getDataDir().getCanonicalPath();
-                return p.equals(d) || p.startsWith(d + File.separator);
+                File cf = new File(u.getPath()).getCanonicalFile();
+                String p = cf.getPath(), pkg = c.getPackageName();
+                if (p.equals("/data/data/" + pkg) || p.startsWith("/data/data/" + pkg + File.separator)) return true;
+                for (File d : new File[]{c.getDataDir(), c.createDeviceProtectedStorageContext().getDataDir()}) {
+                    if (Share.underDir(cf, d)) return true;
+                }
+                return false;
             } catch (Exception e) { return true; }   // 路径解不开的不认
         }
         return false;

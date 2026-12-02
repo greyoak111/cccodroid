@@ -121,6 +121,10 @@ final class Priv {
      * 实测：真起一个进程跑 id -u。Shizuku 客户端库会缓存"已授权"（在 Shizuku 里撤销后我们这边不刷新），
      * 设置页显示的"已就绪"以它为准。结果缓存 10 秒，设置页 1.5 秒一轮的刷新不至于狂起进程。
      */
+    private static long monoMs() {
+        try { return android.os.SystemClock.elapsedRealtime(); }
+        catch (Throwable t) { return System.nanoTime() / 1_000_000L; }
+    }
     private static volatile long verifiedAt;
     private static volatile boolean verifiedOk;
     private static volatile long verifyGen;
@@ -136,11 +140,11 @@ final class Priv {
     static boolean verified() {
         if (!granted()) return false;
         long ttl = verifiedOk ? 10_000L : 1_500L;
-        if (System.currentTimeMillis() - verifiedAt < ttl) return verifiedOk;
+        if (verifiedAt > 0 && monoMs() - verifiedAt < ttl) return verifiedOk;
         long gen0;
         synchronized (VERIFY_LOCK) {
             ttl = verifiedOk ? 10_000L : 1_500L;
-            if (System.currentTimeMillis() - verifiedAt < ttl) return verifiedOk;
+            if (verifiedAt > 0 && monoMs() - verifiedAt < ttl) return verifiedOk;
             if (verifyInFlight) {
                 long deadline = System.nanoTime() + 3500_000_000L;
                 while (verifyInFlight) {
@@ -162,7 +166,7 @@ final class Priv {
             synchronized (VERIFY_LOCK) {
                 if (verifyGen == gen0) {
                     verifiedOk = ok;
-                    verifiedAt = System.currentTimeMillis();
+                    verifiedAt = monoMs();
                 }
                 verifyInFlight = false;
                 VERIFY_LOCK.notifyAll();
@@ -340,13 +344,15 @@ final class Priv {
     static boolean amStarted(String[] r) { return PrivRules.amStarted("-".equals(r[0]) ? -1 : Integer.parseInt(r[0]), r[1]); }
 
     /** 跑一条命令拿全部输出（内部用：保活设置） */
-    static String run(String cmd) {
-        String[] r = runRc(cmd);
+    static String run(String cmd) { return run(cmd, 15_000); }
+    static String run(String cmd, long timeoutMs) {
+        String[] r = runRc(cmd, timeoutMs);
         return r[0].equals("0") ? r[1] : r[0].equals("-") ? Tr.t("[失败] ") + r[1] : "[rc=" + r[0] + "] " + r[1];
     }
     /** 同上，退出码单独给：{退出码（起不来或超时是 "-"）, 输出} */
-    static String[] runRc(String cmd) {
-        return runProcessWithTimeout(new String[]{"/system/bin/sh", "-c", cmd + " 2>&1"}, 15_000);
+    static String[] runRc(String cmd) { return runRc(cmd, 15_000); }
+    static String[] runRc(String cmd, long timeoutMs) {
+        return runProcessWithTimeout(new String[]{"/system/bin/sh", "-c", cmd + " 2>&1"}, timeoutMs);
     }
 
     static final String STAGE_LOG = "/data/local/tmp/cccodroid-update.log";
@@ -516,8 +522,12 @@ final class Priv {
             OutputStream out = sock.getOutputStream();
             JSONObject req = new JSONObject(readLine(in));
             String op = req.optString("op");
+            int peerPid = 0; try { peerPid = sock.getPeerCredentials().getPid(); } catch (IOException ignored) {}
             JSONObject resp;
-            switch (op) {
+            String gateErr = checkHostOpGate(op, peerPid);
+            if (gateErr != null) {
+                resp = new JSONObject().put("ok", false).put("message", gateErr);
+            } else switch (op) {
                 case "exec": {
                     int pid = 0; try { pid = sock.getPeerCredentials().getPid(); } catch (IOException ignored) {}
                     Thread stdin = exec(req, in, out, pid);
@@ -757,7 +767,9 @@ final class Priv {
                     // 直连套接字的调用不经 Claude 那层确认，这里每次都问（11-01 独立审查低-4）
                     } else if ("clipboard_write".equals(tool) && !ask(Tr.t("设备工具：写入剪贴板") + "\n\n" + clip(da == null ? "" : da.optString("text", "")), who, "dev:clipboard_write", false)) {
                         resp = new JSONObject().put("ok", false).put("message", Tr.t("用户没有允许写剪贴板（cccodroid 不在前台时也会直接拒绝）"));
-                    } else if ("open".equals(tool) && !ask(Tr.t("设备工具：打开") + "\n\n" + clip(da == null ? "{}" : da.toString(2)), who, "dev:open", false)) {
+                    } else if ("open".equals(tool) && !ask(Tr.t("设备工具：打开") + "\n\n" + clip(da == null ? "{}" : da.toString(2)), who, openKeyOf(da), false)) {
+                        resp = new JSONObject().put("ok", false).put("message", Tr.t("用户没有允许打开（cccodroid 不在前台时也会直接拒绝）"));
+                    } else if ("share_file".equals(tool) && !ask(Tr.t("设备工具") + ": share_file\n\n" + clip(da == null ? "" : da.optString("path", "")), who, "dev:share_file", false)) {
                         resp = new JSONObject().put("ok", false).put("message", Tr.t("用户没有允许打开（cccodroid 不在前台时也会直接拒绝）"));
                     // 读屏 / 点按 / 输入 / 截图：每个会话第一次问一次，点了允许，这个会话后面的屏幕操作不再问；
                     // 认不出会话的（终端、脚本直连套接字）每次都问（11-03 审查 M-6）
@@ -880,7 +892,7 @@ final class Priv {
         StringBuilder sb = new StringBuilder();
         for (byte x : b) sb.append(String.format("%02x", x & 0xff));
         shotLeft.set(2);
-        shotUntil = System.currentTimeMillis() + (Math.max(0, Math.min(30, delaySec)) + 25) * 1000L;
+        shotUntil = monoMs() + (Math.max(0, Math.min(30, delaySec)) + 25) * 1000L;
         return shotCode = sb.toString();
     }
 
@@ -888,7 +900,7 @@ final class Priv {
         if (!(argv.length == 3 && "-c".equals(argv[1]) && "screencap -p".equals(argv[2]) && ("/system/bin/sh".equals(argv[0]) || "sh".equals(argv[0])))) return false;
         String want = shotCode;
         if (want == null || code == null || !java.security.MessageDigest.isEqual(want.getBytes(), code.getBytes())) return false;
-        return System.currentTimeMillis() < shotUntil && shotLeft.getAndDecrement() > 0;
+        return monoMs() < shotUntil && shotLeft.getAndDecrement() > 0;
     }
 
     static boolean asking() { return !ASKS.isEmpty(); }
@@ -954,19 +966,123 @@ final class Priv {
      *  靠两条不变量成立，改动时别破坏（审查 0601b）：① 本应用的直接子进程只有网关（GatewayService.spawnGateway）；
      *  ② CCAPP_PRIV_SESS 只放进 run.mjs 给 claude 的环境，网关的其他直接子进程（终端的 ptyhost、cc-mem…）一律不带。
      *  比如把终端改成 shell 直接挂在网关下面，shell 就能 exec env CCAPP_PRIV_SESS=偷来的口令 重新执行自己，冒充已允许的会话 */
+    static boolean isGatewayPeer(int pid) {
+        return isGatewayPeerWith(pid, android.os.Process.myPid(), GatewayService::isGatewayPid, Priv::ppid, Priv::proc);
+    }
+
+    static boolean isGatewayPeerWith(
+            int pid,
+            int myPid,
+            java.util.function.IntPredicate liveGwCheck,
+            java.util.function.IntUnaryOperator ppidFn,
+            java.util.function.BiFunction<Integer, String, String> procFn) {
+        if (pid <= 0) return false;
+        if (liveGwCheck != null && liveGwCheck.test(pid)) return true;
+        if (myPid <= 0 || ppidFn == null || procFn == null) return false;
+        if (ppidFn.applyAsInt(pid) != myPid) return false;
+        String cmd = procFn.apply(pid, "cmdline");
+        return cmd != null && cmd.contains("server.mjs");
+    }
+
+    static boolean devToolRequiresAsk(String tool) {
+        return "clipboard_read".equals(tool)
+            || "clipboard_write".equals(tool)
+            || "open".equals(tool)
+            || "share_file".equals(tool);
+    }
+
+    static boolean requiresGatewayPeer(String op) {
+        if (op == null) return false;
+        switch (op) {
+            case "upd_set":
+            case "upd_apply":
+            case "upd_verify":
+            case "upd_repair":
+            case "dev_set":
+            case "keepalive":
+            case "shz_install":
+            case "shz_autostart":
+            case "shz_repair":
+            case "shz_pair":
+            case "shz_adb_keepalive":
+            case "shz_split_settings":
+            case "island_set":
+            case "island_preview":
+            case "island_promo_settings":
+            case "island_overlay_settings":
+            case "open_app_settings":
+            case "notify_settings":
+            case "a11y_settings":
+            case "open_manager":
+            case "notify_set":
+            case "share_logs":
+            case "share_file":
+                return true;
+            default:
+                return false;
+        }
+    }
+
+    static boolean requiresForegroundOp(String op) {
+        if (op == null) return false;
+        switch (op) {
+            case "upd_set":
+            case "dev_set":
+            case "share_logs":
+            case "share_file":
+                return true;
+            default:
+                return false;
+        }
+    }
+
+    static String hostOpGateError(String op, boolean gatewayPeer, boolean inForeground) {
+        if (requiresGatewayPeer(op) && !gatewayPeer) return "只允许网关发起这项操作";
+        if (requiresForegroundOp(op) && !inForeground) return Tr.t("请先把 cccodroid 切到前台");
+        return null;
+    }
+
+    private static String checkHostOpGate(String op, int pid) {
+        boolean needGw = requiresGatewayPeer(op), needFg = requiresForegroundOp(op);
+        if (!needGw && !needFg) return null;
+        return hostOpGateError(op, !needGw || isGatewayPeer(pid), !needFg || foreground());
+    }
+
     static String sessToken(int pid) { return chainToken(pid, android.os.Process.myPid()); }
     /** me：本应用的进程号（拆出来是为了能在宿主上测） */
     static String chainToken(int pid, int me) {
+        return chainTokenWith(pid, me, Priv::ppid, Priv::proc, Priv::witness);
+    }
+
+    static String chainTokenWith(
+            int pid,
+            int me,
+            java.util.function.IntUnaryOperator ppidFn,
+            java.util.function.BiFunction<Integer, String, String> procFn,
+            java.util.function.BiFunction<Integer, Integer, String> witnessFn) {
         int below = 0, cur = pid;
         for (int i = 0; i < 64 && cur > 1; i++) {
-            int pp = ppid(cur);
+            int pp = ppidFn.applyAsInt(cur);
             if (pp <= 0) return null;
-            // 网关经引导起时命令行里是 boot.mjs 的原文，原文里也有 "server.mjs"（GatewayService.spawnGateway）
-            if (pp == me) return below > 0 && proc(cur, "cmdline").contains("server.mjs") ? envToken(below) : null;
-            // 0.6.7 起网关和发行版的 claude 不可转储（android/native/nodump.c）：/proc 里看不见，读不了 stat 也读不了环境。
-            // 往上数碰到看不见的那一层就问网关作证（它认得自己起的每一轮 claude，见 gateway/gw/run.mjs privWitness）。
-            // 请求方自己就看不见（上面 pp<=0）不问：会话里的命令都是 claude 的子孙，看得见
-            if (pp != 1 && ppid(pp) <= 0) return witness(pp, cur);
+            // 网关经引导起时命令行里是 boot.mjs 的原文，原文里也有 "server.mjs"（GatewayService.spawnGateway）；
+            // 若 cur 或 below 开了 nodump 读不到 cmdline/environ，回退问网关作证（Wave 3 4.5）
+            if (pp == me) {
+                if (below <= 0) return null;
+                String cmd = procFn.apply(cur, "cmdline");
+                if (cmd != null && cmd.contains("server.mjs")) {
+                    String tok = envTokenWith(below, procFn);
+                    if (tok != null) return tok;
+                }
+                return witnessFn.apply(cur, below);
+            }
+            // 0.6.7 起网关和发行版的 claude 不可转储（android/native/nodump.c）：部分内核上 /proc/<pp>/stat 仍可读（ppid(pp)>0），
+            // 但 /proc/<pp>/cmdline 与 /environ 返回 EACCES（""）；cmdline 读空时同样触发网关作证（Wave 3 4.5）
+            if (pp != 1) {
+                String ppCmd = procFn.apply(pp, "cmdline");
+                if (ppidFn.applyAsInt(pp) <= 0 || ppCmd == null || ppCmd.isEmpty()) {
+                    return witnessFn.apply(pp, cur);
+                }
+            }
             below = cur; cur = pp;
         }
         return null;
@@ -1000,7 +1116,12 @@ final class Priv {
         try { return Integer.parseInt(s.substring(r + 2).split(" ")[1]); } catch (Exception e) { return -1; }
     }
     private static String envToken(int pid) {
-        for (String kv : proc(pid, "environ").split("\0")) if (kv.startsWith("CCAPP_PRIV_SESS=")) {
+        return envTokenWith(pid, Priv::proc);
+    }
+    private static String envTokenWith(int pid, java.util.function.BiFunction<Integer, String, String> procFn) {
+        String env = procFn.apply(pid, "environ");
+        if (env == null || env.isEmpty()) return null;
+        for (String kv : env.split("\0")) if (kv.startsWith("CCAPP_PRIV_SESS=")) {
             String v = kv.substring(16);
             return v.matches("[0-9a-f]{32}") ? v : null;
         }
@@ -1019,7 +1140,7 @@ final class Priv {
         return true;
     }
 
-    private static boolean foreground() {
+    static boolean foreground() {
         android.app.ActivityManager.RunningAppProcessInfo i = new android.app.ActivityManager.RunningAppProcessInfo();
         android.app.ActivityManager.getMyMemoryState(i);
         return i.importance <= android.app.ActivityManager.RunningAppProcessInfo.IMPORTANCE_FOREGROUND;
@@ -1031,6 +1152,26 @@ final class Priv {
     /** 别的模块要用户点头时用（只给「允许这一次」） */
     static boolean confirm(String text, String who, String key) { return ask(text, who, key, false); }
 
+    private static String openKeyOf(JSONObject da) {
+        String k = da == null ? "" : da.optString("kind", "").trim().toLowerCase(java.util.Locale.ROOT);
+        return k.isEmpty() ? "dev:open" : "dev:open:" + k;
+    }
+
+    /** 将内部确认来路 key 映射到弹窗类型（P3-03：精确区分链接、其他打开动作、分享、读屏与降级，不误报为浏览器或 Shizuku） */
+    static String dialogKind(boolean trustable, String key) {
+        if (trustable || key == null) return "";
+        return !trustable && "noask".equals(key) ? "noask"
+            : !trustable && key.startsWith("apk:") ? "apk"
+            : !trustable && ("cli:open_url".equals(key) || "dev:open:url".equals(key)) ? "url"
+            : !trustable && ("dev:open".equals(key) || key.startsWith("dev:open:")) ? "dev_open"
+            : !trustable && ("cli:clip_set".equals(key) || "dev:clipboard_write".equals(key)) ? "clip_set"
+            : !trustable && ("cli:clip_get".equals(key) || "dev:clipboard_read".equals(key)) ? "clip_get"
+            : !trustable && "dev:share_file".equals(key) ? "share_file"
+            : !trustable && "dev:screen".equals(key) ? "screen"
+            : !trustable && (key.startsWith("upd:") || key.startsWith("devkit:")) ? "downgrade"
+            : "";
+    }
+
     /** trustable = false：只给「允许这一次」。命令里引用了文件（或工作目录不是根）时，信任的是文本不是文件内容，
      *  别人把文件换掉再原样发一遍就搭上车了（10-31 三轮复核） */
     private static boolean ask(String cmd, String who, String key, boolean trustable) { return ask(cmd, who, key, trustable, null); }
@@ -1041,7 +1182,7 @@ final class Priv {
 
     private static boolean ask(String cmd, String who, String key, boolean trustable, String sess, boolean canRenew) {
         Long t = trustable ? TRUST.get(key) : null;
-        if (t != null && System.currentTimeMillis() < t) return true;
+        if (t != null && monoMs() < t) return true;
         // 命令整条摆出来（对话框正文能滚动）：截头截尾的话，危险的那段正好藏在省略的中间。太长的不问，直接拒
         if (cmd.length() > 4000) return false;
         String show = cmd;
@@ -1062,20 +1203,15 @@ final class Priv {
             ctx.startActivity(MainActivity.internal(ctx, MainActivity.ACTION_PRIV_OK).putExtra("id", id)
                 .putExtra("cmd", show).putExtra("who", who).putExtra("trust", trustable).putExtra("sess", sess != null)
                 // 设置页的免责框：按来路认（exec 的 key 是 JSON 数组开头，撞不上），不看正文 —— 正文是命令原文，能伪造成免责说明的样子（审查 0601 高-2）
-                // 装 APK（apk_install）同理按来路认：标题和说明换成「安装应用」，别说成以 Shizuku 身份跑命令
-                .putExtra("kind", !trustable && "noask".equals(key) ? "noask"
-                    : !trustable && key.startsWith("apk:") ? "apk"
-                    : !trustable && ("cli:open_url".equals(key) || "dev:open".equals(key)) ? "url"
-                    : !trustable && ("cli:clip_set".equals(key) || "dev:clipboard_write".equals(key)) ? "clip_set"
-                    : !trustable && ("cli:clip_get".equals(key) || "dev:clipboard_read".equals(key)) ? "clip_get"
-                    : "")
+                // 装 APK（apk_install）及其他非 Shizuku 动作同理按来路认，避免误报为 Shizuku 特权命令或系统浏览器打开
+                .putExtra("kind", dialogKind(trustable, key))
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
             done.await(60, java.util.concurrent.TimeUnit.SECONDS);
         } catch (Exception e) { Log.w(TAG, "问不了用户", e); }
         finally { ASKS.remove(id); MainActivity.dropPriv(id); }
         if (trustable && Boolean.TRUE.equals(slot[2])) {
             if (TRUST.size() > 64) TRUST.clear();
-            TRUST.put(key, System.currentTimeMillis() + 10 * 60_000L);
+            TRUST.put(key, monoMs() + 10 * 60_000L);
         }
         if (sess != null && Boolean.TRUE.equals(slot[1]) && Boolean.TRUE.equals(slot[3])) {
             if (SESS_OK.size() > 64) SESS_OK.clear();
@@ -1121,6 +1257,19 @@ final class Priv {
         ((java.util.concurrent.CountDownLatch) slot[0]).countDown();
     }
 
+    /** 弹窗展示命令：仅在严格 3 参数的 sh/-c 形式下缩略为 argv[2]，其余完整拼出 argv 防额外参数隐藏（P1-02） */
+    static String execDisplayText(String[] argv, String envStr) {
+        boolean simpleSh = argv != null && argv.length == 3
+            && ("/system/bin/sh".equals(argv[0]) || "sh".equals(argv[0]))
+            && "-c".equals(argv[1]);
+        String body = simpleSh ? argv[2] : (argv == null ? "" : String.join(" ", argv));
+        return body + (envStr != null ? "\n\n[env] " + envStr : "");
+    }
+    /** 自保护检查文本：永远覆盖完整 argv 与 env，防止 sh -c "... $1" _ cc.codroid 绕过 touchesSelf/namesSelf（P1-02） */
+    static String execCheckText(String[] argv, String envStr) {
+        return (argv == null ? "" : String.join(" ", argv)) + (envStr != null ? "\n\n[env] " + envStr : "");
+    }
+
     /** 返回负责转发 stdin 的线程（它在客户端关闭时结束）；没起进程就返回 null */
     private static Thread exec(JSONObject req, InputStream in, OutputStream rawOut, int peerPid) throws Exception {
         DataOutputStream out = new DataOutputStream(rawOut);
@@ -1136,6 +1285,11 @@ final class Priv {
         JSONArray a = req.getJSONArray("argv");
         String[] argv = new String[a.length()];
         for (int i = 0; i < argv.length; i++) argv[i] = a.getString(i);
+        if (argv.length == 0 || argv[0] == null || argv[0].isEmpty()) {
+            frame(out, 4, "priv: empty command".getBytes(StandardCharsets.UTF_8));
+            frameExit(out, 2);
+            return null;
+        }
         String[] envp = null;
         JSONObject e = req.optJSONObject("env");
         if (e != null) {
@@ -1143,12 +1297,14 @@ final class Priv {
             java.util.Iterator<String> it = e.keys();
             for (int i = 0; it.hasNext(); i++) { String k = it.next(); envp[i] = k + "=" + e.getString(k); }
         }
-        String text = (argv.length >= 3 && "-c".equals(argv[1]) ? argv[2] : String.join(" ", argv)) + (e != null ? "\n\n[env] " + e : "");
+        String envStr = e != null ? e.toString() : null;
+        String text = execDisplayText(argv, envStr);
+        String checkText = execCheckText(argv, envStr);
         boolean risky = PrivRules.risky(argv, envp != null, req.optString("cwd", "/")) && !(envp == null && shotArmed(argv, req.optString("shot", null)))
-            || PrivRules.namesSelf(text, ctx.getPackageName());   // 免问的 am force-stop 等点了本应用 / Shizuku 的名：也要问（审查 0601c）
+            || PrivRules.namesSelf(checkText, ctx.getPackageName());   // 免问的 am force-stop 等点了本应用 / Shizuku 的名：也要问（审查 0601c + P1-02）
         // 免确认：设置里打开了总开关，或这个会话已经点过「本会话都允许」。动到本应用自己、Shizuku / Sui 的命令照样问
         String sess = risky && "claude".equals(who) ? sessToken(peerPid) : null;
-        boolean self = risky && touchesSelf(text);
+        boolean self = risky && touchesSelf(checkText);
         String pass = !risky || self ? null : noAsk() ? "免确认" : sess != null && SESS_OK.contains(sess) ? "本会话已允许" : null;
         if (pass != null) who = who + "·" + pass;
         else if (risky && !ask(text, who, a + "\0" + req.optString("cwd", "/") + "\0" + e, trustable(argv, req.optString("cwd", "/"), e), self ? null : sess, !self)) {
