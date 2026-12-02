@@ -999,7 +999,6 @@ final class Priv {
             case "upd_verify":
             case "upd_repair":
             case "dev_set":
-            case "keepalive":
             case "noask":
             case "shz_install":
             case "shz_autostart":

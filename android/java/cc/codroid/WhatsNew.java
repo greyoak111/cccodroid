@@ -36,7 +36,7 @@ final class WhatsNew {
             PackageInfo p = c.getPackageManager().getPackageInfo(c.getPackageName(), 0);
             List<String> vs = pick(c.getAssets().list(DIR), p.versionName, prefs(c).getString(KEY, null), p.firstInstallTime == p.lastUpdateTime);
             if (vs == null) return "[]";
-            boolean zh = "zh".equals(lang) || "zh-CN".equalsIgnoreCase(lang) || "zh-Hans".equalsIgnoreCase(lang);
+            boolean zh = lang != null && lang.toLowerCase(java.util.Locale.ROOT).startsWith("zh");
             JSONArray out = new JSONArray();
             for (String v : vs) {
                 if (out.length() >= MAX) break;

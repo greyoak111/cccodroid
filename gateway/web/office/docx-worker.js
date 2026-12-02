@@ -6,7 +6,7 @@ const DOCX_MAX_BYTES = 32 * 1024 * 1024;
 const DOCX_ZIP_TOTAL = 256 * 1024 * 1024;
 const DOCX_ZIP_ENTRY = 128 * 1024 * 1024;
 const DOCX_ZIP_FILES = 20000;
-const DOCX_HTML_MAX = 8 * 1024 * 1024;   // UTF-16 至多约 16 MiB，避免回传主线程撑爆 DOMParser
+const DOCX_HTML_MAX = 48 * 1024 * 1024;  // 兼顾 Mammoth 内嵌图片 base64 膨胀（对齐 v0.8.3 带图文档预览），同时防极端巨串撑爆 DOMParser
 
 function zipExpandsTooMuch(buf) {
   const b = new Uint8Array(buf);

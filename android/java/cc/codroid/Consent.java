@@ -171,7 +171,9 @@ final class Consent {
             canPersist = persistable(c);
             PENDING.removeIf((x) -> x[0].equals(name));
             if (canPersist) {
-                String[] request = new String[]{name, value, pageVisit, String.valueOf(dropGen)};
+                // 新钥匙代次必须严格大于 dropGen：主线程异步 deleteKeyUpToGen(dropGen) 若晚于 signing(jobGen) 拿锁，不会误删刚生成的新钥匙
+                final long jobGen = nextGenLocked(name);
+                String[] request = new String[]{name, value, pageVisit, String.valueOf(jobGen)};
                 if (pageVisit != null) PAGE_REQUESTS.put(name, request);
                 PENDING.add(request);
             }

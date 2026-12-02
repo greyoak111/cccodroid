@@ -538,7 +538,8 @@ export async function startRun(item) {
       emit({ type: "error", message: msg });
       return endRun(run, { failed: true, finalText: msg });
     }
-    for (const n of prep.notes || []) { log(`[封口] ${n}`); emit({ type: "note", key: "seal-note", text: n }); }
+    // 提示语只记后台日志（对齐 v0.8.3）：避免未做多语言翻译的诊断说明在正常轮次反复刷进聊天区
+    for (const n of prep.notes || []) log(`[封口] ${n}`);
     argv.push(...prep.args);
     if (prep.settings && Object.keys(prep.settings).length) argv.push("--settings", JSON.stringify(prep.settings));
   }

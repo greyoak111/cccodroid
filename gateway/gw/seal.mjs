@@ -43,15 +43,39 @@ function ancestors(cwd) {
   return out;
 }
 
-/** 目录底下的 .md（排好序），深度有限 */
-function mdUnder(dir, depth = 3) {
-  const out = [];
+/** 目录底下的 .md（排好序），深度有限；用户级全局目录允许跟随非敏感软链（对齐 v0.8.3），仓库目录拒绝软链越界 */
+function mdUnder(dir, depth = 3, allowUserSymlink = false) {
+  const out = [], seen = new Set();
+  const safeTarget = (p) => {
+    try {
+      const r = fs.realpathSync(p);
+      if (SECRET_PATH.test(r) || SECRET_DIR.test(r)) return null;
+      return r;
+    } catch { return null; }
+  };
   const walk = (d, n) => {
-    try { if (fs.lstatSync(d).isSymbolicLink()) { out.push(d); return; } } catch { return; }
+    try {
+      if (fs.lstatSync(d).isSymbolicLink()) {
+        const rd = allowUserSymlink ? safeTarget(d) : null;
+        if (!rd) { out.push(d); return; }
+        d = rd;
+      }
+    } catch { return; }
+    const rd0 = realOr(d);
+    if (seen.has(rd0)) return;
+    seen.add(rd0);
     let ents; try { ents = fs.readdirSync(d, { withFileTypes: true }); } catch { return; }
     for (const e of ents.sort((a, b) => (a.name < b.name ? -1 : 1))) {
       const p = path.join(d, e.name);
-      if (e.isSymbolicLink()) { out.push(p); continue; }
+      if (e.isSymbolicLink()) {
+        if (!allowUserSymlink) { out.push(p); continue; }
+        const rp = safeTarget(p);
+        if (!rp) { out.push(p); continue; }
+        let rst; try { rst = fs.statSync(rp); } catch { continue; }
+        if (rst.isDirectory()) { if (n < depth) walk(rp, n + 1); }
+        else if (rst.isFile() && /\.md$/i.test(e.name)) out.push(rp);
+        continue;
+      }
       if (e.isDirectory()) { if (n < depth) walk(p, n + 1); }
       else if (/\.md$/i.test(e.name)) out.push(p);
     }
@@ -109,7 +133,7 @@ function contextSources(cwd) {
   const list = [];
   const add = (file, kind) => list.push({ file, kind });
   add(path.join(userClaude(), "CLAUDE.md"), "user");
-  for (const f of mdUnder(path.join(userClaude(), "rules"))) add(f, "user");
+  for (const f of mdUnder(path.join(userClaude(), "rules"), 3, true)) add(f, "user");
   for (const d of projectChain(cwd)) {
     add(path.join(d, "CLAUDE.md"), "project");
     add(path.join(d, ".claude", "CLAUDE.md"), "project");
@@ -162,21 +186,34 @@ function userPluginFiles(cwd) {
   const roots = [userClaude(), ...projectDirs(cwd).map((d) => path.join(d, ".claude"))];
   const files = new Map();
   let n = 0, bytes = 0, over = false;
-  let isUser = false, sub = "";
+  let isUser = false, sub = "", curRootReal = "";
+  const seenDir = new Set();
   const walk = (src, rel, depth) => {
+    const srcReal = realOr(src);
+    const visitKey = `${sub}\0${srcReal}`;
+    if (seenDir.has(visitKey)) return;
+    seenDir.add(visitKey);
     let ents; try { ents = fs.readdirSync(src, { withFileTypes: true }); } catch { return; }
     for (const e of ents) {
       if (over) return;
       const s = path.join(src, e.name), r = rel + "/" + e.name;
       if (e.name === "node_modules" || e.name === ".git") continue;
       let st; try { st = fs.lstatSync(s); } catch { continue; }
-      if (st.isSymbolicLink()) continue;
-      if (st.isDirectory()) { if (depth < 6) walk(s, r, depth + 1); continue; }
+      let target = s;
+      if (st.isSymbolicLink()) {
+        // 用户级技能/命令/子代理允许跟随非敏感软链（对齐 v0.8.3 外挂仓库软链习惯）；项目级仅放行项目根以内的非敏感软链
+        let rp; try { rp = fs.realpathSync(s); } catch { continue; }
+        if (SECRET_PATH.test(rp) || SECRET_DIR.test(rp)) continue;
+        if (!isUser && !(rp === curRootReal || rp.startsWith(curRootReal + path.sep))) continue;
+        try { st = fs.statSync(rp); } catch { continue; }
+        target = rp;
+      }
+      if (st.isDirectory()) { if (depth < 6) walk(target, r, depth + 1); continue; }
       if (!st.isFile()) continue;
       if (++n > MAX_TREE_FILES || (isText(r) && (bytes += st.size) > MAX_TREE_BYTES)) { over = true; log(`[封口] skill 等目录太大，没回填全`); return; }
       // 输出风格：用户目录里有的，项目里的同名文件不许盖（0.6.9 审计 199 11-05）。skill / 命令 / 子代理照旧离工作目录近的优先
       if (sub === "output-styles" && !isUser && files.get(r)?.user) continue;
-      files.set(r, { src: s, size: st.size, mtime: st.mtimeMs, mode: st.mode & 0o777, ...(isUser ? { user: true } : {}) });
+      files.set(r, { src: target, size: st.size, mtime: st.mtimeMs, mode: st.mode & 0o777, ...(isUser ? { user: true } : {}) });
     }
   };
   const seenRoot = new Set();
@@ -185,7 +222,20 @@ function userPluginFiles(cwd) {
     if (seenRoot.has(rr)) continue;
     seenRoot.add(rr);
     isUser = root === userClaude();
-    for (sub of ["skills", "commands", "agents", "output-styles"]) walk(path.join(root, sub), sub, 0);
+    curRootReal = isUser ? "" : realOr(path.dirname(root));
+    seenDir.clear();
+    for (sub of ["skills", "commands", "agents", "output-styles"]) {
+      const subDir = path.join(root, sub);
+      let st; try { st = fs.lstatSync(subDir); } catch { continue; }
+      let entry = subDir;
+      if (st.isSymbolicLink()) {
+        let rp; try { rp = fs.realpathSync(subDir); } catch { continue; }
+        if (SECRET_PATH.test(rp) || SECRET_DIR.test(rp)) continue;
+        if (!isUser && !(rp === curRootReal || rp.startsWith(curRootReal + path.sep))) continue;
+        entry = rp;
+      }
+      walk(entry, sub, 0);
+    }
   }
   return files;
 }

@@ -406,7 +406,8 @@
         // 记着的会话已经不在了（删掉了 / 清过数据）：当新会话处理，回到欢迎页，别挂一条让人摸不着头脑的提示
         view.pendNav = null;
         histEl.querySelector(".hist-loading")?.remove();
-        if (typeof draftSwap === "function") draftSwap(id, null);
+        if (typeof draftFallbackNew === "function") draftFallbackNew(id);
+        else if (typeof draftSwap === "function") draftSwap(id, null);
         view.sessionId = null;
         view.title = ""; paintTitle(); renderSessions();   // 标题、侧栏高亮也别还挂着那个会话（审查 #48 S08-04）
         // 会话已经没了：上下文用量、钉住的型号跟着清零，别带进新对话还跨重启保存（0.6.9 审计 196-本地状态.1）

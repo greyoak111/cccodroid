@@ -40,6 +40,7 @@
     // /login console 会被当成网页登录（11-04 报告 三）。附件留在附件栏里，下一条照常带上
     // 官方账户登录：OAuth 全程由 claude 自己完成，网关只转递授权页地址；授权码不经手（要贴码就在终端里贴给 claude）
     if (typed === "/login" || typed.startsWith("/login ")) {
+      backToLatest();
       if (fromInput) { inputEl.value = ""; autoGrow(); }
       const arg = typed.slice(6).trim();
       const post = (p, body) => api(p, {
@@ -693,6 +694,24 @@
     renderAttachments(); autoGrow();
     draftLast = inputEl.value; draftStash = ""; draftStashOpt = null; draftChip.classList.add("hidden");   // 「恢复误删」是上一个会话的，别带过来
     draftOfferLost(k1, d);
+  }
+  /** 历史会话 404 退回新对话：清掉死会话孤儿草稿槽，保留当前已加载在输入框里的字，避免被藏进无法再打开的死键（v0.8.3 对齐） */
+  function draftFallbackNew(deadId) {
+    const all = draftsRead(), k0 = deadId || "";
+    draftEpoch++;
+    if (k0 && all[k0]) delete all[k0];
+    const hasCur = !!(inputEl.value.trim() || state.attachments.length);
+    const d = all[""];
+    if (!hasCur && d) {
+      delete all[""];
+      if (lostLive(d)) all[""] = { text: "", att: [], at: d.at || Date.now(), lost: d.lost };
+      inputEl.value = typeof d.text === "string" ? d.text : "";
+      state.attachments = Array.isArray(d.att) ? normAtts(d.att) : [];
+      renderAttachments(); autoGrow();
+      draftLast = inputEl.value;
+      draftOfferLost("", d);
+    }
+    draftsSave(all);
   }
   // 新会话（还没有会话号）的草稿在第一轮 init 时拿到会话号：同一代次里的空草稿就是那个会话的。
   // 上传 / 选择器回执按这个找回发起的会话，不然切走之后会落进空草稿、被下一个新会话带出来（#133）

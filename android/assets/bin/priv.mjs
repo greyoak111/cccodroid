@@ -114,9 +114,17 @@ function exec(argv) {
 
 if (!args.length || args[0] === "--help" || args[0] === "-h") { console.log(HELP); process.exit(args.length ? 0 : 2); }
 try {
+  const interactiveMs = Number(process.env.CCAPP_PRIV_TIMEOUT_MS) > 0 ? Number(process.env.CCAPP_PRIV_TIMEOUT_MS) : 70000;
   if (args[0] === "--status") console.log(JSON.stringify(await oneShot({ op: "status" }), null, 2));
-  else if (args[0] === "--request") console.log((await oneShot({ op: "request" }, Number(process.env.CCAPP_PRIV_TIMEOUT_MS) > 0 ? Number(process.env.CCAPP_PRIV_TIMEOUT_MS) : 60000)).message);
-  else if (args[0] === "--keepalive") console.log(JSON.stringify(await oneShot({ op: "keepalive", enable: args[1] !== "off" }), null, 2));
+  else if (args[0] === "--request") {
+    const r = await oneShot({ op: "request" }, interactiveMs);
+    console.log(r.message);
+    if (r && r.ok === false) process.exitCode = 1;
+  } else if (args[0] === "--keepalive") {
+    const r = await oneShot({ op: "keepalive", enable: args[1] !== "off" }, interactiveMs);
+    console.log(JSON.stringify(r, null, 2));
+    if (r && r.ok === false) process.exitCode = 1;
+  }
   else if (args[0] === "--") {
     if (args.length < 2 || !args[1]) { console.log(HELP); process.exit(2); }
     exec(args.slice(1));

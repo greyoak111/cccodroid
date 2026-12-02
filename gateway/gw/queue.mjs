@@ -266,13 +266,14 @@ TRASH_HOOKS.push((id) => {
   idleDisarm(id);
   forgetRunSessionState(id);
   forgetTasksSeen(id);
-  for (const [rid, sid] of RUN_SESSIONS) if (sid === id) RUN_SESSIONS.delete(rid);
   dropInterrupted(id);
   const incompleteSaved = clearIncomplete(id);   // 别把旧未完成标记留给同号的将来（FIND-040）
   // 排着的消息也丢掉：不然名额一空就拿已删的会话号去 --resume，claude 报 No conversation found，这条消息悄悄没了（0.6.9 审计 195-W.1）
+  // 注意：必须先借 RUN_SESSIONS 反查挂起跟进项所属会话并清掉队列，最后再删 RUN_SESSIONS 映射
   const n0 = QUEUE.length;
   for (let k = QUEUE.length - 1; k >= 0; k--) if (sidForItem(QUEUE[k]) === id) QUEUE.splice(k, 1);
   if (QUEUE.length !== n0) log(`  会话 ${id} 进了回收站，丢掉它排着的 ${n0 - QUEUE.length} 条消息`);
+  for (const [rid, sid] of RUN_SESSIONS) if (sid === id) RUN_SESSIONS.delete(rid);
   publish({ type: "session_gone", id });
   // 状态先从界面撤下，但磁盘未更新时不能把回收通知标成完成。
   const saved = publishState();

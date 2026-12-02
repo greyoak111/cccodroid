@@ -58,15 +58,18 @@ public final class Wave3SecurityTest {
         Path tmp = Files.createTempDirectory("cccodroid-docs-w3-");
         try {
             File ws = tmp.toFile();
-            check("4.3 .claude dir sensitive", Docs.sensitive(new File(ws, ".claude")));
+            check("4.3 .claude dir itself browsable (v0.8.3 compat)", !Docs.sensitive(new File(ws, ".claude")));
             check("4.3 .ssh dir sensitive", Docs.sensitive(new File(ws, ".ssh")));
             check("4.3 .gnupg dir sensitive", Docs.sensitive(new File(ws, ".gnupg")));
             check("4.3 .ccapp-userconf dir sensitive", Docs.sensitive(new File(ws, ".ccapp-userconf")));
             check("4.3 .local/share/cccodroid/claude dir sensitive", Docs.sensitive(new File(ws, ".local/share/cccodroid/claude")));
             check("4.3 .claude/settings.json sensitive", Docs.sensitive(new File(ws, ".claude/settings.json")));
             check("4.3 .claude/settings.local.json sensitive", Docs.sensitive(new File(ws, ".claude/settings.local.json")));
+            check("4.3 .claude/hooks dir sensitive", Docs.sensitive(new File(ws, ".claude/hooks")));
             check("4.3 .claude/hooks/evil.sh sensitive", Docs.sensitive(new File(ws, ".claude/hooks/evil.sh")));
-            check("4.3 .claude/agents/a.md sensitive", Docs.sensitive(new File(ws, ".claude/agents/a.md")));
+            check("4.3 .claude/agents/a.md browsable (v0.8.3 compat)", !Docs.sensitive(new File(ws, ".claude/agents/a.md")));
+            check("4.3 .claude/commands/c.md browsable (v0.8.3 compat)", !Docs.sensitive(new File(ws, ".claude/commands/c.md")));
+            check("4.3 .claude/skills/s/SKILL.md browsable (v0.8.3 compat)", !Docs.sensitive(new File(ws, ".claude/skills/s/SKILL.md")));
             check("4.3 .claude/.credentials.json sensitive", Docs.sensitive(new File(ws, ".claude/.credentials.json")));
             check("4.3 proj/.claude/hooks/run.sh sensitive", Docs.sensitive(new File(ws, "proj/.claude/hooks/run.sh")));
             check("4.3 .ssh/id_rsa sensitive", Docs.sensitive(new File(ws, ".ssh/id_rsa")));
@@ -78,7 +81,7 @@ public final class Wave3SecurityTest {
             File nestedClaude = new File(bundle, "sub/.claude");
             nestedClaude.mkdirs();
             Files.write(new File(nestedClaude, "settings.json").toPath(), "{}".getBytes());
-            check("4.3 containsSensitive detects nested .claude", Docs.containsSensitive(bundle));
+            check("4.3 containsSensitive detects nested .claude/settings.json", Docs.containsSensitive(bundle));
             boolean denied = false;
             try { Docs.denySensitiveTree(bundle); } catch (FileNotFoundException expected) { denied = true; }
             check("4.3 denySensitiveTree rejects dir with sensitive descendant", denied);
@@ -90,9 +93,9 @@ public final class Wave3SecurityTest {
             Docs.denySensitiveTree(safeDir);
             passed++;
 
-            File link = new File(ws, "alias-claude");
-            Files.createSymbolicLink(link.toPath(), nestedClaude.toPath());
-            check("4.3 containsSensitive detects symlink to .claude", Docs.containsSensitive(link));
+            File link = new File(ws, "alias-settings");
+            Files.createSymbolicLink(link.toPath(), new File(nestedClaude, "settings.json").toPath());
+            check("4.3 containsSensitive detects symlink to .claude/settings.json", Docs.containsSensitive(link));
 
             check("4.3 wantsTruncate(w)", Docs.wantsTruncate("w"));
             check("4.3 wantsTruncate(wt)", Docs.wantsTruncate("wt"));
@@ -122,7 +125,7 @@ public final class Wave3SecurityTest {
             check("4.4 " + op + " allowed for gateway in foreground", Priv.hostOpGateError(op, true, true) == null);
         }
         for (String op : new String[]{
-            "upd_apply", "upd_verify", "upd_repair", "keepalive", "noask",
+            "upd_apply", "upd_verify", "upd_repair", "noask",
             "shz_install", "shz_autostart", "shz_repair", "shz_pair",
             "shz_adb_keepalive", "shz_split_settings",
             "island_set", "island_preview", "island_promo_settings", "island_overlay_settings",
@@ -131,6 +134,7 @@ public final class Wave3SecurityTest {
             check("4.4 " + op + " requires gateway", Priv.hostOpGateError(op, false, true) != null);
             check("4.4 " + op + " allowed for gateway even in background (reconcile)", Priv.hostOpGateError(op, true, false) == null);
         }
+        check("4.4 keepalive CLI allowed past socket gate (guarded by confirm inside handler)", Priv.hostOpGateError("keepalive", false, true) == null);
         // P1-02：多参 sh -c 不得隐藏额外参数绕过自保护
         String[] extraArgv = { "/system/bin/sh", "-c", "pm uninstall $1", "_", "cc.codroid" };
         check("P1-02 execDisplayText shows extra args", Priv.execDisplayText(extraArgv, null).contains("cc.codroid"));

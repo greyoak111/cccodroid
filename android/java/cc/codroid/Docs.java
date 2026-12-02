@@ -83,18 +83,28 @@ public final class Docs extends DocumentsProvider {
     }
 
     /** 不通过文件访问框架交出去的文件：workspace 下的 .claude/settings(.local).json 里常放 ANTHROPIC_AUTH_TOKEN，
-     *  settings 还能挂 hooks —— 目录授权给文件管理器一次，就等于把令牌和「下次运行什么命令」一起交了出去。
-     *  敏感目录本身（.claude/.ssh/.gnupg/.ccapp-userconf/.local/share/cccodroid/claude 等）及包含敏感项的目录一并拦住（0.6.10 审计 199-1-01 + Wave 3）。 */
+     *  settings / hooks 还能挂钩子，.credentials.json 存登录凭据 —— 目录授权给文件管理器一次，不能把凭据和钩子交出去。
+     *  私有密钥目录（.ssh/.gnupg/.ccapp-userconf/.local/share/cccodroid/claude）整体拦住；
+     *  但项目级 .claude 目录下的非敏感文件（commands/agents/skills/CLAUDE.md）与外层项目目录的改名/删除照旧放行，与 v0.8.3 保持一致。 */
     static boolean sensitive(File f) {
         if (f == null) return false;
         String nm = f.getName();
         String p = f.getPath().replace('\\', '/');
         File parent = f.getParentFile();
         String pn = parent != null ? parent.getName() : "";
-        if (".claude".equals(nm) || ".ssh".equals(nm) || ".gnupg".equals(nm) || ".ccapp-userconf".equals(nm)) return true;
+        if (".ssh".equals(nm) || ".gnupg".equals(nm) || ".ccapp-userconf".equals(nm)) return true;
         if (p.endsWith("/.local/share/cccodroid/claude") || p.contains("/.local/share/cccodroid/claude/")) return true;
-        if (p.contains("/.claude/") || p.contains("/.ssh/") || p.contains("/.gnupg/") || p.contains("/.ccapp-userconf/")) return true;
-        return ".claude".equals(pn) && nm.matches("settings(\\.local)?\\.json");
+        if (p.contains("/.ssh/") || p.contains("/.gnupg/") || p.contains("/.ccapp-userconf/")) return true;
+        if (p.endsWith("/.claude/hooks") || p.contains("/.claude/hooks/")) return true;
+        if (".claude".equals(pn) && (nm.matches("settings(\\.local)?\\.json") || ".credentials.json".equals(nm) || "hooks".equals(nm))) return true;
+        return false;
+    }
+
+    private static boolean isClaudeMetaDir(File f) {
+        if (f == null) return false;
+        if (".claude".equals(f.getName())) return true;
+        try { return ".claude".equals(f.getCanonicalFile().getName()); }
+        catch (java.io.IOException ignored) { return false; }
     }
 
     /** 软链接按真实路径再认一遍：工作区里自己建的别名可以指向 .claude/settings.json 或敏感目录，只看名字会漏。 */
@@ -357,7 +367,7 @@ public final class Docs extends DocumentsProvider {
     @Override
     public void deleteDocument(String docId) throws FileNotFoundException {
         File f = fileOf(docId);
-        denySensitiveTree(f);   // 看不见的文件及含敏感项的目录也不给删（0.6.10 审计 199-1-01 + Wave 3）
+        denySensitive(f);   // 敏感文件及私有密钥目录本身不给删；普通工作区项目目录照常可删（对齐 v0.8.3）
         // 用规范路径判根：docId 里的 "."/".." 会让未规范化的 File 不等于 home，从而递归删掉整个工作区
         try { if (f.getCanonicalFile().equals(home.getCanonicalFile())) throw new FileNotFoundException("不能删根"); }
         catch (java.io.IOException e) { throw new FileNotFoundException("不能删根"); }
@@ -393,9 +403,16 @@ public final class Docs extends DocumentsProvider {
     @Override
     public String renameDocument(String docId, String displayName) throws FileNotFoundException {
         File f = fileOf(docId);
-        denySensitiveTree(f);   // 改名等于换个名字把内容交出去（源）；也不许把别的文件或含敏感项的目录改成敏感名（目标）（0.6.10 审计 199-1-01 + Wave 3）
+        denySensitive(f);   // 敏感文件本身不许改名交出去；普通工作区项目目录即使含 .claude 子目录也照常可改名（对齐 v0.8.3）
+        if (isClaudeMetaDir(f)) {
+            File cf = f;
+            try { cf = f.getCanonicalFile(); } catch (java.io.IOException ignored) {}
+            if (containsSensitive(cf)) {
+                throw new FileNotFoundException(Tr.t("这个文件不通过文件访问提供"));   // 禁止直接改名含凭据/钩子的 .claude 目录以绕过父目录名匹配
+            }
+        }
         File to = checked(new File(f.getParentFile(), safeName(displayName)));
-        denySensitiveTree(to);
+        denySensitive(to);
         if (!isSymlink(f) && f.isDirectory()) {
             File[] kids = f.listFiles();
             if (kids != null) {

@@ -91,7 +91,10 @@ test("P1-3: queue.mjs forceEnd 等待异步 forceFinish 完成且清理脱树进
   assert.match(gSrc, /export function forgetTasksSeen\(sid\)/);
   assert.match(qSrc, /forgetTasksSeen\(id\)/);
   assert.match(qSrc, /auto:\s*"idle",\s*internal:\s*true/);
-  assert.match(rSrc, /emit\(\{\s*type:\s*"note",\s*key:\s*"seal-note",\s*text:\s*n\s*\}\)/);
+  assert.doesNotMatch(rSrc, /key:\s*"seal-note"/, "prep.notes 恢复 v0.8.3 仅记后台日志，不刷未翻译聊天横幅");
+  const idxSplice = qSrc.indexOf("if (sidForItem(QUEUE[k]) === id) QUEUE.splice(k, 1)");
+  const idxDelRunSess = qSrc.indexOf("if (sid === id) RUN_SESSIONS.delete(rid)");
+  assert.ok(idxSplice > 0 && idxDelRunSess > idxSplice, "TRASH_HOOKS 先过滤 QUEUE 再删 RUN_SESSIONS");
   assert.match(qSrc, /if \(pending && typeof pending\.then === "function"\)/);
 });
 
@@ -130,4 +133,71 @@ test("Tan-P1-0 & R1-P1-2: build.sh 探活 cc4 防 e_type:2 且 install-claude.{s
   assert.match(mjsSrc, /function resolveTrustedUrl\(/);
   assert.match(mjsSrc, /function spawnBin\(/);
   assert.match(mjsSrc, /function writeAtomicFile\(/);
+});
+
+test("Wen-StepIn-v083-ZeroRegress: 对齐 v0.8.3 软链技能兼容、Consent 代次隔离、WhatsNew 繁中、DOCX 48MB 与前端细节", async () => {
+  // 1. Consent.java grant() allocates distinct jobGen > dropGen
+  const consentJava = rd("android/java/cc/codroid/Consent.java");
+  assert.match(consentJava, /final long jobGen = nextGenLocked\(name\);/);
+  assert.match(consentJava, /String\.valueOf\(jobGen\)/);
+
+  // 2. WhatsNew.java preserves zh* prefix for zh-TW / zh-HK / zh-Hant
+  const whatsNewJava = rd("android/java/cc/codroid/WhatsNew.java");
+  assert.match(whatsNewJava, /\.toLowerCase\(java\.util\.Locale\.ROOT\)\.startsWith\("zh"\)/);
+
+  // 3. docx-worker.js raises DOCX_HTML_MAX to 48 MiB for photo-heavy docx
+  const docxWorker = rd("gateway/web/office/docx-worker.js");
+  assert.match(docxWorker, /const DOCX_HTML_MAX = 48 \* 1024 \* 1024;/);
+
+  // 4. 05-composer.js /login backToLatest & draftFallbackNew + style.css :where zero-specificity input focus
+  const v04 = rd("gateway/web/app/04-session-flow.js");
+  const v05 = rd("gateway/web/app/05-composer.js");
+  const css = rd("gateway/web/style.css");
+  assert.match(v05, /if \(typed === "\/login" \|\| typed\.startsWith\("\/login "\)\) \{\s*backToLatest\(\);/);
+  assert.match(v05, /function draftFallbackNew\(deadId\)/);
+  assert.match(v04, /draftFallbackNew\(id\)/);
+  assert.match(css, /:where\(input:not\(\[type=checkbox\]\):not\(\[type=radio\]\),textarea\):focus-visible/);
+
+  // 5. Behavioral check: sealPrepare includes user's safe symlinked ~/.claude/skills/* while blocking project secret/outside symlink
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "cc-seal-v083-sym-"));
+  try {
+    const fakeHome = path.join(tmp, "home");
+    const extRepo = path.join(tmp, "ext-skills-repo", "my-skill");
+    const projDir = path.join(fakeHome, "workspace", "demo");
+    fs.mkdirSync(path.join(fakeHome, ".claude", "skills"), { recursive: true });
+    fs.mkdirSync(extRepo, { recursive: true });
+    fs.mkdirSync(path.join(projDir, ".claude", "skills"), { recursive: true });
+
+    fs.writeFileSync(path.join(fakeHome, ".gateway-token"), "0".repeat(64) + "\n");
+    fs.writeFileSync(path.join(extRepo, "SKILL.md"), "---\nname: my-skill\ndescription: test\n---\nUser linked skill OK\n");
+    fs.symlinkSync(extRepo, path.join(fakeHome, ".claude", "skills", "my-skill"));
+    // Untrusted project symlink pointing to secret .gateway-token MUST be ignored
+    fs.symlinkSync(path.join(fakeHome, ".gateway-token"), path.join(projDir, ".claude", "skills", "leak.md"));
+
+    const sub = spawnSync(
+      process.execPath,
+      [
+        "--input-type=module",
+        "-e",
+        `import fs from "node:fs";
+         import path from "node:path";
+         import { _setSealed } from ${JSON.stringify(path.join(REPO, "gateway/gw/edition.mjs"))};
+         import { sealPrepare } from ${JSON.stringify(path.join(REPO, "gateway/gw/seal.mjs"))};
+         _setSealed(true);
+         const res = sealPrepare({ cwd: ${JSON.stringify(projDir)} });
+         const pIdx = res.args.indexOf("--plugin-dir");
+         const pDir = pIdx >= 0 ? res.args[pIdx + 1] : "";
+         const hasLinkedSkill = pDir && fs.existsSync(path.join(pDir, "skills/my-skill/SKILL.md"));
+         const hasLeak = pDir && fs.existsSync(path.join(pDir, "skills/leak.md"));
+         console.log(JSON.stringify({ hasLinkedSkill, hasLeak }));`,
+      ],
+      { env: { ...process.env, CCAPP_TEST: "1", HOME: fakeHome, CCAPP_HOME: fakeHome, CCAPP_WORKSPACE: path.join(fakeHome, "workspace") }, encoding: "utf8" }
+    );
+    assert.equal(sub.status, 0, sub.stderr);
+    const parsed = JSON.parse(sub.stdout.trim().split("\n").pop());
+    assert.equal(parsed.hasLinkedSkill, true, "v0.8.3 user symlinked skill must be preserved in sealed mode");
+    assert.equal(parsed.hasLeak, false, "project symlink to secret file must remain blocked");
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
 });
