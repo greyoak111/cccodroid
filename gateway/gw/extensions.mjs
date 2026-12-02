@@ -5,7 +5,7 @@ import { spawn } from "node:child_process";
 import { CFG, PREFIX, log, tz } from "./config.mjs";
 import { claudeBlocked, claudeCmd, claudeEnv, ensureShell, killTree } from "./claude.mjs";
 import { SID_RE, skillDirOk, zipReadAsync } from "./sessionops.mjs";
-import { NEXT, readBody, readBodyBuf, sendJson } from "./http.mjs";
+import { NEXT, readBodyBuf, readJsonObj, sendJson } from "./http.mjs";
 import { termEnv } from "./terminal.mjs";
 import { COMP_DIR, compIndex, compIndexCache, compRecord } from "./components.mjs";
 import { retrustProject } from "./projtrust.mjs";
@@ -15,6 +15,7 @@ import { readHeadFile, readSmallFile } from "./saferead.mjs";
 import { extIdOk, extOff, saveExtOff } from "./extoff.mjs";
 import { modulesInfo } from "./modules.mjs";
 import { RETENTION_DAYS } from "./retention.mjs";
+import { writeAtomic } from "./statefile.mjs";
 
 // ── 扩展：插件 / 技能 / MCP ───────────────────────────────────────────
 // 全部转给 claude 自己的命令行（claude plugin … / claude mcp …），网关不自己改它的配置文件 ——
@@ -530,9 +531,8 @@ function writeUserSetting(key, edit) {
     if (edit(j) === false) return { ok: true, changed: false };
     const ucb = ucAppBegin();
     fs.mkdirSync(path.dirname(file), { recursive: true });
-    if (r.exists) { try { const b = file + ".bak.tmp-" + process.pid; fs.copyFileSync(file, b); fs.renameSync(b, file + ".bak"); } catch {} }
-    const tmp = file + ".tmp-" + process.pid;
-    fs.writeFileSync(tmp, JSON.stringify(j, null, 2) + "\n"); fs.renameSync(tmp, file);
+    if (r.exists) { try { writeAtomic(file + ".bak", fs.readFileSync(file)); } catch {} }
+    if (!writeAtomic(file, JSON.stringify(j, null, 2) + "\n")) throw new Error(tz("写入 ~/.claude/settings.json 失败"));
     ucAppWrote([".claude/settings.json"], ucb, { ".claude/settings.json": [key] });
     return { ok: true, changed: true };
   });
@@ -633,11 +633,19 @@ async function setOff(kind, id, on) {
     const m = mj && (mj.modules || []).find((x) => x && x.id === id);
     if (!m || m.required || m.kind === "shared") return { ok: false, message: tz("这个模块不能停用") };
   } else return { ok: false, message: "bad kind" };
-  const off = extOff(), set = new Set(off[kind]);
+  const off = extOff(), prevKind = [...off[kind]], set = new Set(off[kind]);
   if (on) set.delete(id); else set.add(id);
   off[kind] = [...set];
   if (!saveExtOff(off)) return { ok: false, message: tz("停用名单写不进去") };
-  if (skill && fs.existsSync(path.join(SKILLS_DIR, skill))) await writeSkillOverrides((o) => { if (on) { if (o[skill] === "off") delete o[skill]; } else o[skill] = "off"; });
+  if (skill && fs.existsSync(path.join(SKILLS_DIR, skill))) {
+    try {
+      await writeSkillOverrides((o) => { if (on) { if (o[skill] === "off") delete o[skill]; } else o[skill] = "off"; });
+    } catch (e) {
+      off[kind] = prevKind;
+      saveExtOff(off);
+      return { ok: false, message: e.message || tz("技能开关没写进去") };
+    }
+  }
   log(`${kind === "comp" ? "组件" : "模块"} ${id} ${on ? "已启用" : "已停用"}`);
   return { ok: true };
 }
@@ -789,8 +797,18 @@ async function importSkill(buf) {
     if (!dir || !SID_RE.test(dir)) throw new Error(tz("技能名不合法"));
     const dst = path.join(SKILLS_DIR, dir);
     if (fs.existsSync(dst)) throw new Error(tz("已有同名技能「{name}」，先删掉旧的", { name: dir }));
-    fs.mkdirSync(dst, { recursive: true });
-    fs.writeFileSync(path.join(dst, "SKILL.md"), buf);
+    const tmp = path.join(path.dirname(SKILLS_DIR), ".ccapp-skill-import-" + crypto.randomBytes(4).toString("hex"));
+    const ucb = ucAppBegin();
+    try {
+      fs.mkdirSync(tmp, { recursive: true });
+      fs.writeFileSync(path.join(tmp, "SKILL.md"), buf);
+      fs.mkdirSync(SKILLS_DIR, { recursive: true });
+      fs.renameSync(tmp, dst);
+      ucAppWrote([`.claude/skills/${dir}/`], ucb);
+    } catch (e) {
+      try { fs.rmSync(tmp, { recursive: true, force: true }); } catch {}
+      throw e;
+    }
     return { ok: true, dir, dirs: [dir], skipped: [] };
   }
   // 先按目录尾记录核对条目数再解压：几万个小条目的包光解出来就能占满内存/时间，别等解开才后悔
@@ -817,6 +835,7 @@ async function importSkill(buf) {
     // 先写进临时目录，整个写完再改名过去：写到一半失败（满盘）不留下没有 SKILL.md 的半截目录占着名字（#151-2）。
     // 临时目录在 .claude 下、不在用户配置的监控范围里，和技能目录同一个文件系统，改名是原子的
     const tmp = path.join(path.dirname(SKILLS_DIR), ".ccapp-skill-import-" + crypto.randomBytes(4).toString("hex"));
+    const ucb = ucAppBegin();
     try {
       for (const f of files) {
         if (!f.name.startsWith(root)) continue;
@@ -830,6 +849,7 @@ async function importSkill(buf) {
       }
       fs.mkdirSync(SKILLS_DIR, { recursive: true });
       fs.renameSync(tmp, dst);
+      ucAppWrote([`.claude/skills/${dir}/`], ucb);
     } catch (e) {
       try { fs.rmSync(tmp, { recursive: true, force: true }); } catch {}
       throw e;
@@ -845,7 +865,11 @@ export const _extForTest = { importSkill, zipEntryCount, setSkillMode, disableMc
 export async function routeExtensions(req, res, u, p) {
   // ── 扩展：插件 / 市场 / MCP / 技能 ──
   if (p.startsWith("/api/ext/")) {
-    const body = req.method === "POST" && p !== "/api/ext/skills/import" ? JSON.parse((await readBody(req)) || "{}") : {};
+    let body = {};
+    if (req.method === "POST" && p !== "/api/ext/skills/import") {
+      body = await readJsonObj(req, res);
+      if (!body) return;
+    }
     try {
       if (req.method === "GET" && p === "/api/ext/plugins") {
         return sendJson(res, 200, await listPlugins(u.searchParams.get("q"), Number(u.searchParams.get("offset")) || 0, u.searchParams.get("available") === "1"));

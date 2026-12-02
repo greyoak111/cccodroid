@@ -4,7 +4,7 @@ import crypto from "node:crypto";
 import path from "node:path";
 import { execFile, spawn } from "node:child_process";
 import { CFG, log, tz } from "./config.mjs";
-import { NEXT, readBody, sendJson } from "./http.mjs";
+import { NEXT, readJsonObj, sendJson } from "./http.mjs";
 import { termEnv } from "./terminal.mjs";
 
 /** 终端里的环境：与 claude 的工具子进程同一套 PATH / TMPDIR / terminfo，但它是给人用的 —— 要颜色，不要 CI 标记。 */
@@ -287,11 +287,24 @@ async function gitStatus(root) {
     out.files.push(f);
     if (out.files.length >= 1000) { out.truncated = true; break; }
   }
-  // 每个文件的增删行数（工作区对 HEAD；新文件按行数算）
+  // 每个文件的增删行数（工作区对 HEAD；新文件按行数算；-z 下重命名条目为 "<add>\t<del>\t\0<old>\0<new>\0"）
   const ns = await git(root, ["diff", "HEAD", "--numstat", "-z"]);
   if (!ns.code) {
     const map = new Map();
-    for (const rec of ns.out.split("\0")) { const m = rec.match(/^(\d+|-)\t(\d+|-)\t(.+)$/); if (m) map.set(m[3], [m[1], m[2]]); }
+    const parts = ns.out.split("\0");
+    for (let i = 0; i < parts.length; i++) {
+      const rec = parts[i];
+      if (!rec) continue;
+      const ren = rec.match(/^(\d+|-)\t(\d+|-)\t$/);
+      if (ren) {
+        const newPath = parts[i + 2];
+        if (newPath) map.set(newPath, [ren[1], ren[2]]);
+        i += 2;
+        continue;
+      }
+      const m = rec.match(/^(\d+|-)\t(\d+|-)\t(.+)$/);
+      if (m) map.set(m[3], [m[1], m[2]]);
+    }
     for (const f of out.files) { const n = map.get(f.path); if (n) { f.add = n[0] === "-" ? null : +n[0]; f.del = n[1] === "-" ? null : +n[1]; } }
   }
   // 未跟踪文件的行数只用于 +N 展示。给总读取量封顶，别让浏览一个含很多大文件的目录把事件循环同步卡死
@@ -314,7 +327,11 @@ async function gitStatus(root) {
 
 async function handleGit(req, res, p, u) {
   const q = (k) => u.searchParams.get(k) || "";
-  const body = req.method === "POST" ? JSON.parse((await readBody(req)) || "{}") : {};
+  let body = {};
+  if (req.method === "POST") {
+    body = await readJsonObj(req, res);
+    if (!body) return;
+  }
   const act = p.slice("/api/git/".length);
   const repo = await gitRepo(req.method === "POST" ? body.dir : q("dir"));
   // 还不是仓库：只允许「建一个」（私有目录除外）
@@ -410,8 +427,22 @@ async function handleGit(req, res, p, u) {
       if (s === "R" || s === "C") { f.orig = f.path; f.path = a[++i]; }
       files.push(f);
     }
+    const byPath = new Map(files.map((f) => [f.path, f]));
     const nums = ns.out.split("\0");
-    for (const rec of nums) { const m = rec.match(/^(\d+|-)\t(\d+|-)\t(.*)$/); if (!m) continue; const f = files.find((x) => x.path === m[3]) || files.find((x) => !("add" in x)); if (f) { f.add = m[1] === "-" ? null : +m[1]; f.del = m[2] === "-" ? null : +m[2]; } }
+    for (let i = 0; i < nums.length; i++) {
+      const rec = nums[i];
+      if (!rec) continue;
+      const m = rec.match(/^(\d+|-)\t(\d+|-)\t(.*)$/);
+      if (!m) continue;
+      // --numstat -M -z 对重命名/复制输出 "<add>\t<del>\t\0<orig>\0<new>\0" 三元组（P2-16）
+      let filePath = m[3];
+      if (filePath === "") {
+        i++; // 跳过 orig
+        filePath = nums[++i] || "";
+      }
+      const f = byPath.get(filePath);
+      if (f) { f.add = m[1] === "-" ? null : +m[1]; f.del = m[2] === "-" ? null : +m[2]; }
+    }
     return sendJson(res, 200, { root, hash, author, email, at: +at * 1000, message: (message || "").trim(), files });
   }
 
@@ -546,8 +577,10 @@ async function handleGit(req, res, p, u) {
   if (act === "identity") {
     const name = String(body.name || "").trim(), email = String(body.email || "").trim();
     if (!name || !/^[^@\s]+@[^@\s]+$/.test(email)) return sendJson(res, 400, { error: tz("名字和邮箱都要填") });
-    await git(root, ["config", "--global", "user.name", name]);
-    await git(root, ["config", "--global", "user.email", email]);
+    const r1 = await git(root, ["config", "--global", "user.name", name]);
+    if (r1.code) return sendJson(res, 500, { error: r1.err || r1.out.trim() || "git config user.name failed" });
+    const r2 = await git(root, ["config", "--global", "user.email", email]);
+    if (r2.code) return sendJson(res, 500, { error: r2.err || r2.out.trim() || "git config user.email failed" });
     return sendJson(res, 200, { ok: true });
   }
 

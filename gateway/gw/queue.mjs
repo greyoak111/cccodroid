@@ -13,16 +13,33 @@ const runProvider = (sid) => providerById(effectiveModel(sid).provider) || PROVI
 import { isLoginMode } from "./models.mjs";
 import { findSessionFile, sessionPresence } from "./sessions.mjs";
 import { sealSession } from "./integrity.mjs";
-import { killRunProcs, killTree, safeModePerm } from "./claude.mjs";
+import { killRunProcs, killTree, onSafeModeChange, safeModePerm } from "./claude.mjs";
 import { goalCheck, goalCheckAsync, tasksCheck } from "./goal.mjs";
 import { LAST_SESSION, RUNS, SESSIONS, TRASH_HOOKS, latestRun, maxParallel, runFlag, runList } from "./runs.mjs";
-import { NEXT, readBody, sendJson } from "./http.mjs";
+import { NEXT, readJsonObj, sendJson } from "./http.mjs";
 import { BOOT, publish } from "./bus.mjs";
-import { execIntent, lostProvider, pickProvider, startRun } from "./run.mjs";
+import { execIntent, forgetRunSessionState, lostProvider, pickProvider, startRun } from "./run.mjs";
 import { cleanMergeFrom } from "./merge.mjs";
 import { LOCAL_CMD_RE } from "./modelcmd.mjs";
 import { tamperPending } from "./tamper.mjs";
 import { RATE_LIMITS } from "./stream.mjs";
+
+// 安全模式切换：开启时立即降权所有在跑轮次（含项目覆盖）
+onSafeModeChange((on) => {
+  const eff = safeModePerm(SETTINGS.permissionMode);
+  if (on) {
+    for (const r of RUNS.values()) {
+      if (!r.setMode) continue;
+      const cur = r.permMode || SETTINGS.permissionMode || "default";
+      const clamped = safeModePerm(cur);
+      if (clamped !== cur || cur === "bypassPermissions" || cur === "auto" || cur === "acceptEdits") {
+        r.setMode(clamped);
+        for (const e of r.log || []) if (e.type === "init") e.permissionMode = clamped;
+      }
+    }
+  }
+  publish({ type: "perm_mode", mode: eff });
+});
 
 // ── 生成与排队 ────────────────────────────────────────────────────────
 export const QUEUE = [];                 // 等着跑的消息：{ id, message, sessionId, follow, model, permissionMode, addDirs, at }
@@ -89,7 +106,17 @@ export function setPermMode(mode, { persist = true } = {}) {
   // 设置路由要一次请求只写一次盘（中途写盘 + 后面校验失败就是半套设置，FIND-051），由它传 persist:false 自己落盘
   const saved = persist ? saveSettings() !== false : undefined;
   const eff = safeModePerm(mode);   // 安全模式下不问人的几档退回 default（见 claude.mjs），界面显示实际生效的
+  const isPermissive = (m) => m === "bypassPermissions" || m === "acceptEdits" || m === "auto";
   for (const r of RUNS.values()) if (r.setMode) {
+    // 无人值守 / 定时任务 / 非后台自动轮次绝不接受全局广播提权；仅在收紧权限时允许降权
+    const isRestricted = !!(r.unattended || r.sched || (r.auto && r.auto !== "bg"));
+    if (isRestricted) {
+      if (!isPermissive(eff) && isPermissive(r.permMode || "default")) {
+        r.setMode(eff);
+        for (const e of r.log || []) if (e.type === "init") e.permissionMode = eff;
+      }
+      continue;
+    }
     r.setMode(eff);
     // 重放（切回会话、断线重连）时 init 里还是起跑时的模式，会把界面改回去，用户想收紧也发不出去（安全通告 GHSA-2w6p）
     for (const e of r.log || []) if (e.type === "init") e.permissionMode = eff;
@@ -224,11 +251,20 @@ function dropInterrupted(sid) {
   return true;
 }
 export function clearInterrupted(sid) {
-  if (dropInterrupted(sid)) persistInterrupted();
+  const prev = INTERRUPTED;
+  if (!dropInterrupted(sid)) return true;
+  if (!persistInterrupted()) {
+    INTERRUPTED = prev;
+    return false;
+  }
+  return true;
 }
 // 会话进了回收站：它的中断记录没用了（不然启动时还会拿它当目标会话打开、挂一张「继续」卡，#173-5）；
 // 正开着它的界面收到 session_gone 自己退回新对话（服务端删的：项目连目录删、定时任务不存对话、别的窗口，#173-4）
 TRASH_HOOKS.push((id) => {
+  SESSIONS.delete(id);
+  idleDisarm(id);
+  forgetRunSessionState(id);
   dropInterrupted(id);
   const incompleteSaved = clearIncomplete(id);   // 别把旧未完成标记留给同号的将来（FIND-040）
   // 排着的消息也丢掉：不然名额一空就拿已删的会话号去 --resume，claude 报 No conversation found，这条消息悄悄没了（0.6.9 审计 195-W.1）
@@ -341,6 +377,8 @@ export function flushPend(run) {
 /** 记进 run.log 的工具入参：长字符串截到 LOG_STR_MAX。实时推送的事件照旧带全文，只有断线重放看到截短的（标 inputCut）。
  *  以前 Write / Edit 的全文原样留着，一轮写几十个大文件就是几十上百 MB 常驻，重连时再复制一份（0.6.9 审计 195-T.3） */
 const LOG_STR_MAX = 64 << 10;
+const LOG_OUT_MAX = 256 << 10;
+const RUN_LOG_MAX_BYTES = 32 << 20;
 function trimInput(v, st, d = 0) {
   if (typeof v === "string") { if (v.length <= LOG_STR_MAX) return v; st.cut = true; return v.slice(0, LOG_STR_MAX) + "…"; }
   if (!v || typeof v !== "object" || d > 8) return v;
@@ -349,10 +387,58 @@ function trimInput(v, st, d = 0) {
   for (const k of Object.keys(v)) o[k] = trimInput(v[k], st, d + 1);
   return o;
 }
+function approxBytes(v, d = 0) {
+  if (typeof v === "string") return v.length * 2;
+  if (!v || typeof v !== "object" || d > 6) return 16;
+  let n = 32;
+  if (Array.isArray(v)) {
+    for (let i = 0; i < v.length; i++) n += approxBytes(v[i], d + 1);
+    return n;
+  }
+  for (const k of Object.keys(v)) n += k.length * 2 + approxBytes(v[k], d + 1);
+  return n;
+}
 function logCopy(ev) {
-  if (ev.type !== "tool_use" || !ev.input || typeof ev.input !== "object") return { ...ev };
-  const st = { cut: false }, input = trimInput(ev.input, st);
-  return st.cut ? { ...ev, input, inputCut: true } : { ...ev };
+  const out = { ...ev };
+  if ((ev.type === "tool_use" || ev.type === "tool_update") && ev.input && typeof ev.input === "object") {
+    const st = { cut: false }, input = trimInput(ev.input, st);
+    if (st.cut) { out.input = input; out.inputCut = true; }
+  }
+  if (ev.type === "tool_update" && typeof out.output === "string" && out.output.length > LOG_OUT_MAX) {
+    out.output = "…" + out.output.slice(-LOG_OUT_MAX);
+  }
+  return out;
+}
+function rebuildLogIndexes(run) {
+  run.tokAt = null;
+  const idx = new Map();
+  let bytes = 0;
+  for (let i = 0; i < run.log.length; i++) {
+    const e = run.log[i];
+    if (!e) continue;
+    bytes += approxBytes(e);
+    if (e.type === "run_tokens") run.tokAt = i;
+    else if (e.type === "tool_update" && e.id) idx.set(e.id, i);
+  }
+  run._toolUpdIdx = idx;
+  run.logBytes = bytes;
+}
+function trimRunLogIfNeeded(run) {
+  if ((run.logBytes || 0) <= RUN_LOG_MAX_BYTES) return;
+  const target = (RUN_LOG_MAX_BYTES * 3) >> 2;
+  // 保留开头的 run_start / init，裁剪最早的中间流式日志，避免超长工具流把内存撑爆（P1-11）
+  let keepHead = 0;
+  while (keepHead < run.log.length && (run.log[keepHead]?.type === "run_start" || run.log[keepHead]?.type === "init")) keepHead++;
+  let drop = 0;
+  let bytes = run.logBytes || 0;
+  while (keepHead + drop < run.log.length - 1 && bytes > target) {
+    bytes -= approxBytes(run.log[keepHead + drop]);
+    drop++;
+  }
+  if (drop > 0) {
+    run.log.splice(keepHead, drop);
+    rebuildLogIndexes(run);
+  }
 }
 // 有副作用的工具（改文件、跑命令；只读的 Read/Grep/WebFetch 不算）：中断时结果没回来，
 // 它到底执行了没有谁也不知道，得在「继续」卡上说清楚（FIND-039/049）。
@@ -385,12 +471,44 @@ function record(run, ev) {
   // 下次启动的「继续」卡据此说清楚哪些操作的结果不知道 —— 点「继续」要不要重做，用户得先能判断
   const side = noteSide(run, ev);
   const last = run.log[run.log.length - 1];
-  if (last && last.type === ev.type && (ev.type === "delta" || ev.type === "thinking_delta")) last.text += ev.text;
-  else if (last && last.type === "usage" && ev.type === "usage") run.log[run.log.length - 1] = { ...ev };
-  else if (last && last.type === "phase" && ev.type === "phase") run.log[run.log.length - 1] = { ...ev };
-  // 本轮输出 token 每秒一条，夹在增量中间合并不到：只留一条、原地改成最新的数（重放只要最后的值）
-  else if (ev.type === "run_tokens" && run.tokAt != null && run.log[run.tokAt]?.type === "run_tokens") run.log[run.tokAt] = { ...ev };
-  else { if (ev.type === "run_tokens") run.tokAt = run.log.length; run.log.push(logCopy(ev)); }
+  run.logBytes = run.logBytes || 0;
+  if (last && last.type === ev.type && (ev.type === "delta" || ev.type === "thinking_delta")) {
+    const t = String(ev.text || "");
+    last.text += t;
+    run.logBytes += t.length * 2;
+  } else if (last && last.type === "usage" && ev.type === "usage") {
+    const next = { ...ev };
+    run.logBytes += approxBytes(next) - approxBytes(last);
+    run.log[run.log.length - 1] = next;
+  } else if (last && last.type === "phase" && ev.type === "phase") {
+    const next = { ...ev };
+    run.logBytes += approxBytes(next) - approxBytes(last);
+    run.log[run.log.length - 1] = next;
+  } else if (ev.type === "run_tokens" && run.tokAt != null && run.log[run.tokAt]?.type === "run_tokens") {
+    const next = { ...ev };
+    run.logBytes += approxBytes(next) - approxBytes(run.log[run.tokAt]);
+    run.log[run.tokAt] = next;
+  } else if (ev.type === "tool_update" && ev.id && run._toolUpdIdx?.has(ev.id) && run.log[run._toolUpdIdx.get(ev.id)]?.type === "tool_update" && run.log[run._toolUpdIdx.get(ev.id)]?.id === ev.id) {
+    const idx = run._toolUpdIdx.get(ev.id);
+    const prev = run.log[idx];
+    const next = logCopy(ev);
+    const merged = {
+      ...prev,
+      ...next,
+      ...(prev.input && !next.input ? { input: prev.input } : {}),
+      ...(prev.output && !next.output ? { output: prev.output } : {}),
+      ...(prev.inputCut || next.inputCut ? { inputCut: true } : {}),
+    };
+    run.logBytes += approxBytes(merged) - approxBytes(prev);
+    run.log[idx] = merged;
+  } else {
+    const cp = logCopy(ev);
+    if (ev.type === "run_tokens") run.tokAt = run.log.length;
+    else if (ev.type === "tool_update" && ev.id) (run._toolUpdIdx ||= new Map()).set(ev.id, run.log.length);
+    run.log.push(cp);
+    run.logBytes += approxBytes(cp);
+  }
+  trimRunLogIfNeeded(run);
   // 台账变了马上落盘：被强杀时磁盘上那份就是最后一次工具结果之后的真实状态
   if (side) saveRunMark();
 }
@@ -398,24 +516,37 @@ function record(run, ev) {
 /** 日志里的轮次/会话标记：错误行和关键收尾行带上，合并后的 gateway.log 能直接定位是哪一轮、哪个会话（FIND-047） */
 export const runTag = (run) => `[${run?.id ?? "?"}${run?.sessionId ? " " + String(run.sessionId).slice(0, 8) : ""}]`;
 
-/** 开跑前的最后一道核对（定时任务：入队后任务被删 / 被关就不跑）。返回 false = 丢掉这条 */
+/** 开跑前的最后一道核对（定时任务：入队后任务被删 / 被关就不跑）。返回 "ok" / "drop" / "hold"（异常 Fail-Closed 挂起防误跑，P1-19） */
 export const START_GUARDS = [];
-const startable = (q) => START_GUARDS.every((g) => { try { return g(q) !== false; } catch (e) { log("开跑核对出错: " + e.message); return true; } });
+function checkStartable(q, mutate = true) {
+  for (const g of START_GUARDS) {
+    try {
+      if (g(q) === false) return "drop";
+    } catch (e) {
+      log("开跑核对出错（已挂起，防误发）: " + e.message);
+      if (mutate) q.held = true;
+      return "hold";
+    }
+  }
+  return "ok";
+}
 /** 一轮结束时要知道的模块（定时任务记运行记录）在这里挂；钩子出错不影响收尾 */
 export const END_HOOKS = [];
 export function endRun(run, fields = {}) {
   if (run.ended) return;
   if (run.limitTimer) clearTimeout(run.limitTimer);
-  for (const h of END_HOOKS) { try { h(run, fields); } catch (e) { log("结束钩子出错: " + e.message); } }
   flushPend(run);
   run.ended = true;
   RUNS.delete(run.id);
+  for (const h of END_HOOKS) { try { h(run, fields); } catch (e) { log("结束钩子出错: " + e.message); } }
   if (!RUNS.size && !QUEUE.some((q) => !q.held)) runFlag(false);
   // at：真正结束的时刻。断线后增量补发的 run_end 晚到几分钟，回复用时不能按收到的时刻算（#142-4）
   publish({ type: "run_end", at: Date.now(), runId: run.id, sessionId: run.sessionId, aborted: !!run.aborted, ...(run.auto ? { auto: run.auto } : {}), ...(run.sched ? { sched: true } : {}), ...fields });
   goalCheckAsync(run.sessionId).catch(() => {});
   tasksCheck(run.sessionId);
   run.log = [];
+  run.logBytes = 0;
+  run._toolUpdIdx?.clear();
   publishState();
   setImmediate(pump);
 }
@@ -525,7 +656,7 @@ export function runnableQueueCount() {
   const seen = new Set();
   let count = 0;
   for (const q of QUEUE) {
-    if (q.held || !startable(q)) continue;
+    if (q.held || checkStartable(q, false) !== "ok") continue;
     const lane = laneOfItem(q), key = sidOfLane(lane) || lane;
     if (seen.has(key) || laneRun(lane)) { seen.add(key); continue; }
     seen.add(key);
@@ -540,7 +671,9 @@ export function pump() {
   for (let i = 0; i < QUEUE.length && RUNS.size < maxParallel(); ) {
     const q = QUEUE[i];
     if (q.held) { i++; continue; }                  // 停止时挂起的不自动发，也不挡后面新发的
-    if (!startable(q)) { QUEUE.splice(i, 1); publishState(); continue; }
+    const st = checkStartable(q, true);
+    if (st === "drop") { QUEUE.splice(i, 1); publishState(); continue; }
+    if (st === "hold") { publishState(); i++; continue; }
     const lane = laneOfItem(q), key = sidOfLane(lane) || lane;
     if (blocked.has(key) || laneRun(lane)) { blocked.add(key); i++; continue; }
     // 会话文件已经不在了（别的途径删的）：同启动恢复那道检查，不拿它去 --resume（195-W.1）。
@@ -666,8 +799,8 @@ function idemPrune() {
 // ── 路由：/api/chat /api/interrupted/dismiss /api/queue/ ──
 export async function routeQueue(req, res, u, p) {
   if (req.method === "POST" && p === "/api/chat") {
-    let b;
-    try { b = JSON.parse((await readBody(req)) || "{}"); } catch { return sendJson(res, 400, { error: "bad json" }); }
+    const b = await readJsonObj(req, res);
+    if (!b) return;
     if (!String(b.message || "").trim()) return sendJson(res, 400, { error: "empty message" });
     // 幂等放在最前：第一次已经受理过了就直接回原来那条，别让「期间改了接口 / 队列满了 / Provider 没了」把重发拦成另一个错误
     const message = String(b.message), idem = idemKey(b.idem);
@@ -704,15 +837,22 @@ export async function routeQueue(req, res, u, p) {
   }
   if (req.method === "POST" && p === "/api/interrupted/dismiss") {
     // 带 id 只忽略那一条；不带（旧界面）全清
-    let b; try { b = JSON.parse((await readBody(req)) || "{}"); } catch { return sendJson(res, 400, { error: "bad json" }); }
+    const b = await readJsonObj(req, res);
+    if (!b) return;
+    const prev = INTERRUPTED;
     const saved = setInterrupted(b && typeof b.id === "string" ? INTERRUPTED.filter((e) => e.id !== b.id) : []);
     const pub = publishState();   // 回执文件写不进时，运行标记里的中断快照是第二份权威（兜底）
-    // 两份权威都落不了盘就当没忽略：界面别把「下次启动还会回来」的卡片报成已忽略（复核 P2-1）
-    if (!saved && !pub) return sendJson(res, 500, { ok: false, error: "write_failed", message: tz("没保存上：存储满了或没有权限") });
+    // 两份权威都落不了盘就回滚内存并报 500：界面别把「下次启动还会回来」的卡片报成已忽略（复核 P2-1）
+    if (!saved && !pub) {
+      INTERRUPTED = prev;
+      publish({ type: "state", ...snapshot() });
+      return sendJson(res, 500, { ok: false, error: "write_failed", message: tz("没保存上：存储满了或没有权限") });
+    }
     return sendJson(res, 200, { ok: true });
   }
   if (req.method === "POST" && p.startsWith("/api/queue/")) {
-    let b; try { b = JSON.parse((await readBody(req)) || "{}"); } catch { return sendJson(res, 400, { error: "bad json" }); }
+    const b = await readJsonObj(req, res);
+    if (!b) return;
     const act = p.slice("/api/queue/".length);
     const i = QUEUE.findIndex((q) => q.id === b.id);
     if (act === "clear") {

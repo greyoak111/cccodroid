@@ -6,7 +6,7 @@ import { isLoginMode, noteLoggedIn } from "./models.mjs";
 import { claudeArgv, claudeBlocked, claudeEnv, killTree } from "./claude.mjs";
 import { RUNS } from "./runs.mjs";
 import { providerById } from "./providers.mjs";
-import { NEXT, readBody, sendJson } from "./http.mjs";
+import { NEXT, readJsonObj, sendJson } from "./http.mjs";
 import { toFront } from "./local.mjs";
 import { RATE_LIMITS, clearRateLimits } from "./stream.mjs";
 
@@ -75,25 +75,43 @@ async function loginStart(flag) {
     log("登录：超时");
   }, 15 * 60e3);
   expire.unref?.();
-  const onData = (d) => { L.out += String(d); };
+  const LOGIN_OUT_CAP = 256 << 10;
+  const onData = (d) => {
+    const s = String(d);
+    if (L.out.length + s.length > LOGIN_OUT_CAP) L.out = (L.out + s).slice(-LOGIN_OUT_CAP);
+    else L.out += s;
+  };
   child.stdout.setEncoding("utf8"); child.stderr.setEncoding("utf8");   // 按流解码：多字节字符跨块不会被拆坏
   child.stdout.on("data", onData); child.stderr.on("data", onData);
-  // loader 起不来（缺失/无权限/EAGAIN）只发 error：不接会把整个网关带走（#102 04-005）。runAuth 早就接了，这里补上
-  child.on("error", (e) => {
+  let exitTimer = null;
+  const finishLogin = (code) => {
     clearTimeout(expire);
-    if (L.done) return;
-    L.done = true; L.ok = false; L.out += "\n" + (e.code || e.message);
-    log("登录：没起来（" + (e.code || e.message) + "）");
-  });
-  child.on("close", (code) => {
-    clearTimeout(expire);
+    if (exitTimer) { clearTimeout(exitTimer); exitTimer = null; }
     if (L.done) return;   // error / 超时之后可能还会补一个 close，已经结过账了
     L.done = true;
     L.ok = code === 0 && /success/i.test(L.out);
     log("登录：" + (L.ok ? "成功" : "结束（退出码 " + code + "）"));
     // 浏览器授权完停在 claude 的托管成功页上，用户不知道怎么回来 —— 主动把界面叫回前台
     if (L.ok) toFront("登录成功").then((r) => log("登录：回到前台 → " + (r.via || r.message || "?")));
+  };
+  // loader 起不来（缺失/无权限/EAGAIN）只发 error：不接会把整个网关带走（#102 04-005）。runAuth 早就接了，这里补上
+  child.on("error", (e) => {
+    clearTimeout(expire);
+    if (exitTimer) { clearTimeout(exitTimer); exitTimer = null; }
+    if (L.done) return;
+    L.done = true; L.ok = false; L.out += "\n" + (e.code || e.message);
+    log("登录：没起来（" + (e.code || e.message) + "）");
   });
+  child.on("exit", (code) => {
+    if (L.done || exitTimer) return;
+    exitTimer = setTimeout(() => {
+      try { child.stdout?.destroy(); child.stderr?.destroy(); } catch {}
+      try { killTree(child); } catch {}
+      finishLogin(code);
+    }, 2000);
+    exitTimer.unref?.();
+  });
+  child.on("close", (code) => finishLogin(code));
   log("登录：已启动 claude auth login " + flag);
   return new Promise((resolve) => {
     const tick = setInterval(() => {
@@ -181,7 +199,8 @@ export async function authStatus(force) {
 // ── 路由：/api/login/start /api/login/status /api/login/cancel /api/login/logout ──
 export async function routeLogin(req, res, u, p) {
   if (req.method === "POST" && p === "/api/login/start") {
-    const b = JSON.parse((await readBody(req)) || "{}");
+    const b = await readJsonObj(req, res);
+    if (!b) return;
     return sendJson(res, 200, await loginStart(b.method === "console" ? "--console" : "--claudeai"));
   }
   if (req.method === "GET" && p === "/api/login/status") {

@@ -10,7 +10,7 @@ import { tasksCheck } from "./goal.mjs";
 import { setLastInit } from "./caps.mjs";
 import { RUNS, SESSIONS, rememberSession, runFlag, runList } from "./runs.mjs";
 import { SWALLOW_HOOKS } from "./streamfix.mjs";
-import { NEXT, readBody, sendJson } from "./http.mjs";
+import { NEXT, readJsonObj, sendJson } from "./http.mjs";
 import { clearIncomplete, markIncomplete } from "./incomplete.mjs";
 import { END_HOOKS, INTERRUPTED, QUEUE, RUN_LANE, RUN_SESSIONS, abortRun, clearInterrupted, endRun, holdLane, idleArm, idleDisarm, laneOfItem, permView, publishState, runEmit, runTag, saveRunMark, setInterrupted, setPermMode, sidForItem } from "./queue.mjs";
 import { LOCAL_CMD_RE, handleLocalCommand } from "./modelcmd.mjs";
@@ -75,6 +75,10 @@ const cwdPath = (c) => (typeof c === "string" ? c : null);
 // 应用在确认框里勾了「本会话都允许」就记下它（只在内存里，应用或网关重启即失效）。无人值守（定时任务）的轮次不带，
 // 用户点头时没看着的任务不该沾光
 const PRIV_TOK = new Map();
+export function forgetRunSessionState(sid) {
+  if (!sid) return;
+  PRIV_TOK.delete(sid);
+}
 function privToken(run) {
   if (run.unattended) return "";
   const tok = (run.sessionId && PRIV_TOK.get(run.sessionId)) || crypto.randomBytes(16).toString("hex");
@@ -454,6 +458,12 @@ export async function startRun(item) {
   // 用户级配置（~/.claude）有没确认的改动、之前的对话留下了后台进程（见 userconf.mjs / leftover.mjs）：先问。
   // 没人看着的（定时任务、空闲压缩）不跑：定时任务按失败记、照任务设置通知。发行版只问回填进来的 MCP 与权限（UC_SEALED）
   const ucp = ucPending(sealed() ? UC_SEALED : null), procs = leftoverProcs(new Map([...RUNS].filter(([k]) => k !== run.id).map(([k, r]) => [String(k), r.childStart ?? null])));
+  if (ucp?.error) {
+    const msg = tr(LAST_LANG, tz("核查用户级配置失败，这一轮没有启动：{msg}", { msg: ucp.message || "I/O" }));
+    log(`⚠️ [用户配置] 扫描异常，拦截本轮：${ucp.message || "I/O"}`);
+    emit({ type: "error", message: msg });
+    return endRun(run, { failed: true, finalText: msg });
+  }
   if (ucp || procs.length) {
     if (run.unattended || run.auto) {
       const msg = tz("Claude Code 的用户级配置有改动还没确认，或者之前的对话留下了后台进程，这次没有运行。打开 cccodroid 发一条消息，在弹出的卡片里确认后再试。");
@@ -1313,7 +1323,8 @@ export async function routeRun(req, res, u, p) {
   }
   // ── 权限确认：回答 claude 的 can_use_tool ──
   if (req.method === "POST" && p === "/api/perm/answer") {
-    const b = JSON.parse((await readBody(req)) || "{}");
+    const b = await readJsonObj(req, res);
+    if (!b) return;
     // 不带 runId（通知里的「拒绝」）就按请求号找它属于哪一轮
     const run = b.runId ? RUNS.get(String(b.runId)) || null : runList().find((r) => r.perms && r.perms.has(String(b.id || ""))) || null;
     if (!run || !run.answerPerm) return sendJson(res, 409, { error: "gone", message: tz("这一轮已经结束了") });
@@ -1325,14 +1336,16 @@ export async function routeRun(req, res, u, p) {
     return sendJson(res, 200, { ok: true });
   }
   if (req.method === "POST" && p === "/api/perm/mode") {
-    const b = JSON.parse((await readBody(req)) || "{}");
+    const b = await readJsonObj(req, res);
+    if (!b) return;
     const r = setPermMode(String(b.mode || ""));
     if (!r) return sendJson(res, 400, { error: "bad mode" });
     // mode 是实际生效的（安全模式下可能被退回 default），wanted 是用户选的；saved=false 时这次切换重启后会丢（195-A.6）
     return sendJson(res, 200, { ok: true, mode: r.mode, wanted: SETTINGS.permissionMode, saved: r.saved, live: RUNS.size > 0 });
   }
   if (req.method === "POST" && p === "/api/task/stop") {
-    const b = JSON.parse((await readBody(req)) || "{}");
+    const b = await readJsonObj(req, res);
+    if (!b) return;
     const run = RUNS.get(String(b.runId || ""));
     // 输入已经关了（见 IDLE_CLOSE_MS）：stop_task 送不进去，只能连 claude 带它的后台任务一起结束。排着的消息不挂起，结束就发
     if (run && run.idle && !run.inputOpen && !run.ended && run.bgList.some((t) => t.id === String(b.taskId || ""))) {
@@ -1345,7 +1358,8 @@ export async function routeRun(req, res, u, p) {
     return sendJson(res, 200, { ok: true });
   }
   if (req.method === "POST" && p === "/api/abort") {
-    const b = JSON.parse((await readBody(req)) || "{}");
+    const b = await readJsonObj(req, res);
+    if (!b) return;
     if (b.clearQueue) QUEUE.length = 0;
     // 带 id 只停那一轮；不带 id（旧前端）停掉全部
     const stop = (run) => abortRun(run, { userStopped: true });

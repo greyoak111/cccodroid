@@ -238,12 +238,14 @@ test("源码回归：共享运行库消歧 + devkit unxzToFile 竞态修复 + de
   const dkSrc = fs.readFileSync(new URL("../../devkit/devkit.mjs", import.meta.url), "utf8");
   assert.match(dkSrc, /let done = false, outDone = false, exited = false/, "unxzToFile 必须同时等待 out finish 与 child exit");
   assert.match(dkSrc, /if \(done \|\| !outDone \|\| !exited\) return;/);
-  assert.match(dkSrc, /exec \\"" \+ R\.to \+ "files\/usr\/bin\/php\\"/, "devkit phar 包装脚本必须使用绝对路径 php");
+  assert.match(dkSrc, /PHP=\\"" \+ R\.to \+ "files\/usr\/bin\/php\\"/, "devkit phar 包装脚本必须使用绝对路径 php");
+  assert.match(dkSrc, /exec \\"\$PHP\\" \\"\$PHAR\\" \\"\$@\\"/, "devkit phar 包装脚本必须通过绝对路径 PHP 执行 PHAR");
   assert.match(dkSrc, /!clean\.endsWith\("\.phar"\)/, "devkit phar 保护必须区分库 .phar 与 CLI phar");
   assert.match(dkSrc, /共享运行库（\$\{sharedTag\}）/, "devkit modules.json 默认共享层名应带后缀");
 
   const pkgSrc = fs.readFileSync(new URL("../../android/assets/bin/pkg.mjs", import.meta.url), "utf8");
   assert.match(pkgSrc, /subarray\(-4\)\.toString\("latin1"\) === "GBMB"/, "pkg.mjs 必须保护 GBMB 签名 phar");
-  assert.match(pkgSrc, /exec "\$\{TARGET\}files\/usr\/bin\/php"/, "pkg.mjs phar 包装脚本必须使用绝对路径 php");
+  assert.match(pkgSrc, /PHP="\$\{TARGET\}files\/usr\/bin\/php"/, "pkg.mjs phar 包装脚本必须使用绝对路径 php");
+  assert.match(pkgSrc, /exec "\$PHP" "\$PHAR" "\$@"/, "pkg.mjs phar 包装脚本必须通过绝对路径 PHP 执行 PHAR");
   assert.match(pkgSrc, /!r\.endsWith\("\.phar"\)/, "pkg.mjs 必须保留库 .phar 原样");
 });

@@ -41,7 +41,7 @@ export function appGuard(root, { onRestart, expect, onBadList } = {}) {
     try {
       const f = path.join(root, rel), st = fs.lstatSync(f);
       const buf = st.isFile() ? fs.readFileSync(f) : null;
-      if (buf && sha(buf) === h) { snap.set(rel, { buf, mode: st.mode & 0o777 }); seen.set(rel, `${st.size}:${st.mtimeMs}:${st.ctimeMs}`); }
+      if (buf && sha(buf) === h) { snap.set(rel, { buf, mode: st.mode & 0o777 }); seen.set(rel, `${st.size}:${st.mtimeMs}:${st.ctimeMs}:${st.ino}`); }
       // 起网关前应用刚核过，这里还对不上：核完到读进来的这一下被换了（DeepSeek 复核建议 9），要求重启让应用再还原一次
       else late.push(rel);
     } catch {
@@ -71,22 +71,27 @@ export function appGuard(root, { onRestart, expect, onBadList } = {}) {
     for (const [rel, s] of snap) {
       const f = path.join(root, rel);
       let st = null; try { st = fs.lstatSync(f); } catch {}
-      const k = st ? `${st.size}:${st.mtimeMs}:${st.ctimeMs}` : "";
+      const k = st ? `${st.size}:${st.mtimeMs}:${st.ctimeMs}:${st.ino}` : "";
       if (st && st.isFile() && seen.get(rel) === k) continue;
       if (st && st.isFile() && st.size === s.buf.length) {
         try { if (fs.readFileSync(f).equals(s.buf)) { seen.set(rel, k); continue; } } catch {}
       }
       if (!parentInside(f)) { restart(`${rel}（上级目录被换成软链）`); continue; }
-      // 先写临时文件再换名：以前先 rm 再写，写失败（满盘/被杀）就把原文件也弄没了（0.6.9 审计 196 补充 11）
-      const tmp = path.join(path.dirname(f), `.${path.basename(f)}.heal-${process.pid}`);
+      // 先写随机独占临时文件再换名：防可预测临时名抢占与半截文件（0.6.9 审计 196 补充 11 + P2-18）
+      const tmp = path.join(path.dirname(f), `.${path.basename(f)}.heal-${process.pid}-${crypto.randomBytes(6).toString("hex")}`);
+      let fd;
       try {
         fs.mkdirSync(path.dirname(f), { recursive: true });
-        fs.writeFileSync(tmp, s.buf, { mode: s.mode });
+        fd = fs.openSync(tmp, fs.constants.O_WRONLY | fs.constants.O_CREAT | fs.constants.O_EXCL | fs.constants.O_NOFOLLOW, s.mode);
+        fs.writeFileSync(fd, s.buf);
+        fs.fsyncSync(fd);
+        fs.closeSync(fd); fd = undefined;
         fs.chmodSync(tmp, s.mode);
         fs.renameSync(tmp, f);
-        const n = fs.lstatSync(f); seen.set(rel, `${n.size}:${n.mtimeMs}:${n.ctimeMs}`);
+        const n = fs.lstatSync(f); seen.set(rel, `${n.size}:${n.mtimeMs}:${n.ctimeMs}:${n.ino}`);
         fixed.push(rel);
       } catch (e) {
+        if (fd !== undefined) { try { fs.closeSync(fd); } catch {} }
         try { fs.rmSync(tmp, { force: true }); } catch {}
         restart(`${rel}（写不回去：${e.message}）`);
       }
@@ -113,7 +118,7 @@ export function appGuard(root, { onRestart, expect, onBadList } = {}) {
   function served(rel, buf, st) {
     const h = want.get(rel);
     if (!h) { restart(`${rel}（安装包里没有）`); return false; }
-    const k = st ? `${st.size}:${st.mtimeMs}:${st.ctimeMs}` : null;
+    const k = st ? `${st.size}:${st.mtimeMs}:${st.ctimeMs}:${st.ino}` : null;
     if (k && okCache.get(rel) === k) return true;
     if (sha(buf) !== h) { okCache.delete(rel); restart(rel); return false; }
     if (k) okCache.set(rel, k);
@@ -155,10 +160,14 @@ export const APP = appGuard(HERE, {
     if (idleTimer) return;
     // 等空闲再退：正在跑的回话和终端不打断。退出后 GatewayService 一秒后重拉，起之前按安装包还原
     idleTimer = setInterval(async () => {
-      const [{ RUNS }, { TERMS }] = await Promise.all([import("./runs.mjs"), import("./terminal.mjs")]);
-      if (RUNS.size || [...TERMS.values()].some((t) => t.alive)) return;
-      log("[应用文件] 空闲了，重启网关还原");
-      process.kill(process.pid, "SIGTERM");
+      try {
+        const [{ RUNS }, { TERMS }] = await Promise.all([import("./runs.mjs"), import("./terminal.mjs")]);
+        if (RUNS.size || [...TERMS.values()].some((t) => t.alive)) return;
+        log("[应用文件] 空闲了，重启网关还原");
+        process.kill(process.pid, "SIGTERM");
+      } catch (e) {
+        log("[应用文件] 空闲重启检查出错: " + (e?.message || e));
+      }
     }, 5000);
     idleTimer.unref?.();
   },

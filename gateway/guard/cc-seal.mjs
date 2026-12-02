@@ -24,14 +24,18 @@ const ours = argv.slice(i1 + 1, i2), user = argv.slice(i2 + 1);
 // 开发版：原样交回
 if (!sealed()) { process.stdout.write([...ours, ...user].map(q).join(" ") + "\n"); process.exit(0); }
 
-// claude 程序本身：和网关起的一样（gw/claudeseal.mjs），没有 Anthropic 签名清单、或和清单对不上就不起；管理子命令也一样，跑的是同一个程序。
+// claude 程序本身：和网关起的一样（gw/claudeseal.mjs），没有 Anthropic 签名清单、或和清单对不上就不起（fail-closed）；管理子命令也一样，跑的是同一个程序。
 // 没清单的当场补核一次（install-claude.mjs --recheck，联网取官方清单），输出走 stderr，stdout 只放结果
+const siblingHome = path.basename(HERE) === "app" ? path.resolve(HERE, "..", "home") : "";
+const deployedApp = Boolean(siblingHome && fs.existsSync(siblingHome)
+  && (fs.existsSync(path.join(HERE, "FILES")) || fs.existsSync(path.join(HERE, "EDITION"))));
+const home = deployedApp ? siblingHome : (process.env.HOME || "/nonexistent");
 {
   const { claudeSeal } = await import("../gw/claudeseal.mjs");
-  // 和 bin/claude 最后 exec 的是同一条路径：都按 $HOME 算（CCAPP_HOME 终端里能随便改，不能让核的和跑的是两份）
-  const home = process.env.HOME || "/nonexistent";
+  // 和 bin/claude 最后 exec 的是同一条路径：发行部署布局下以随包目录推算出的应用私有 home 为不可变锚点，
+  // 防止终端里改 HOME / CCAPP_HOME 伪造镜像路径与 manifest 绕过核验；非部署/测试环境回退 process.env.HOME
   const BIN = path.join(home, ".local", "share", "cccodroid", "claude", "current", "claude");
-  const check = () => claudeSeal(BIN, { home }).catch((e) => ({ ok: false, why: e.message }));
+  const check = () => claudeSeal(BIN, { force: true, home }).catch((e) => ({ ok: false, why: e.message }));
   let cs = await check();
   const inst = path.join(HERE, "scripts", "install-claude.mjs");
   // 只是打个版本（自检就这么问）：不为它联网补核、一等十分钟；没核过照样不起，当场报（0.6.9 审计 195-M.4 guard 半，v4pro 复核）
@@ -41,8 +45,9 @@ if (!sealed()) { process.stdout.write([...ours, ...user].map(q).join(" ") + "\n"
     spawnSync(process.execPath, [inst, "--recheck"], { stdio: ["ignore", 2, 2], timeout: 600000 });
     cs = await check();
   }
+  if (cs.ok !== true) cs.ok = false;
   if (cs.ok === false) {
-    const m = cs.pending ? tz("这个版本的 Claude Code 还没有官方签名清单，这一轮没有启动。正在联网补核，过一两分钟再发送；一直不行就到 设置 → 更新 里重新安装。") : tz("Claude Code 程序核验没过，这次没有运行：{why}", { why: String(cs.why || "") });
+    const m = cs.pending ? tz("这个版本的 Claude Code 还没有官方签名清单，这一轮没有启动。正在联网补核，过一两分钟再发送；一直不行就到 设置 → 更新 里重新安装。") : tz("Claude Code 程序核验没过，这次没有运行：{why}", { why: String(cs.why || "missing") });
     process.stderr.write("cccodroid: " + m + "\ncccodroid: " + tr("en", m) + "\n");
     process.exit(4);
   }
@@ -70,7 +75,7 @@ let out = [...ours, ...user];
 if (isSession) {
   let prep;
   let style = "";
-  try { style = JSON.parse(readSmallFile(path.join(process.env.HOME || "", "ccapp-settings.json"), 1 << 20) || "{}").outputStyle || ""; } catch {}
+  try { style = JSON.parse(readSmallFile(path.join(home, "ccapp-settings.json"), 1 << 20) || "{}").outputStyle || ""; } catch {}
   try { prep = sealPrepare({ cwd, runId: "term-" + process.ppid + "-" + Date.now(), outputStyle: style }); }
   catch (e) { process.stderr.write("cccodroid: " + e.message + "\n"); process.exit(3); }
   if (prep.block) { const m = sealBlockMessage(prep.block); process.stderr.write(m + "\n\n" + tr("en", m) + "\n"); process.exit(3); }

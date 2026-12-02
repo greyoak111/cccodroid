@@ -4,10 +4,11 @@ import { spawn } from "node:child_process";
 import crypto from "node:crypto";
 import { CFG, HERE, PREFIX, log, tz } from "./config.mjs";
 import { ensureShell, killTree } from "./claude.mjs";
-import { NEXT, rangeOf, readBody, sendJson } from "./http.mjs";
+import { NEXT, rangeOf, readJsonObj, sendJson } from "./http.mjs";
 import { safeFilePath } from "./files.mjs";
 import { termEnv } from "./terminal.mjs";
 import { markChild, unmarkChild } from "./components.mjs";
+import { writeAtomic } from "./statefile.mjs";
 const OFFICE_ENV_DENY = /^(ANTHROPIC_|OPENAI_|GH_|GITHUB_|GITLAB_|GITEE_|AWS_|AZURE_|GOOGLE_|GCP_|HF_|HUGGING|NPM_|DEEPSEEK_|MOONSHOT_|DASHSCOPE_|ZHIPU|ARK_|XAI_|OPENROUTER_|CLAUDE_CODE_OAUTH)|_(KEY|KEYS|TOKEN|TOKENS|SECRET|SECRETS|PASSWORD|PASSWD|PWD|PASS|PASSPHRASE|AUTH|CREDENTIAL|CREDENTIALS|COOKIE|SESSION)(_FILE)?$|^(PASSWORD|PASSWD|TOKEN|SECRET|API_KEY|APIKEY)$/i;
 
 // ── Office 文档：docx / xlsx 前端自己渲染；ppt / pptx / doc / odt… 交给 LibreOffice 转成 PDF 再看 ──
@@ -39,7 +40,7 @@ ${alias(["Microsoft YaHei", "微软雅黑", "Microsoft YaHei UI", "SimHei", "黑
 </fontconfig>
 `;
   let cur = ""; try { cur = fs.readFileSync(f, "utf8"); } catch {}
-  if (cur !== xml) fs.writeFileSync(f, xml);
+  if (cur !== xml) writeAtomic(f, xml);
   return f;
 }
 
@@ -108,7 +109,7 @@ function officeConvert(file, key, out) {
     const grab = (d) => { if (log2.length < 8192) log2 += d; };
     c.stdout.on("data", grab); c.stderr.on("data", grab);
     const timer = setTimeout(() => { try { killTree(c); } catch {} }, 4 * 60e3);
-    c.on("error", (e) => { clearTimeout(timer); unmarkChild(mark); reject(e); });
+    c.on("error", (e) => { clearTimeout(timer); unmarkChild(mark); try { fs.rmSync(work, { recursive: true, force: true }); } catch {} reject(e); });
     c.on("close", (code) => {
       clearTimeout(timer);
       unmarkChild(mark);
@@ -178,7 +179,14 @@ export async function routeOffice(req, res, u, p) {
     return sendJson(res, 200, { have: false, install: officeInstall() });
   }
   if (p === "/api/office/pdf") {
-    const r = safeFilePath(req.method === "GET" ? u.searchParams.get("path") : JSON.parse((await readBody(req)) || "{}").path);
+    let rawPath;
+    if (req.method === "GET") rawPath = u.searchParams.get("path");
+    else if (req.method === "POST") {
+      const b = await readJsonObj(req, res);
+      if (!b) return;
+      rawPath = b.path;
+    } else return NEXT;
+    const r = safeFilePath(rawPath);
     if (r.error) return sendJson(res, r.status || 404, { error: r.error });
     if (req.method === "GET") {
       const k = u.searchParams.get("k") || "";

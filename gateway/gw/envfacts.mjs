@@ -10,6 +10,7 @@ import { modInstalled, modulesInfo } from "./modules.mjs";
 import { reconcileFacts } from "./reconcile.mjs";
 import { deviceFacts } from "./device.mjs";
 import { readSmallFile } from "./saferead.mjs";
+import { writeAtomic } from "./statefile.mjs";
 import { guarded } from "./crashguard.mjs";
 import { extOff } from "./extoff.mjs";
 
@@ -76,7 +77,7 @@ function envFactsRun(why = "工具包或应用换了版本") {
       else if (l.startsWith("INFO ")) r.info.push(l.slice(5, 260));
     }
     if (!r.pass) { envFactsErr = "empty"; log("[env] 自检没跑出结果，下次再试"); return; }
-    try { fs.writeFileSync(ENV_FACTS, JSON.stringify(r, null, 1)); } catch (e) { envFactsErr = "write: " + (e.code || e.message); }
+    if (!writeAtomic(ENV_FACTS, JSON.stringify(r, null, 1))) envFactsErr = "write: failed";
     log(`[env] 本机自检：通过 ${r.pass} 项，失败 ${r.fail.length} 项`);
   }));
 }
@@ -85,8 +86,14 @@ function envFactsTick() {
   if (RUNS.size || envFactsJob) return;
   let cur = null; try { const raw = readSmallFile(ENV_FACTS, 256 << 10); cur = raw == null ? null : JSON.parse(raw); } catch {}
   // 结果最多用一周：修好组件 / 联网恢复后不用等工具包再换一次版本才重测（0.6.9 审计 195-M.1）
-  const old = !cur || !cur.at || Date.now() - cur.at > 7 * 86400e3;
-  if (old || cur.key !== envFactsKey()) envFactsRun();
+  const nextKey = envFactsKey();
+  const expired = !cur || !cur.at || Date.now() - cur.at > 7 * 86400e3;
+  if (!cur) envFactsRun("首次本机自检");
+  else if (cur.key !== nextKey) {
+    const oldParts = String(cur.key || "").split("|"), newParts = nextKey.split("|");
+    const baseChanged = oldParts[0] !== newParts[0] || oldParts[1] !== newParts[1];
+    envFactsRun(baseChanged ? "工具包或应用换了版本" : "模块或组件有变更");
+  } else if (expired) envFactsRun("自检记录已过期");
 }
 /** 设置页「本机自检」：上次的结果 + 是不是正在跑 + 上次没跑出结果的原因（195-M.1） */
 export function envFactsStatus() {

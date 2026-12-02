@@ -8,7 +8,7 @@ import path from "node:path";
 import crypto from "node:crypto";
 import { spawn } from "node:child_process";
 import { CFG, PATHS, log, tz } from "./config.mjs";
-import { dec, fileKind, NEXT, readBody, sendJson } from "./http.mjs";
+import { dec, fileKind, NEXT, readJsonObj, sendJson } from "./http.mjs";
 import { PEEK_CACHE, findSessionFile, isSessionRewinding, listSessions, peekSession } from "./sessions.mjs";
 import { trashSession } from "./sessionops.mjs";
 import { termEnv } from "./terminal.mjs";
@@ -18,7 +18,7 @@ import { checkSession, resealAfterEdit } from "./integrity.mjs";
 import { rewriteLines } from "./bigfile.mjs";
 import { lineageForget } from "./lineage.mjs";
 import { pathBlocked, writeNoFollow } from "./files.mjs";
-import { holdsPrivate, isPrivate } from "./pathguard.mjs";
+import { holdsPrivate, isPrivate, isProtectedRoot } from "./pathguard.mjs";
 import { loadState, saveState } from "./statefile.mjs";
 import { syncGitSafe } from "./gitsafe.mjs";
 
@@ -31,8 +31,9 @@ const SAME = ["", "follow"];   // 「跟随全局」存成空串
 export let PROJECTS = loadState(FILE, { shape: (j) => (Array.isArray(j) ? j.filter((p) => p && typeof p.id === "string" && typeof p.path === "string") : undefined), fallback: () => [] }).data;
 /** 落盘成功 true；失败 false —— 调用方要如实回报，别说「已保存」（0.6.9 审计 195-N.1） */
 function save() {
-  syncGitSafe(PROJECTS.map((p) => p.path));    // git 只信任登记过的项目目录（P1-10）
-  return saveState(FILE, PROJECTS, { mode: 0o644 });
+  const ok = saveState(FILE, PROJECTS, { mode: 0o644 });
+  if (ok) syncGitSafe(PROJECTS.map((p) => p.path));    // 落盘成功后再同步 git safe.directory（P2-18）
+  return ok;
 }
 const SAVE_FAIL = () => ({ ok: false, error: "save_failed", message: tz("项目清单没保存上（存储满了或不可写），重启后这次改动会丢") });
 
@@ -227,6 +228,7 @@ function gitClone(url, dest) {
   return new Promise((resolve, reject) => {
     // 和面板别处的 git 同口径：不许 ext:: 传输、不跑 fsmonitor；地址前加 --，别被当成选项（v4pro 复核 0.6.10，一致性）
     const c = spawn("git", ["-c", "protocol.ext.allow=never", "-c", "core.fsmonitor=false", "clone", "--depth", "50", "--", url, dest], { env: { ...termEnv(), GIT_TERMINAL_PROMPT: "0" }, detached: true, stdio: ["ignore", "pipe", "pipe"] });
+    c.stdout.resume();
     let err = "";
     c.stderr.on("data", (d) => { err = (err + d).slice(-2000); });
     const t = setTimeout(() => { killTree(c); reject(new Error(tz("克隆超时（5 分钟）"))); }, 5 * 60000);
@@ -251,23 +253,30 @@ export function moveSession(sid, projectId) {
   if (inPlace && peekSession(found.file).cwd === cwd) return { ok: true, same: true };
   fs.mkdirSync(dir, { recursive: true });
   const dirty = checkSession(sid, found.file);   // 改写 cwd 前先核对，搬完重新封签：网关自己改的不算外部改动，原本不干净的也不洗白
-  const dst = inPlace ? found.file + ".mv" : path.join(dir, sid + ".jsonl");
+  const dst = path.join(dir, sid + ".jsonl");
+  const tmp = (inPlace ? found.file : dst) + ".mv-" + process.pid + "-" + crypto.randomBytes(4).toString("hex");
   const st = fs.statSync(found.file);
   // 按行流式改写（gw/bigfile.mjs）：1 GB 以上的会话整份读成字符串会超过 V8 单串上限
-  // 中途写不下（ENOSPC 之类）：删掉半成品再报错，原记录没动（DeepSeek 复核 #4）
+  // 先写同目录独占临时名并 fsync，写不下时删半成品，绝不把截断文件暴露为最终 .jsonl
   try {
-    rewriteLines(found.file, dst, (l) => {
+    rewriteLines(found.file, tmp, (l) => {
       if (!l.includes('"cwd"')) return l;
       try { const ev = JSON.parse(l); if (ev.cwd) ev.cwd = cwd; return JSON.stringify(ev); } catch { return l; }
     });
-  } catch (e) { fs.rmSync(dst, { force: true }); throw e; }
-  try { fs.utimesSync(dst, st.atime, st.mtime); } catch {}
+  } catch (e) { fs.rmSync(tmp, { force: true }); throw e; }
+  try { fs.utimesSync(tmp, st.atime, st.mtime); } catch {}
   if (inPlace) {
-    fs.renameSync(dst, found.file);
+    fs.renameSync(tmp, found.file);
     resealAfterEdit(sid, found.file, dirty);
     PEEK_CACHE.delete(found.file); lineageForget(sid);   // 脉络按大小认缓存：等长路径改写后大小不变，得明说重读（#98 03-005）
     log(`📁 会话 ${sid.slice(0, 8)} → ${p ? "项目 " + p.name : "工作区"}（同一目录，改写 cwd）`);
     return { ok: true };
+  }
+  try {
+    fs.renameSync(tmp, dst);
+  } catch (e) {
+    fs.rmSync(tmp, { force: true });
+    throw e;
   }
   // 同名目录（子代理记录、超长工具结果）搬不过去就整个不搬：删掉刚写的新记录、原会话原样留着，报错（#98 03-003）。
   // 以前吞掉这个错接着删原记录，附件留在旧目录，新位置的会话读不到子代理过程
@@ -301,11 +310,11 @@ function freeDir(name) {
 
 export async function routeProjects(req, res, u, p) {
   if (!p.startsWith("/api/projects") && !/^\/api\/sessions\/[^/]+\/move$/.test(p)) return NEXT;
-  const body = async () => { try { return JSON.parse((await readBody(req)) || "{}"); } catch { return {}; } };
 
   const mv = p.match(/^\/api\/sessions\/([^/]+)\/move$/);
   if (mv && req.method === "POST") {
-    const b = await body();
+    const b = await readJsonObj(req, res);
+    if (!b) return;
     try { return sendJson(res, 200, moveSession(decodeURIComponent(mv[1]), b.projectId || null)); }
     catch (e) { return sendJson(res, 400, { error: e.message }); }
   }
@@ -320,7 +329,8 @@ export async function routeProjects(req, res, u, p) {
   }
 
   if (p === "/api/projects" && req.method === "POST") {
-    const b = await body();
+    const b = await readJsonObj(req, res);
+    if (!b) return;
     const name = String(b.name || "").trim().slice(0, 60);
     if (!name) return sendJson(res, 400, { error: tz("项目名不能为空") });
     let dir;
@@ -370,11 +380,13 @@ export async function routeProjects(req, res, u, p) {
       memory: memoryEntries(proj) });
   }
   if (!sub && req.method === "PATCH") {
-    const b = await body();
+    const b = await readJsonObj(req, res);
+    if (!b) return;
+    const before = { name: proj.name, color: proj.color, provider: proj.provider, model: proj.model, effort: proj.effort, perm: proj.perm };
     if (typeof b.name === "string" && b.name.trim()) proj.name = b.name.trim().slice(0, 60);
     if (typeof b.color === "string" && /^#[0-9a-f]{6}$/i.test(b.color)) proj.color = b.color;
     for (const k of ["model", "effort", "perm", "provider"]) if (typeof b[k] === "string") proj[k] = b[k].trim().slice(0, 80);
-    if (!save()) return sendJson(res, 500, SAVE_FAIL());
+    if (!save()) { Object.assign(proj, before); return sendJson(res, 500, SAVE_FAIL()); }
     return sendJson(res, 200, { ok: true, project: proj });
   }
   if (!sub && req.method === "DELETE") {
@@ -388,8 +400,7 @@ export async function routeProjects(req, res, u, p) {
         // 工作区 / home 本身及其上级、App 私有目录里工作区以外的地方（令牌、工具包、网关本体）、存储根和它下面一级（Download、DCIM…）、太浅的路径
         // 私有目录按目录身份判（gw/pathguard.mjs）：以前按字符串拼保护表，还拼错了（拼成 /data/data/files），
         // 应用数据根和它的别名都没进表，能递归删掉 shared_prefs 甚至整个 home（0.6.9 审计 P0-2）
-        if (r.split("/").length < 4 || holdsPrivate(r) || isPrivate(r)
-          || /^\/storage\/(emulated\/\d+|[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}|self\/primary)(\/[^/]+)?$/.test(r) || /^\/sdcard(\/[^/]+)?$/.test(r))
+        if (isProtectedRoot(r))
           return sendJson(res, 400, { error: tz("这个目录不能删") });
         const inDir = (s) => s.cwd && (real(s.cwd) === r || real(s.cwd).startsWith(r + "/"));
         // 有会话正在这个目录里跑或回退：先别删（目录删了它还在往里写，对话也收不进回收站）
@@ -406,8 +417,9 @@ export async function routeProjects(req, res, u, p) {
         if (failed.length) return sendJson(res, 500, { error: "trash_failed", message: tz("有 {n} 个对话没能移进回收站，目录没删：{why}", { n: failed.length, why: failed.slice(0, 3).join("；") }) });
         try { await fs.promises.rm(r, { recursive: true, force: true }); } catch (e) { return sendJson(res, 500, { error: e.message }); }
       }
+      const beforeList = PROJECTS;
       PROJECTS = PROJECTS.filter((x) => x.id !== proj.id);
-      if (!save()) return sendJson(res, 500, SAVE_FAIL());
+      if (!save()) { PROJECTS = beforeList; return sendJson(res, 500, SAVE_FAIL()); }
       log(`📁 删除项目「${proj.name}」${withDir ? "（连目录）" : ""}`);
       return sendJson(res, 200, { ok: true });
     } finally { DELETING_PROJS.delete(proj.id); }
@@ -423,12 +435,19 @@ export async function routeProjects(req, res, u, p) {
       // 只有「文件不存在」才算空：没权限、读错了要报出来，前端据此只读，免得一保存把原文盖掉（审查 #52 E06）
       if (lst && lst.size > 4 << 20) return sendJson(res, 413, { message: tz("CLAUDE.md 太大了（超过 4 MB）") });
       let fd;
-      try { fd = fs.openSync(f, fs.constants.O_RDONLY | NOFOLLOW); return sendJson(res, 200, { text: fs.readFileSync(fd, "utf8"), exists: true }); }
+      try {
+        fd = fs.openSync(f, fs.constants.O_RDONLY | NOFOLLOW | (fs.constants.O_NONBLOCK || 0));
+        const fst = fs.fstatSync(fd);
+        if (!fst.isFile()) return sendJson(res, 409, { message: tz("这个项目的 CLAUDE.md 不是普通文件（可能是软链接），不在这里读写") });
+        if (fst.size > (4 << 20)) return sendJson(res, 413, { message: tz("CLAUDE.md 太大了（超过 4 MB）") });
+        return sendJson(res, 200, { text: fs.readFileSync(fd, "utf8"), exists: true });
+      }
       catch (e) { return e.code === "ENOENT" ? sendJson(res, 200, { text: "", exists: false }) : sendJson(res, 500, { message: e.code || e.message }); }
       finally { if (fd != null) fs.closeSync(fd); }
     }
     if (req.method === "PUT") {
-      const b = await body();
+      const b = await readJsonObj(req, res);
+      if (!b) return;
       const text = String(b.text || "");
       if (!text.trim()) {
         try { fs.rmSync(f, { force: true }); } catch (e) { return sendJson(res, 500, { message: e.code || e.message }); }

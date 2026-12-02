@@ -2,8 +2,8 @@ import fs from "node:fs";
 import path from "node:path";
 import crypto from "node:crypto";
 import readline from "node:readline";
-import { CFG, LAST_LANG, PATHS, log, tr, tz } from "./config.mjs";
-import { SID_RE, TRASH_KEEP_DAYS, inTrash, exportSessions, deleteMessage, forkSession, importSessions, listTrash, locateUserTurn, purgeTrash, realWorkspace, restoreSession, rewindFiles, rewindFixup, trashPresence, trashSession, undoDelete } from "./sessionops.mjs";
+import { CFG, LAST_LANG, PATHS, SID_RE, log, tr, tz } from "./config.mjs";
+import { TRASH_KEEP_DAYS, inTrash, exportSessions, deleteMessage, forkSession, importSessions, listTrash, locateUserTurn, purgeTrash, realWorkspace, restoreSession, rewindFiles, rewindFixup, trashPresence, trashSession, undoDelete } from "./sessionops.mjs";
 import { goalStateOf, goalStateOfAsync, tasksOf } from "./goal.mjs";
 import { backfillAgents, readAgentIndex, settleAgentRecs } from "./agents.mjs";
 import { bodyToFile, forEachLine } from "./bigfile.mjs";
@@ -13,7 +13,7 @@ import { chapterView } from "./archive-core.mjs";
 import { incompleteItem } from "./incomplete.mjs";
 import { runOfSession } from "./runs.mjs";
 import { archiveBrief, archiveDb, archivedTitle } from "./archive-store.mjs";
-import { NEXT, readBody, sendJson } from "./http.mjs";
+import { NEXT, readJsonObj, sendJson } from "./http.mjs";
 import { isInjected } from "./integrity.mjs";
 import { isObj, loadState, saveState } from "./statefile.mjs";
 import { looksBackground } from "./sessmanaged.mjs";
@@ -479,7 +479,8 @@ export async function routeSessions(req, res, u, p) {
   }
   // ── 会话管理：批量进回收站 / 回收站 / 导出 / 导入 ──
   if (req.method === "POST" && p === "/api/sessions/trash") {
-    const b = JSON.parse((await readBody(req)) || "{}");
+    const b = await readJsonObj(req, res);
+    if (!b) return;
     // busy：正在生成没删；failed：已经不在了（别处删了、已在回收站）或删的时候出错——界面分开说（#176-2）
     const done = [], failed = [], busy = [];
     for (const id of [].concat(b.ids || [])) {
@@ -493,7 +494,8 @@ export async function routeSessions(req, res, u, p) {
     return sendJson(res, 200, { items: listTrash(), keepDays: TRASH_KEEP_DAYS });
   }
   if (req.method === "POST" && p === "/api/trash/restore") {
-    const b = JSON.parse((await readBody(req)) || "{}");
+    const b = await readJsonObj(req, res);
+    if (!b) return;
     const done = [], failed = [];
     for (const id of [].concat(b.ids || [])) {
       let r; try { r = restoreSession(String(id)); } catch (e) { r = { ok: false, error: e.message }; }
@@ -502,7 +504,8 @@ export async function routeSessions(req, res, u, p) {
     return sendJson(res, 200, { ok: true, done, failed });
   }
   if (req.method === "POST" && p === "/api/trash/purge") {
-    const b = JSON.parse((await readBody(req)) || "{}");
+    const b = await readJsonObj(req, res);
+    if (!b) return;
     try {
       const ids = b.all ? listTrash({ strict: true }).map((m) => m.id) : [].concat(b.ids || []).map(String);
       const n = await purgeTrash(ids);
@@ -513,7 +516,8 @@ export async function routeSessions(req, res, u, p) {
     }
   }
   if (req.method === "POST" && p === "/api/sessions/export") {
-    const b = JSON.parse((await readBody(req)) || "{}");
+    const b = await readJsonObj(req, res);
+    if (!b) return;
     const ids = b.all ? listSessions(100000).map((x) => x.id) : [].concat(b.ids || []).map(String);
     try {
       const r = await exportSessions(ids);
@@ -588,6 +592,7 @@ export async function routeSessions(req, res, u, p) {
       // 有子代理记录的 Agent 卡打个标，前端据此给「查看过程」
       const subs = agentFilesOf(found.file);
       if (subs.size) for (const it of page.items) if (it.role === "tool_use" && subs.has(it.id)) it.sub = true;
+      const hasAgents = subs.size > 0 || (meta.cwd ? readAgentIndex(meta.cwd, id, 1).length > 0 : false);
       // 上一轮没跑完的持久提示（FIND-040）：中断卡被忽略 / 清掉后，半截回复也要能认出来。
       // 只在这一页读到了记录末尾时挂在最后一条之后；这个会话正在生成就先不挂
       const atEnd = fwd !== null ? page.next === page.size : !u.searchParams.has("before");
@@ -605,6 +610,7 @@ export async function routeSessions(req, res, u, p) {
         // 正向读的那一页本身不带用量：首屏（书签 / 上次读到 / 章节）另从尾部取最新的，翻页不取（#89）
         contextTokens: fwd === null ? page.contextTokens : u.searchParams.has("after") ? undefined : await latestContextTokens(found.file),
         liveRunId: live ? live.id : null,
+        ...(hasAgents ? { hasAgents: true } : {}),
         // 翻页不带；重连续读的首屏（after + meta=1）要带，界面刚把它们清掉（#178-1）
         goal: wantMeta ? await goalStateOfAsync(found.file) : undefined,
         tasks: wantMeta ? tasksOf(id) : undefined,
@@ -650,7 +656,8 @@ export async function routeSessions(req, res, u, p) {
     }
 
     if (req.method === "POST" && action === "rename") {
-      const b = JSON.parse((await readBody(req)) || "{}");
+      const b = await readJsonObj(req, res);
+      if (!b) return;
       const name = String(b.title || "").trim().slice(0, 120);
       if (!name) return sendJson(res, 400, { error: "empty" });
       if (!found) return sendJson(res, 404, { error: "not found" });      // 不存在的会话不往名字表里记（审查 v0513b 低-6）
@@ -661,7 +668,8 @@ export async function routeSessions(req, res, u, p) {
 
     // 回退到某条用户消息之前：文件（claude 检查点）+ 可选连对话一起（截到这条之前另起一个会话，原会话不动）
     if (req.method === "POST" && action === "rewind") {
-      const b = JSON.parse((await readBody(req)) || "{}");
+      const b = await readJsonObj(req, res);
+      if (!b) return;
       // 先同步占锁再 await：两个同时到达的回退请求以前都能在 idleRetired 等待期间通过检查
       if (REWIND_BUSY.has(id)) return sendJson(res, 409, { error: "busy", message: tz("这个会话正在生成中，等它答完再回退。") });
       REWIND_BUSY.add(id);
@@ -699,7 +707,8 @@ export async function routeSessions(req, res, u, p) {
 
     // 删一条消息（which: user = 这一轮的提问；bot = 这一轮 Claude 的整条回复），可撤销最近一次
     if (req.method === "POST" && (action === "delmsg" || action === "undodel")) {
-      const b = JSON.parse((await readBody(req)) || "{}");
+      const b = await readJsonObj(req, res);
+      if (!b) return;
       // 只剩后台任务的 idle 轮：先结束它（否则永远 409），真正在生成的仍拒绝（195-A.3）
       if (isSessionRewinding(id) || (action === "delmsg" && !(await idleRetired(id)))) return sendJson(res, 409, { ok: false, error: action, message: tz("这个会话正在生成中，等它答完再删。") });
       let r;
@@ -709,7 +718,8 @@ export async function routeSessions(req, res, u, p) {
     }
 
     if (req.method === "POST" && action === "fork") {
-      const b = JSON.parse((await readBody(req)) || "{}");
+      const b = await readJsonObj(req, res);
+      if (!b) return;
       let r;
       try { r = forkSession(id, String(b.userText || ""), Number(b.after) || 0, { uuid: String(b.uuid || "").slice(0, 64), latest: b.latest === true }); }
       catch (e) { r = { ok: false, status: 500, message: e.message }; }
@@ -717,7 +727,9 @@ export async function routeSessions(req, res, u, p) {
     }
 
     if (req.method === "POST" && action === "pin") {
-      const b = JSON.parse((await readBody(req)) || "{}");
+      const b = await readJsonObj(req, res);
+      if (!b) return;
+      if (b.pin !== false && !findSessionFile(id)) return sendJson(res, 404, { error: "not found" });
       const before = PINS[id];
       if (b.pin === false) delete PINS[id]; else PINS[id] = Date.now();
       if (!savePins()) { if (before === undefined) delete PINS[id]; else PINS[id] = before; return sendJson(res, 500, { ok: false, error: "write_failed", message: tz("没保存上：存储满了或没有权限") }); }

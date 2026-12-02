@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 const src = readFileSync(new URL("../web/app/01-core.js", import.meta.url), "utf8");
-const a = src.indexOf("async function openPath(p) {"), b = src.indexOf("const onPathLink = ", a);
+const a = src.indexOf("async function openPath(p"), b = src.indexOf("const onPathLink = ", a);
 assert.ok(a >= 0 && b > a);
 const code = src.slice(a, b) + "\n({ openPath })";
 

@@ -6,9 +6,9 @@ import { CFG, PATHS, PREFIX, log, tz } from "./config.mjs";
 import { SETTINGS, saveSettings } from "./settings-store.mjs";
 import { MODEL_ID_RE, dropModelCache, extraModelsOf, normalizeModels } from "./models.mjs";
 import { RUNS } from "./runs.mjs";
-import { NEXT, fetchText, readBody, sendJson } from "./http.mjs";
+import { NEXT, fetchText, readJsonObj, sendJson } from "./http.mjs";
 import { readSmallFile } from "./saferead.mjs";
-import { isObj, loadState, saveState } from "./statefile.mjs";
+import { isObj, loadState, saveState, stateUnread } from "./statefile.mjs";
 import { onShutdown } from "./crashguard.mjs";
 
 // ── 厂商配置（不写死任何一家）─────────────────────────────────────────
@@ -536,6 +536,10 @@ function loadProviders() {
   return { active, providers };
 }
 function saveProvidersRaw() {
+  // 若启动加载时因 EIO/权限故障读不到原文件，绝不用内存空表覆写磁盘（防止把用户 API Key 全抹掉，P1-29）
+  if (stateUnread(PROVIDERS_FILE)) {
+    throw new Error("providers file unreadable on load; refusing to overwrite");
+  }
   // 随机、独占且不跟随链接的临时文件；旧固定 .tmp 或碰撞文件都不能接收凭据。
   const temp = PROVIDERS_FILE + "." + crypto.randomBytes(12).toString("hex") + ".tmp";
   let fd, created = false;
@@ -694,6 +698,13 @@ export function upsertProvider(id, b, prepare) {
   }
   if (id === PROVIDER.id) applyProvider();
   dropModelCache();   // 会话可能钉在不是全局的这家上：哪家改了都清，免得清单/窗口还是旧的
+  if (b.clearKey || keyCleared) {
+    const safe = String(id).replace(/[^\w.-]/g, "_");
+    const base = path.join(CFG.home, ".cache", "ccapp-key");
+    for (const f of [base + "-" + safe, base + "-term-" + safe, ...(id === PROVIDER.id ? [base] : [])]) {
+      try { fs.unlinkSync(f); } catch {}
+    }
+  }
   log(`[provider] 已保存 ${id}${"apiKey" in b && str(b.apiKey) ? "（含密钥）" : ""}`);
   return { ok: true, id, provider: providerView(id, PROVIDERS_CFG.providers[id]), ...(keyCleared ? { keyCleared: true } : {}),
     ...(plainRemote(cur.baseUrl) ? { plainHttp: true, warning: tz("这个地址是明文 http，密钥和对话内容会不加密地发到对方机器上；能用 https 就换成 https。") } : {}) };
@@ -1041,8 +1052,9 @@ export let PROVIDER = BUILTIN_PROVIDER;
 
 /** 逐级回落取密钥：生效厂商自带 → 环境变量 → 历史配置文件 */
 function loadApiKey(p) {
-  if (p && p.endpointLost) return null;   // 线路失配：哪把 Key 都不带（196-凭据.1）
-  if (p && p.apiKey) return String(p.apiKey).trim();
+  if (!p || p.login) return null;
+  if (p.endpointLost) return null;   // 线路失配：哪把 Key 都不带（196-凭据.1）
+  if (p.apiKey) return String(p.apiKey).trim();
 
   // 显式配置过的厂商（ccapp-providers.json 里有它一条），密钥就只认它自己那一条。
   // ⚠️ 这里的"留空"是**故意的**，不是"没配"：官方账户条目留空 = 不注入任何密钥，
@@ -1111,7 +1123,8 @@ export function providerBrief() {
 }
 /** 这一家的密钥：生效的那家用已解析好的 API_KEY，别家现取（同样的回落规则，见 loadApiKey） */
 export function keyOf(p) {
-  if (!p || p === PROVIDER || p.id === PROVIDER.id) return API_KEY;
+  if (!p || p === PROVIDER) return API_KEY;
+  if (p.id === PROVIDER.id && !p.apiKey && !p.apiKeyEnv) return API_KEY;
   return loadApiKey(p);
 }
 
@@ -1150,7 +1163,8 @@ function resolveProvider() {
 export async function routeProviders(req, res, u, p) {
   // 老接口：只存密钥。新界面走 /api/providers/save
   if (req.method === "POST" && p === "/api/key") {
-    const b = JSON.parse((await readBody(req)) || "{}");
+    const b = await readJsonObj(req, res);
+    if (!b) return;
     const k = String(b.apiKey || "").trim();
     if (!k) return sendJson(res, 400, { error: "empty" });
     const r = upsertProvider(b.provider ? String(b.provider) : PROVIDER.id, { apiKey: k });
@@ -1168,12 +1182,14 @@ export async function routeProviders(req, res, u, p) {
   }
   // 存一家：预置厂商只收密钥 / 线路 / 默认模型；自定义厂商收全部字段，id 为空就新建
   if (req.method === "POST" && p === "/api/providers/save") {
-    const b = JSON.parse((await readBody(req)) || "{}");
+    const b = await readJsonObj(req, res);
+    if (!b) return;
     const r = upsertProvider(b.id ? String(b.id) : null, b);
     return sendJson(res, r.error ? r.status || 400 : 200, r);
   }
   if (req.method === "POST" && p === "/api/providers/delete") {
-    const b = JSON.parse((await readBody(req)) || "{}");
+    const b = await readJsonObj(req, res);
+    if (!b) return;
     const id = String(b.id || "");
     if ([...RUNS.values()].some((r) => !r.ended && r.provider === id)) return sendJson(res, 409, { error: "busy", message: tz("这一家正在用，等这一轮跑完再删。") });
     const previous = PROVIDERS_RAW.providers[id];
@@ -1202,7 +1218,8 @@ export async function routeProviders(req, res, u, p) {
     return sendJson(res, 200, { ok: true });
   }
   if (req.method === "POST" && p === "/api/providers/test") {
-    const b = JSON.parse((await readBody(req)) || "{}");
+    const b = await readJsonObj(req, res);
+    if (!b) return;
     return sendJson(res, 200, await testProvider(String(b.id || PROVIDER.id)));
   }
   if (req.method === "GET" && p === "/api/billing") {

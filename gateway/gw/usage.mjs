@@ -5,7 +5,7 @@ import path from "node:path";
 import { execFile, spawn } from "node:child_process";
 import { CFG, LIVE, HERE, PATHS, PREFIX, log, tz } from "./config.mjs";
 import { claudeEnv, killTree, readLedger } from "./claude.mjs";
-import { NEXT, readBody, sendJson } from "./http.mjs";
+import { NEXT, readJsonObj, sendJson } from "./http.mjs";
 import { devPrivStatus } from "./devside.mjs";
 import { isInjected } from "./integrity.mjs";
 import { isObj, loadState, saveState, writeAtomic } from "./statefile.mjs";
@@ -517,11 +517,12 @@ function energySystem() {
     });
     const MAX = 32 << 20;
     const outChunks = [];
-    let outLen = 0, errOut = "", settled = false, errMsg = "";
+    let outLen = 0, errOut = "", settled = false, errMsg = "", truncated = false;
     const finish = () => {
       if (settled) return;
       settled = true;
       clearTimeout(timer);
+      if (truncated) return resolve({ ok: false, message: errMsg || "stdout maxBuffer exceeded" });
       const out = Buffer.concat(outChunks).toString("utf8");
       if (!out || !out.includes(",l,pwi,")) return resolve({ ok: false, message: (errOut || errMsg || tz("没拿到数据")).trim().slice(0, 300) });
       const apps = {}, names = {};
@@ -549,9 +550,11 @@ function energySystem() {
       resolve({ ok: true, sys: energy.sys });
     };
     const timer = setTimeout(() => { errMsg = "timeout"; killTree(child); }, 60000);
+    timer.unref?.();
     child.stdout.on("data", (d) => {
+      if (truncated) return;
       outLen += d.length;
-      if (outLen > MAX) { errMsg = "stdout maxBuffer exceeded"; killTree(child); return; }
+      if (outLen > MAX) { truncated = true; errMsg = "stdout maxBuffer exceeded"; killTree(child); return; }
       outChunks.push(d);
     });
     child.stderr.on("data", (d) => { if (errOut.length < 4000) errOut += d; });
@@ -589,12 +592,25 @@ export function privCall(req, timeoutMs = 20000) {
       if (req.op === "status") return devPrivStatus().then(resolve);
       return resolve({ ok: false, state: "unsupported", message: tz("开发端的 Shizuku 由 Shizuku 应用自己管理（priv 走 rish）") });
     }
+    const MAX_RESP = 16 << 20;
     const s = net.connect({ path: process.env.CCAPP_PRIV_SOCK || "/data/data/cc.codroid/files/.priv.sock" }, () => s.write(JSON.stringify(req) + "\n"));
-    let buf = "";
-    const t = setTimeout(() => { s.destroy(); resolve({ ok: false, message: tz("超时") }); }, timeoutMs);
-    s.on("data", (d) => (buf += d));
-    s.on("end", () => { clearTimeout(t); try { resolve(JSON.parse(buf)); } catch { resolve({ ok: false, message: buf.slice(0, 200) }); } });
-    s.on("error", (e) => { clearTimeout(t); resolve({ ok: false, state: "unreachable", message: e.message }); });
+    const chunks = [];
+    let bytes = 0, settled = false;
+    const done = (v) => { if (settled) return; settled = true; clearTimeout(t); resolve(v); };
+    const t = setTimeout(() => { s.destroy(); done({ ok: false, message: tz("超时") }); }, timeoutMs);
+    t.unref?.();
+    s.on("data", (d) => {
+      if (settled) return;
+      const b = Buffer.isBuffer(d) ? d : Buffer.from(d);
+      bytes += b.length;
+      if (bytes > MAX_RESP) { s.destroy(); done({ ok: false, message: "response too large" }); return; }
+      chunks.push(b);
+    });
+    s.on("end", () => {
+      const buf = Buffer.concat(chunks, bytes).toString("utf8");
+      try { done(JSON.parse(buf)); } catch { done({ ok: false, message: buf.slice(0, 200) }); }
+    });
+    s.on("error", (e) => { done({ ok: false, state: "unreachable", message: e.message }); });
   });
 }
 
@@ -616,7 +632,8 @@ export async function routeUsage(req, res, u, p) {
     return sendJson(res, 200, { since: USAGE.since, imported: USAGE.imported, off: !!USAGE.off, importing: !!usageImporting, ...buckets, now: Date.now() });
   }
   if (req.method === "POST" && p.startsWith("/api/usage/")) {
-    let b; try { b = JSON.parse((await readBody(req)) || "{}"); } catch { return sendJson(res, 400, { error: "bad json" }); }
+    const b = await readJsonObj(req, res);
+    if (!b) return;
     const op = p.slice(11);
     if (op === "import") return sendJson(res, 200, { ok: true, ...(await usageImport()) });
     if (op === "set") {

@@ -17,6 +17,9 @@ import { tamperRecord } from "./tamper.mjs";
 const PLATFORM = "linux-arm64";
 const isVer = (v) => /^\d{1,6}\.\d{1,6}\.\d{1,6}(-[0-9A-Za-z.]{1,40})?$/.test(v || "");
 let cache = { fp: "", res: null, bin: "", dev: null, ino: null };
+export function _resetSealCacheForTest() {
+  cache = { fp: "", res: null, bin: "", dev: null, ino: null };
+}
 const sealed = new Set();          // 这个进程里核过的版本目录
 // 部署出来的那份（files/app，有 FILES 清单）才核；仓库里直接跑的开发布局不核。
 // 不 import appfiles.mjs：终端里的 bin/claude 经 guard/cc-seal.mjs 也要核，那边不该再起一份文件守护
@@ -69,7 +72,9 @@ const LOADER_EXE_RE = /(?:^|\/)(?:ld-linux-aarch64\.so\.1|libldlinux\.so|linker6
  *    （strictMaps=true 如收到 init 事件时要求必命中目标 dev:ino，拦截异名文件映射）。 */
 export const sealStillValid = (bin0 = PATHS.claude, seal = null, pid = 0, { strictMaps = false } = {}) => {
   const ref = (seal && seal.ok === true && seal.ino != null) ? seal : cache.res;
-  if (!ref || ref.ok !== true) return true;
+  if (!ref) return !DEPLOYED;
+  if (ref.ok === false) return false;
+  if (ref.ok !== true) return true;
   let realBin = "";
   try {
     const linkSt = fs.lstatSync(bin0, { bigint: true });

@@ -154,7 +154,7 @@ function normCmd(s) {
 }
 
 export function judge(tool, inp) {
-  const m = /^mcp__device__(.+)$/.exec(String(tool || ""));
+  const m = /^mcp__?device__?(.+)$/.exec(String(tool || ""));
   if (m && DEVICE[m[1]]) return { cat: DEVICE[m[1]], what: m[1] };
   const list = strings(tool, inp);
   // Bash 命令：原文和归一后的两条都查（归一后能认出拼接/展开/base64 改形的密钥路径）
@@ -194,7 +194,8 @@ export function runHook() {
     }
     r = judge(ev.tool_name, ev.tool_input);
   } catch (e) { r = { cat: "error", what: "guard error: " + String(e && e.message || e).slice(0, 80) }; }
-  try { if (r) ask(r); } catch {}
+  try { if (r) ask(r); }
+  catch (e) { process.stderr.write("cccodroid-guard write error: " + String(e?.message || e) + "\n"); process.exit(1); }
   process.exit(0);
 }
 if (process.argv[1] && import.meta.url.endsWith(process.argv[1].split("/").pop())) runHook();

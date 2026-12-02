@@ -49,7 +49,7 @@ export function forEachLine(file, fn) {
  *  以前失败的那一批还留在缓冲里，上层要是吞了这次异常接着 write，下一次 flush 会把它连同新行再写一遍（重复行），
  *  短写之后再出错时前半截已经落盘，文件里就是半行坏 JSON —— 然后 close 成功、换名发布 */
 export function lineWriter(file) {
-  const fd = fs.openSync(file, "w", 0o600);      // 会话记录只给自己读（分叉出来的以前跟着 umask 是 0644，审查 v0513b 低-10）
+  const fd = fs.openSync(file, fs.constants.O_WRONLY | fs.constants.O_CREAT | fs.constants.O_TRUNC | (fs.constants.O_NOFOLLOW || 0), 0o600);      // 会话记录只给自己读（分叉出来的以前跟着 umask 是 0644，审查 v0513b 低-10）
   let parts = [], len = 0, err = null, closed = false;
   const flush = () => {
     if (err) throw err;
@@ -69,15 +69,16 @@ export function lineWriter(file) {
   };
 }
 
-/** 逐行改写 src → dst，换行结构原样保留（结尾有没有换行都照旧） */
-export function rewriteLines(src, dst, fn) {
-  const fd = fs.openSync(dst, "w");
+/** 逐行改写 src → dst，换行结构原样保留（结尾有没有换行都照旧）；写完 fsync 保持久 */
+export function rewriteLines(src, dst, fn, { mode = 0o600 } = {}) {
+  const fd = fs.openSync(dst, fs.constants.O_WRONLY | fs.constants.O_CREAT | fs.constants.O_TRUNC | (fs.constants.O_NOFOLLOW || 0), mode);
   let parts = [], len = 0, prev = null;
   const put = (s) => { const b = Buffer.from(s, "utf8"); parts.push(b); len += b.length; if (len >= CHUNK) { writeAll(fd, Buffer.concat(parts, len)); parts = []; len = 0; } };
   try {
     forEachLine(src, (l) => { if (prev !== null) put(prev + "\n"); prev = fn(l); });
     if (prev) put(prev);
     if (len) writeAll(fd, Buffer.concat(parts, len));
+    fs.fsyncSync(fd);
   } finally { fs.closeSync(fd); }
 }
 
@@ -195,9 +196,12 @@ export function zipEntries(file) {
 /** 把一条解到 dst。budget = { left }：实际解出来的字节从里面扣（目录里写的大小可能是假的），扣光就停 */
 export async function zipExtract(file, ent, dst, budget, map) {
   const tooBig = () => new Error(tz("压缩包解开后太大，没有导入"));
+  const openDst = () => fs.openSync(dst, fs.constants.O_WRONLY | fs.constants.O_CREAT | fs.constants.O_TRUNC | (fs.constants.O_NOFOLLOW || 0), 0o600);
   if (ent.csize === 0) {
     if (ent.usize || ent.crc) throw new Error(tz("压缩包里的 {name} 损坏了，没有导入", { name: ent.name }));
-    fs.writeFileSync(dst, ""); return;
+    const fd = openDst();
+    try { fs.fsyncSync(fd); } finally { fs.closeSync(fd); }
+    return;
   }
   const src = fs.createReadStream(file, { start: ent.data, end: ent.data + ent.csize - 1, highWaterMark: CHUNK });
   const steps = [src];
@@ -210,17 +214,33 @@ export async function zipExtract(file, ent, dst, budget, map) {
     flush(cb) { cb((crc >>> 0) !== ent.crc || (ent.usize !== ZIP32 && n !== ent.usize) ? new Error(tz("压缩包里的 {name} 损坏了，没有导入", { name: ent.name })) : null); },
   }));
   if (map) steps.push(lineMapper(map));
-  steps.push(fs.createWriteStream(dst));
-  try { await pipeline(...steps); } catch (e) { fs.rmSync(dst, { force: true }); throw e; }
+  const fd = openDst();
+  steps.push(fs.createWriteStream(dst, { fd, autoClose: false }));
+  try {
+    await pipeline(...steps);
+    fs.fsyncSync(fd);
+  } catch (e) {
+    try { fs.rmSync(dst, { force: true }); } catch {}
+    throw e;
+  } finally {
+    try { fs.closeSync(fd); } catch {}
+  }
 }
 
 /** 请求体直接落盘（不进内存），返回字节数；超过 max 就停。App 按次签名的请求照 readBodyBuf 核体哈希 */
 export async function bodyToFile(req, file, max) {
   let n = 0;
   const h = crypto.createHash("sha256");
+  const fd = fs.openSync(file, fs.constants.O_WRONLY | fs.constants.O_CREAT | fs.constants.O_TRUNC | (fs.constants.O_NOFOLLOW || 0), 0o600);
   try {
-    await pipeline(req, new Transform({ transform(c, _e, cb) { if ((n += c.length) > max) return cb(new Error("body too large")); h.update(c); cb(null, c); } }), fs.createWriteStream(file));
+    await pipeline(req, new Transform({ transform(c, _e, cb) { if ((n += c.length) > max) return cb(new Error("body too large")); h.update(c); cb(null, c); } }), fs.createWriteStream(file, { fd, autoClose: false }));
     if (req.ccBodySha && h.digest("hex") !== req.ccBodySha) throw new Error("body does not match signature");
-  } catch (e) { fs.rmSync(file, { force: true }); throw e; }
+    fs.fsyncSync(fd);
+  } catch (e) {
+    try { fs.rmSync(file, { force: true }); } catch {}
+    throw e;
+  } finally {
+    try { fs.closeSync(fd); } catch {}
+  }
   return n;
 }

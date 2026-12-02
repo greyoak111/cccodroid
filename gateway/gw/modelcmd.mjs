@@ -29,12 +29,22 @@ export async function handleLocalCommand(name, arg, reply, sid, stopped = () => 
     const n = effectiveModel(sid), nowP = providerById(n.provider) || PROVIDER;
     if (nowP.id !== P.id || n.model !== now.model || n.effort !== now.effort) return false;
     if (sid) { setSessModel(sid, patch); return true; }
+    const prevModel = SETTINGS.model, prevEffort = SETTINGS.effort;
     if (patch.model !== undefined) SETTINGS.model = patch.model || null;
     if (patch.effort !== undefined) SETTINGS.effort = patch.effort || null;
-    saveSettings();
+    if (!saveSettings()) {
+      SETTINGS.model = prevModel;
+      SETTINGS.effort = prevEffort;
+      return "write_failed";
+    }
     return true;
   };
-  const staleReply = (tag) => reply("没改成：等型号清单的时候，这个会话的接口、型号或思考强度在别处被改过了。请按现在的设置重新执行一遍。", tag);
+  const staleReply = (tag, res) => reply(
+    res === "write_failed"
+      ? "没改成：设置没能写入磁盘（存储可能满了或没有权限）。"
+      : "没改成：等型号清单的时候，这个会话的接口、型号或思考强度在别处被改过了。请按现在的设置重新执行一遍。",
+    tag
+  );
   const scope = sid ? "（只改这个会话）" : "（改的是全局默认）";
 
   // ── /autocompact ──
@@ -67,7 +77,8 @@ export async function handleLocalCommand(name, arg, reply, sid, stopped = () => 
       (n ? `自动压缩线已设为 **${fmt(n)} tokens**，下一轮起生效。` : "自动压缩线已恢复默认（由 claude 按模型窗口决定），下一轮起生效。") +
       (n && win && n > win ? `\n\n> **注意**：比当前模型的窗口（${fmt(win)}）还大，实际会先撞上窗口上限。` : "") +
       (persisted ? "" : "\n\n> **注意**：设置没能写入磁盘，只在本次运行内生效；重启后会恢复。"),
-      "autocompact"
+      "autocompact",
+      { autoCompactSet: !!(n && n > 0), autoCompactWindow: n }
     );
   }
 
@@ -120,7 +131,8 @@ export async function handleLocalCommand(name, arg, reply, sid, stopped = () => 
     }
     const eff = normEffort(target, curEff, P);
     const effChanged = eff !== curEff;
-    if (!commit({ model: target.id, effort: eff || "" })) return staleReply("model");
+    const cr = commit({ model: target.id, effort: eff || "" });
+    if (cr !== true) return staleReply("model", cr);
     return reply(
       `已切换到 **${target.id}**${target.name ? "（" + target.name + "）" : ""}\n\n` +
       `- 上下文窗口：${Math.round((target.context_window || 0) / 1024)}k\n` +
@@ -148,13 +160,15 @@ export async function handleLocalCommand(name, arg, reply, sid, stopped = () => 
     }
     const t = arg.toLowerCase().trim();
     if (levels.includes(t)) {
-      if (!commit({ effort: t })) return staleReply("effort");
+      const cr = commit({ effort: t });
+      if (cr !== true) return staleReply("effort", cr);
       return reply(`思考强度已设为 **${t}**（模型 ${curId || "默认"}）。\n\n下一条消息生效${scope}。`, "effort");
     }
     // claude 认 low/medium/high/xhigh/max，DeepSeek 只有 low/high/max，做个就近映射
     const alias = { medium: "high", xhigh: "max", highest: "max", lowest: "low", normal: "high" }[t];
     if (alias && levels.includes(alias)) {
-      if (!commit({ effort: alias })) return staleReply("effort");
+      const cr = commit({ effort: alias });
+      if (cr !== true) return staleReply("effort", cr);
       return reply(`\`${arg}\` 不是 ${curId} 的档位，已就近设为 **${alias}**。\n\n` +
         `该模型支持：${levels.map((l) => "`" + l + "`").join("、")}`, "effort");
     }

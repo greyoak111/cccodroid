@@ -50,18 +50,60 @@ function workspaceIds(priv) {
   return new Set([ws]);
 }
 
-/** 这个路径（应已 realpath；不存在时按存在的那几层上级判断）落在哪：
+/** 这个路径（不存在时先找到最深存在祖先并 realpathSync 再向上判定，防止软链指向私有目录被词法父级误判为 workspace）落在哪：
  *  "workspace" 工作区里；"private" 应用私有目录里（工作区除外）；"public" 都不是 */
 export function zoneOf(p) {
   const priv = idSet(privateRoots());
   const ws = workspaceIds(priv);
+  let anchor = null;
   for (const a of ancestors(p)) {
-    const id = idOf(a);
-    if (!id) continue;
-    if (ws.has(id)) return "workspace";
-    if (priv.has(id)) return "private";
+    if (idOf(a)) { anchor = a; break; }
   }
-  return "public";
+  if (!anchor) return "public";
+  let realAnchor = anchor;
+  try { realAnchor = fs.realpathSync(anchor); } catch {}
+  const check = (start) => {
+    for (const a of ancestors(start)) {
+      const id = idOf(a);
+      if (!id) continue;
+      if (ws.has(id)) return "workspace";
+      if (priv.has(id)) return "private";
+    }
+    return "public";
+  };
+  const z = check(realAnchor);
+  if (z === "private") return "private";
+  if (realAnchor !== anchor) {
+    // 兼顾绑定挂载路径（如 /data/data/<pkg>）与软链目标两边的祖先身份
+    const z2 = check(anchor);
+    if (z2 === "private") return "private";
+  }
+  return z;
+}
+
+/** 共享存储根及标准一级系统目录（/sdcard、/storage/emulated/0、/sdcard/DCIM 等）：禁止整目录删除 */
+const SHARED_ROOT_RE = /^\/(?:sdcard|storage(?:\/(?:emulated(?:\/\d+)?|self(?:\/primary)?|[0-9a-f]{4}-[0-9a-f]{4}))?)$/i;
+const SHARED_TOP_SYS_RE = /^\/(?:sdcard|storage\/(?:emulated\/\d+|self\/primary|[0-9a-f]{4}-[0-9a-f]{4}))\/(?:android|dcim|pictures|download|downloads|documents|movies|music|podcasts|alarms|notifications|ringtones|audiobooks)$/i;
+const SYS_TOP_RE = /^\/(?:|bin|boot|data|dev|etc|lib|lib64|mnt|odm|oem|proc|product|root|sbin|sys|system|system_ext|vendor)$/;
+
+/** 绝不允许整目录删除的受保护根目录（files.mjs 与 projects.mjs 共用单一真相，P1-22） */
+export function isProtectedRoot(dir, { allowCustomSharedSubdir = false } = {}) {
+  if (!dir || typeof dir !== "string") return true;
+  let r = path.resolve(dir);
+  try { r = fs.realpathSync(r); } catch {}
+  const raw = path.resolve(dir);
+  for (const cand of (r === raw ? [r] : [r, raw])) {
+    if (SYS_TOP_RE.test(cand)) return true;
+    if (SHARED_ROOT_RE.test(cand)) return true;
+    if (SHARED_TOP_SYS_RE.test(cand)) return true;
+    if (!allowCustomSharedSubdir) {
+      if (cand.split("/").length < 4) return true;
+      if (/^\/storage\/(emulated\/\d+|[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}|self\/primary)(\/[^/]+)?$/.test(cand)) return true;
+      if (/^\/sdcard(\/[^/]+)?$/.test(cand)) return true;
+    }
+  }
+  if (holdsPrivate(r) || isPrivate(r)) return true;
+  return false;
 }
 
 /** 在应用私有目录里（工作区除外） */

@@ -80,7 +80,8 @@ export function guardHooks(app = APP, env = process.env) {
   }
   return [{ matcher, hooks: [{ type: "command", command: nodeCmd + " --input-type=module -e " + q(src), timeout: 10 }] }];
 }
-import { NEXT, readBody, sendJson } from "./http.mjs";
+import { NEXT, readJsonObj, sendJson } from "./http.mjs";
+import { writeAtomic } from "./statefile.mjs";
 
 // ── 给 claude 造一个它认得的 shell ────────────────────────────────────
 // 安卓既没有 /bin/sh 也没有 bash：claude 扫 /bin、/usr/bin 找 bash/zsh，
@@ -118,7 +119,7 @@ export function ensureShell() {
     const body = '#!' + SYS_SH + '\nunset CLAUDE_CODE_EXECPATH\n' + pre + 'exec "' + real + '" "$@"\n';
     let need = true;
     try { need = fs.readFileSync(sh, "utf8") !== body; } catch {}
-    if (need) fs.writeFileSync(sh, body, { mode: 0o755 });
+    if (need) writeAtomic(sh, body, { mode: 0o755 });
     fs.chmodSync(sh, 0o755);
     SHELL_PATH = sh;
   } catch (e) {
@@ -679,15 +680,28 @@ const KEY_FILE = path.join(CFG.home, ".cache", "ccapp-key");
 /** 安全模式：配置弄坏了（钩子、插件、MCP、CLAUDE.md…）跑不起来时，用 claude 自带的 --safe-mode 起：
  *  所有自定义项一概不加载，登录、密钥、会话、模型照旧。不挪、不改任何文件，关掉就恢复原样。
  *  开关是一个标记文件 —— 界面打不开时，安卓壳的启动页也能直接写它。 */
-const SAFE_FILE = path.join(CFG.home, ".ccapp-safe-mode");
-export const safeMode = () => fs.existsSync(SAFE_FILE);
+const safeFile = () => path.join(CFG.home, ".ccapp-safe-mode");
+var SAFE_MODE_HOOKS;
+export function onSafeModeChange(fn) {
+  if (typeof fn !== "function") return;
+  if (!SAFE_MODE_HOOKS) SAFE_MODE_HOOKS = [];
+  if (!SAFE_MODE_HOOKS.includes(fn)) SAFE_MODE_HOOKS.push(fn);
+}
+export function safeMode() { return fs.existsSync(safeFile()); }
 /** --safe-mode 下所有钩子都不跑，敏感操作再确认也跟着没了：这时不让用不问人的权限模式，退回「每次都问」 */
-export const safeModePerm = (mode) => safeMode() && ["bypassPermissions", "auto", "acceptEdits"].includes(mode) ? "default" : mode;
+export function safeModePerm(mode) { return safeMode() && ["bypassPermissions", "auto", "acceptEdits"].includes(mode) ? "default" : mode; }
 function setSafeMode(on) {
-  if (on) fs.writeFileSync(SAFE_FILE, String(Date.now()));
-  else try { fs.unlinkSync(SAFE_FILE); } catch {}
+  const sf = safeFile();
+  if (on) {
+    if (!writeAtomic(sf, String(Date.now()))) fs.writeFileSync(sf, String(Date.now()));
+  } else {
+    try { fs.unlinkSync(sf); } catch {}
+  }
   ledger("safe-mode", true, on ? "进入安全模式（界面开启）" : "退出安全模式");
   log(on ? "进入安全模式" : "退出安全模式");
+  for (const fn of SAFE_MODE_HOOKS || []) {
+    try { fn(!!on); } catch (e) { log(`[safe-mode] hook error: ${e?.message || e}`); }
+  }
 }
 
 /** 修复账本（安卓壳记安装 / 校验 / 修复，网关记安全模式），一行一条 JSON。没给路径就不记 */
@@ -726,7 +740,7 @@ export function settingsArgs(p = PROVIDER) {
   if (key) {
     try {
       fs.mkdirSync(path.dirname(file), { recursive: true });
-      fs.writeFileSync(file, key, { mode: 0o600 });
+      if (!writeAtomic(file, key, { mode: 0o600 })) fs.writeFileSync(file, key, { mode: 0o600 });
       fs.chmodSync(file, 0o600);
       st.apiKeyHelper = "cat '" + file + "'";
     } catch (e) { log("写密钥文件失败: " + e.message); }
@@ -746,7 +760,7 @@ export function termKeyFile(p = PROVIDER) {
   if (!key) { try { fs.unlinkSync(file); } catch {} return ""; }
   try {
     fs.mkdirSync(path.dirname(file), { recursive: true });
-    fs.writeFileSync(file, key, { mode: 0o600 });
+    if (!writeAtomic(file, key, { mode: 0o600 })) return "";
     fs.chmodSync(file, 0o600);
     return file;
   } catch (e) { log("写终端密钥文件失败: " + e.message); return ""; }
@@ -805,7 +819,8 @@ export async function runClaude(args, { cwd, timeoutMs = 60000 } = {}) {
 // ── 路由：/api/safe-mode ──
 export async function routeClaude(req, res, u, p) {
   if (req.method === "POST" && p === "/api/safe-mode") {
-    const b = JSON.parse((await readBody(req)) || "{}");
+    const b = await readJsonObj(req, res);
+    if (!b) return;
     setSafeMode(!!b.on);
     return sendJson(res, 200, { ok: true, safeMode: safeMode() });
   }

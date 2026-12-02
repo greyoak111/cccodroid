@@ -16,8 +16,9 @@ import { CFG, LIVE, PATHS, PREFIX, log, reqLang, tr, tz } from "./config.mjs";
 import { ledger } from "./claude.mjs";
 import { COMP_DIR, breathe, compRecord, compRepair, devkitIdentity } from "./components.mjs";
 import { modInstalled, modRepair, modulesInfo } from "./modules.mjs";
-import { NEXT, readBody, sendJson } from "./http.mjs";
+import { NEXT, readJsonObj, sendJson } from "./http.mjs";
 import { privCall } from "./usage.mjs";
+import { saveState } from "./statefile.mjs";
 
 const STATE = PREFIX ? path.join(CFG.home, ".cache", "cccodroid", "reconcile.json") : "";
 const CUSTOM_DIR = PREFIX ? path.join(CFG.home, ".cccodroid", "custom") : "";
@@ -38,8 +39,9 @@ const one = (x, n = 260) => String(x == null ? "" : x).replace(/[\u0000-\u001f\u
 
 const exists = (f) => { try { fs.lstatSync(f); return true; } catch { return false; } };
 const readLines = (f) => { try { return fs.readFileSync(f, "utf8").split("\n").filter(Boolean); } catch { return null; } };
-/** 这一轮核对里「有人负责的路径」：各包清单、模块 FILES、组件记录里的全部相对路径（reconcileNow 开头收一遍） */
+/** 这一轮核对里「有人负责的路径」与单次 lstat 缓存（reconcileNow 内建、finally 中必清，防止异常泄漏大 Set，P1-09） */
 let OWNED = null;
+let GONE_CACHE = null;
 /** 断掉的软链算不算缺：软链要跟到目标（86 个组件文档软链指向不存在的 usr/LICENSES，只看 lstat 永远显示正常，0.6.9 审计），
  *  但只有目标有人负责、却被删了才算缺。谁都不负责的目标（termux-services 的 svlogger、不随工具包分发的 termux-open……）
  *  是打包时就断的，重装也还是断的：以前照报，「修补」会白白重装整个工具包（0.6.11 真机） */
@@ -54,13 +56,22 @@ function linkTargetOwned(rel, link) {
   } else t = path.posix.normalize(path.posix.join(path.posix.dirname(rel), link));
   return !t.startsWith("../") && OWNED.has(t);
 }
-/** 这条相对路径算不算缺：不在磁盘上，或是目标有人负责却已经没了的断链 */
+/** 这条相对路径算不算缺：不在磁盘上，或是目标有人负责却已经没了的断链（带单轮去重缓存，将 ~20 万次 lstat 降到唯一路径数） */
 function gone(rel) {
+  if (GONE_CACHE && GONE_CACHE.has(rel)) return GONE_CACHE.get(rel);
   const f = path.join(PREFIX, rel);
-  let st; try { st = fs.lstatSync(f); } catch { return true; }
-  if (!st.isSymbolicLink()) return false;
-  try { fs.statSync(f); return false; }
-  catch { let l; try { l = fs.readlinkSync(f); } catch { return true; } return linkTargetOwned(rel, l); }
+  let res = false;
+  let st; try { st = fs.lstatSync(f); } catch { res = true; }
+  if (!res && st.isSymbolicLink()) {
+    try { fs.statSync(f); res = false; }
+    catch {
+      let l;
+      try { l = fs.readlinkSync(f); res = linkTargetOwned(rel, l); }
+      catch { res = true; }
+    }
+  }
+  if (GONE_CACHE) GONE_CACHE.set(rel, res);
+  return res;
 }
 /** share/doc/ 下的是文档（Termux 包的 copyright 多是指向不在包里的 LICENSES 的断链，components.mjs 装完还会清掉）：
  *  缺了不影响任何功能，不算缺。以前照算，排障页报「模块少了 N 个文件」、提示重装也修不好（0.6.11 真机） */
@@ -78,28 +89,6 @@ async function missingOf(rels) {
 }
 const badRel = (r) => typeof r !== "string" || !r || r.startsWith("/") || r.split("/").includes("..");
 
-/** 收「有人负责的路径」：包清单（不管前缀对不对，取 files/usr/ 之后那段）、模块 FILES、组件记录的 files 与 shared */
-async function ownedPaths() {
-  const s = new Set();
-  const info = path.join(PREFIX, "var/lib/dpkg/info");
-  let lists = []; try { lists = fs.readdirSync(info).filter((f) => f.endsWith(".list")); } catch {}
-  for (const f of lists) {
-    for (const l of readLines(path.join(info, f)) || []) { const i = l.indexOf("/files/usr/"); if (i >= 0 && l.length > i + 11) s.add(l.slice(i + 11)); }
-    await breathe();
-  }
-  const mj = modulesInfo();
-  for (const m of (mj && mj.modules) || []) if (m.dir && !badRel(m.dir)) for (const r of readLines(path.join(PREFIX, m.dir, "FILES")) || []) s.add(r);
-  let recs = []; try { recs = fs.readdirSync(COMP_DIR).filter((f) => f.endsWith(".json")); } catch {}
-  const dk = devkitIdentity();
-  for (const f of recs) {
-    const rec = compRecord(f.slice(0, -5));
-    // 旧工具包上的记录不认领路径：文件已随旧 usr 没了，算进来只会把「谁都不负责」的断链报成缺文件
-    if (!rec || !dk || rec.base !== dk.sha256) continue;
-    for (const k of ["files", "shared"]) if (Array.isArray(rec[k])) for (const r of rec[k]) if (typeof r === "string") s.add(r);
-  }
-  return s;
-}
-
 // 本应用的包名（清单前缀要对得上的那个）：/data/user/0/<包>/files/usr 或 /data/data/<包>/files/usr（工作资料分区是 /data/user_de/N）
 const OWN = PREFIX ? (/\/data\/(?:data|user\/\d+|user_de\/\d+)\/([^/]+)\/files\/usr\/?$/.exec(PREFIX) || [])[1] || "" : "";
 
@@ -108,88 +97,151 @@ const comp = (id) => ({ t: "comp", id }), mod = (id) => ({ t: "mod", id }), DEVK
 /** 核一遍，返回 { at, findings:[{key, level:error|warn|info, k, v, fix, samples, act}] }。k/v 是 tz 的原句和变量，出门时再翻 */
 export async function reconcileNow() {
   const F = [];
-  OWNED = await ownedPaths();
-  // k、fix 用 tz() 包着：不带变量时原样返回，只是让 i18n/scan.mjs 把它们收进词典
-  const add = (key, level, k, v, fix, samples, act) => F.push({ key, level, k, v: v || null, fix: fix || "", ...(samples && samples.length ? { samples: samples.slice(0, 8) } : {}), act: act && actOk(act) ? act : null });
-  const dk = devkitIdentity();
-  if (!dk) add("devkit", "error", tz("找不到工具包的安装标记（.devkit-ok），工具包可能没装完"), null, tz("设置 → 更新：修复工具包"), null, DEVKIT);
-  // 用户主动卸载 Claude Code 会留 files/.claude-uninstalled：这是正常状态，别再报红教人重装（0.6.9 审计 195-M.7）
-  const claudeUninstalled = PREFIX && exists(path.join(path.dirname(PREFIX), ".claude-uninstalled"));
-  if (PATHS.claude && !fs.existsSync(PATHS.claude) && !claudeUninstalled) add("claude", "error", tz("找不到 Claude Code 程序"), null, tz("设置 → 更新：重装 Claude Code"), [PATHS.claude], CLAUDE);
+  OWNED = new Set();
+  GONE_CACHE = new Map();
+  try {
+    // k、fix 用 tz() 包着：不带变量时原样返回，只是让 i18n/scan.mjs 把它们收进词典
+    const add = (key, level, k, v, fix, samples, act) => F.push({ key, level, k, v: v || null, fix: fix || "", ...(samples && samples.length ? { samples: samples.slice(0, 8) } : {}), act: act && actOk(act) ? act : null });
+    const dk = devkitIdentity();
+    if (!dk) add("devkit", "error", tz("找不到工具包的安装标记（.devkit-ok），工具包可能没装完"), null, tz("设置 → 更新：修复工具包"), null, DEVKIT);
+    // 用户主动卸载 Claude Code 会留 files/.claude-uninstalled：这是正常状态，别再报红教人重装（0.6.9 审计 195-M.7）
+    const claudeUninstalled = PREFIX && exists(path.join(path.dirname(PREFIX), ".claude-uninstalled"));
+    if (PATHS.claude && !fs.existsSync(PATHS.claude) && !claudeUninstalled) add("claude", "error", tz("找不到 Claude Code 程序"), null, tz("设置 → 更新：重装 Claude Code"), [PATHS.claude], CLAUDE);
 
-  // ── 组件 ──
-  let recs = [];
-  try { recs = fs.readdirSync(COMP_DIR).filter((f) => f.endsWith(".json")).map((f) => [f.slice(0, -5), compRecord(f.slice(0, -5))]); } catch {}
-  for (const [id, rec] of recs) {
-    await breathe();
-    if (!rec) { add("comp-unreadable:" + id, "warn", tz("组件「{id}」的安装记录读不出来"), { id }, tz("到 扩展 页重新安装这个组件"), null, comp(id)); continue; }
-    if (rec.state !== "ok") { add("comp-partial:" + id, "warn", tz("组件「{id}」上次没装完"), { id }, tz("到 扩展 页卸载后重装"), null, comp(id)); continue; }
-    if (!dk || rec.base !== dk.sha256) { add("comp-outdated:" + id, "info", tz("组件「{id}」装在旧工具包上，换工具包后它的文件已经不在"), { id }, tz("到 扩展 页重新安装（要用时再装也行）"), null, comp(id)); continue; }
-    const files = Array.isArray(rec.files) ? rec.files : [];
-    const bad = files.filter(badRel);
-    if (bad.length) add("comp-format:" + id, "error", tz("组件「{id}」的记录里有 {n} 个路径格式不对"), { id, n: bad.length }, tz("把诊断包发给开发者"), bad);
-    const binsGone = (rec.bin || []).filter((b) => !exists(path.join(PREFIX, "bin", b)));
-    const gone = await missingOf(files.filter((r) => !badRel(r)));
-    if (binsGone.length) add("comp-bin:" + id, "error", tz("组件「{id}」的命令不在了：{cmds}"), { id, cmds: binsGone.join(" ") }, tz("到 扩展 页重新安装这个组件"), null, comp(id));
-    if (gone.length) add("comp-files:" + id, "error", tz("组件「{id}」少了 {n} 个文件（共 {total} 个）"), { id, n: gone.length, total: files.length }, tz("到 扩展 页重新安装这个组件"), gone, comp(id));
-    // 共享文件被别的卸载删掉时，组件自己的 bin 还在、状态仍是 ok：这里补一道（0.6.9 审计 #185）
-    const shared = (Array.isArray(rec.shared) ? rec.shared : []).filter((r) => !badRel(r));
-    const sharedGone = await missingOf(shared);
-    if (sharedGone.length) add("comp-shared:" + id, "error", tz("组件「{id}」依赖的 {n} 个共享文件被删了"), { id, n: sharedGone.length }, tz("到 扩展 页重新安装这个组件"), sharedGone, comp(id));
-  }
-
-  // ── 包清单 ──
-  const info = PREFIX ? path.join(PREFIX, "var/lib/dpkg/info") : "";
-  let lists = [];
-  try { lists = fs.readdirSync(info).filter((f) => f.endsWith(".list")); } catch {}
-  const foreign = new Map(), lacking = [];
-  let lackN = 0;
-  for (const f of lists) {
-    const rels = [];
-    for (const l of readLines(path.join(info, f)) || []) {
-      const i = l.indexOf("/files/usr/");
-      if (i < 0) continue;
-      const m = /^\/data\/(?:data|user\/\d+|user_de\/\d+)\/([^/]+)$/.exec(l.slice(0, i));
-      if (!m || (OWN && m[1] !== OWN)) { foreign.set(l.slice(0, i) || "?", (foreign.get(l.slice(0, i) || "?") || 0) + 1); continue; }
-      if (l.length > i + 11) rels.push(l.slice(i + 11));
+    // ── 第一阶段：单遍读取三类清单并同步建 OWNED（避免 .list / FILES / 组件 JSON 重复读两遍，P1-09） ──
+    const info = PREFIX ? path.join(PREFIX, "var/lib/dpkg/info") : "";
+    let listNames = [];
+    try { listNames = info ? fs.readdirSync(info).filter((f) => f.endsWith(".list")) : []; } catch {}
+    const parsedLists = [];
+    const foreign = new Map();
+    for (const f of listNames) {
+      const rels = [];
+      for (const l of readLines(path.join(info, f)) || []) {
+        const i = l.indexOf("/files/usr/");
+        if (i < 0) continue;
+        if (l.length > i + 11) OWNED.add(l.slice(i + 11));
+        const m = /^\/data\/(?:data|user\/\d+|user_de\/\d+)\/([^/]+)$/.exec(l.slice(0, i));
+        if (!m || (OWN && m[1] !== OWN)) { foreign.set(l.slice(0, i) || "?", (foreign.get(l.slice(0, i) || "?") || 0) + 1); continue; }
+        if (l.length > i + 11) rels.push(l.slice(i + 11));
+      }
+      parsedLists.push([f, rels]);
+      await breathe();
     }
-    const gone = await missingOf(rels);
-    if (gone.length) { lacking.push(`${f.slice(0, -5)}：${gone.length}（${gone[0]}）`); lackN += gone.length; }
-    await breathe();
-  }
-  if (foreign.size) add("list-prefix", "error", tz("{n} 条包清单记的不是本应用的路径"), { n: [...foreign.values()].reduce((a, b) => a + b, 0) },
-    tz("把诊断包发给开发者"), [...foreign].map(([p, n]) => `${p}  ×${n}`));
-  if (lacking.length) add("list-files", "warn", tz("{n} 个包的文件不全（共缺 {m} 个）"), { n: lacking.length, m: lackN }, tz("设置 → 更新：修复工具包"), lacking, DEVKIT);
 
-  // ── 模块 ──
-  const mj = modulesInfo();
-  for (const m of (mj && mj.modules) || []) {
-    if (m.kind === "base" || !m.dir || badRel(m.dir)) continue;
-    const d = path.join(PREFIX, m.dir), ok = exists(path.join(d, ".ok")), man = exists(path.join(d, "MANIFEST"));
-    const name = (m.name && (m.name.zh || m.name.en)) || m.id;
-    if (ok && !man) { add("mod-manifest:" + m.id, "error", tz("模块「{name}」标着已装，却没有清单"), { name }, tz("到 扩展 → 工具包模块 卸载后重装"), null, mod(m.id)); continue; }
-    if (!ok && man && exists(path.join(d, "FILES"))) { add("mod-partial:" + m.id, "warn", tz("模块「{name}」上次没装完"), { name }, tz("到 扩展 → 工具包模块 重新安装"), null, mod(m.id)); continue; }
-    if (!modInstalled(mj, m.id)) continue;
-    const files = readLines(path.join(d, "FILES"));
-    if (!files) { add("mod-files-list:" + m.id, "warn", tz("模块「{name}」缺文件列表（FILES），卸载时会删不干净"), { name }, tz("到 扩展 → 工具包模块 重新安装"), null, mod(m.id)); continue; }
-    const gone = await missingOf(files.filter((r) => !badRel(r)));
-    if (gone.length) add("mod-files:" + m.id, "error", tz("模块「{name}」少了 {n} 个文件（共 {total} 个）"), { name, n: gone.length, total: files.length }, tz("到 扩展 → 工具包模块 重新安装"), gone, mod(m.id));
-  }
+    const mj = modulesInfo();
+    const modFilesMap = new Map();
+    for (const m of (mj && mj.modules) || []) {
+      if (m.dir && !badRel(m.dir)) {
+        const lines = readLines(path.join(PREFIX, m.dir, "FILES"));
+        modFilesMap.set(m.id, lines);
+        for (const r of lines || []) OWNED.add(r);
+        await breathe();
+      }
+    }
 
-  // ── 自定义组件 ──
-  let customs = [];
-  try { customs = fs.readdirSync(CUSTOM_DIR).filter((d) => !d.startsWith(".")); } catch {}
-  for (const d of customs) {
-    let r = null;
-    try { r = JSON.parse(fs.readFileSync(path.join(CUSTOM_DIR, d, "cccodroid-custom.json"), "utf8")); } catch {}
-    if (!r) { add("custom-rec:" + d, "warn", tz("自定义组件「{id}」的记录读不出来"), { id: d }, tz("到 扩展 → 自定义组件 删掉重新导入")); continue; }
-    const app = path.join(r.dir || path.join(CUSTOM_DIR, d), "app");
-    const gone = (r.entries || []).map((e) => e.rel).filter((rel) => rel && !exists(path.join(app, rel)));
-    for (const lib of r.libs || []) if (lib.startsWith(CUSTOM_DIR) && !exists(lib)) gone.push(lib);
-    if (gone.length) add("custom-files:" + d, "error", tz("自定义组件「{id}」的程序或库不在了"), { id: r.name || d }, tz("到 扩展 → 自定义组件 删掉重新导入"), gone);
+    let compNames = [];
+    try { compNames = fs.readdirSync(COMP_DIR).filter((f) => f.endsWith(".json")); } catch {}
+    const recs = [];
+    const compFileOwner = new Map(); // rel -> compId，用于反查 .list 缺文件归属组件
+    for (const f of compNames) {
+      const id = f.slice(0, -5);
+      const rec = compRecord(id);
+      recs.push([id, rec]);
+      if (rec && dk && rec.base === dk.sha256) {
+        for (const k of ["files", "shared"]) {
+          if (Array.isArray(rec[k])) {
+            for (const r of rec[k]) if (typeof r === "string") {
+              OWNED.add(r);
+              if (k === "files" && !compFileOwner.has(r)) compFileOwner.set(r, id);
+            }
+          }
+        }
+      }
+      await breathe();
+    }
+
+    // ── 组件 ──
+    for (const [id, rec] of recs) {
+      await breathe();
+      if (!rec) { add("comp-unreadable:" + id, "warn", tz("组件「{id}」的安装记录读不出来"), { id }, tz("到 扩展 页重新安装这个组件"), null, comp(id)); continue; }
+      if (rec.state !== "ok") { add("comp-partial:" + id, "warn", tz("组件「{id}」上次没装完"), { id }, tz("到 扩展 页卸载后重装"), null, comp(id)); continue; }
+      if (!dk || rec.base !== dk.sha256) { add("comp-outdated:" + id, "info", tz("组件「{id}」装在旧工具包上，换工具包后它的文件已经不在"), { id }, tz("到 扩展 页重新安装（要用时再装也行）"), null, comp(id)); continue; }
+      const files = Array.isArray(rec.files) ? rec.files : [];
+      const bad = files.filter(badRel);
+      if (bad.length) add("comp-format:" + id, "error", tz("组件「{id}」的记录里有 {n} 个路径格式不对"), { id, n: bad.length }, tz("把诊断包发给开发者"), bad);
+      const binsGone = (rec.bin || []).filter((b) => !exists(path.join(PREFIX, "bin", b)));
+      const goneComp = await missingOf(files.filter((r) => !badRel(r)));
+      if (binsGone.length) add("comp-bin:" + id, "error", tz("组件「{id}」的命令不在了：{cmds}"), { id, cmds: binsGone.join(" ") }, tz("到 扩展 页重新安装这个组件"), null, comp(id));
+      if (goneComp.length) add("comp-files:" + id, "error", tz("组件「{id}」少了 {n} 个文件（共 {total} 个）"), { id, n: goneComp.length, total: files.length }, tz("到 扩展 页重新安装这个组件"), goneComp, comp(id));
+      // 共享文件被别的卸载删掉时，组件自己的 bin 还在、状态仍是 ok：这里补一道（0.6.9 审计 #185）
+      const shared = (Array.isArray(rec.shared) ? rec.shared : []).filter((r) => !badRel(r));
+      const sharedGone = await missingOf(shared);
+      if (sharedGone.length) add("comp-shared:" + id, "error", tz("组件「{id}」依赖的 {n} 个共享文件被删了"), { id, n: sharedGone.length }, tz("到 扩展 页重新安装这个组件"), sharedGone, comp(id));
+    }
+
+    // ── 包清单 ──
+    const lacking = [];
+    let lackN = 0;
+    const lackCompIds = new Set();
+    let lackHasNonComp = false;
+    for (const [f, rels] of parsedLists) {
+      // 兼容旧版 relocateTree 遗留的裸包名 gdb auto-load 目录行（如 share/gdb/auto-load/data/data/cc.codroid）：
+      // 若磁盘上对应当前 OWN 目录存在，视为旧迁移残留，不误报缺文件（P1-08）
+      const filtered = OWN ? rels.filter((r) => {
+        const m = /^(.*\/data\/(?:data|user\/0)\/)([^/]+)$/.exec(r);
+        if (m && m[2] !== OWN && exists(path.join(PREFIX, m[1] + OWN))) return false;
+        return true;
+      }) : rels;
+      const goneList = await missingOf(filtered);
+      if (goneList.length) {
+        lacking.push(`${f.slice(0, -5)}：${goneList.length}（${goneList[0]}）`);
+        lackN += goneList.length;
+        const owner = compFileOwner.get(`var/lib/dpkg/info/${f}`) || compFileOwner.get(goneList[0]);
+        if (owner) lackCompIds.add(owner); else lackHasNonComp = true;
+      }
+      await breathe();
+    }
+    if (foreign.size) add("list-prefix", "error", tz("{n} 条包清单记的不是本应用的路径"), { n: [...foreign.values()].reduce((a, b) => a + b, 0) },
+      tz("把诊断包发给开发者"), [...foreign].map(([p, n]) => `${p}  ×${n}`));
+    if (lacking.length) {
+      const singleComp = !lackHasNonComp && lackCompIds.size === 1 ? [...lackCompIds][0] : null;
+      add("list-files", "warn", tz("{n} 个包的文件不全（共缺 {m} 个）"), { n: lacking.length, m: lackN },
+        singleComp ? tz("到 扩展 页重新安装组件「{id}」", { id: singleComp }) : tz("设置 → 更新：修复工具包"),
+        lacking, singleComp ? comp(singleComp) : DEVKIT);
+    }
+
+    // ── 模块 ──
+    for (const m of (mj && mj.modules) || []) {
+      await breathe();
+      if (m.kind === "base" || !m.dir || badRel(m.dir)) continue;
+      const d = path.join(PREFIX, m.dir), ok = exists(path.join(d, ".ok")), man = exists(path.join(d, "MANIFEST"));
+      const name = (m.name && (m.name.zh || m.name.en)) || m.id;
+      if (ok && !man) { add("mod-manifest:" + m.id, "error", tz("模块「{name}」标着已装，却没有清单"), { name }, tz("到 扩展 → 工具包模块 卸载后重装"), null, mod(m.id)); continue; }
+      if (!ok && man && exists(path.join(d, "FILES"))) { add("mod-partial:" + m.id, "warn", tz("模块「{name}」上次没装完"), { name }, tz("到 扩展 → 工具包模块 重新安装"), null, mod(m.id)); continue; }
+      if (!modInstalled(mj, m.id)) continue;
+      const files = modFilesMap.has(m.id) ? modFilesMap.get(m.id) : readLines(path.join(d, "FILES"));
+      if (!files) { add("mod-files-list:" + m.id, "warn", tz("模块「{name}」缺文件列表（FILES），卸载时会删不干净"), { name }, tz("到 扩展 → 工具包模块 重新安装"), null, mod(m.id)); continue; }
+      const goneMod = await missingOf(files.filter((r) => !badRel(r)));
+      if (goneMod.length) add("mod-files:" + m.id, "error", tz("模块「{name}」少了 {n} 个文件（共 {total} 个）"), { name, n: goneMod.length, total: files.length }, tz("到 扩展 → 工具包模块 重新安装"), goneMod, mod(m.id));
+    }
+
+    // ── 自定义组件 ──
+    let customs = [];
+    try { customs = fs.readdirSync(CUSTOM_DIR).filter((d) => !d.startsWith(".")); } catch {}
+    for (const d of customs) {
+      let r = null;
+      try { r = JSON.parse(fs.readFileSync(path.join(CUSTOM_DIR, d, "cccodroid-custom.json"), "utf8")); } catch {}
+      if (!r) { add("custom-rec:" + d, "warn", tz("自定义组件「{id}」的记录读不出来"), { id: d }, tz("到 扩展 → 自定义组件 删掉重新导入")); continue; }
+      const app = path.join(r.dir || path.join(CUSTOM_DIR, d), "app");
+      const goneCustom = (r.entries || []).map((e) => e.rel).filter((rel) => rel && !exists(path.join(app, rel)));
+      for (const lib of r.libs || []) if (lib.startsWith(CUSTOM_DIR) && !exists(lib)) goneCustom.push(lib);
+      if (goneCustom.length) add("custom-files:" + d, "error", tz("自定义组件「{id}」的程序或库不在了"), { id: r.name || d }, tz("到 扩展 → 自定义组件 删掉重新导入"), goneCustom);
+    }
+    return { at: Date.now(), devkit: dk ? dk.sha256 || dk.tag || "" : "", findings: F };
+  } finally {
+    OWNED = null;
+    GONE_CACHE = null;
   }
-  OWNED = null;
-  return { at: Date.now(), devkit: dk ? dk.sha256 || dk.tag || "" : "", findings: F };
 }
 
 const levelRank = { error: 0, warn: 1, info: 2 };
@@ -198,23 +250,25 @@ const keysOf = (r) => (r ? r.findings.filter((f) => f.level !== "info").map((f) 
 /** 核一遍并落盘；error / warn 这一组变了才记账（每次启动都记同样的问题会把账本刷满） */
 export async function reconcileRun() {
   if (!PREFIX) return null;
-  if (busy) return last;
-  busy = true;
-  try {
-    const t0 = Date.now(), r = await reconcileNow(), prev = last;
-    r.ms = Date.now() - t0;
-    r.findings.sort((a, b) => levelRank[a.level] - levelRank[b.level]);
-    const bad = r.findings.filter((f) => f.level !== "info");
-    if (keysOf(r) !== keysOf(prev)) {
-      if (bad.length) ledger("verify", false, `状态对账：${bad.length} 处记录和磁盘对不上`, { samples: bad.slice(0, 5).map((f) => tzFill(f)) });
-      else if (prev && keysOf(prev)) ledger("verify", true, "状态对账：记录和磁盘重新对上了");
-    }
-    last = r;
-    try { fs.mkdirSync(path.dirname(STATE), { recursive: true }); fs.writeFileSync(STATE, JSON.stringify(r)); } catch {}
-    log(`[reconcile] ${r.ms} ms：${bad.length ? bad.map((f) => f.key).join(" ") : "无问题"}${r.findings.length > bad.length ? `（另有 ${r.findings.length - bad.length} 条提示）` : ""}`);
-    return r;
-  } catch (e) { log("[reconcile] 失败：" + (e && e.message)); return last; }
-  finally { busy = null; }
+  if (busy) return busy;
+  busy = (async () => {
+    try {
+      const t0 = Date.now(), r = await reconcileNow(), prev = last;
+      r.ms = Date.now() - t0;
+      r.findings.sort((a, b) => levelRank[a.level] - levelRank[b.level]);
+      const bad = r.findings.filter((f) => f.level !== "info");
+      if (keysOf(r) !== keysOf(prev)) {
+        if (bad.length) ledger("verify", false, `状态对账：${bad.length} 处记录和磁盘对不上`, { samples: bad.slice(0, 5).map((f) => tzFill(f)) });
+        else if (prev && keysOf(prev)) ledger("verify", true, "状态对账：记录和磁盘重新对上了");
+      }
+      last = r;
+      if (STATE) saveState(STATE, r, { pretty: false });
+      log(`[reconcile] ${r.ms} ms：${bad.length ? bad.map((f) => f.key).join(" ") : "无问题"}${r.findings.length > bad.length ? `（另有 ${r.findings.length - bad.length} 条提示）` : ""}`);
+      return r;
+    } catch (e) { log("[reconcile] 失败：" + (e && e.message)); return last; }
+    finally { busy = null; }
+  })();
+  return busy;
 }
 const tzFill = (f) => tz(f.k, f.v);
 const render = (f, lang) => ({ key: f.key, level: f.level, msg: tr(lang, tz(f.k, f.v)), fix: f.fix ? tr(lang, tz(f.fix)) : "", samples: f.samples || [], act: f.act ? f.act.t : "" });
@@ -287,7 +341,8 @@ export async function routeReconcile(req, res, u, p) {
     const lang = reqLang(req);
     if (req.method === "GET") return sendJson(res, 200, { ok: true, ...fixView(lang) });
     if (req.method !== "POST") return NEXT;
-    let b; try { b = JSON.parse((await readBody(req)) || "{}"); } catch { return sendJson(res, 400, { ok: false, message: tz("请求参数不对") }); }
+    const b = await readJsonObj(req, res);
+    if (!b) return;
     const keys = b.keys === "all" ? "all" : Array.isArray(b.keys) && b.keys.length <= 200 && b.keys.every((k) => typeof k === "string" && k.length <= 200) ? b.keys : null;
     if (!keys) return sendJson(res, 400, { ok: false, message: tz("请求参数不对") });
     if ((fixJob && fixJob.running) || busy) return sendJson(res, 200, { ok: false, message: tz("正在修补或核对，等它结束再试") });

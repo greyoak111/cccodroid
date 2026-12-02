@@ -53,15 +53,19 @@ const sealsShape = (j) => {
 let SEALS = null;
 function seals() {
   if (SEALS) return SEALS;
-  const r = loadState(SEAL_FILE(), { shape: sealsShape, fallback: () => Object.create(null) });
-  SEALS = r.data;
-  SEALS = Object.assign(Object.create(null), SEALS);   // 没有原型：键是会话 id，撞不上 __proto__（11-03 审查 L-2）
+  const file = SEAL_FILE();
+  const r = loadState(file, { shape: sealsShape, fallback: () => Object.create(null) });
+  const tbl = Object.assign(Object.create(null), r.data);   // 没有原型：键是会话 id，撞不上 __proto__（11-03 审查 L-2）
+  // 读取临时失败（EIO/无权限）时不缓存空表，恢复可读后重新加载真实封签（P1-29）
+  if (stateUnread(file)) return tbl;
+  SEALS = tbl;
   return SEALS;
 }
-function saveSeals() {
-  const keys = Object.keys(SEALS);
-  if (keys.length > 5000) for (const k of keys.sort((a, b) => (SEALS[a].at || 0) - (SEALS[b].at || 0)).slice(0, keys.length - 5000)) delete SEALS[k];
-  const ok = saveState(SEAL_FILE(), SEALS);
+function saveSeals(tbl = SEALS) {
+  if (!tbl || stateUnread(SEAL_FILE())) return false;
+  const keys = Object.keys(tbl);
+  if (keys.length > 5000) for (const k of keys.sort((a, b) => (tbl[a].at || 0) - (tbl[b].at || 0)).slice(0, keys.length - 5000)) delete tbl[k];
+  const ok = saveState(SEAL_FILE(), tbl);
   if (!ok) log("[封签] 写不进：存储满了或没有权限");
   return ok;
 }
@@ -75,14 +79,13 @@ export function forgetSeal(sid) {
   if (!(sid in s)) return true;
   const before = s[sid];
   delete s[sid];
-  if (saveSeals()) return true;
+  if (saveSeals(s)) return true;
   s[sid] = before;
   return false;
 }
 
 /** 会话文件的 sha256：分块读，不整个读进内存（导入上限 512 MB，每轮开头结尾各算一次）。
- *  一律全量哈希：旧版超过 64 MB 只算头尾各 32 MB，中间改动哈希不变（红队 11-07 实测 128 MB 文件改中间 48 字节发现不了）。
- *  全量成本实测约 700 MB/s（本机）：512 MB 上限约 0.7 秒，claude 自己每轮读整份文件，这点增量不算卡（审查 v0.5.9 A1 的量级更新） */
+ *  同一句柄上原子取 fstat.size 与全量哈希，消除 stat 与 open/read 之间的竞态窗口（P1-29）。 */
 function hashOf(file, mark = -1) {
   let fd; try { fd = fs.openSync(file, "r"); } catch { return null; }
   try {
@@ -93,10 +96,10 @@ function hashOf(file, mark = -1) {
       feed(0, mark);
       const prefix = h.copy().digest("hex");
       feed(mark, size);
-      return { hash: h.digest("hex"), prefix };
+      return { size, hash: h.digest("hex"), prefix };
     }
     feed(0, size);
-    return mark >= 0 ? { hash: h.digest("hex"), prefix: null } : h.digest("hex");
+    return { size, hash: h.digest("hex"), prefix: null };
   } catch { return null; } finally { try { fs.closeSync(fd); } catch {} }
 }
 
@@ -116,45 +119,46 @@ async function hashOfAsync(file, mark = -1) {
       await feed(0, mark);
       const prefix = h.copy().digest("hex");
       await feed(mark, size);
-      return { hash: h.digest("hex"), prefix };
+      return { size, hash: h.digest("hex"), prefix };
     }
     await feed(0, size);
-    return mark >= 0 ? { hash: h.digest("hex"), prefix: null } : h.digest("hex");
+    return { size, hash: h.digest("hex"), prefix: null };
   } catch { return null; } finally { await fh.close().catch(() => {}); }
 }
 
 /** 起进程紧前给会话文件拍的底（异步不阻塞事件循环） */
 export async function sessionAnchorAsync(file) {
   if (!file) return null;
-  let size; try { size = (await fs.promises.stat(file)).size; } catch { return null; }
-  const hash = await hashOfAsync(file);
-  return hash ? { size, hash } : null;
+  const r = await hashOfAsync(file);
+  return r ? { size: r.size, hash: r.hash } : null;
 }
 
 export async function sealSessionAsync(sid, file, { flag, clear = false, base = null } = {}) {
   if (!sid || !file) return;
-  let size; try { size = (await fs.promises.stat(file)).size; } catch { return; }
   const r = await hashOfAsync(file, base ? base.size : -1);
   if (!r) return;
-  const hash = base ? r.hash : r;
+  const { size, hash } = r;
   if (base && r.prefix !== base.hash) {
     flag = "edited"; clear = false;
     log(`[封签] 会话 ${String(sid).slice(0, 8)} 的记录在这一轮运行期间被改了前面的内容，下一轮提醒模型`);
   }
-  const keep = flag || (clear ? null : seals()[sid]?.flag);
-  seals()[sid] = { size, hash, at: Date.now(), ...(keep ? { flag: keep } : {}) };
-  saveSeals();
+  const tbl = seals();
+  const keep = flag || (clear ? null : tbl[sid]?.flag);
+  tbl[sid] = { size, hash, at: Date.now(), ...(keep ? { flag: keep } : {}) };
+  saveSeals(tbl);
 }
 
 export async function checkSessionAsync(sid, file) {
   if (!sid) return null;
-  const rec = seals()[sid];
+  const tbl = seals();
+  const rec = tbl[sid];
   if (!rec) return null;
   if (rec.flag) return rec.flag;
   if (!file) return null;
-  let size; try { size = (await fs.promises.stat(file)).size; } catch { return null; }
-  if (size === rec.size && (await hashOfAsync(file)) === rec.hash) return null;
-  rec.flag = "edited"; saveSeals();
+  const r = await hashOfAsync(file);
+  if (!r) return null;
+  if (r.size === rec.size && r.hash === rec.hash) return null;
+  rec.flag = "edited"; saveSeals(tbl);
   log(`[封签] 会话 ${String(sid).slice(0, 8)} 的记录在应用外被改过，下一轮提醒模型`);
   return "edited";
 }
@@ -162,9 +166,8 @@ export async function checkSessionAsync(sid, file) {
 /** 起进程紧前给会话文件拍的底（大小 + 哈希）：收尾时核这一轮只是往后追加（见 sealSession 的 base） */
 export function sessionAnchor(file) {
   if (!file) return null;
-  let size; try { size = fs.statSync(file).size; } catch { return null; }
-  const hash = hashOf(file);
-  return hash ? { size, hash } : null;
+  const r = hashOf(file);
+  return r ? { size: r.size, hash: r.hash } : null;
 }
 
 /** 给会话文件封签。flag：要带上的标记（"imported" / "edited"）；不给就沿用原有的，除非 clear（提醒已经交给模型了）。
@@ -173,30 +176,32 @@ export function sessionAnchor(file) {
  *  这一轮新追加的那段被改看不出来（和 claude 自己写的分不开），兜底靠下一轮开头的核对 */
 export function sealSession(sid, file, { flag, clear = false, base = null } = {}) {
   if (!sid || !file) return;
-  let size; try { size = fs.statSync(file).size; } catch { return; }
   const r = hashOf(file, base ? base.size : -1);
   if (!r) return;
-  const hash = base ? r.hash : r;
+  const { size, hash } = r;
   if (base && r.prefix !== base.hash) {
     flag = "edited"; clear = false;
     log(`[封签] 会话 ${String(sid).slice(0, 8)} 的记录在这一轮运行期间被改了前面的内容，下一轮提醒模型`);
   }
-  const keep = flag || (clear ? null : seals()[sid]?.flag);
-  seals()[sid] = { size, hash, at: Date.now(), ...(keep ? { flag: keep } : {}) };
-  saveSeals();
+  const tbl = seals();
+  const keep = flag || (clear ? null : tbl[sid]?.flag);
+  tbl[sid] = { size, hash, at: Date.now(), ...(keep ? { flag: keep } : {}) };
+  saveSeals(tbl);
 }
 
 /** 核对：null（干净 / 没记录过）或 "imported" / "edited"。核出问题会把标记写回，下一轮之前一直在 */
 export function checkSession(sid, file) {
   if (!sid) return null;
-  const rec = seals()[sid];
+  const tbl = seals();
+  const rec = tbl[sid];
   if (!rec) return null;                       // 这个功能上线前的旧会话：没有基准，不打扰
   if (rec.flag) return rec.flag;
   if (!file) return null;
   // 两轮之间应用没在跑 claude，文件就不该变：变长（别处接着聊了）、变短、内容对不上都算在应用外被改过
-  let size; try { size = fs.statSync(file).size; } catch { return null; }
-  if (size === rec.size && hashOf(file) === rec.hash) return null;
-  rec.flag = "edited"; saveSeals();
+  const r = hashOf(file);
+  if (!r) return null;
+  if (r.size === rec.size && r.hash === rec.hash) return null;
+  rec.flag = "edited"; saveSeals(tbl);
   log(`[封签] 会话 ${String(sid).slice(0, 8)} 的记录在应用外被改过，下一轮提醒模型`);
   return "edited";
 }

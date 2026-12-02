@@ -5,7 +5,8 @@ import { spawn } from "node:child_process";
 import crypto from "node:crypto";
 import { Worker } from "node:worker_threads";
 import { zipReadCore } from "./zipcore.mjs";
-import { CFG, LAST_LANG, PATHS, PREFIX, log, tr, tz } from "./config.mjs";
+import { CFG, LAST_LANG, PATHS, PREFIX, SID_RE, log, tr, tz } from "./config.mjs";
+export { SID_RE } from "./config.mjs";
 import { NAMES, PEEK_CACHE, PINS, findSessionFile, peekSession, saveNames, savePins } from "./sessions.mjs";
 import { agentsDir } from "./agents.mjs";
 import { claudeBlocked, claudeCmd, claudeEnv, killTree } from "./claude.mjs";
@@ -15,7 +16,7 @@ import { LAST_SESSION, TRASH_HOOKS, forgetSession, runOfSession } from "./runs.m
 import { forgetChild, recordPrimary } from "./lineage-store.mjs";
 import { lineageForget } from "./lineage.mjs";
 import { checkSession, forgetSeal, neutralizeMarkers, resealAfterEdit, sealSession, isInjected } from "./integrity.mjs";
-import { ucPending } from "./userconf.mjs";
+import { UC_SEALED, ucPending } from "./userconf.mjs";
 import { forEachLine, lineWriter, writeAll, zipEntries, zipExtract, zipToFile } from "./bigfile.mjs";
 import { archiveDb, archiveForget, archiveImport, saveArchive } from "./archive-store.mjs";
 import { isObj, loadState, saveState, stateUnread } from "./statefile.mjs";
@@ -26,9 +27,6 @@ import { noteManaged } from "./sessmanaged.mjs";
 // 每个会话一格：<id>.jsonl + 同名目录（子代理、超长工具结果）+ meta.json（原项目目录、标题、删除时间）。
 const TRASH_DIR = path.join(CFG.home, ".ccapp-trash");
 export const TRASH_KEEP_DAYS = 30;
-// 只当单个目录名用：不许全是点（「.」「..」拼进路径就跳出了所在目录，回收站清理曾因此删掉整个 home）
-//  也不许是 __proto__ 这类：会话 id 要当对象的键用（封签表、标题表），会改到原型上（11-03 审查 L-2）
-export const SID_RE = /^(?!\.+$)(?!(__proto__|constructor|prototype)$)[A-Za-z0-9._-]{1,200}$/;
 /** 技能目录名（0.6.9 审计 195-J.5）：技能目录可以是中文或带空格的目录名，列得出来却删不掉。
  *  SID_RE 是为会话 id / 会话文件定的 ASCII 形状，不能拿来卡技能名；这里另起一条：
  *  只收 skills/ 下这次真列出来的那个名字（精确匹配），且必须是单个目录名——
@@ -227,7 +225,7 @@ export function deleteMessage(id, userText, after, which, uuid = "", replyUuid =
   const backup = id + "." + Date.now() + ".jsonl";
   fs.copyFileSync(found.file, path.join(bdir, backup));
   const dirty = checkSession(id, found.file);          // 改之前先核对，改完重新封签：网关自己改的不算外部改动，原本不干净的也不洗白
-  const tmp = found.file + ".tmp-del";
+  const tmp = found.file + ".tmp-del-" + process.pid + "-" + crypto.randomBytes(6).toString("hex");
   const w = lineWriter(tmp);
   // 界面手里的字节游标（续读起点、各页起止）换算成改写后的位置：删掉的行、改了父链接的行都会让后面的偏移挪动，
   // 拿旧偏移接着往下读会跳过没读的内容（#153-1）。旧偏移 X → 改写后第一条旧起点 ≥ X 的行的新起点
@@ -258,6 +256,7 @@ export function deleteMessage(id, userText, after, which, uuid = "", replyUuid =
   resealAfterEdit(id, found.file, dirty);
   PEEK_CACHE.delete(found.file);
   lineageForget(id);
+  let orphanHead = null;
   if (which === "user") {
     // 记下这一轮回复的起点：之后界面再单独删它，要能认出来（文件已经换掉，按旧行号从备份里找）
     let head = null;
@@ -265,11 +264,11 @@ export function deleteMessage(id, userText, after, which, uuid = "", replyUuid =
       if (head || i <= from || i >= to || !l.trim()) return head ? false : undefined;
       try { const ev = JSON.parse(l); if (ev.uuid && CHAIN_TYPES.has(ev.type) && !ev.isSidechain) head = ev.uuid; } catch {}
     });
-    if (head) { if (!ORPHAN_HEADS.has(id)) ORPHAN_HEADS.set(id, new Set()); ORPHAN_HEADS.get(id).add(head); saveOrphans(); }
+    if (head) { orphanHead = head; if (!ORPHAN_HEADS.has(id)) ORPHAN_HEADS.set(id, new Set()); ORPHAN_HEADS.get(id).add(head); saveOrphans(); }
   }
   pruneEdits(id);
   const st = fs.statSync(found.file);
-  UNDO.set(id, { backup, size: st.size, mtime: st.mtimeMs });
+  UNDO.set(id, { backup, size: st.size, mtime: st.mtimeMs, orphanHead });
   log(`删消息 ${id.slice(0, 8)}：第 ${best + 1} 轮的${which === "user" ? "提问" : "回复"}，${drop.size} 行`);
   return { ok: true, removed: drop.size, undo: backup, moved, size: st.size };
 }
@@ -285,14 +284,26 @@ export function undoDelete(id, backup) {
   const dirty = checkSession(id, found.file);
   // 直接 copyFileSync 到活文件会先截断：写一半被杀/满盘会毁掉会话，而备份还在、size/mtime 校验却让重试被 409。
   // 先抄到同目录临时文件，成功后再 rename 替换。
-  const tmp = found.file + ".undo-" + process.pid;
-  try { fs.copyFileSync(src, tmp); fs.renameSync(tmp, found.file); }
+  const tmp = found.file + ".undo-" + process.pid + "-" + crypto.randomBytes(6).toString("hex");
+  try {
+    fs.copyFileSync(src, tmp, fs.constants.COPYFILE_EXCL);
+    const fd = fs.openSync(tmp, "r+");
+    try { fs.fsyncSync(fd); } finally { fs.closeSync(fd); }
+    fs.renameSync(tmp, found.file);
+  }
   catch (e) { try { fs.rmSync(tmp, { force: true }); } catch {} throw e; }
   lineageForget(id);
   resealAfterEdit(id, found.file, dirty);
   PEEK_CACHE.delete(found.file);
   UNDO.delete(id);
-  ORPHAN_HEADS.delete(id); saveOrphans();   // 抄回删之前的样子：提问回来了，界面也整份重开
+  if (u.orphanHead) {
+    const set = ORPHAN_HEADS.get(id);
+    if (set) {
+      set.delete(u.orphanHead);
+      if (!set.size) ORPHAN_HEADS.delete(id);
+      saveOrphans();
+    }
+  }
   log(`撤销删消息 ${id.slice(0, 8)}`);
   return { ok: true };
 }
@@ -302,8 +313,8 @@ export function undoDelete(id, backup) {
 export async function rewindFiles(sid, userUuid, dryRun) {
   // 这里也 --resume 起了 claude：它要是往记录里写了什么，是我们起的，不算外部改动（见 integrity.mjs）
   const sf = findSessionFile(sid)?.file, dirty = checkSession(sid, sf);
-  // 起 claude 就会加载用户级钩子：有没确认的改动先别起（见 userconf.mjs），发一条消息在卡片里处理
-  if (!sealed() && ucPending()) return { ok: false, error: tz("Claude Code 的用户级配置有改动还没确认。先发一条消息，在弹出的卡片里确认后再试。") };
+  // 起 claude 就会加载用户级配置：有没确认的改动先别起（发行版亦核 UC_SEALED，与 run.mjs 对齐）
+  if (ucPending(sealed() ? UC_SEALED : null)) return { ok: false, error: tz("Claude Code 的用户级配置有改动还没确认。先发一条消息，在弹出的卡片里确认后再试。") };
   const blocked = await claudeBlocked();
   if (blocked) return { ok: false, error: blocked };
   // --resume 只在会话原本所在的项目目录里找得到（同 run.mjs）：不能写死 CFG.workspace，否则项目会话回退必败
@@ -716,7 +727,7 @@ const isDirPath = (d) => { try { return fs.statSync(d).isDirectory(); } catch { 
 /** 把会话记录里的 cwd 改写成当前工作区（恢复 / 导入用来让 --resume 找得到）。临时文件 + 换名；改完重新封签 */
 function rewriteCwd(file, cwd, sid) {
   const dirty = checkSession(sid, file);
-  const tmp = file + ".cwd-" + process.pid;
+  const tmp = file + ".cwd-" + process.pid + "-" + crypto.randomBytes(6).toString("hex");
   const w = lineWriter(tmp);
   try {
     forEachLine(file, (l) => {

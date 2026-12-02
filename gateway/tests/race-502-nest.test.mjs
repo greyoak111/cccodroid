@@ -308,6 +308,7 @@ test("Shizuku & 静默自更新 502 防护：Priv 不用标准带参 waitFor/isA
     confirm: () => true,
     alert() {},
     viewRead: (_k, _r, _ok, fn) => fn(),
+    latest: () => () => true,
     localStorage: { getItem: () => null, setItem() {} },
     document: {
       hidden: false, activeElement: null,

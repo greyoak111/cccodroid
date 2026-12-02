@@ -3,10 +3,10 @@ import path from "node:path";
 import { spawn } from "node:child_process";
 import { LAST_LANG, PREFIX, log, tr, tz } from "./config.mjs";
 import { killTree } from "./claude.mjs";
-import { NEXT, readBody, sendJson } from "./http.mjs";
+import { NEXT, readJsonObj, sendJson } from "./http.mjs";
 import { termEnv } from "./terminal.mjs";
 import {
-  COMP_RUN_DIR, bootId, breathe, compBaseDeps, compJobsDeps, compNeeds, compRecords, compRun,
+  COMP_RUN_DIR, bootId, breathe, compBaseDeps, compFsExclusive, compJobsDeps, compNeeds, compRecords, compRun,
   devkitIdentity, markChild, rmTreeBatched, sha256File, unmarkChild, uptimeMs,
 } from "./components.mjs";
 import { archiveProblem, parseTarListing } from "./archive-check.mjs";
@@ -379,7 +379,7 @@ async function modRunInstall(mj, m, base, job) {
   heart.beat(0, "switch");
   try {
     fs.rmSync(path.join(dirOf(m), ".ok"), { force: true });
-    const skipped = await modMoveIn(path.join(tree, "usr"), "", [], heart.beat);
+    const skipped = await compFsExclusive(() => modMoveIn(path.join(tree, "usr"), "", [], heart.beat));
     if (skipped.length) log(`[mod] ${m.id}：${skipped.length} 个路径和已有目录冲突，没放：${skipped.slice(0, 5).join(", ")}`);
     const fr = path.join(dirOf(m), "first-run.sh");
     if (fs.existsSync(fr)) {
@@ -392,7 +392,9 @@ async function modRunInstall(mj, m, base, job) {
       }
     }
     if (hasGuile) await touchGuileGo(heart.beat);
-    fs.writeFileSync(path.join(dirOf(m), ".ok"), JSON.stringify({ sha256: m.gz.sha256, at: Date.now() }) + "\n");
+    await compFsExclusive(() => {
+      fs.writeFileSync(path.join(dirOf(m), ".ok"), JSON.stringify({ sha256: m.gz.sha256, at: Date.now() }) + "\n");
+    });
     await rmTreeBatched(tree, (n) => heart.beat(n, "switch"));
     fs.rmSync(gz, { force: true });
   } finally {
@@ -445,57 +447,68 @@ async function modRemove(id) {
   if (modStarting) return { ok: false, message: tz("有模块正在安装，等它结束再试") };
   for (const j of MOD_JOBS.values()) if (!j.finished) return { ok: false, message: tz("有模块正在安装，等它结束再试") };
   if (!modInstalled(mj, id)) return { ok: false, message: "not installed" };
-  const dep = modDependents(mj, id);
-  if (dep.modules.length || dep.components.length || dep.pkgs.length) return { ok: false, usedBy: dep, message: tz("{names} 要用它，先卸载那些", { names: [...dep.modules, ...dep.components, ...dep.pkgs.map((n) => "pkg " + n)].join("、") }) };
-  const gone = [id];
-  const ignore = new Set([id]);
-  for (const l of (m.deps || []).map((d) => blockOf(mj, d)).filter((b) => b && b.kind === "shared" && modInstalled(mj, b.id))) {
-    const stillMod = (mj.modules || []).some((o) => o.id !== id && o.kind === "module" && (o.deps || []).includes(l.id) && modInstalled(mj, o.id));
-    if (stillMod) continue;
-    // 共享层可能被已装组件或 pkg 单独依赖（如卸 android 时仍有组件/pkg 用 lib-openjdk-21）：有依赖就保留共享层
-    const ldep = modDependents(mj, l.id, ignore);
-    if (ldep.components.length || ldep.pkgs.length) {
-      log(`[mod] 保留共享运行库 ${l.id}（仍被 ${[...ldep.components, ...ldep.pkgs.map((x) => "pkg " + x)].join("、")} 使用）`);
-      continue;
-    }
-    gone.push(l.id);
-  }
-  // 还要留下的：其余已装块的路径 + 组件要用的 + pkg 装的
-  const keep = new Set();
-  for (const o of mj.modules || []) if (!gone.includes(o.id) && modInstalled(mj, o.id)) for (const r of filesOf(o)) keep.add(r);
-  for (const [cid, rec] of compRecords()) for (const r of compNeeds(cid, rec)) keep.add(r);
-  for (const p of Object.values(pkgRecords())) for (const r of (p && p.files) || []) keep.add(r);
   const removal = { phase: "removing", current: id, finished: false };
   MOD_JOBS.set(id, removal);
   const heart = modHeart(id);
   heart.beat(0, "switch");
   let n = 0;
+  let gone = [id];
   try {
-    for (const g of gone) {
-      const b = blockOf(mj, g), files = filesOf(b);
-      if (!files.length) { log(`[mod] ${g} 没有 FILES，跳过删除`); continue; }
-      fs.rmSync(path.join(dirOf(b), ".ok"), { force: true });         // 先摘 .ok：删到一半被打断就是「没装」
-      const dirs = new Set();
-      for (const r of files) {
-        if (keep.has(r)) continue;
-        try { fs.unlinkSync(path.join(PREFIX, r)); n++; } catch {}
-        for (let d = path.dirname(r); d && d !== "."; d = path.dirname(d)) dirs.add(d);
-        // Python 运行时生成的 .pyc 不在清单里，跟着 .py 删
-        if (r.endsWith(".py")) {
-          const pc = path.join(PREFIX, path.dirname(r), "__pycache__"), stem = path.basename(r, ".py") + ".";
-          try { for (const f of fs.readdirSync(pc)) if (f.startsWith(stem) && f.endsWith(".pyc")) fs.unlinkSync(path.join(pc, f)); } catch {}
-          dirs.add(path.join(path.dirname(r), "__pycache__"));
+    const out = await compFsExclusive(async () => {
+      // 在与组件共享的文件系统互斥锁内复核依赖与 keep 集，避免与并发组件安装/卸载交错删错共享文件（P2-18）
+      const dep = modDependents(mj, id);
+      if (dep.modules.length || dep.components.length || dep.pkgs.length) {
+        return { ok: false, usedBy: dep, message: tz("{names} 要用它，先卸载那些", { names: [...dep.modules, ...dep.components, ...dep.pkgs.map((x) => "pkg " + x)].join("、") }) };
+      }
+      gone = [id];
+      const ignore = new Set([id]);
+      for (const l of (m.deps || []).map((d) => blockOf(mj, d)).filter((b) => b && b.kind === "shared" && modInstalled(mj, b.id))) {
+        const stillMod = (mj.modules || []).some((o) => o.id !== id && o.kind === "module" && (o.deps || []).includes(l.id) && modInstalled(mj, o.id));
+        if (stillMod) continue;
+        // 共享层可能被已装组件或 pkg 单独依赖（如卸 android 时仍有组件/pkg 用 lib-openjdk-21）：有依赖就保留共享层
+        const ldep = modDependents(mj, l.id, ignore);
+        if (ldep.components.length || ldep.pkgs.length) {
+          log(`[mod] 保留共享运行库 ${l.id}（仍被 ${[...ldep.components, ...ldep.pkgs.map((x) => "pkg " + x)].join("、")} 使用）`);
+          continue;
         }
-        await breathe();
-        if ((n & 255) === 0) { heart.beat(n, "move"); await new Promise((r2) => setImmediate(r2)); }
+        gone.push(l.id);
       }
-      await rmTreeBatched(dirOf(b), (k) => heart.beat(n + k, "switch"));
-      const sortedDirs = [...dirs].sort((a, c) => c.length - a.length);
-      for (let i = 0; i < sortedDirs.length; i++) {
-        try { fs.rmdirSync(path.join(PREFIX, sortedDirs[i])); } catch {}
-        if ((i & 255) === 0) { await breathe(); heart.beat(n, "switch"); }
+      // 还要留下的：其余已装块的路径 + 组件要用的 + pkg 装的
+      const keep = new Set();
+      for (const o of mj.modules || []) if (!gone.includes(o.id) && modInstalled(mj, o.id)) for (const r of filesOf(o)) keep.add(r);
+      for (const [cid, rec] of compRecords()) for (const r of compNeeds(cid, rec)) keep.add(r);
+      for (const p of Object.values(pkgRecords())) for (const r of (p && p.files) || []) keep.add(r);
+      for (const g of gone) {
+        const b = blockOf(mj, g), files = filesOf(b);
+        if (!files.length) log(`[mod] ${g} 没有 FILES，只删模块目录与 .ok（清单外的文件无法按清单追踪）`);
+        fs.rmSync(path.join(dirOf(b), ".ok"), { force: true });         // 先摘 .ok：删到一半被打断就是「没装」
+        const dirs = new Set();
+        for (const r of files) {
+          if (keep.has(r)) continue;
+          try { fs.unlinkSync(path.join(PREFIX, r)); n++; } catch {}
+          for (let d = path.dirname(r); d && d !== "."; d = path.dirname(d)) dirs.add(d);
+          // Python 运行时生成的 .pyc 不在清单里，跟着 .py 删
+          if (r.endsWith(".py")) {
+            const pc = path.join(PREFIX, path.dirname(r), "__pycache__"), stem = path.basename(r, ".py") + ".";
+            try { for (const f of fs.readdirSync(pc)) if (f.startsWith(stem) && f.endsWith(".pyc")) fs.unlinkSync(path.join(pc, f)); } catch {}
+            dirs.add(path.join(path.dirname(r), "__pycache__"));
+          }
+          await breathe();
+          if ((n & 255) === 0) { heart.beat(n, "move"); await new Promise((r2) => setImmediate(r2)); }
+        }
+        const relDir = path.relative(PREFIX, dirOf(b));
+        const shared = [...keep].some((r) => r === relDir || r.startsWith(relDir + "/"));
+        if (shared) log(`[mod] ${g} 的目录里还有别的已装内容在用的文件，目录留着`);
+        else await rmTreeBatched(dirOf(b), (k) => heart.beat(n + k, "switch"));
+        const sortedDirs = [...dirs].sort((a, c) => c.length - a.length);
+        for (let i = 0; i < sortedDirs.length; i++) {
+          try { fs.rmdirSync(path.join(PREFIX, sortedDirs[i])); } catch {}
+          if ((i & 255) === 0) { await breathe(); heart.beat(n, "switch"); }
+        }
       }
-    }
+      return null;
+    });
+    if (out) return out;
   } finally {
     heart.clear();
     removal.finished = true;
@@ -511,7 +524,8 @@ export async function routeModules(req, res, u, p) {
   if (p !== "/api/devkit/modules" && !p.startsWith("/api/devkit/modules/")) return NEXT;
   if (req.method === "GET" && p === "/api/devkit/modules") return sendJson(res, 200, modList());
   if (req.method !== "POST") return sendJson(res, 405, { error: "method" });
-  let body = {}; try { body = JSON.parse((await readBody(req)) || "{}"); } catch {}
+  const body = await readJsonObj(req, res);
+  if (!body) return;
   const id = String(body.id || "");
   if (!/^[a-z0-9-]{1,40}$/.test(id)) return sendJson(res, 400, { ok: false, message: "bad id" });
   if (p === "/api/devkit/modules/install") return sendJson(res, 200, await modInstall(id));

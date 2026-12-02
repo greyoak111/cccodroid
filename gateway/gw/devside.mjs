@@ -6,8 +6,10 @@ import { CFG, GLIBC_PRELOAD, PATHS, PREFIX, glibcEnv, loadPgp, log, tz } from ".
 import { verifiedInfo } from "./ccverified.mjs";
 import { ledger } from "./claude.mjs";
 import { onSealUnknown } from "./claudeseal.mjs";
-import { NEXT, readBody, sendJson } from "./http.mjs";
+import { NEXT, fetchText, readJsonObj, sendJson } from "./http.mjs";
+import { ghProxyEnabled } from "./pget.mjs";
 import { SETTINGS, saveSettings } from "./settings-store.mjs";
+import { writeAtomic } from "./statefile.mjs";
 import { termEnv } from "./terminal.mjs";
 import { ccMem, privCall } from "./usage.mjs";
 
@@ -20,8 +22,28 @@ const devUpd = {
   auto: true, channel: "stable", lastCheck: 0, lastAutoCheck: 0, checkedOnce: false, checking: false, error: "",
   claude: { id: "claude", name: "Claude Code", current: "", latest: "", state: "unknown", message: "", done: 0, total: 0 },
 };
-try { Object.assign(devUpd, JSON.parse(fs.readFileSync(DEV_UPD_FILE, "utf8")), { checking: false, checkedOnce: false, error: "" }); devUpd.claude.state = devUpd.claude.state === "installing" ? "unknown" : devUpd.claude.state; } catch {}
-const devUpdSave = () => { try { const { checkedOnce: _co, ...disk } = devUpd; fs.writeFileSync(DEV_UPD_FILE, JSON.stringify(disk)); } catch {} };
+try {
+  const disk = JSON.parse(fs.readFileSync(DEV_UPD_FILE, "utf8"));
+  if (disk && typeof disk === "object" && !Array.isArray(disk)) {
+    const defClaude = { ...devUpd.claude };
+    if (typeof disk.auto === "boolean") devUpd.auto = disk.auto;
+    if (disk.channel === "stable" || disk.channel === "latest") devUpd.channel = disk.channel;
+    if (Number.isFinite(Number(disk.lastCheck))) devUpd.lastCheck = Number(disk.lastCheck);
+    if (Number.isFinite(Number(disk.lastAutoCheck))) devUpd.lastAutoCheck = Number(disk.lastAutoCheck);
+    if (disk.claude && typeof disk.claude === "object" && !Array.isArray(disk.claude)) {
+      const c = disk.claude;
+      devUpd.claude = {
+        ...defClaude,
+        current: typeof c.current === "string" ? c.current : "",
+        latest: typeof c.latest === "string" ? c.latest : "",
+        latestCh: c.latestCh === "stable" || c.latestCh === "latest" ? c.latestCh : undefined,
+        state: typeof c.state === "string" && c.state !== "installing" ? c.state : "unknown",
+        message: typeof c.message === "string" ? c.message : "",
+      };
+    }
+  }
+} catch {}
+const devUpdSave = () => { try { const { checkedOnce: _co, ...disk } = devUpd; return writeAtomic(DEV_UPD_FILE, JSON.stringify(disk), { mode: 0o600 }); } catch { return false; } };
 const cmpVer = (a, b) => {
   const x = String(a).split(/[^0-9]+/).map(Number), y = String(b).split(/[^0-9]+/).map(Number);
   for (let i = 0; i < Math.max(x.length, y.length); i++) { const d = (x[i] || 0) - (y[i] || 0); if (d) return d < 0 ? -1 : 1; }
@@ -135,7 +157,7 @@ async function devUpdInstall() {
 
 function devUpdStatus() {
   const { claude, ...rest } = devUpd;
-  return { ok: true, ...rest, ghProxy: !!SETTINGS.ghProxy, items: [claude] };
+  return { ok: true, ...rest, ghProxy: ghProxyEnabled(), items: [claude] };
 }
 
 // 自动：启动 1 分钟后、之后每 30 分钟看一眼，距上次自动检查超过 6 小时就查并按自动设置安装；本进程未查过则静默首查
@@ -173,11 +195,11 @@ if (PREFIX && process.env.CCAPP_BIN) {
       else if (/^✓/m.test(msg)) ledger("verify", true, "Claude Code 已按官方清单补核", msg);
     });
   };
-  setTimeout(recheck, 120_000);
-  setInterval(recheck, 6 * 3600_000);
+  setTimeout(recheck, 120_000).unref?.();
+  setInterval(recheck, 6 * 3600_000).unref?.();
   // 起 claude 前发现版本目录里没有签名清单（claudeseal.mjs）：别等 6 小时。发行版补核拿到清单之前不起，用户在等，一分钟内最多补核一次
   let lastAsk = 0;
-  onSealUnknown(() => { if (Date.now() - lastAsk < 60_000) return; lastAsk = Date.now(); setTimeout(recheck, 1000); });
+  onSealUnknown(() => { if (Date.now() - lastAsk < 60_000) return; lastAsk = Date.now(); setTimeout(recheck, 1000).unref?.(); });
 }
 
 /** 开发端的 priv 状态：真跑一次 priv 'id -u'（rish → Shizuku），拿到 2000/0 才算就绪 */
@@ -202,13 +224,34 @@ async function devApp(op, b) {
   if (op === "upd_set") {
     if (b.channel === "pinned") return { ok: false, message: tz("开发端不支持固定版本（只跟随 stable / latest）") };
     if (typeof b.auto === "boolean") {
+      const prevAuto = devUpd.auto;
+      if (CFG.runtime) {
+        try {
+          fs.mkdirSync(CFG.runtime, { recursive: true });
+          const uf = path.join(CFG.runtime, ".upd-auto-off");
+          if (!b.auto) {
+            if (!writeAtomic(uf, "1\n", { mode: 0o600 })) throw new Error("write .upd-auto-off failed");
+          } else {
+            fs.rmSync(uf, { force: true });
+          }
+        } catch (e) {
+          devUpd.auto = prevAuto;
+          return { ok: false, message: e.message };
+        }
+      }
       devUpd.auto = b.auto;
-      if (CFG.runtime) { try { fs.mkdirSync(CFG.runtime, { recursive: true }); const uf = path.join(CFG.runtime, ".upd-auto-off"); if (!b.auto) fs.writeFileSync(uf, "1\n"); else fs.rmSync(uf, { force: true }); } catch {} }
     }
     if (typeof b.ghProxy === "boolean") {
       if (CFG.runtime) {
-        try { fs.mkdirSync(CFG.runtime, { recursive: true }); const gf = path.join(CFG.runtime, ".gh-proxy"); if (b.ghProxy) fs.writeFileSync(gf, "1\n"); else fs.rmSync(gf, { force: true }); }
-        catch (e) { return { ok: false, message: e.message }; }
+        try {
+          fs.mkdirSync(CFG.runtime, { recursive: true });
+          const gf = path.join(CFG.runtime, ".gh-proxy");
+          if (b.ghProxy) {
+            if (!writeAtomic(gf, "1\n", { mode: 0o600 })) throw new Error("write .gh-proxy failed");
+          } else {
+            fs.rmSync(gf, { force: true });
+          }
+        } catch (e) { return { ok: false, message: e.message }; }
       }
       SETTINGS.ghProxy = b.ghProxy;
       saveSettings();
@@ -247,7 +290,7 @@ async function claudeVersions(force) {
   if (!force && ccVersions.data && Date.now() - ccVersions.at < 600e3) return ccVersions.data;
   if (ccVersionsInFlight) return ccVersionsInFlight;
   const run = (async () => {
-    const get = async (u, ms = 12000) => { const r = await fetch(u, { signal: AbortSignal.timeout(ms), headers: { Accept: "application/vnd.npm.install-v1+json" } }); if (!r.ok) throw new Error("HTTP " + r.status); return r.text(); };
+    const get = async (u, ms = 12000) => { const r = await fetch(u, { signal: AbortSignal.timeout(ms), headers: { Accept: "application/vnd.npm.install-v1+json" } }); if (!r.ok) throw new Error("HTTP " + r.status); return fetchText(r, 4 << 20); };
     const channel = async (ch) => {
       for (const b of ["https://downloads.claude.ai/claude-code-releases", "https://cccodroid.net/claude-code", "https://dl.cccodroid.net/claude-code"]) {
         try { const v = (await get(`${b}/${ch}`, 8000)).trim(); if (/^\d+\.\d+\.\d+/.test(v)) return v; } catch {}
@@ -295,7 +338,8 @@ export async function routeDevside(req, res, u, p) {
   }
   if (req.method === "GET" && p === "/api/mem/status") return sendJson(res, 200, await ccMem(["status", "--json"]));
   if (req.method === "POST" && p === "/api/mem/clear") {
-    const b = JSON.parse((await readBody(req)) || "{}");
+    const b = await readJsonObj(req, res);
+    if (!b) return;
     return sendJson(res, 200, await ccMem(["clear", "--json", ...(b.hard ? ["--hard"] : []), ...(b.dryRun ? ["--dry-run"] : [])]));
   }
   if (req.method === "GET" && p === "/api/priv/status") return sendJson(res, 200, await privCall({ op: "status" }));
@@ -312,14 +356,16 @@ export async function routeDevside(req, res, u, p) {
     return sendJson(res, 200, { ok: true, supported: !!PREFIX, items });
   }
   if (req.method === "POST" && p === "/api/priv/noask") {
-    let b; try { b = JSON.parse((await readBody(req)) || "{}"); } catch { return sendJson(res, 400, { error: "bad json" }); }
+    const b = await readJsonObj(req, res);
+    if (!b) return;
     // 固定档位由 Android 宿主返回并校验。hours 保留给仍在使用旧界面的客户端。
     const minutes = Number.isSafeInteger(b.minutes) ? b.minutes : undefined;
     const hours = Number.isSafeInteger(b.hours) ? b.hours : undefined;
     return sendJson(res, 200, await privCall({ op: "noask", enable: b.enable === true, minutes, hours, pageTicket: consentTicket(b.pageTicket) }, 90000));
   }
   if (req.method === "POST" && p === "/api/priv/keepalive") {
-    const b = JSON.parse((await readBody(req)) || "{}");
+    const b = await readJsonObj(req, res);
+    if (!b) return;
     return sendJson(res, 200, await privCall({ op: "keepalive", enable: b.enable !== false, pageTicket: consentTicket(b.pageTicket) }, 60000));
   }
   // 更新（APK / 工具包 / Claude Code）与 Shizuku 一键安装激活：都在应用进程里做，这里只转话
@@ -328,7 +374,11 @@ export async function routeDevside(req, res, u, p) {
     const OPS = ["upd_status", "upd_check", "upd_apply", "upd_set", "upd_verify", "upd_repair", "share_logs", "factory_reset", "share_file", "apk_install", "shz_install", "shz_activate", "shz_pair", "shz_autostart", "shz_adb_keepalive", "shz_repair", "shz_split_settings", "open_app_settings", "freeze_ack", "notify_status", "notify_set", "notify_settings", "island_status", "island_set", "island_preview", "island_promo_settings", "island_overlay_settings", "dev_status", "dev_set", "a11y_settings"];
     if (op === "shz_split_settings" && req.method !== "POST") return sendJson(res, 405, { ok: false });
     if (!OPS.includes(op)) return sendJson(res, 404, { ok: false, message: tz("未知操作") });
-    const raw = req.method === "POST" ? JSON.parse((await readBody(req)) || "{}") : {};
+    let raw = {};
+    if (req.method === "POST") {
+      raw = await readJsonObj(req, res);
+      if (!raw) return;
+    }
     // 只转各操作认的字段、认的类型：应用那头也逐项校验，这里再挡一道（11-01 独立审查低-3）
     const b = {};
     for (const [k, ty] of Object.entries(APP_FIELDS[op] || {})) {

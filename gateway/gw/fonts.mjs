@@ -8,7 +8,8 @@ import path from "node:path";
 import zlib from "node:zlib";
 import crypto from "node:crypto";
 import { CFG, log } from "./config.mjs";
-import { NEXT, readBody, readBodyBuf, sendJson } from "./http.mjs";
+import { NEXT, readBodyBuf, readJsonObj, sendJson } from "./http.mjs";
+import { writeAtomic } from "./statefile.mjs";
 
 const DIR = path.join(CFG.home, "fonts");
 const LIST = path.join(DIR, "fonts.json");
@@ -146,8 +147,7 @@ function load() {
   return [];
 }
 function save(list) {
-  fs.mkdirSync(DIR, { recursive: true });
-  fs.writeFileSync(LIST + ".tmp", JSON.stringify(list, null, 1)); fs.renameSync(LIST + ".tmp", LIST);
+  if (!writeAtomic(LIST, JSON.stringify(list, null, 1))) throw new Error("save fonts failed");
 }
 const fileOf = (f) => path.join(DIR, `${f.id}.${f.fmt}`);
 const pub = (f) => ({ id: f.id, name: f.name, file: f.file, fmt: f.fmt, size: f.size, at: f.at });
@@ -174,7 +174,7 @@ export async function routeFonts(req, res, u, p) {
     const id = sha.slice(0, 12);
     const target = path.join(DIR, `${id}.${fmt}`);
     fs.mkdirSync(DIR, { recursive: true });
-    await fs.promises.writeFile(target, buf);
+    if (!writeAtomic(target, buf)) return sendJson(res, 500, { error: "write_failed", message: "写入字体文件失败" });
     // 清单在异步解析和写盘之后再取：避免交错覆盖（审查 B21）
     const list = load();
     // 先认重：字体文件按 sha 命名，重传已有字体会写回同一个 target；若先查数量上限，
@@ -183,18 +183,22 @@ export async function routeFonts(req, res, u, p) {
     if (dup) return sendJson(res, 200, { ok: true, font: pub(dup), dup: true });
     if (list.length >= FONT_COUNT) { try { fs.unlinkSync(target); } catch {} return sendJson(res, 400, { error: "too many", message: "最多导入 10 个字体，先删掉一个再导入" }); }
     const f = { id, name: parsedName, file: raw || `${stem}.${fmt}`, fmt, size: buf.length, sha, at: Date.now() };
-    list.push(f); save(list);
+    list.push(f);
+    try { save(list); }
+    catch (e) { try { fs.unlinkSync(target); } catch {} throw e; }
     log(`[fonts] 导入 ${f.file}（${f.name}，${fmt}，${buf.length}B）→ ${f.id}`);
     return sendJson(res, 200, { ok: true, font: pub(f) });
   }
 
   if (req.method === "POST" && p === "/api/fonts/del") {
-    let b = {}; try { b = JSON.parse((await readBody(req)) || "{}"); } catch {}
+    const b = await readJsonObj(req, res);
+    if (!b) return;
     const list = load(), i = list.findIndex((f) => f.id === b.id);
     if (i < 0) return sendJson(res, 404, { error: "not found" });
     const [f] = list.splice(i, 1);
+    try { save(list); }
+    catch (e) { return sendJson(res, 500, { ok: false, error: "write_failed", message: e.message }); }
     try { fs.unlinkSync(fileOf(f)); } catch {}
-    save(list);
     log(`[fonts] 删除 ${f.file}（${f.id}）`);
     return sendJson(res, 200, { ok: true });
   }

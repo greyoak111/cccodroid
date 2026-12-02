@@ -6,7 +6,7 @@ import { spawn } from "node:child_process";
 import { StringDecoder } from "node:string_decoder";
 import { CFG, HERE, PATHS, PREFIX, log, tz } from "./config.mjs";
 import { claudeEnv, ensureShell, killTree, termKeyFile } from "./claude.mjs";
-import { NEXT, readBody, sendJson } from "./http.mjs";
+import { NEXT, readBody, readJsonObj, sendJson } from "./http.mjs";
 
 // ── 应用内终端 ────────────────────────────────────────────────────────
 // node 没有 pty：cccodroid 自带原生小程序 ptyhost（APK 原生库目录里的 libccptyhost.so，经 CCAPP_PTYHOST 交来；源码 android/native/ptyhost.c）；
@@ -173,7 +173,7 @@ const SSE_MAX = 8 * 1024 * 1024;
 function sseSend(res, ev, data, t) {
   try {
     if (res.writableLength > SSE_MAX) { if (t) t.subs.delete(res); res.destroy(); return; }
-    res.write(`event: ${ev}\ndata: ${JSON.stringify(data)}\n\n`);
+    res.write(Buffer.from(`event: ${ev}\ndata: ${JSON.stringify(data)}\n\n`));
   } catch {}
 }
 
@@ -207,8 +207,8 @@ async function handleTerm(req, res, p) {
     return sendJson(res, 200, { terms: [...TERMS.values()].map(termInfo), available: !!ptyCommand() });
   }
   if (req.method === "POST" && p === "/api/term/new") {
-    let b = {};
-    try { b = JSON.parse(await readBody(req) || "{}"); } catch {}
+    const b = await readJsonObj(req, res);
+    if (!b) return;
     const r = termNew(b);
     return sendJson(res, r.error ? 400 : 200, r);
   }
@@ -234,15 +234,15 @@ async function handleTerm(req, res, p) {
     return;
   }
   if (req.method !== "POST") return sendJson(res, 405, { error: "method" });
-  const body = await readBody(req);
   if (op === "in") {
+    const body = await readBody(req);
     // 进程已经退出：以前照样回 200，输入被静默吞掉（195-H.5）。现在明确告诉界面
     if (!t.alive) return sendJson(res, 409, { error: "exited", message: tz("终端进程已经退出，输入没有送出去") });
     try { t.child.stdin.write(body); } catch {}
     return sendJson(res, 200, { ok: true });
   }
-  let b = {};
-  try { b = JSON.parse(body || "{}"); } catch {}
+  const b = await readJsonObj(req, res);
+  if (!b) return;
   if (op === "resize") {
     t.cols = Math.max(20, Math.min(500, b.cols | 0 || t.cols));
     t.rows = Math.max(5, Math.min(300, b.rows | 0 || t.rows));

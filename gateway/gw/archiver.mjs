@@ -4,7 +4,7 @@ import crypto from "node:crypto";
 import { spawn } from "node:child_process";
 import { CFG, log } from "./config.mjs";
 import { onShutdown } from "./crashguard.mjs";
-import { NEXT, fileKind, readBody, sendJson } from "./http.mjs";
+import { NEXT, fileKind, readJsonObj, sendJson } from "./http.mjs";
 import { SECRET_NAMES, pathBlocked, safeFilePath, safeWritePath } from "./files.mjs";
 import { holdsPrivate } from "./pathguard.mjs";
 import { ZIP_ENCODINGS, zipExtract, zipList, zipNative } from "./zipread.mjs";
@@ -49,7 +49,7 @@ const lexists = (x) => { try { fs.lstatSync(x); return true; } catch { return fa
 
 // ── 跑 7-Zip ─────────────────────────────────────────────────────────
 /** 起 7zz。password 有就写进标准输入（7-Zip 要口令时从这里读），没有就关掉标准输入（要口令时它报 Break signaled 退出） */
-function run7z(args, { cwd, password, stdin, onStdout, signal, timeoutMs = 0, maxOut = RUN7Z_OUT_MAX } = {}) {
+export function run7z(args, { cwd, password, stdin, onStdout, signal, timeoutMs = 0, maxOut = RUN7Z_OUT_MAX } = {}) {
   const bin = sevenZ();
   if (!bin) return Promise.reject(Object.assign(new Error("7-Zip not available"), { code: "NO7Z" }));
   if (signal?.aborted) return Promise.reject(Object.assign(new Error("aborted"), { code: "ABORT_ERR" }));
@@ -82,7 +82,7 @@ function run7z(args, { cwd, password, stdin, onStdout, signal, timeoutMs = 0, ma
       outLen += d.length;
     });
     c.stderr.on("data", (d) => { if (err.length < 65536) err += d; });
-    if (stdin) stdin.pipe(c.stdin);
+    if (stdin) { c.stdin.on("error", () => {}); stdin.pipe(c.stdin); }
     else if (password != null) { c.stdin.on("error", () => {}); c.stdin.end(password + "\n"); }
     c.on("error", (e) => {
       cleanup();
@@ -226,7 +226,11 @@ export async function previewEntry(file, entry, { enc, password } = {}) {
   if (e.link) throw Object.assign(new Error("symbolic link"), { status: 400 });
   if (e.size > PREVIEW_MAX) throw Object.assign(new Error("too large to preview"), { status: 413 });
   const st = fs.statSync(file);
-  const key = crypto.createHash("sha1").update(`${file}|${st.size}|${st.mtimeMs}|${st.ino}|${st.ctimeMs}|${want}|${list.encoding || ""}`).digest("hex").slice(0, 20);
+  // 加密条目将口令摘要纳入缓存键，杜绝首人解开后后续无口令或错口令请求直接命中明文缓存（P1-25）
+  const pwTag = (e.enc || list.encrypted || password)
+    ? ("|pw:" + (password != null && password !== "" ? crypto.createHash("sha256").update(String(password)).digest("hex") : "none"))
+    : "";
+  const key = crypto.createHash("sha1").update(`${file}|${st.size}|${st.mtimeMs}|${st.ino}|${st.ctimeMs}|${want}|${list.encoding || ""}${pwTag}`).digest("hex").slice(0, 20);
   const dir = path.join(PREV_DIR(), key), out = path.join(dir, path.basename(want));
   if (fs.existsSync(out)) { const n = new Date(); try { fs.utimesSync(dir, n, n); } catch {} return { path: out, size: fs.statSync(out).size }; }
   if (PREV_INFLIGHT.has(key)) return PREV_INFLIGHT.get(key);
@@ -267,7 +271,8 @@ async function extractOne(file, list, e, out, password) {
       curChild = child;
       if (wsErr || over) return;
       n += d.length;
-      if (n > e.size + 1024 && e.size > 0) {
+      const limit = e.size > 0 ? Math.min(PREVIEW_MAX, e.size + 1024) : PREVIEW_MAX;
+      if (n > limit) {
         over = true;
         try { child.kill("SIGKILL"); } catch {}
         if (outer) try { outer.kill(); } catch {}
@@ -523,7 +528,7 @@ export function startCreate({ items, dest, format, level, password, encryptNames
   const j = newJob("create", { dest });
   (async () => {
     const parent = path.dirname(items[0]);
-    const tmp = path.join(path.dirname(dest), `.cc-pack-${j.id}-` + path.basename(dest));
+    const tmp = path.join(path.dirname(dest), `.cc-pack-${j.id}.tmp`);
     const lv = Math.max(0, Math.min(9, Number.isFinite(+level) ? +level : 5));
     const names = items.map((f) => "./" + path.basename(f));
     const common = ["-y", "-bsp1", "-bso0", "-spd", "-scsUTF-8", ...EXCLUDE_DIRS.map((x) => "-xr!" + x), ...[...SECRET_NAMES].map((x) => "-xr!" + x)];
@@ -590,7 +595,8 @@ export async function routeArc(req, res, u, p) {
     return j ? sendJson(res, 200, jobView(j)) : sendJson(res, 404, { error: "no such job" });
   }
   if (req.method !== "POST") return NEXT;
-  let b; try { b = JSON.parse((await readBody(req)) || "{}"); } catch { return sendJson(res, 400, { error: "bad json" }); }
+  const b = await readJsonObj(req, res);
+  if (!b) return;
   if (p === "/api/arc/cancel") {
     const j = JOBS.get(String(b.id || ""));
     if (!j) return sendJson(res, 404, { error: "no such job" });

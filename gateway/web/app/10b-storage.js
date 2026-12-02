@@ -135,7 +135,10 @@
       // 清理已经执行：离开时只记结果，回来仍能看到；不重启已离开的轮询。
       stOut("ok", t("✓ 删了 {n} 项，腾出 {size}", { n: r.n, size: sz(r.freed) }) + (r.skipped ? "；" + t("{n} 项没删（正在用或不在允许的范围里）", { n: r.skipped }) : ""));
       ST.picks = new Set();
-      for (const ck of $("st-cards").querySelectorAll("[data-st-pick]")) ck.disabled = true;
+      if (setVisible("storage")) {
+        const cards = $("st-cards");
+        if (cards && cards.querySelectorAll) for (const ck of cards.querySelectorAll("[data-st-pick]")) ck.disabled = true;
+      }
       stLater(800, setVisit);
     } finally {
       ST.cleaning = false;

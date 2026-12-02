@@ -136,13 +136,30 @@ function rmTree(p) {
 }
 /**
  * 解压，同时盯着实际写了多少：包里登记的大小能造假（zip 中央目录写 1 KB，数据流解出几 GB），
- * 所以按所在分区可用空间的减少量算，超过上限、条目数太多、或者分区快满了就杀掉（11-04 报告 六-9）
+ * 所以按目标目录树自身的已分配字节（lstat 的 blocks×512 与逻辑大小取大，堵死稀疏文件与 btrfs 统计盲区）+ 文件数算，
+ * 超过上限、条目数太多就杀掉（11-04 报告 六-9）。分区余量检查保留作全局兜底。
  */
 const UNPACK_MAX_FILES = 200000, UNPACK_RESERVE = 512 * 1024 * 1024;
+/** 目标目录树自身的已分配字节 + 文件数（lstat，不跟软链；读不到的条目跳过不抛） */
+function treeUsage(dir) {
+  let bytes = 0, files = 0;
+  const stack = [dir];
+  while (stack.length) {
+    const d = stack.pop();
+    let ents; try { ents = fs.readdirSync(d, { withFileTypes: true }); } catch { continue; }
+    for (const e of ents) {
+      const p = path.join(d, e.name);
+      if (e.isDirectory()) { stack.push(p); continue; }
+      files++;
+      try { const st = fs.lstatSync(p); if (st.isFile()) bytes += Math.max((st.blocks || 0) * 512, st.size || 0); } catch {}
+    }
+  }
+  return { bytes, files };
+}
 function runCapped(cmd, args, dir, max) {
   return new Promise((resolve) => {
     let f0; try { f0 = fs.statfsSync(dir); } catch {}
-    let over = 0, done = false, killed = "";
+    let over = 0, done = false, killed = "", lastTree = 0;
     const out = [], err = [];
     let outN = 0, errN = 0;
     const ch = spawn(cmd, args, { env: termEnv(), stdio: ["ignore", "pipe", "pipe"], detached: true });
@@ -160,10 +177,30 @@ function runCapped(cmd, args, dir, max) {
     ch.on("error", (e) => finish(e.code || 1, e.message));
     ch.on("close", (code) => finish(killed ? 1 : (code ?? 1), killed));
     const t = setInterval(() => {
-      if (over || !f0) return;
-      let f; try { f = fs.statfsSync(dir); } catch { return; }
-      const used = (f0.bavail - f.bavail) * f.bsize, files = f0.ffree - f.ffree;
-      if (used > max || files > UNPACK_MAX_FILES || f.bavail * f.bsize < UNPACK_RESERVE) { over = Math.max(used, 1); killTree(ch); }
+      if (over || done) return;
+      let used = 0, files = 0, availOk = true;
+      if (f0) {
+        try {
+          const f = fs.statfsSync(dir);
+          used = Math.max(0, (f0.bavail - f.bavail) * f.bsize);
+          files = Math.max(0, f0.ffree - f.ffree);
+          if (f.bavail * f.bsize < UNPACK_RESERVE) availOk = false;
+        } catch {}
+      }
+      const now = Date.now();
+      if (now - lastTree >= 400) {
+        try {
+          const tu = treeUsage(dir);
+          if (tu.bytes > used) used = tu.bytes;
+          if (tu.files > files) files = tu.files;
+        } catch {}
+        const dt = Date.now() - now;
+        lastTree = Date.now() + dt * 2;
+      }
+      if (used > max || files > UNPACK_MAX_FILES || !availOk) {
+        over = Math.max(used, 1);
+        killTree(ch);
+      }
     }, 200);
   });
 }
@@ -196,7 +233,7 @@ function customCmdClash(cmd, selfId) {
 }
 
 /** 测试用：直接看命令名预留和冲突判断（#122-4） */
-export const _customForTest = { CMD_RESERVED, CUSTOM_STAGES, customCmdClash, customSkill, rmTree, runCapped, headOf, customRecords, CUSTOM_DIR };
+export const _customForTest = { CMD_RESERVED, CUSTOM_STAGES, customCmdClash, customSkill, rmTree, runCapped, treeUsage, headOf, customRecords, CUSTOM_DIR };
 
 const GZ_MAX = 256 << 20, DEB_MAX = 512 << 20;
 // Termux glibc 仓库的 Contents（文件 → 包）与 Packages（包 → 下载地址、sha256），缓存一天。

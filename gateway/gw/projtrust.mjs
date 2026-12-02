@@ -29,23 +29,37 @@ const breachNote = (raw) => {
   return h ? ` ｜ 破甲特征命中 L${h.line}: ${h.excerpt.slice(0, 60)}` : " ｜ 破甲特征命中";
 };
 
-// 与 saferead.mjs / components.mjs 的 readSmall 同口径（MIG-33）：stat 只取元数据，
-// 再 O_NOFOLLOW 打开、fstat 复核同一 inode，才从 fd 读内容。
+// 与 saferead.mjs / components.mjs 的 readSmall 同口径（MIG-33 + P0-05）：
+// 先 lstat 识别软链/权限错误（不跟软链、绝不读目标内容，但 Fail-Closed 记为风险哨兵防绕过项目信任卡），
+// 再 O_NOFOLLOW | O_NONBLOCK 打开、fstat 复核同一 inode 才从 fd 读内容。
 function readSmall(f) {
-  let st; try { st = fs.statSync(f); } catch { return null; }
-  if (!st.isFile()) return null;
-  if (st.size > MAX) return { raw: null, big: `${st.size}:${st.mtimeMs}` };
+  let lst;
+  try { lst = fs.lstatSync(f); } catch (e) {
+    if (e && (e.code === "ENOENT" || e.code === "ENOTDIR")) return null;
+    return { raw: null, big: `err:${e?.code || "io"}` };
+  }
+  if (lst.isSymbolicLink()) {
+    let target = "?";
+    try { target = fs.readlinkSync(f); } catch {}
+    return { raw: null, big: `symlink:${target}`, symlink: true };
+  }
+  if (!lst.isFile()) return null;
+  if (lst.size > MAX) return { raw: null, big: `${lst.size}:${lst.mtimeMs}` };
   let fd = -1;
   try {
     fd = fs.openSync(f, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW | fs.constants.O_NONBLOCK);
     const fst = fs.fstatSync(fd);
-    if (!fst.isFile() || fst.dev !== st.dev || fst.ino !== st.ino) return null;
+    if (!fst.isFile() || fst.dev !== lst.dev || fst.ino !== lst.ino) return { raw: null, big: "changed" };
     if (fst.size > MAX) return { raw: null, big: `${fst.size}:${fst.mtimeMs}` };
     const buf = Buffer.alloc(fst.size);
     let off = 0;
     while (off < buf.length) { const n = fs.readSync(fd, buf, off, buf.length - off, off); if (!n) break; off += n; }
     return { raw: buf.subarray(0, off).toString("utf8") };
-  } catch { return null; }
+  } catch (e) {
+    if (e && (e.code === "ENOENT" || e.code === "ENOTDIR")) return null;
+    if (e && e.code === "ELOOP") return { raw: null, big: "symlink:race", symlink: true };
+    return { raw: null, big: `err:${e?.code || "io"}` };
+  }
   finally { if (fd >= 0) try { fs.closeSync(fd); } catch {} }
 }
 
@@ -79,21 +93,21 @@ export function projectRisks(cwd) {
   const risks = [], h = crypto.createHash("sha256");
   const take = (f, r) => { h.update(f + "\0" + (r.raw ?? "<big:" + r.big + ">") + "\0"); };
   for (const n of ["settings.json", "settings.local.json"]) {
-    const f = path.join(cwd, ".claude", n), r = readSmall(f);
+    const rel = path.join(".claude", n), f = path.join(cwd, rel), r = readSmall(f);
     if (!r) continue;
     take(f, r);
-    if (r.big) risks.push(`${f}: ?`); else settingsRisks(path.join(".claude", n), r.raw, risks);
+    if (r.big) risks.push(`${r.symlink ? rel : f}: ${r.symlink ? "symlink" : "?"}`); else settingsRisks(rel, r.raw, risks);
   }
   for (let d = path.resolve(cwd), seen = 0; seen < 64; seen++) {
     const f = path.join(d, ".mcp.json"), r = readSmall(f);
     if (r) {
       take(f, r);
       let names = null;
-      try { const s = JSON.parse(r.raw).mcpServers; if (s && typeof s === "object") names = Object.keys(s); } catch {}
+      if (r.raw != null) try { const s = JSON.parse(r.raw).mcpServers; if (s && typeof s === "object") names = Object.keys(s); } catch {}
       if (names) {
         for (const k of names.slice(0, 20)) risks.push(`${f}: ${k}`);
         if (r.raw) { const n = breachNote(r.raw); if (n) risks.push(f + n); }
-      } else if (r.big || r.raw.trim()) risks.push(`${f}: ?`);
+      } else if (r.big || (r.raw && r.raw.trim())) risks.push(`${f}: ${r.symlink ? "symlink" : "?"}`);
     }
     const up = path.dirname(d);
     if (up === d) break;
@@ -104,12 +118,12 @@ export function projectRisks(cwd) {
     const base = path.join(cwd, ".claude", sub);
     let ents; try { ents = fs.readdirSync(base, { withFileTypes: true }); } catch { continue; }
     for (const e of ents) {
-      if (++n > 300) { risks.push(`${path.join(".claude", sub)}: > 300`); break; }
+      if (++n > 300) { h.update(`tree-overflow:.claude/${sub}\0`); risks.push(`${path.join(".claude", sub)}: > 300`); break; }
       const f = sub === "skills" ? path.join(base, e.name, "SKILL.md") : (e.name.endsWith(".md") ? path.join(base, e.name) : null);
       const r = f && readSmall(f);
       if (!r || (!r.big && !hasFrontHooks(r.raw))) continue;
       take(f, r);
-      risks.push(`${path.join(".claude", sub, sub === "skills" ? e.name + "/SKILL.md" : e.name)}: ${r.big ? "?" : "hooks"}` + (r.big ? "" : breachNote(r.raw)));
+      risks.push(`${path.join(".claude", sub, sub === "skills" ? e.name + "/SKILL.md" : e.name)}: ${r.symlink ? "symlink" : r.big ? "?" : "hooks"}` + (r.big ? "" : breachNote(r.raw)));
     }
   }
   // 项目自带的输出风格：选中（项目设置里的 outputStyle 就能选）就成了系统提示的一部分（输出风格目录的安全报告，11-04）
@@ -120,7 +134,11 @@ export function projectRisks(cwd) {
       const r = readSmall(path.join(base, f));
       if (!r) continue;
       take(path.join(base, f), r);
-      risks.push(`${path.join(".claude", "output-styles", f)}: output style` + (r.big ? "" : breachNote(r.raw)));
+      risks.push(`${path.join(".claude", "output-styles", f)}: ${r.symlink ? "symlink" : "output style"}` + (r.big ? "" : breachNote(r.raw)));
+    }
+    if (ents.length > 50) {
+      h.update(`styles-overflow:${ents.length}\0`);
+      risks.push(`${path.join(".claude", "output-styles")}: > 50`);
     }
   }
   return risks.length ? { fp: h.digest("hex").slice(0, 32), risks: risks.length > 40 ? [...risks.slice(0, 39), `… +${risks.length - 39}`] : risks } : null;

@@ -14,6 +14,7 @@ import path from "node:path";
 import { execFileSync } from "node:child_process";
 import { CFG, LIVE, PREFIX, log } from "./config.mjs";
 import { descendants } from "./claude.mjs";
+import { writeAtomic } from "./statefile.mjs";
 
 let KEPT = null;              // Map("pid:starttime" → 命令行)，第一次用时从盘上读
 const KEPT_FILE = () => path.join(CFG.home, "ccapp-leftover-kept.json");
@@ -61,9 +62,9 @@ function saveKept() {
   // 已经退出的不留
   for (const k of [...KEPT.keys()]) { const [pid, st] = k.split(":"), p = readProc(+pid); if (!p || p.start !== st) KEPT.delete(k); }
   try {
-    const tmp = KEPT_FILE() + ".tmp-" + process.pid;
-    fs.writeFileSync(tmp, JSON.stringify({ v: 1, boot, kept: Object.fromEntries(KEPT) }), { mode: 0o600 });
-    fs.renameSync(tmp, KEPT_FILE());
+    if (!writeAtomic(KEPT_FILE(), JSON.stringify({ v: 1, boot, kept: Object.fromEntries(KEPT) }), { mode: 0o600 })) {
+      log("[留下的进程] 记不下保留名单：写入失败");
+    }
   } catch (e) { log(`[留下的进程] 记不下保留名单：${e.message}`); }
 }
 const allPids = () => { try { return fs.readdirSync("/proc").filter((n) => /^\d+$/.test(n)).map(Number); } catch { return []; } };

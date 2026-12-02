@@ -8,6 +8,7 @@ import fs from "node:fs";
 import path from "node:path";
 import crypto from "node:crypto";
 import { CFG, LIVE, log } from "./config.mjs";
+import { fetchBufCapped } from "./http.mjs";
 import { PUBKEY, loadSigned, saveSigned } from "./notices.mjs";
 import { SETTINGS } from "./settings-store.mjs";
 
@@ -22,8 +23,8 @@ let data = null, fetchedAt = 0, lastError = "", busy = null;
 data = loadSigned(VERIFIED_CACHE);
 
 async function fetchOne(url) {
-  const get = async (u) => { const r = await fetch(u, { signal: AbortSignal.timeout(15000), headers: { "cache-control": "no-cache" } }); if (!r.ok) throw new Error(`HTTP ${r.status}`); return Buffer.from(await r.arrayBuffer()); };
-  const body = await get(url), sig = (await get(url + ".sig")).toString("utf8").trim();
+  const get = async (u, max) => { const r = await fetch(u, { signal: AbortSignal.timeout(15000), headers: { "cache-control": "no-cache" } }); if (!r.ok) throw new Error(`HTTP ${r.status}`); return fetchBufCapped(r, max); };
+  const body = await get(url, 2 << 20), sig = (await get(url + ".sig", 16 << 10)).toString("utf8").trim();
   if (!crypto.verify(null, body, PUBKEY, Buffer.from(sig, "base64"))) throw new Error("签名对不上");
   const j = JSON.parse(body.toString("utf8"));
   if (!j || typeof j.versions !== "object" || typeof j.bad !== "object") throw new Error("格式不对");

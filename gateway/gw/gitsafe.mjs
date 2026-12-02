@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { CFG, PREFIX, log } from "./config.mjs";
+import { writeAtomic } from "./statefile.mjs";
 
 // ── git 的 safe.directory：只信任登记过的项目目录，不再一律 * ──
 // /sdcard 上的文件属主是系统（media_rw），git 会以 dubious ownership 拒绝那里的仓库，所以以前往 ~/.gitconfig 写了 safe.directory = *。
@@ -25,15 +26,11 @@ export function syncGitSafe(dirs) {
   const i = body.indexOf(BEGIN), j = body.indexOf(END);
   if (i >= 0 && j > i) body = body.slice(0, i) + body.slice(j + END.length).replace(/^\n/, "");
   const list = [...new Set(dirs.filter((d) => typeof d === "string" && path.isAbsolute(d)).map((d) => d.replace(/\/+$/, "")))]
-    // 换行、引号会把 git 配置写坏（也能借机塞别的配置项）：这种目录不列
-    .filter((d) => d && !/[\n\r"\\]/.test(d));
+    // 换行、引号、反斜杠、控制字符会把 git 配置写坏；# / ; 用双引号包裹防止 git 按注释截断路径（P1-23）
+    .filter((d) => d && !/[\n\r"\\\x00-\x1f]/.test(d));
   let block = "";
-  if (list.length) block = [BEGIN, "[safe]", ...list.flatMap((d) => [`\tdirectory = ${d}`, `\tdirectory = ${d}/*`]), END].join("\n") + "\n";
+  if (list.length) block = [BEGIN, "[safe]", ...list.flatMap((d) => [`\tdirectory = "${d}"`, `\tdirectory = "${d}/*"`]), END].join("\n") + "\n";
   const out = (body && !body.endsWith("\n") ? body + "\n" : body) + block;
   if (out === cur) return;
-  try {
-    const tmp = gc + ".tmp-" + process.pid;
-    fs.writeFileSync(tmp, out, { mode: 0o644 });
-    fs.renameSync(tmp, gc);
-  } catch (e) { log(`[git] 写 .gitconfig 失败：${e.code || e.message}`); }
+  if (!writeAtomic(gc, out, { mode: 0o644 })) log(`[git] 写 .gitconfig 失败`);
 }

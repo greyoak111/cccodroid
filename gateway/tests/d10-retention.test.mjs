@@ -18,7 +18,7 @@ import { settingsArgs } from "../gw/claude.mjs";
 import { rewindFiles } from "../gw/sessionops.mjs";
 import { ensureSessionRetention } from "../gw/extensions.mjs";
 import { sealPrepare, sealCleanup } from "../gw/seal.mjs";
-import { ucKeep, ucPending } from "../gw/userconf.mjs";
+import { UC_SEALED, ucKeep, ucPending } from "../gw/userconf.mjs";
 
 const F = path.join(CFG.home, ".claude", "settings.json");
 const had = fs.existsSync(F) ? fs.readFileSync(F) : null;
@@ -101,8 +101,8 @@ test("回退试算和执行都只把核过的保留期传给 CLI", async (t) => 
     for (const [isSealed, userDays, days] of [[true, undefined, RETENTION_DAYS], [false, 120, 120], [false, "30", RETENTION_DAYS]]) {
       _setSealed(isSealed);
       if (userDays === undefined) fs.rmSync(F, { force: true }); else put(JSON.stringify({ cleanupPeriodDays: userDays }));
-      // 前面的测试也改过临时用户配置。先按正常确认流程认下当前版本，不绕过回退检查。
-      const pending = !isSealed && ucPending();
+      // 前面的测试也改过临时用户配置。先按正常确认流程认下当前版本，不绕过回退检查（含发行版 UC_SEALED）。
+      const pending = ucPending(isSealed ? UC_SEALED : null);
       if (pending) assert.deepEqual(ucKeep(pending.rels, pending.ticket), []);
       const sid = "retention-rewind-fixture", uuid = "retention-rewind-turn";
       for (const dry of [true, false]) {
@@ -139,10 +139,11 @@ test("终端包装脚本：照用户级的合法值带上，没写或不合法�
   const w = path.join(dir, "bin", "claude"), fake = path.join(dir, "ld.sh");
   fs.writeFileSync(w, fs.readFileSync(src, "utf8").replace(/^SEALED=1$/m, "SEALED=0"), { mode: 0o700 });
   const sh = fs.existsSync("/system/bin/sh") ? "/system/bin/sh" : "/bin/sh";
-  fs.writeFileSync(fake, `#!${sh}\nfor a in "$@"; do printf '%s\\n' "$a"; done\n`, { mode: 0o700 });
+  const sysEcho = fs.existsSync("/system/bin/echo") ? "/system/bin/echo" : null;
+  if (!sysEcho) fs.writeFileSync(fake, `#!${sh}\nfor a in "$@"; do printf '%s\\n' "$a"; done\n`, { mode: 0o700 });
   const days = () => {
-    const r = spawnSync(sh, [w, "-p", "hi"], { encoding: "utf8", env: { ...process.env, CCAPP_LD: fake, CCAPP_KEY_FILE: "", HOME: CFG.home } });
-    const a = r.stdout.split("\n");
+    const r = spawnSync(sh, [w, "-p", "hi"], { encoding: "utf8", env: { ...process.env, CCAPP_LD: sysEcho || fake, CCAPP_KEY_FILE: "", HOME: CFG.home } });
+    const a = sysEcho ? r.stdout.trim().split(/\s+/) : r.stdout.split("\n");
     return JSON.parse(a[a.indexOf("--settings") + 1]).cleanupPeriodDays;
   };
   try {

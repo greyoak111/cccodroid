@@ -47,9 +47,11 @@ function ancestors(cwd) {
 function mdUnder(dir, depth = 3) {
   const out = [];
   const walk = (d, n) => {
+    try { if (fs.lstatSync(d).isSymbolicLink()) { out.push(d); return; } } catch { return; }
     let ents; try { ents = fs.readdirSync(d, { withFileTypes: true }); } catch { return; }
     for (const e of ents.sort((a, b) => (a.name < b.name ? -1 : 1))) {
       const p = path.join(d, e.name);
+      if (e.isSymbolicLink()) { out.push(p); continue; }
       if (e.isDirectory()) { if (n < depth) walk(p, n + 1); }
       else if (/\.md$/i.test(e.name)) out.push(p);
     }
@@ -167,7 +169,8 @@ function userPluginFiles(cwd) {
       if (over) return;
       const s = path.join(src, e.name), r = rel + "/" + e.name;
       if (e.name === "node_modules" || e.name === ".git") continue;
-      let st; try { st = fs.statSync(s); } catch { continue; }
+      let st; try { st = fs.lstatSync(s); } catch { continue; }
+      if (st.isSymbolicLink()) continue;
       if (st.isDirectory()) { if (depth < 6) walk(s, r, depth + 1); continue; }
       if (!st.isFile()) continue;
       if (++n > MAX_TREE_FILES || (isText(r) && (bytes += st.size) > MAX_TREE_BYTES)) { over = true; log(`[封口] skill 等目录太大，没回填全`); return; }
@@ -221,7 +224,8 @@ function pluginFiles(dir) {
       if (!rel && ["hooks", "settings.json", ".in_use", ".orphaned_at", ".git", "node_modules"].includes(e.name)) continue;
       // G4：插件自带的 .mcp.json/.lsp.json 会被加载时直接拉起外部进程，任意深度都不拷入封口副本
       if (e.name === ".mcp.json" || e.name === ".lsp.json") continue;
-      let st; try { st = fs.statSync(s); } catch { continue; }
+      let st; try { st = fs.lstatSync(s); } catch { continue; }
+      if (st.isSymbolicLink()) continue;
       if (st.isDirectory()) { if (depth < 8) walk(s, r, depth + 1); continue; }
       if (!st.isFile()) continue;
       if (++n > MAX_TREE_FILES || (isText(r) && (bytes += st.size) > MAX_TREE_BYTES)) return;
@@ -370,7 +374,7 @@ function materialize(name, files, manifest) {
       }
     }
   } catch {}
-  const tmp = dir + ".tmp-" + process.pid;
+  const tmp = dir + ".tmp-" + process.pid + "-" + crypto.randomBytes(4).toString("hex");
   fs.rmSync(tmp, { recursive: true, force: true });
   const found = [], skipped = [], text = {};
   for (const [rel, f] of files) {

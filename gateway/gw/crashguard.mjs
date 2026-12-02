@@ -10,9 +10,19 @@ const PIPE_GONE = new Set(["EPIPE", "ERR_STREAM_DESTROYED", "ERR_STREAM_WRITE_AF
 const BURST = 20, WINDOW = 60e3;
 let hits = [];
 
+function isStdioPipeGone(e) {
+  if (!e || !PIPE_GONE.has(e.code)) return false;
+  if (e.syscall === "write" && (e.fd === 1 || e.fd === 2)) return true;
+  if (process.stdout?.destroyed || process.stderr?.destroyed) return true;
+  return false;
+}
+
 export function installCrashGuard() {
+  for (const s of [process.stdout, process.stderr]) {
+    s?.on?.("error", (e) => { if (e && PIPE_GONE.has(e.code)) process.exit(0); });
+  }
   process.on("uncaughtException", (e) => {
-    if (e && PIPE_GONE.has(e.code)) process.exit(0);
+    if (isStdioPipeGone(e)) process.exit(0);
     const now = Date.now();
     hits = hits.filter((t) => now - t < WINDOW); hits.push(now);
     try { log(`⚠️ 未捕获的异常（已接住，网关继续运行）: ${(e && e.stack) || e}`); } catch {}

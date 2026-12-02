@@ -43,18 +43,28 @@ export function zipList(file, enc = "auto") {
     if (tail.readUInt16LE(e + 4) !== 0 || tail.readUInt16LE(e + 6) !== 0) throw new Error("multi-volume zip");
     let total = tail.readUInt16LE(e + 10), cdSize = tail.readUInt32LE(e + 12), cdOff = tail.readUInt32LE(e + 16), z64 = false;
     if (total === 0xffff || cdSize === 0xffffffff || cdOff === 0xffffffff) {
+      if (eocdPos < 20) throw new Error("zip64 locator out of range");
       const loc = readAt(fd, eocdPos - 20, 20);
       if (loc.length < 20 || loc.readUInt32LE(0) !== SIG_Z64_LOC) throw new Error("zip64 locator missing");
-      const z = readAt(fd, Number(loc.readBigUInt64LE(8)), 56);
-      if (z.readUInt32LE(0) !== SIG_Z64_EOCD) throw new Error("zip64 end record missing");
+      const zOffBig = loc.readBigUInt64LE(8);
+      if (zOffBig > BigInt(Number.MAX_SAFE_INTEGER)) throw new Error("zip64 offset out of range");
+      const zOff = Number(zOffBig);
+      if (zOff + 56 > size) throw new Error("zip64 end record out of range");
+      const z = readAt(fd, zOff, 56);
+      if (z.length < 56 || z.readUInt32LE(0) !== SIG_Z64_EOCD) throw new Error("zip64 end record missing");
       z64 = true;
-      total = Number(z.readBigUInt64LE(32)); cdSize = Number(z.readBigUInt64LE(40)); cdOff = Number(z.readBigUInt64LE(48));
+      const totB = z.readBigUInt64LE(32), cdSzB = z.readBigUInt64LE(40), cdOffB = z.readBigUInt64LE(48);
+      if (totB > BigInt(ZIP_ENTRIES_MAX) || cdSzB > BigInt(CD_MAX) || cdOffB > BigInt(Number.MAX_SAFE_INTEGER)) {
+        throw new Error("zip64 fields out of range");
+      }
+      total = Number(totB); cdSize = Number(cdSzB); cdOff = Number(cdOffB);
     }
     if (total > ZIP_ENTRIES_MAX) throw new Error(`too many entries (${total})`);
     // 自解压（exe 前面接 zip）：偏移是相对 zip 开头算的，整体错开了 —— 按 EOCD 实际位置校正（zip64 的中央目录和 EOCD 之间本来隔着 zip64 记录，不校）
     const shift = !z64 && eocdPos - (cdOff + cdSize) > 0 ? eocdPos - (cdOff + cdSize) : 0;
-    if (cdSize > CD_MAX || cdOff + shift + cdSize > size) throw new Error("central directory out of range");
+    if (cdOff < 0 || cdSize < 0 || cdSize > CD_MAX || cdOff + shift + cdSize > size) throw new Error("central directory out of range");
     const cd = readAt(fd, cdOff + shift, cdSize);
+    if (cd.length < cdSize) throw new Error("truncated central directory");
     const raw = [];
     for (let p = 0; p + 46 <= cd.length && raw.length < total;) {
       if (cd.readUInt32LE(p) !== SIG_CDH) throw new Error("bad central directory");
@@ -63,15 +73,27 @@ export function zipList(file, enc = "auto") {
       let csize = cd.readUInt32LE(p + 20), usize = cd.readUInt32LE(p + 24);
       const nl = cd.readUInt16LE(p + 28), xl = cd.readUInt16LE(p + 30), cl = cd.readUInt16LE(p + 32), ext = cd.readUInt32LE(p + 38);
       let lho = cd.readUInt32LE(p + 42);
+      if (p + 46 + nl + xl + cl > cd.length) throw new Error("truncated central directory entry");
       const nameB = cd.subarray(p + 46, p + 46 + nl), extra = cd.subarray(p + 46 + nl, p + 46 + nl + xl);
       let uname = null, mtime = null;
       for (let q = 0; q + 4 <= extra.length;) {
-        const id = extra.readUInt16LE(q), len = extra.readUInt16LE(q + 2), d = extra.subarray(q + 4, q + 4 + len);
+        const id = extra.readUInt16LE(q), len = extra.readUInt16LE(q + 2);
+        if (q + 4 + len > extra.length) break;
+        const d = extra.subarray(q + 4, q + 4 + len);
         if (id === 0x0001) {
           let k = 0;
-          if (usize === 0xffffffff && k + 8 <= d.length) { usize = Number(d.readBigUInt64LE(k)); k += 8; }
-          if (csize === 0xffffffff && k + 8 <= d.length) { csize = Number(d.readBigUInt64LE(k)); k += 8; }
-          if (lho === 0xffffffff && k + 8 <= d.length) { lho = Number(d.readBigUInt64LE(k)); k += 8; }
+          if (usize === 0xffffffff && k + 8 <= d.length) {
+            const v = d.readBigUInt64LE(k); if (v > BigInt(Number.MAX_SAFE_INTEGER)) throw new Error("zip64 size out of range");
+            usize = Number(v); k += 8;
+          }
+          if (csize === 0xffffffff && k + 8 <= d.length) {
+            const v = d.readBigUInt64LE(k); if (v > BigInt(Number.MAX_SAFE_INTEGER)) throw new Error("zip64 csize out of range");
+            csize = Number(v); k += 8;
+          }
+          if (lho === 0xffffffff && k + 8 <= d.length) {
+            const v = d.readBigUInt64LE(k); if (v > BigInt(Number.MAX_SAFE_INTEGER)) throw new Error("zip64 lho out of range");
+            lho = Number(v); k += 8;
+          }
         } else if (id === 0x7075 && d.length > 5 && d[0] === 1) uname = utf8Strict(d.subarray(5));
         else if (id === 0x5455 && d.length >= 5 && (d[0] & 1)) mtime = d.readUInt32LE(1) * 1000;
         q += 4 + len;
@@ -109,9 +131,12 @@ export async function zipExtract(file, e, out, { onBytes, signal } = {}) {
   const fd = fs.openSync(file, "r");
   let start;
   try {
+    const fsize = fs.fstatSync(fd).size;
+    if (!Number.isSafeInteger(e.lho) || e.lho < 0 || e.lho + 30 > fsize) throw new Error("bad local header");
     const h = readAt(fd, e.lho, 30);
     if (h.length < 30 || h.readUInt32LE(0) !== SIG_LFH) throw new Error("bad local header");
     start = e.lho + 30 + h.readUInt16LE(26) + h.readUInt16LE(28);
+    if (start < 0 || e.packed < 0 || start + e.packed > fsize) throw new Error("entry data out of range");
   } finally { fs.closeSync(fd); }
   let n = 0, crc = 0;
   const guard = new Transform({

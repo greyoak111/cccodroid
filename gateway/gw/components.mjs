@@ -5,7 +5,7 @@ import { spawn, execFile } from "node:child_process";
 import crypto from "node:crypto";
 import { CFG, LIVE, LAST_LANG, PREFIX, log, tr, tz } from "./config.mjs";
 import { claudeEnv, killTree } from "./claude.mjs";
-import { NEXT, readBody, sendJson } from "./http.mjs";
+import { NEXT, readJsonObj, sendJson } from "./http.mjs";
 import { termEnv } from "./terminal.mjs";
 import { SKILLS_DIR, addMcp, removeMcp, skillMeta } from "./extensions.mjs";
 import { modulesMissingFor } from "./modules.mjs";
@@ -220,11 +220,7 @@ function compLoadDiskCache() {
 }
 function compSaveDiskCache() {
   if (!compCacheFile() || !compIndexCache.data) return;
-  try {
-    fs.mkdirSync(COMP_DIR, { recursive: true });
-    fs.writeFileSync(compCacheFile() + ".tmp", JSON.stringify({ at: compIndexCache.at, viaMirror: compIndexViaMirror, sources: compIndexRaw || {} }));
-    fs.renameSync(compCacheFile() + ".tmp", compCacheFile());
-  } catch {}
+  writeAtomic(compCacheFile(), JSON.stringify({ at: compIndexCache.at, viaMirror: compIndexViaMirror, sources: compIndexRaw || {} }));
 }
 
 let compIndexInflight = null;
@@ -664,7 +660,7 @@ export function compBaseDeps(id, sha, rec) {
 async function compRemoveFiles(id, rec, keep = null, beat = () => {}) {
   // 记录文件同 uid 可改：卸载/升级只认普通相对路径，别让 ../ 把前缀外的文件删了
   const safeRel = (r) => typeof r === "string" && r && !r.startsWith("/") && !r.split("/").includes("..");
-  const files = (rec.files || []).filter(safeRel);
+  const files = (Array.isArray(rec.files) ? rec.files : []).filter(safeRel);
   const others = [];
   for (const [oid, orec] of compRecords()) if (oid !== id) others.push({ id: oid, rec: orec, needs: compNeeds(oid, orec), gained: [] });
   // 工具包升级后新底座 / 模块可能接管了同名路径，旧记录还写着它：底座认领的一律不删（审查 B23）。
@@ -838,13 +834,29 @@ function compInstallSkill(id, rel, rec) {
   let owner = (readSmall(path.join(dst, SKILL_OWNER), 512) || "").trim();
   if (owner === id) fs.rmSync(dst, { recursive: true, force: true });
   if (fs.existsSync(dst)) { log(`[comp] ${id} 的技能 ${name} 跟已有技能同名，没装（保留原来的）`); return; }
+  const stage = path.join(SKILLS_DIR, `.stage-${id}-${process.pid}-${crypto.randomBytes(4).toString("hex")}`);
+  const copyDirNoLink = (from, to, depth = 0) => {
+    if (depth > 8) return;
+    fs.mkdirSync(to, { recursive: true });
+    for (const e of fs.readdirSync(from, { withFileTypes: true })) {
+      const s = path.join(from, e.name), d = path.join(to, e.name);
+      const st = fs.lstatSync(s);
+      if (st.isSymbolicLink()) continue;
+      if (st.isDirectory()) copyDirNoLink(s, d, depth + 1);
+      else if (st.isFile()) fs.copyFileSync(s, d);
+    }
+  };
   try {
-    fs.mkdirSync(dst, { recursive: true });
-    fs.writeFileSync(path.join(dst, SKILL_OWNER), id + "\n");
-    for (const f of fs.readdirSync(src)) fs.copyFileSync(path.join(src, f), path.join(dst, f));
+    fs.mkdirSync(SKILLS_DIR, { recursive: true });
+    copyDirNoLink(src, stage);
+    fs.writeFileSync(path.join(stage, SKILL_OWNER), id + "\n");
+    fs.renameSync(stage, dst);
     rec.skill = name;
     ucAppWrote([dst], ucb);    // 组件带的技能是应用装的：认下（见 userconf.mjs）
-  } catch (e) { log(`[comp] ${id} 技能没装上：${e.message}`); }
+  } catch (e) {
+    try { fs.rmSync(stage, { recursive: true, force: true }); } catch {}
+    log(`[comp] ${id} 技能没装上：${e.message}`);
+  }
 }
 // ── 安装中断恢复（组件安装报告 §2；独立复核 67ea9ba/9c33900 后重写）──
 // 上一任网关在组件安装中途被杀（F2FS 卡住被看门狗结束、掉电之类），残留 installing 记录 + .old 备份 + 半搬移的 $PREFIX。
@@ -1173,15 +1185,20 @@ async function compRunInstall(id, b, job) {
   }
   catch (e) { if (!job.cancelled) fs.rmSync(gz, { force: true }); throw e; }
   const lx = `libexec/devkit/components/${id}`;
-  const man = fs.readFileSync(path.join(tree, "usr", lx, "MANIFEST"), "utf8").trim().split("\n");
+  const man = fs.readFileSync(path.join(tree, "usr", lx, "MANIFEST"), "utf8").split("\n").map((l) => l.trim()).filter(Boolean);
+  if (!man.length) throw new Error(tz("组件包清单为空"));
+  const manRelOk = (r) => typeof r === "string" && r.length > 0 && !r.startsWith("/") && !r.includes("\0") && !r.includes("\\")
+    && r.split("/").every((seg) => seg && seg !== "." && seg !== "..");
   // 进度按清单里的字节算：索引的 installed 是装好后的总占用（含链接等），按它算永远到不了头，看着像卡住
   job.total = man.reduce((a, l) => a + (Number(l.split(" ")[1]) || 0), 0);
   for (const line of man) {
     await breathe();
     if (job.cancelled) throw new Error("cancelled");
     const [h, n, ...rest] = line.split(" "), rel = rest.join(" ");
+    if (!manRelOk(rel) || !/^[0-9a-f]{64}$/i.test(h || "")) throw new Error(tz("组件包清单条目非法：{file}", { file: String(rel || line).slice(0, 120) }));
     const f = path.join(tree, "usr", rel);
-    let st; try { st = fs.statSync(f); } catch { throw new Error(tz("组件包缺文件：{file}", { file: rel })); }
+    let st; try { st = fs.lstatSync(f); } catch { throw new Error(tz("组件包缺文件：{file}", { file: rel })); }
+    if (st.isSymbolicLink() || !st.isFile()) throw new Error(tz("组件包里的文件类型异常：{file}", { file: rel }));
     if (st.size !== Number(n) || (await sha256File(f, null, st.size)) !== h) throw new Error(tz("组件包里的文件校验不符：{file}", { file: rel }));
     job.done += st.size;
   }
@@ -1291,8 +1308,12 @@ async function compSwitch(id, b, tree, job) {
     rec.backup = [...replaceable];
     // 写 installing 之前先把旧记录另存：进程一死，内存里的 old 就丢了，启动恢复要靠这份退回安装前（组件安装报告 §2）
     const prevFile = compRecFile(id) + ".prev";
-    if (old) { try { fs.copyFileSync(compRecFile(id), prevFile); } catch {} }
-    else try { fs.rmSync(prevFile, { force: true }); } catch {}   // 上次失败留下的 .prev 别跟着新装走（复核 P2-15）
+    if (old) {
+      try {
+        const rawOld = fs.readFileSync(compRecFile(id));
+        writeAtomic(prevFile, rawOld);
+      } catch {}
+    } else try { fs.rmSync(prevFile, { force: true }); } catch {}   // 上次失败留下的 .prev 别跟着新装走（复核 P2-15）
     // 记录写不进去就不能往下搬：文件搬进 $PREFIX 却没有清单，以后既卸不干净也认领不了（195-Z.10）
     if (!compWriteRecord(id, rec)) throw new Error(tz("安装记录写不进去（存储满了或没有权限），这次安装没有继续"));
     const backed = [], moved = [];
@@ -1570,9 +1591,10 @@ function ghLogin() {
   child.stdout.setEncoding("utf8"); child.stderr.setEncoding("utf8");   // 按流解码：多字节字符跨块不会被拆坏
   child.stdout.on("data", onData);
   child.stderr.on("data", onData);
-  child.on("error", (e) => { job.state = "error"; job.error = e.message; });
   // 设备码 15 分钟过期，过了还没授权就收掉
   const timer = setTimeout(() => { if (job.child) { job.state = "error"; job.error = "timeout"; ghKill(job); } }, 16 * 60000);
+  timer.unref?.();
+  child.on("error", (e) => { clearTimeout(timer); job.child = null; job.state = "error"; job.error = e.message; });
   child.on("exit", async (code) => {
     clearTimeout(timer);
     job.child = null;
@@ -1593,7 +1615,8 @@ function ghLogin() {
 async function handleGh(req, res, p) {
   if (req.method === "GET" && p === "/api/gh/auth") return sendJson(res, 200, await ghStatus());
   if (req.method !== "POST") return sendJson(res, 405, { error: "method" });
-  let body = {}; try { body = JSON.parse((await readBody(req)) || "{}"); } catch {}
+  const body = await readJsonObj(req, res);
+  if (!body) return;
   if (p === "/api/gh/login") return sendJson(res, 200, ghLogin());
   if (p === "/api/gh/cancel") {
     const j = GH.job;
@@ -1614,7 +1637,8 @@ async function handleGh(req, res, p) {
 async function handleComponents(req, res, p, u) {
   if (req.method === "GET" && p === "/api/components") return sendJson(res, 200, await compList(((r) => r === "1" ? true : /^\d+$/.test(r || "") ? Number(r) * 1000 : false)(u.searchParams.get("refresh"))));
   if (req.method !== "POST") return sendJson(res, 405, { error: "method" });
-  let body = {}; try { body = JSON.parse((await readBody(req)) || "{}"); } catch {}
+  const body = await readJsonObj(req, res);
+  if (!body) return;
   const id = String(body.id || "");
   if (!/^[a-z0-9-]{1,40}$/.test(id)) return sendJson(res, 400, { ok: false, message: "bad id" });
   if (p === "/api/components/install") return sendJson(res, 200, await compInstall(id));

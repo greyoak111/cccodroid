@@ -2,6 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import crypto from "node:crypto";
 import { CFG, PREFIX, log } from "./config.mjs";
+import { writeAtomic } from "./statefile.mjs";
 
 // ── 访问控制 ──────────────────────────────────────────────────────────
 // 只监听 127.0.0.1 在安卓上不是安全边界：同机任何有联网权限的应用都能连 127.0.0.1，
@@ -20,10 +21,9 @@ export const TOKEN = (() => {
     if (/^[0-9a-f]{64}$/.test(t)) { try { fs.chmodSync(TOKEN_FILE, 0o600); } catch {} return t; }
   } catch {}
   const t = crypto.randomBytes(32).toString("hex");
-  try { fs.mkdirSync(path.dirname(TOKEN_FILE), { recursive: true }); } catch {}
-  const tmp = TOKEN_FILE + ".tmp";
-  fs.writeFileSync(tmp, t + "\n", { mode: 0o600 });
-  fs.renameSync(tmp, TOKEN_FILE);
+  if (!writeAtomic(TOKEN_FILE, t + "\n", { mode: 0o600 })) {
+    throw new Error(`failed to persist gateway token: ${TOKEN_FILE}`);
+  }
   return t;
 })();
 // Cookie 不按端口隔离：同一个浏览器里开着两个网关（开发端 8790 + cccodroid 8791）时，同名 Cookie 会互相覆盖，
@@ -160,27 +160,31 @@ function cookieOk(req) {
 export const denyLog = { at: 0, n: 0 };
 /** 返回 null 表示放行；否则返回拒绝的状态码 */
 export function denyReason(req, u) {
-  if (!ALLOWED_HOSTS.has(String(req.headers.host || "").toLowerCase())) return 421;
+  const host = String(req.headers.host || "").toLowerCase();
+  if (!ALLOWED_HOSTS.has(host)) return 421;
   const origin = req.headers.origin;
-  if (origin !== undefined && !ALLOWED_ORIGINS.has(String(origin).toLowerCase())) return 403;
+  // Origin 必须与当前请求 Host 同源绑定，防止 127.0.0.1 与 127.0.0.2 / localhost 跨回环源访问（P2-11）
+  if (origin !== undefined) {
+    const o = String(origin).toLowerCase();
+    if (!ALLOWED_ORIGINS.has(o) || o !== `http://${host}`) return 403;
+  }
   // 静态页面与资源不含秘密，照旧放行；但只有带着凭据来的才记成「自己人」（连接槽快满时不挤它，见 server.mjs guardSlots）
   if (!u.pathname.startsWith("/api/")) {
     const site = req.headers["sec-fetch-site"];
     if (tokenOk(String(req.headers["x-cc-token"] || "")) || ((!site || site === "same-origin" || site === "none") && cookieHostOk(req) && cookieOk(req))) req.ccAuthed = 1;
     return null;
   }
-  req.ccAuthed = 1;    // 下面任何一路放行都是带凭据的；不放行时这个标记用不上
-  if (tokenOk(String(req.headers["x-cc-token"] || ""))) return null;
+  if (tokenOk(String(req.headers["x-cc-token"] || ""))) { req.ccAuthed = 1; return null; }
   if (req.headers["x-cc-sig"]) {
     const body = String(req.headers["x-cc-body"] || EMPTY_SHA);
     // 按请求行原样比，不经 URL 规范化
-    if (sigOk(req.headers["x-cc-sig"], String(req.url || ""), { method: req.method, local: localAddr(req), body })) { req.ccBodySha = body; return null; }
+    if (sigOk(req.headers["x-cc-sig"], String(req.url || ""), { method: req.method, local: localAddr(req), body })) { req.ccBodySha = body; req.ccAuthed = 1; return null; }
   }
   // 凭 Cookie 的：浏览器标明是别的源发起的就不认。SameSite 不看端口，内置浏览器里开的本机页面（127.0.0.1:3000 之类）
   // 发的 <img> / no-cors 请求不带 Origin、却会带上 Cookie（审查 H7）。界面自己的请求是 same-origin；
   // 地址栏直接打开是 none；claude、curl 这类不发这个头
   const site = req.headers["sec-fetch-site"];
   if (site && site !== "same-origin" && site !== "none") return 403;
-  if (cookieHostOk(req) && cookieOk(req)) return null;
+  if (cookieHostOk(req) && cookieOk(req)) { req.ccAuthed = 1; return null; }
   return 403;
 }

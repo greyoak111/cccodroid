@@ -4,7 +4,7 @@ import crypto from "node:crypto";
 import { spawn } from "node:child_process";
 import { pipeline } from "node:stream/promises";
 import { CFG, PREFIX } from "./config.mjs";
-import { NEXT, readBodyBuf, sendJson } from "./http.mjs";
+import { NEXT, readJsonObj, sendJson } from "./http.mjs";
 import { safeFilePath, safeWritePath } from "./files.mjs";
 import { ensureShell, killTree } from "./claude.mjs";
 import { markChild, unmarkChild } from "./components.mjs";
@@ -96,7 +96,7 @@ function run(j, name, args) {
 async function snapshot(j, source, i) {
   const checked = safeFilePath(source);
   if (checked.error) fail("file-unavailable", checked.status || 400);
-  const fd = fs.openSync(checked.file, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW);
+  const fd = fs.openSync(checked.file, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW | (fs.constants.O_NONBLOCK || 0));
   try {
     const st = fs.fstatSync(fd), now = fs.statSync(checked.file);
     if (!st.isFile() || st.dev !== now.dev || st.ino !== now.ino || safeFilePath(checked.file).file !== checked.file) fail("file-changed");
@@ -213,10 +213,16 @@ export function startPdfJob(b) {
   const quota = setInterval(() => {
     try {
       let bytes = 0;
+      const statSize = (p) => {
+        try { const s = fs.lstatSync(p); return s.isFile() ? s.size : 0; }
+        catch (e) { if (e && e.code === "ENOENT") return 0; throw e; }
+      };
       const out = path.join(j.work, "output");
-      if (fs.existsSync(out)) for (const name of fs.readdirSync(out)) bytes += fs.lstatSync(path.join(out, name)).size;
-      // pdf-shrink 在 TMPDIR 里先写临时 PDF，成功后才移动到 output，不能漏算这段磁盘占用。
-      for (const name of fs.readdirSync(j.work)) if (!/^input-\d+\.pdf$/.test(name) && name !== "selection.pdf" && fs.lstatSync(path.join(j.work, name)).isFile()) bytes += fs.lstatSync(path.join(j.work, name)).size;
+      let outNames = [];
+      try { outNames = fs.readdirSync(out); } catch (e) { if (!e || e.code !== "ENOENT") throw e; }
+      for (const name of outNames) bytes += statSize(path.join(out, name));
+      // pdf-shrink 在 TMPDIR 里先写临时 PDF，成功后才移动到 output，不能漏算这段磁盘占用；子进程并发删临时文件时 ENOENT 忽略。
+      for (const name of fs.readdirSync(j.work)) if (!/^input-\d+\.pdf$/.test(name) && name !== "selection.pdf") bytes += statSize(path.join(j.work, name));
       if (bytes > MAX_OUTPUT) stop(j, "output-limit");
       const space = fs.statfsSync(j.work);
       if (space.bavail * space.bsize < 64 * 1024 ** 2) stop(j, "ENOSPC");
@@ -238,9 +244,15 @@ export async function routePdfTools(req, res, u, p) {
       const j = JOBS.get(u.searchParams.get("id"));
       return sendJson(res, j ? 200 : 404, j ? jobView(j) : { error: "not-found" });
     }
-    if (req.method === "POST" && p === "/api/pdf/start") return sendJson(res, 200, jobView(startPdfJob(JSON.parse((await readBodyBuf(req, 64 * 1024)).toString("utf8") || "{}"))));
+    if (req.method === "POST" && p === "/api/pdf/start") {
+      const b = await readJsonObj(req, res, 64 * 1024);
+      if (!b) return;
+      return sendJson(res, 200, jobView(startPdfJob(b)));
+    }
     if (req.method === "POST" && p === "/api/pdf/cancel") {
-      const b = JSON.parse((await readBodyBuf(req, 4096)).toString("utf8") || "{}"), j = JOBS.get(b.id);
+      const b = await readJsonObj(req, res, 4096);
+      if (!b) return;
+      const j = JOBS.get(b.id);
       if (!j) return sendJson(res, 404, { error: "not-found" });
       stop(j); return sendJson(res, 200, jobView(j));
     }

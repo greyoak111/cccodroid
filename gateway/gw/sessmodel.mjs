@@ -8,7 +8,7 @@
 import path from "node:path";
 import { CFG, log, tz } from "./config.mjs";
 import { isObj, loadState, saveState, stateUnread } from "./statefile.mjs";
-import { NEXT, readBody, sendJson } from "./http.mjs";
+import { NEXT, readJsonObj, sendJson } from "./http.mjs";
 import { PROVIDER, providerById } from "./providers.mjs";
 import { SETTINGS } from "./settings-store.mjs";
 import { cachedModels, effortLevelsOf, normEffort } from "./models.mjs";
@@ -127,8 +127,17 @@ export function effectiveModel(sid, projectId, over) {
     const want = model || pp.defaultModel, list = cachedModels(pp), mi = (want ? list.find((m) => m.id === want) : list[0]) || {};
     if (!effortLevelsOf(mi, pp).includes(effort)) effortRun = normEffort(mi, effort, pp) || "";
   }
+  const inhPp = (pdef.provider && providerById(pdef.provider)) || PROVIDER;
+  const inhModel = (inhPp.id === (pdef.provider || PROVIDER.id) ? pdef.model : "") || (inhPp.id === PROVIDER.id ? SETTINGS.model || "" : "");
+  const inhEffort = (pdef.effort || SETTINGS.effort) || "";
+  let inhEffortRun = inhEffort;
+  if (inhEffort && !inhPp.local) {
+    const want = inhModel || inhPp.defaultModel, list = cachedModels(inhPp), mi = (want ? list.find((m) => m.id === want) : list[0]) || {};
+    if (!effortLevelsOf(mi, inhPp).includes(inhEffort)) inhEffortRun = normEffort(mi, inhEffort, inhPp) || "";
+  }
   return { model, effort, effortRun, provider: pp.id, ownProvider: pp.id !== PROVIDER.id, own: !!r,
     defaultModel: pp.defaultModel || null,
+    inherited: { provider: inhPp.id, model: inhModel, defaultModel: inhPp.defaultModel || null, effort: inhEffort, effortRun: inhEffortRun },
     rec: r ? { model: r.model, effort: r.effort, provider: r.provider } : null };   // 原样的记录：null 的字段是「跟随默认」
 }
 
@@ -143,8 +152,8 @@ export async function routeSessModel(req, res, u, p) {
     return sendJson(res, 200, effectiveModel(q("id") || "", q("project"), { provider: q("provider"), model: q("model"), effort: q("effort") }));
   }
   if (req.method === "POST") {
-    let b = {};
-    try { b = JSON.parse((await readBody(req)) || "{}"); } catch {}
+    const b = await readJsonObj(req, res);
+    if (!b) return;
     const patch = {};
     if (typeof b.model === "string") patch.model = b.model.trim().slice(0, 200);
     if (typeof b.effort === "string") patch.effort = b.effort.trim().slice(0, 20);
