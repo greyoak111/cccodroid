@@ -316,7 +316,7 @@
       // 没有对应构建时说明原因，并给「检查更新」：索引可能还没拉到（0.6.10 审计 195-I.7）
       if (c.state === "outdated" && !c.available) desc += '<div class="tiny warn">' + t("工具包更新过，组件库里暂时没有适配当前工具包的版本；先更新工具包，或点「检查更新」重新拉一次清单。") + "</div>";
       if (miss.length && c.state !== "ok") desc += '<div class="tiny warn">' + t("要先装：{names}", { names: listOf(miss) }) + "</div>";
-      if (webUrl(c.homepage) && c.state !== "ok") desc += '<div class="tiny"><a class="weblink" href="' + esc(c.homepage) + '">' + esc(c.homepage) + "</a></div>";
+      if (webUrl(c.homepage) && c.state !== "ok") desc += '<div class="tiny"><a class="weblink" href="' + esc(c.homepage) + '" target="_blank" rel="noopener noreferrer">' + esc(c.homepage) + "</a></div>";
       if (c.state === "ok" && c.bin.length) desc += '<div class="tiny">' + t("命令：") + " " + c.bin.map((b) => "<code>" + esc(b) + "</code>").join(" ") + "</div>";
       if (c.id === "gh" && c.state === "ok") desc += '<div class="gh-auth" id="gh-auth">' + ghAuth.html + "</div>";
       if (c.id === "llama-cpp" && c.state === "ok") desc += '<details class="llm-dl" id="llm-dl"><summary>' + t("下载模型") + '</summary><div id="llm-dl-body"></div></details>';
@@ -1881,14 +1881,14 @@
     const act = b.dataset.uc;
     // 发行版把指令经合成插件交给 Claude，实际名字是 /user:<名字>；插入裸名会展开不了（195-J.6）
     // 插到光标处，别把还没发的草稿整个盖掉（196 输入框域；insertAtCursor 是输入框统一入口）
-    if (act === "use" && c) { closePage(); insertAtCursor((UC.data.sealed ? "/user:" : "/") + c.name); inputEl.focus(); return; }
+    if (act === "use" && c) { closePage(); insertAtCursor((UC.data && UC.data.sealed ? "/user:" : "/") + c.name); inputEl.focus(); return; }
     if (act === "edit" && c) { if (UC.saving) return; return ucForm(c); }
     if (act === "del" && c) {
       if (UC.saving || b.disabled) return;
       if (!confirm(t("删除指令 /{name}？", { name: c.name }))) return;
       UC.saving = true; b.disabled = true;
       try {
-        const r = await post("/api/commands/del", { scope: UC.scope, dir: UC.data.workspace, name: c.name }).catch((err) => ({ ok: false, message: err.message }));
+        const r = await post("/api/commands/del", { scope: UC.scope, dir: UC.data?.workspace || view.cwd || "", name: c.name }).catch((err) => ({ ok: false, message: err.message }));
         if (!r.ok) return toast(r.message, true);
         if (MO.on() && it.animate) await it.animate([{ opacity: 1, transform: "none" }, { opacity: 0, transform: `translateX(${MO.rtl() ? 24 : -24}px)` }], { duration: 155, easing: "cubic-bezier(.4,0,1,1)", fill: "forwards" }).finished.catch(() => {});
         await loadExtCmds(); loadCaps();
@@ -1899,7 +1899,7 @@
     if (act === "f-save") {
       if (UC.saving || b.disabled) return;
       const f = $("cmd-form"), q = (k) => f.querySelector(`[data-f="${k}"]`).value;
-      const body = { scope: UC.scope, dir: UC.data.workspace, name: q("name").trim().replace(/^\//, ""), description: q("description"), hint: q("hint"), body: q("body") };
+      const body = { scope: UC.scope, dir: UC.data?.workspace || view.cwd || "", name: q("name").trim().replace(/^\//, ""), description: q("description"), hint: q("hint"), body: q("body") };
       if (UC.edit) { if (UC.edit !== body.name) body.oldName = UC.edit; } else body.fresh = true;
       UC.saving = true; b.disabled = true;
       try {

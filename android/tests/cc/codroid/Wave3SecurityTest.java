@@ -122,7 +122,7 @@ public final class Wave3SecurityTest {
             check("4.4 " + op + " allowed for gateway in foreground", Priv.hostOpGateError(op, true, true) == null);
         }
         for (String op : new String[]{
-            "upd_apply", "upd_verify", "upd_repair", "keepalive",
+            "upd_apply", "upd_verify", "upd_repair", "keepalive", "noask",
             "shz_install", "shz_autostart", "shz_repair", "shz_pair",
             "shz_adb_keepalive", "shz_split_settings",
             "island_set", "island_preview", "island_promo_settings", "island_overlay_settings",

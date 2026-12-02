@@ -130,16 +130,19 @@
       if (!d.instrErr && draft) { ta.value = (d.instr ? d.instr.replace(/\n+$/, "") + "\n\n" : "") + draft; syncSave(); }
     }
   }
+  function leaveProjectDetail() {
+    const box = $("tab-projects");
+    // 指令改过还没保存：先问一句，别点返回或按系统返回键就静默丢掉（195-K.7）
+    const ta0 = box && box.querySelector(".pj-instr");
+    if (ta0 && !ta0.readOnly && ta0.value !== ((PJ.detail && PJ.detail.instr) || "") &&
+        !confirm(t("项目指令还没保存，返回会丢掉这次修改。确定返回？"))) return false;
+    PJ.cur = null; PJ.detail = null; renderProjects();
+    return true;
+  }
   $("tab-projects").addEventListener("click", async (e) => {
     const box = $("tab-projects");
     const a = e.target.closest("[data-a]")?.dataset.a;
-    if (a === "back") {
-      // 指令改过还没保存：先问一句，别点返回就静默丢掉（195-K.7）
-      const ta0 = box.querySelector(".pj-instr");
-      if (ta0 && !ta0.readOnly && ta0.value !== ((PJ.detail && PJ.detail.instr) || "") &&
-          !confirm(t("项目指令还没保存，返回会丢掉这次修改。确定返回？"))) return;
-      PJ.cur = null; PJ.detail = null; return renderProjects();
-    }
+    if (a === "back") return leaveProjectDetail();
     if (a === "new") return newProjectDlg();
     if (a === "pj-retry") { PJ.err = ""; renderProjects(); return loadProjects(); }
     const card = e.target.closest("[data-pj]"); if (card) return openProject(card.dataset.pj);

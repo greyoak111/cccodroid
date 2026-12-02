@@ -1142,7 +1142,12 @@
       case "ag":             agApply(ev, av); break;
       case "sub_text":       TOOL_CARDS.get(ev.parent)?.subText?.(ev.text); break;
       case "sub_progress":   TOOL_CARDS.get(ev.parent)?.subProgress?.(ev.desc); break;
-      case "sub_done":       TOOL_CARDS.get(ev.parent)?.subDone?.(ev.status); break;
+      case "sub_done": {
+        const tc = TOOL_CARDS.get(ev.parent);
+        if (tc?.subDone) tc.subDone(ev.status);
+        else if (ev.parent && typeof SUB_DONE_PENDING !== "undefined") SUB_DONE_PENDING.set(ev.parent, ev.status);
+        break;
+      }
       case "tool_result":
         if (ev.parent && !TOOL_CARDS.get(ev.parent)) break;   // 同上：父卡不在，结果也不攒进待贴表
         toolResult(ev.id, ev.ok, ev.text); av.toolDone(ev.id); queueToolFollow(); break;
@@ -1418,16 +1423,25 @@
     srv.queueAll = s.queue || [];
     if (s.maxParallel) srv.max = s.maxParallel;
     pickViewRun();
-    if (srv.run?.permMode) setPermChip(srv.run.permMode);   // 这一轮实际在用的模式，以网关为准（安全通告 GHSA-2w6p）
+    if (typeof setPermChip === "function") {
+      const wantMode = srv.run?.permMode || ((state?.safeMode || state?.settings?.safeMode) ? "default" : state?.settings?.permissionMode);
+      if (wantMode) setPermChip(wantMode);   // 这一轮实际在用的模式，以网关为准（安全通告 GHSA-2w6p）；切离覆盖会话时恢复默认（P1-34）
+    }
     refreshPlanActs();
     const busy = isBusy();
     syncPlaceholder();
     syncInterject();
     renderQueue();
     lineageRuns();
-    // 别的窗口（或网关那边）已经答掉的，这里也收起来
-    const livePerms = new Set((srv.run?.perms || []).map((p) => p.id));
-    for (const [id, it] of PERMS) if (!it.done && srv.run && it.runId === srv.run.id && !livePerms.has(id) && it.p.at < Date.now() - 1500) permDone(id, "gone");
+    // 别的窗口（或网关那边）已经答掉的，以及网关重启或已结束轮次遗留的未决确认卡全部清理（P1-33）
+    const liveRunIds = new Set(srv.runs.map((r) => r && r.id).filter(Boolean));
+    const allLivePerms = new Set(srv.runs.flatMap((r) => (r && Array.isArray(r.perms) ? r.perms : [])).map((p) => p && p.id).filter(Boolean));
+    const permCutoff = Date.now() - 1500;
+    const isHelloSnap = s.type === "hello";
+    for (const [id, it] of PERMS) {
+      if (it.done || allLivePerms.has(id)) continue;
+      if ((isHelloSnap && !liveRunIds.has(it.runId)) || !liveRunIds.has(it.runId) || (it.p?.at || 0) < permCutoff) permDone(id, "gone");
+    }
     // 网关权威快照里还在等确认、前端却漏收的卡片补画出来；非续传 hello 马上会 resetView + 整轮重放，留到 endReplay 补齐
     if (!(s.type === "hello" && !s.resume)) syncLivePerms();
     if (busy) setStatus(t("生成中…"), "live");

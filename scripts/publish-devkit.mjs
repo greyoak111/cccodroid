@@ -302,7 +302,13 @@ async function checkMirror() {
   }
   say(`  ✓ 镜像：3 个清单逐字节一致，${want.length} 个 gz 大小一致`);
   const gz = lockOf().gz.sha256;
-  const c = state.done.chromium || JSON.parse(await getBuf(`https://github.com/${REPO}/releases/download/components/components.json`)).components.chromium.builds.find((x) => x.base === gz);
+  let c = state.done.chromium;
+  if (!c) {
+    const cBody = await getBuf(`https://github.com/${REPO}/releases/download/components/components.json`);
+    const cSig = (await getBuf(`https://github.com/${REPO}/releases/download/components/components.json.sig`)).toString();
+    if (!verifySig(cBody, cSig)) fail("预置组件索引验签失败");
+    c = JSON.parse(cBody).components?.chromium?.builds?.find((x) => x.base === gz);
+  }
   if (!c) fail("预置索引里没有这版工具包的浏览器，镜像也就无从核起");
   {
     const n = +(await get(`${DL}/components/official/${c.asset}`, "HEAD")).headers.get("content-length");

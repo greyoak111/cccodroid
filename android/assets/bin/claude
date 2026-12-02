@@ -15,10 +15,37 @@ PRE=${CCAPP_GLIBC_PRELOAD:-${CCAPP_CLAUDE_PRELOAD:-${CCAPP_NATIVE_LIB:-/nonexist
 # 应用内终端：网关把这家的密钥放在 0600 私有文件里、只给路径（不进环境变量），照网关起 claude 的办法交给 apiKeyHelper。
 # 放在最前面：用户自己再带 --settings 时，以用户的为准（claude 只认最后一个 --settings）；在会话里让 Claude 这样起，guard 会先问
 # 路径要拼进 JSON 和 shell 命令：只收普通字符（网关给的路径都是这样），带引号之类的不用（审查 v0.5.9 D7）
+# 统一解析可用的 node 执行方式：targetSdk 36 (W^X) 下无 LD_PRELOAD 时优先走 loader-bin 或经 linker64 启动
+run_node() {
+  if [ "$CCAPP_EXEC" = "loader" ] && [ -n "$CCAPP_LOADER_BIN" ] && [ -e "$CCAPP_LOADER_BIN/node" ]; then
+    "$CCAPP_LOADER_BIN/node" "$@"
+    return $?
+  fi
+  if [ -n "$PREFIX" ] && [ -f "$PREFIX/bin/node" ]; then
+    if [ "$CCAPP_EXEC" = "loader" ] && [ -z "$LD_PRELOAD" ] && [ -e /system/bin/linker64 ]; then
+      /system/bin/linker64 "$PREFIX/bin/node" "$@"
+    else
+      "$PREFIX/bin/node" "$@"
+    fi
+    return $?
+  fi
+  _n=$(command -v node 2>/dev/null || true)
+  if [ -n "$_n" ]; then
+    "$_n" "$@"
+    return $?
+  fi
+  return 127
+}
+APP_DIR=$(cd "$(dirname "$0")/.." 2>/dev/null && pwd)
+REAL_HOME="$HOME"
+if [ "$(basename "$APP_DIR")" = "app" ] && [ -d "$APP_DIR/../home" ] && { [ -e "$APP_DIR/FILES" ] || [ -e "$APP_DIR/EDITION" ]; }; then
+  REAL_HOME=$(cd "$APP_DIR/../home" 2>/dev/null && pwd)
+fi
+REAL_BIN="$REAL_HOME/.local/share/cccodroid/claude/current/claude"
 S=
-G=$(cd "$(dirname "$0")/.." 2>/dev/null && pwd)/guard/cc-guard.mjs
+G="$APP_DIR/guard/cc-guard.mjs"
 case "$G" in
-  /*/guard/cc-guard.mjs) case "$G" in *[!A-Za-z0-9._/-]*) ;; *) [ -r "$G" ] && S="\"disableAllHooks\":false,\"hooks\":{\"PreToolUse\":[{\"matcher\":\"Bash|Read|Edit|Write|MultiEdit|NotebookEdit|Grep|Glob|mcp__device__.*\",\"hooks\":[{\"type\":\"command\",\"command\":\"node '$G'\",\"timeout\":10}]}]}" ;; esac ;;
+  /*/guard/cc-guard.mjs) case "$G" in *[!A-Za-z0-9._/-]*) ;; *) [ -r "$G" ] && S="\"disableAllHooks\":false,\"hooks\":{\"PreToolUse\":[{\"matcher\":\"Bash|Read|Edit|Write|MultiEdit|NotebookEdit|Grep|Glob|mcp__?device__?.*\",\"hooks\":[{\"type\":\"command\",\"command\":\"node '$G'\",\"timeout\":10}]}]}" ;; esac ;;
 esac
 case "$CCAPP_KEY_FILE" in
   ""|*[!A-Za-z0-9._/-]*) ;;
@@ -26,7 +53,7 @@ case "$CCAPP_KEY_FILE" in
 esac
 # 会话保留期（见 gateway/gw/retention.mjs）：claude 缺省 30 天就把会话连同附属数据删掉，项目目录的 settings.json 写个小数字还会压过用户级的。
 # 这里照用户级设置里的值（没写、写的不是 1 到 9 位的正整数就按 36500 天）经 --settings 带上，项目设置压不过它
-R=$(sed -n 's/.*"cleanupPeriodDays"[[:space:]]*:[[:space:]]*\([0-9][0-9]*\).*/\1/p' "$HOME/.claude/settings.json" 2>/dev/null | head -n 1)
+R=$(sed -n 's/.*"cleanupPeriodDays"[[:space:]]*:[[:space:]]*\([0-9][0-9]*\).*/\1/p' "$REAL_HOME/.claude/settings.json" 2>/dev/null | head -n 1)
 case "$R" in ""|0*|??????????*) R=36500 ;; esac
 S="${S:+$S,}\"cleanupPeriodDays\":$R"
 # 发行版封口（见 gateway/gw/edition.mjs）：用户级 / 项目级的 Claude Code 配置不让 claude 自己读，由 guard/cc-seal.mjs 检查后经旗标回填；
@@ -35,10 +62,10 @@ SEALED=1
 if [ "$SEALED" = 1 ]; then
   unset CLAUDE_CONFIG_DIR CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE_MD CLAUDE_COWORK_MEMORY_PATH_OVERRIDE CLAUDE_CODE_DISABLE_AUTO_MEMORY \
     CLAUDE_CODE_USE_COWORK_PLUGINS CLAUDE_CODE_PLUGIN_SEED_DIR CLAUDE_CODE_MANAGED_SETTINGS_PATH
-  SEAL=$(cd "$(dirname "$0")/.." 2>/dev/null && pwd)/guard/cc-seal.mjs
+  SEAL="$APP_DIR/guard/cc-seal.mjs"
   [ -r "$SEAL" ] || { echo "cccodroid: guard/cc-seal.mjs missing" >&2; exit 2; }
-  if [ -n "$S" ]; then OUT=$(node "$SEAL" "$PWD" -- --settings "{$S}" -- "$@") || exit $?
-  else OUT=$(node "$SEAL" "$PWD" -- -- "$@") || exit $?; fi
+  if [ -n "$S" ]; then OUT=$(run_node "$SEAL" --bin "$REAL_BIN" "$PWD" -- --settings "{$S}" -- "$@") || exit $?
+  else OUT=$(run_node "$SEAL" --bin "$REAL_BIN" "$PWD" -- -- "$@") || exit $?; fi
   eval "set -- $OUT"
 else
   [ -n "$S" ] && set -- --settings "{$S}" "$@"
@@ -46,4 +73,4 @@ fi
 # 清掉 LD_PRELOAD：shell 里的 termux-exec 是 bionic 库，glibc 进程继承到它会直接起不来。
 unset LD_PRELOAD
 exec "${CCAPP_LD:-$PREFIX/glibc/lib/ld-linux-aarch64.so.1}" --library-path "$PREFIX/glibc/lib" ${PRE:+--preload "$PRE"} \
-  "$HOME/.local/share/cccodroid/claude/current/claude" "$@"
+  "$REAL_BIN" "$@"

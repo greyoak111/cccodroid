@@ -29,11 +29,11 @@ if [ -d "$P" ]; then
 else
   # cccodroid 终端（作者 11-05 起在开发版里发版）：工具都在 PATH，钥匙与 android.jar 在 ~/.bldtools
   B=${BLDTOOLS:-$HOME/.bldtools}
-  # 原生小库优先用旧开发端搬来的 GCC 10（~/.bldtools/cc4），产物和以前逐字节一致；没有才用 clang
-  if [ -f "$B/cc4" ]; then CC_ANDROID=${CC_ANDROID:-$B/cc4}; else CC_ANDROID=${CC_ANDROID:-cc}; fi
+  # 原生小库优先用旧开发端搬来的 GCC 10（~/.bldtools/cc4），产物和以前逐字节一致；targetSdk 35/36 宿主下非 PIE cc4 会报 e_type: 2，探活不过自动退回 clang
+  if [ -f "$B/cc4" ] && "$B/cc4" -dumpversion >/dev/null 2>&1; then CC_ANDROID=${CC_ANDROID:-$B/cc4}; else CC_ANDROID=${CC_ANDROID:-cc}; fi
   # 旧开发端搬来的 JDK 17 与 d8.jar（~/.bldtools/jdk17）：javac 21 编出的 dex 不同，用它才和以前的包逐字节一致
   K=$B/jdk17
-  if [ -f "$K/java-17-openjdk/bin/javac" ]; then
+  if [ -f "$K/java-17-openjdk/bin/javac" ] && env LD_LIBRARY_PATH="$K/prefixlib" "$K/java-17-openjdk/bin/javac" -version >/dev/null 2>&1; then
     JAVAC=${JAVAC:-"env LD_LIBRARY_PATH=$K/prefixlib $K/java-17-openjdk/bin/javac"}
     D8=${D8:-"env LD_LIBRARY_PATH=$K/prefixlib $K/java-17-openjdk/bin/java -cp $K/d8.jar com.android.tools.r8.D8"}
   else

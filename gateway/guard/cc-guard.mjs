@@ -195,7 +195,7 @@ export function runHook() {
     r = judge(ev.tool_name, ev.tool_input);
   } catch (e) { r = { cat: "error", what: "guard error: " + String(e && e.message || e).slice(0, 80) }; }
   try { if (r) ask(r); }
-  catch (e) { process.stderr.write("cccodroid-guard write error: " + String(e?.message || e) + "\n"); process.exit(1); }
+  catch (e) { process.stderr.write("cccodroid-guard write error: " + String(e?.message || e) + "\n"); process.exit(2); }
   process.exit(0);
 }
 if (process.argv[1] && import.meta.url.endsWith(process.argv[1].split("/").pop())) runHook();

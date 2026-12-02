@@ -302,11 +302,15 @@ final class Consent {
     }
 
     private static void verifyGrant(Activity a, VerifiedGrant request, Signature signature) {
+        boolean abort = false;
         synchronized (LOCK) {
             if (signature == null || verifiedGrant != request || !request.current.getAsBoolean() || a.isFinishing() || a.isDestroyed()) {
-                finishVerifiedGrant(a, request, false);
-                return;
+                abort = true;
             }
+        }
+        if (abort) {
+            finishVerifiedGrant(a, request, false);
+            return;
         }
         try {
             BiometricPrompt prompt = new BiometricPrompt.Builder(a)

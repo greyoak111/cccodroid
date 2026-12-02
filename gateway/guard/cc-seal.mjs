@@ -9,13 +9,29 @@ import path from "node:path";
 import { spawnSync } from "node:child_process";
 // stdout 只放结果：网关模块的日志改走 stderr（先改再加载模块）
 console.log = (...a) => process.stderr.write(a.join(" ") + "\n");
+// 发行部署布局下在动态加载 gw/* 前就将 HOME / CCAPP_HOME 锁死到不可变的应用私有 home，
+// 防止终端里改 HOME / CCAPP_HOME 让 CFG.home、sealPrepare() 或 install-claude.mjs --recheck 读到伪造目录
+const HERE = path.resolve(import.meta.dirname, "..");
+const siblingHome = path.basename(HERE) === "app" ? path.resolve(HERE, "..", "home") : "";
+const deployedApp = Boolean(siblingHome && fs.existsSync(siblingHome)
+  && (fs.existsSync(path.join(HERE, "FILES")) || fs.existsSync(path.join(HERE, "EDITION"))));
+if (deployedApp) {
+  process.env.HOME = siblingHome;
+  delete process.env.CCAPP_HOME;
+}
 const { sealArgv, sealed } = await import("../gw/edition.mjs");
 const { sealBlockMessage, sealPrepare } = await import("../gw/seal.mjs");
-const { tr, tz, HERE } = await import("../gw/config.mjs");
+const { tr, tz } = await import("../gw/config.mjs");
 const { readSmallFile } = await import("../gw/saferead.mjs");
 
 const q = (s) => "'" + String(s).replace(/'/g, "'\\''") + "'";
-const argv = process.argv.slice(2);
+let argv = process.argv.slice(2);
+let reqBin = "";
+if (argv[0] === "--bin") {
+  if (argv.length < 2 || !argv[1]) { process.stderr.write("cc-seal: bad arguments\n"); process.exit(2); }
+  reqBin = argv[1];
+  argv = argv.slice(2);
+}
 const cwd = argv[0] || process.cwd();
 const i1 = argv.indexOf("--", 1), i2 = argv.indexOf("--", i1 + 1);
 if (i1 < 0 || i2 < 0) { process.stderr.write("cc-seal: bad arguments\n"); process.exit(2); }
@@ -26,15 +42,21 @@ if (!sealed()) { process.stdout.write([...ours, ...user].map(q).join(" ") + "\n"
 
 // claude 程序本身：和网关起的一样（gw/claudeseal.mjs），没有 Anthropic 签名清单、或和清单对不上就不起（fail-closed）；管理子命令也一样，跑的是同一个程序。
 // 没清单的当场补核一次（install-claude.mjs --recheck，联网取官方清单），输出走 stderr，stdout 只放结果
-const siblingHome = path.basename(HERE) === "app" ? path.resolve(HERE, "..", "home") : "";
-const deployedApp = Boolean(siblingHome && fs.existsSync(siblingHome)
-  && (fs.existsSync(path.join(HERE, "FILES")) || fs.existsSync(path.join(HERE, "EDITION"))));
 const home = deployedApp ? siblingHome : (process.env.HOME || "/nonexistent");
 {
   const { claudeSeal } = await import("../gw/claudeseal.mjs");
-  // 和 bin/claude 最后 exec 的是同一条路径：发行部署布局下以随包目录推算出的应用私有 home 为不可变锚点，
-  // 防止终端里改 HOME / CCAPP_HOME 伪造镜像路径与 manifest 绕过核验；非部署/测试环境回退 process.env.HOME
+  // 和 bin/claude 最后 exec 的必须是同一个真实 inode（Check-vs-Exec 强一致）
   const BIN = path.join(home, ".local", "share", "cccodroid", "claude", "current", "claude");
+  if (reqBin) {
+    let realReq = "", realDef = "";
+    try { realReq = fs.realpathSync(reqBin); } catch {}
+    try { realDef = fs.realpathSync(BIN); } catch {}
+    if (!realReq || !realDef || realReq !== realDef) {
+      const m = tz("Claude Code 程序核验没过，这次没有运行：{why}", { why: "untrusted binary path override" });
+      process.stderr.write("cccodroid: " + m + "\ncccodroid: " + tr("en", m) + "\n");
+      process.exit(4);
+    }
+  }
   const check = () => claudeSeal(BIN, { force: true, home }).catch((e) => ({ ok: false, why: e.message }));
   let cs = await check();
   const inst = path.join(HERE, "scripts", "install-claude.mjs");

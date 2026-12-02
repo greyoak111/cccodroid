@@ -300,7 +300,7 @@ export function ucAppWrote(prefixes, before, keys) {
 }
 
 // 第一次检查（升级上来、还没有记录）：这些直接进每次对话、或者会自己运行的（插件本体带钩子、MCP），先给用户看一眼；其余的（skill、命令…）直接认下
-const STRONG = (rel) => rel === ".claude/CLAUDE.md" || rel.startsWith(".claude/rules/") || rel.startsWith(".claude/output-styles/") || rel.startsWith(".claude/plugins/") || isJsonPart(rel);
+const STRONG = (rel) => rel === ".claude/CLAUDE.md" || rel.startsWith(".claude/rules/") || rel.startsWith(".claude/output-styles/") || rel.startsWith(".claude/hooks/") || rel.startsWith(".claude/plugins/") || isJsonPart(rel);
 
 // ── 归因：哪一轮运行期间改的 ──
 const SNAP = new Map();      // runId → Map(rel → h)
@@ -424,8 +424,30 @@ export function ucKeep(rels, ticket) {
   return stale;
 }
 
+function assertNoSymlinkChain(root, targetDir) {
+  const rootNorm = path.resolve(root);
+  const dirNorm = path.resolve(targetDir);
+  if (dirNorm !== rootNorm && !dirNorm.startsWith(rootNorm + path.sep)) throw new Error("path outside home");
+  let cur = rootNorm;
+  const rel = path.relative(rootNorm, dirNorm);
+  if (!rel) return;
+  for (const seg of rel.split(path.sep)) {
+    if (!seg) continue;
+    cur = path.join(cur, seg);
+    try {
+      if (fs.lstatSync(cur).isSymbolicLink()) throw new Error("symlink parent blocked: " + cur);
+    } catch (e) {
+      if (e && e.code === "ENOENT") continue;
+      throw e;
+    }
+  }
+}
+
 function writeAtomic(abs, data, mode = 0o600) {
-  fs.mkdirSync(path.dirname(abs), { recursive: true });
+  const parent = path.dirname(abs);
+  assertNoSymlinkChain(CFG.home, parent);
+  fs.mkdirSync(parent, { recursive: true });
+  assertNoSymlinkChain(CFG.home, parent);
   const tmp = abs + ".ccapp-" + process.pid + "-" + crypto.randomBytes(6).toString("hex");
   let fd = null;
   try {

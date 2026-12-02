@@ -119,6 +119,36 @@
   const navPins = () => { const p = uiGet("navPins", "cc.navPins"); if (Array.isArray(p)) return NAV_ITEMS.filter((k) => p.includes(k)); return ["sessions", "projects", "lineage", "sched"]; };
   document.addEventListener("cc:ui", (e) => { if (e.detail.key === "navPins") renderSideNav(); });
   var navEdit = false;
+  let sidePressing = false, sidePressT = 0, sidePendNav = false, sidePendRecent = false;
+  const flushSidePending = () => {
+    if (sidePressing || (!sidePendNav && !sidePendRecent)) return;
+    const dn = sidePendNav, dr = sidePendRecent;
+    sidePendNav = sidePendRecent = false;
+    if (dn) renderSideNav();
+    if (dr) renderSideRecent();
+  };
+  const endSidePress = (delay = 0) => {
+    if (!sidePressing) return;
+    clearTimeout(sidePressT);
+    if (delay > 0) {
+      sidePressT = setTimeout(() => endSidePress(0), delay);
+      return;
+    }
+    sidePressing = false;
+    sidePressT = 0;
+    if (sidePendNav || sidePendRecent) setTimeout(flushSidePending, 0);
+  };
+  const sideScrollEl = $("side-scroll");
+  if (sideScrollEl) {
+    sideScrollEl.addEventListener("pointerdown", () => {
+      sidePressing = true;
+      clearTimeout(sidePressT);
+      sidePressT = setTimeout(() => endSidePress(0), 600);
+    }, { capture: true, passive: true });
+    sideScrollEl.addEventListener("click", () => { if (sidePressing) endSidePress(0); }, { capture: true, passive: true });
+    addEventListener("pointerup", () => endSidePress(80), { capture: true, passive: true });
+    addEventListener("pointercancel", () => endSidePress(0), { capture: true, passive: true });
+  }
   function renderSideNav() {
     const nav = $("side-nav"); if (!nav) return;
     const pins = navPins(), more = localStorage.getItem("cc.navMore") === "1";
@@ -135,7 +165,10 @@
       else h += rest.map(item).join("") + `<button class="nav-edit" data-nav="edit">${esc(t("自定常驻项…"))}</button>`;
       h += "</div>";
     }
-    nav.innerHTML = h;
+    if (nav._html !== h) {
+      if (sidePressing) sidePendNav = true;
+      else { nav._html = h; nav.innerHTML = h; }
+    }
     $("side-acct")?.classList.toggle("on", !!setOpen);
   }
   $("side-nav").addEventListener("click", (e) => {
@@ -385,7 +418,7 @@
     const row = (x) => `<button class="sr-item${x.id === view.sessionId ? " on" : ""}" data-sid="${esc(x.id)}" title="${esc(x.title)}">${ask.has(x.id) ? '<i class="sr-dot ask"></i>' : live.has(x.id) ? '<i class="sr-dot"></i>' : intr.has(x.id) ? `<i class="sr-dot intr" title="${esc(t("已中断"))}"></i>` : idle.has(x.id) ? `<i class="sr-dot idle" title="${esc(t("后台任务在跑"))}"></i>` : ""}<span>${esc(x.title)}</span></button>`;
     // 没建会话的草稿入口（#172）：停在确认卡上的、排着的、待重发的，会话列表里都没有，统一从这里进
     const drafts = dr.n ? `<button class="sr-item sr-drafts" data-drafts>${dr.ask ? '<i class="sr-dot ask"></i>' : dr.live ? '<i class="sr-dot"></i>' : '<i class="sr-dot intr"></i>'}<span>${esc(t("未保存的新对话"))}</span><em>${dr.n}</em></button>` : "";
-    box.innerHTML = drafts + (list.length
+    const html = drafts + (list.length
       ? groups.filter(([, l]) => l.length).map(([g, l, k]) => {
           // 分组可以收起：点标题切换，收起时标出有几个；记在本机
           const shut = folds().has(k);
@@ -394,6 +427,10 @@
         }).join("")
         + `<div class="sr-hint">${esc(t("长按会话：置顶、重命名、导出、删除"))}</div>`
       : `<div class="sr-empty">${esc(state.sessErr ? t("会话列表没读到：{msg}", { msg: state.sessErr }) : t("还没有历史会话。"))}</div>`);
+    if (box._html === html) return;
+    if (sidePressing) { sidePendRecent = true; return; }
+    box._html = html;
+    box.innerHTML = html;
   }
   $("side-scroll").addEventListener("scroll", (e) => e.target.classList.toggle("scrolled", e.target.scrollTop > 2), { passive: true });
   $("side-recent").addEventListener("click", (e) => {

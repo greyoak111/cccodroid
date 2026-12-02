@@ -20,9 +20,32 @@ import crypto from "node:crypto";
 import { spawn, spawnSync } from "node:child_process";
 import { ANTHROPIC_KEYS, rsaKeys, verifyDetached } from "../bin/pgp.mjs";     // 正本在 devkit/pgp.mjs，打包时拷进 app/bin
 
-const OFFICIAL = process.env.CCODROID_CLAUDE_OFFICIAL || "https://downloads.claude.ai/claude-code-releases";   // 两个变量只给测试换地址用
+const say = (s) => console.log(s);
+const die = (s) => { console.log("✗ " + s); process.exit(1); };
+const IS_TEST = process.env.CCAPP_TEST === "1";
+const LOOPBACK_HOSTS = new Set(["127.0.0.1", "localhost", "::1", "[::1]"]);
+function resolveTrustedUrl(raw, defaultUrl, allowedOrigins, label) {
+  if (!raw) return defaultUrl;
+  let u;
+  try { u = new URL(raw); } catch { die(`无效的 ${label} URL：${raw}`); }
+  if (u.username || u.password) die(`拒绝含凭据的 ${label}：${raw}`);
+  if (u.protocol === "https:" && allowedOrigins.includes(u.origin)) return raw.replace(/\/+$/, "");
+  if (IS_TEST) {
+    if ((u.protocol === "http:" || u.protocol === "https:") && LOOPBACK_HOSTS.has(u.hostname.toLowerCase())) return raw.replace(/\/+$/, "");
+    die(`测试模式下只放行本地回环地址的 ${label}：${raw}`);
+  }
+  die(`拒绝不受信任的 ${label}：${raw}`);
+}
+
+const OFFICIAL = resolveTrustedUrl(
+  process.env.CCODROID_CLAUDE_OFFICIAL,
+  "https://downloads.claude.ai/claude-code-releases",
+  ["https://downloads.claude.ai"],
+  "CCODROID_CLAUDE_OFFICIAL",
+);
 // 清单镜像两条线：cccodroid.net 走 Cloudflare，dl.cccodroid.net 直连服务器（国内有的网络只通其中一条）
-const MIRRORS = process.env.CCODROID_CLAUDE_MIRROR ? [["cccodroid.net 镜像", process.env.CCODROID_CLAUDE_MIRROR]]
+const MIRRORS = process.env.CCODROID_CLAUDE_MIRROR
+  ? [["cccodroid.net 镜像", resolveTrustedUrl(process.env.CCODROID_CLAUDE_MIRROR, "https://cccodroid.net/claude-code", ["https://cccodroid.net", "https://dl.cccodroid.net"], "CCODROID_CLAUDE_MIRROR")]]
   : [["cccodroid.net 镜像", "https://cccodroid.net/claude-code"], ["dl.cccodroid.net 镜像", "https://dl.cccodroid.net/claude-code"]];
 const PKG = "@anthropic-ai/claude-code-linux-arm64", PLATFORM = "linux-arm64";
 const REGISTRIES = [
@@ -38,8 +61,48 @@ const CURL = PREFIX ? path.join(PREFIX, "bin", "curl") : "curl";
 const TAR = PREFIX ? path.join(PREFIX, "bin", "tar") : "tar";
 const DEST = path.join(process.env.HOME, ".local/share/cccodroid/claude");
 const CHANNEL = process.argv[2] || "stable";
-const say = (s) => console.log(s);
-const die = (s) => { console.log("✗ " + s); process.exit(1); };
+
+function canLinkerFor(bin) {
+  return process.env.CCAPP_EXEC === "loader" && bin.startsWith("/") && !bin.startsWith("/system/") && fs.existsSync("/system/bin/linker64");
+}
+function spawnBin(bin, args, opts = {}) {
+  const canLinker = canLinkerFor(bin);
+  const withLinker = () => {
+    const env = { ...(opts.env || process.env), TERMUX_EXEC__PROC_SELF_EXE: bin };
+    return spawnSync("/system/bin/linker64", [bin, ...args], { ...opts, env });
+  };
+  if (canLinker && !((opts.env || process.env).LD_PRELOAD)) return withLinker();
+  const r = spawnSync(bin, args, opts);
+  if ((r.error?.code === "EACCES" || (r.status !== 0 && r.error)) && canLinker) return withLinker();
+  return r;
+}
+function spawnAsyncBin(bin, args, opts = {}) {
+  if (canLinkerFor(bin) && !((opts.env || process.env).LD_PRELOAD)) {
+    const env = { ...(opts.env || process.env), TERMUX_EXEC__PROC_SELF_EXE: bin };
+    return spawn("/system/bin/linker64", [bin, ...args], { ...opts, env });
+  }
+  return spawn(bin, args, opts);
+}
+const protoArgs = (u) => String(u || "").startsWith("http://") && IS_TEST ? [] : ["--proto", "=https", "--proto-redir", "=https"];
+function writeAtomicFile(file, data, mode = 0o600) {
+  const tmp = file + ".tmp." + process.pid + "." + crypto.randomBytes(6).toString("hex");
+  let fd = null;
+  try {
+    fd = fs.openSync(tmp, fs.constants.O_WRONLY | fs.constants.O_CREAT | fs.constants.O_EXCL | fs.constants.O_NOFOLLOW, mode);
+    fs.writeFileSync(fd, data);
+    fs.fsyncSync(fd);
+    fs.closeSync(fd); fd = null;
+    fs.renameSync(tmp, file);
+  } catch (e) {
+    if (fd != null) try { fs.closeSync(fd); } catch {}
+    try { fs.rmSync(tmp, { force: true }); } catch {}
+    throw e;
+  }
+}
+function fsyncFile(file) {
+  let fd = null;
+  try { fd = fs.openSync(file, "r+"); fs.fsyncSync(fd); } catch {} finally { if (fd != null) try { fs.closeSync(fd); } catch {} }
+}
 
 
 // curl 退出码 → 人话（只认最常见的几种，其余报原码）；诊断包里靠它分清是断网、DNS、被墙还是证书
@@ -55,7 +118,7 @@ const why = (r) => {
 /** 小文件：curl 拿到内存，失败再试一次，还不行返回 null（不抛）；失败原因留在 lastWhy */
 function small(url, t = 20) {
   for (let i = 0; i < 2; i++) {
-    const r = spawnSync(CURL, ["-fsSL", "--proto", "=https", "--proto-redir", "=https", "--connect-timeout", "10", "--max-time", String(t), url], { maxBuffer: 32 << 20 });
+    const r = spawnBin(CURL, ["-fsSL", ...protoArgs(url), "--connect-timeout", "10", "--max-time", String(t), url], { maxBuffer: 32 << 20 });
     if (r.status === 0) { lastWhy = ""; return r.stdout; }
     lastWhy = why(r);
   }
@@ -79,13 +142,8 @@ const isElf = (f) => {
 function keepManifest(dir, raw) {
   if (!raw) return;
   try {
-    const wm = (name, buf) => {
-      const p = path.join(dir, name), tmp = p + ".tmp." + process.pid;
-      fs.writeFileSync(tmp, buf);
-      fs.renameSync(tmp, p);
-    };
-    wm("manifest.json", raw.m);
-    wm("manifest.json.sig", raw.sig);
+    writeAtomicFile(path.join(dir, "manifest.json"), raw.m);
+    writeAtomicFile(path.join(dir, "manifest.json.sig"), raw.sig);
   }
   catch (e) { say("  签名清单没存上：" + e.message); }
 }
@@ -102,7 +160,7 @@ if (CHANNEL === "--recheck") {
     const got = sha(path.join(dir, "claude"));
     if (got === m.sum) { fs.rmSync(mark, { force: true }); fs.rmSync(bad0, { force: true }); keepManifest(dir, m.raw); say(`✓ ${d}：与官方清单一致（${m.anchor}）`); }
     // 对不上也把官方清单存下：网关起 claude 前按它验，这一版就不再启动（DeepSeek 复核必修 3）
-    else { bad++; fs.writeFileSync(path.join(dir, ".mismatch"), got + "\n"); keepManifest(dir, m.raw); say(`✗ ${d}：与官方清单不符（期望 ${m.sum.slice(0, 12)}…，实得 ${got.slice(0, 12)}…）`); }
+    else { bad++; writeAtomicFile(path.join(dir, ".mismatch"), got + "\n"); keepManifest(dir, m.raw); say(`✗ ${d}：与官方清单不符（期望 ${m.sum.slice(0, 12)}…，实得 ${got.slice(0, 12)}…）`); }
   }
   process.exit(bad ? 3 : 0);
 }
@@ -200,9 +258,12 @@ else {
   // 分段并行下载（gw/pget.mjs，随网关一起装在 app/gw/）；找不到就照旧单线 curl -C -
   const PG = await import(new URL("../gw/pget.mjs", import.meta.url).href).catch(() => null);
 
-  const fetchTo = (url, file, total, label, exact) => PG ? PG.pget({ curl: CURL, url, file, total: exact ? total : 0,
+  const CURL_PGET = process.env.CCAPP_EXEC === "loader" && process.env.CCAPP_LOADER_BIN && fs.existsSync(path.join(process.env.CCAPP_LOADER_BIN, "curl"))
+    ? path.join(process.env.CCAPP_LOADER_BIN, "curl") : CURL;
+  const usePget = PG && !(canLinkerFor(CURL_PGET) && !process.env.LD_PRELOAD);
+  const fetchTo = (url, file, total, label, exact) => usePget ? PG.pget({ curl: CURL_PGET, url, file, total: exact ? total : 0,
     onProgress: (d) => console.log(`@progress ${d} ${total}`) }) : new Promise((resolve) => {
-    const c = spawn(CURL, ["-fsSL", "--proto", "=https", "--proto-redir", "=https", "--connect-timeout", "15", "--speed-limit", "20480", "--speed-time", "30", "-C", "-", "-o", file, url], { stdio: ["ignore", "ignore", "pipe"] });
+    const c = spawnAsyncBin(CURL, ["-fsSL", ...protoArgs(url), "--connect-timeout", "15", "--speed-limit", "20480", "--speed-time", "30", "-C", "-", "-o", file, url], { stdio: ["ignore", "ignore", "pipe"] });
     let err = ""; c.stderr.on("data", (d) => { err += d; });
     const tick = setInterval(() => console.log(`@progress ${size(file)} ${total}`), 2000);
     c.on("close", (code) => { clearInterval(tick); console.log(`@progress ${size(file)} ${total}`); resolve(code === 0 ? "" : (err.trim().split("\n").pop() || "curl " + code).replace(/^curl: \(\d+\) /, "")); });
@@ -218,7 +279,7 @@ else {
     else {
       if (!npmMeta()) continue;
       url = `${s.reg}/${PKG}/-/${NPM.file}`; file = tgz; tag(tgz, NPM.integrity);
-      const len = Number((spawnSync(CURL, ["-fsSIL", "--max-time", "15", url]).stdout || "").toString().match(/content-length:\s*(\d+)/gi)?.pop()?.split(":")[1]) || 0;
+      const len = Number((spawnBin(CURL, ["-fsSIL", ...protoArgs(url), "--max-time", "15", url]).stdout || "").toString().match(/content-length:\s*(\d+)/gi)?.pop()?.split(":")[1]) || 0;
       total = len || Math.round((SIZE || 250e6) * 0.45); s.exact = !!len;
     }
     say(`从${s.name}下载 ${Math.round(total / 1048576)} MB${size(file) ? `（续传，已有 ${Math.round(size(file) / 1048576)} MB）` : ""}…`);
@@ -230,23 +291,25 @@ else {
       const got = sha(raw);
       if (got !== SUM) { say(`  sha256 不符（期望 ${SUM.slice(0, 12)}…，实得 ${got.slice(0, 12)}…），丢掉换来源`); fs.rmSync(raw, { force: true }); continue; }
       if (!isElf(raw)) { say("  下载的文件不是有效 ELF 可执行程序，丢掉换来源"); fs.rmSync(raw, { force: true }); continue; }
+      fsyncFile(raw);
       fs.renameSync(raw, BIN);
     } else {
       const got = "sha512-" + sha(tgz, "sha512", "base64");
       if (got !== NPM.integrity) { say("  npm 包的 sha512 与签名记录不符，丢掉换来源"); fs.rmSync(tgz, { force: true }); continue; }
       const x = path.join(OUT, "x"); fs.rmSync(x, { recursive: true, force: true }); fs.mkdirSync(x);
-      const r = spawnSync(TAR, ["-xzf", tgz, "-C", x, "package/claude"]);
+      const r = spawnBin(TAR, ["-xzf", tgz, "-C", x, "package/claude"]);
       if (r.status !== 0 || !fs.existsSync(path.join(x, "package/claude"))) { say("  解包失败：" + String(r.stderr || "").trim()); fs.rmSync(tgz, { force: true }); continue; }
       const f = path.join(x, "package/claude");
       if (SUM) { const g = sha(f); if (g !== SUM) { say(`  解出的程序与官方清单不符（实得 ${g.slice(0, 12)}…），丢掉换来源`); fs.rmSync(x, { recursive: true, force: true }); fs.rmSync(tgz, { force: true }); continue; } }
       if (!isElf(f)) { say("  解出的程序不是有效 ELF 可执行程序，丢掉换来源"); fs.rmSync(x, { recursive: true, force: true }); fs.rmSync(tgz, { force: true }); continue; }
+      fsyncFile(f);
       fs.renameSync(f, BIN); fs.rmSync(x, { recursive: true, force: true }); fs.rmSync(tgz, { force: true });
     }
     for (const f of [raw, tgz]) { fs.rmSync(f, { force: true }); fs.rmSync(f + ".for", { force: true }); fs.rmSync(f + ".seg", { force: true }); }
     fs.rmSync(path.join(OUT, ".mismatch"), { force: true });      // 补核没过、重下成功的，标记一起去掉
     if (SUM) { fs.rmSync(path.join(OUT, ".npm-only"), { force: true }); say("✓ sha256 与官方清单一致"); keepManifest(OUT, SIGNED); }
-    else { fs.writeFileSync(path.join(OUT, ".npm-only"), VER + "\n"); say("✓ npm 签名与 sha512 一致（官方清单以后连得上时会自动补核）"); }
-    try { fs.writeFileSync(lastFile, s.id); } catch {}
+    else { writeAtomicFile(path.join(OUT, ".npm-only"), VER + "\n"); say("✓ npm 签名与 sha512 一致（官方清单以后连得上时会自动补核）"); }
+    try { writeAtomicFile(lastFile, s.id); } catch {}
     done = true; break;
    }
   }
@@ -264,7 +327,8 @@ const r = spawnSync(process.env.CCAPP_LD || path.join(PREFIX, "glibc/lib/ld-linu
 if (r.status !== 0) die("新版本试跑失败（--version 没跑通），没有换上，继续用原来的版本");
 const cur = path.join(DEST, "current");
 let prev = ""; try { prev = fs.readlinkSync(cur); } catch {}
-const tmp = cur + ".new"; fs.rmSync(tmp, { force: true }); fs.symlinkSync(OUT, tmp); fs.renameSync(tmp, cur);
+const tmp = cur + ".tmp." + process.pid + "." + crypto.randomBytes(6).toString("hex");
+fs.rmSync(tmp, { force: true }); fs.symlinkSync(OUT, tmp); fs.renameSync(tmp, cur);
 // 只留当前版和上一版（每版约 275 MB）。正在跑的旧 claude 已经映射进内存，删文件不影响它
 for (const d of fs.readdirSync(DEST)) {
   const p = path.join(DEST, d);

@@ -3,14 +3,14 @@
  * 提供的可执行跳板（放入 APK 原生库目录 lib/arm64-v8a/libccrun.so，SELinux 允许直接 exec）。
  *
  * 为什么需要：
- *   Antigravity CLI (agy) 是 Go 编的 Android 原生程序，os/exec 直接发裸 svc 0 (SYS_execve)，
+ *   gh / go / rclone / hugo 等 Go 编的 Android / Linux 原生程序，os/exec 直接发裸 svc 0 (SYS_execve)，
  *   完全绕过 LD_PRELOAD（libccexecshimb.so / libtermux-exec）。在 targetSdk 36（W^X）下，
- *   它直接 fork/exec $PREFIX/bin/bash、python3、git、npx、xdg-open 等数据目录里的文件会一律报
+ *   它们直接 fork/exec $PREFIX/bin/bash、python3、git、npx、xdg-open 等数据目录里的文件会一律报
  *   EACCES (permission denied)。
  *
  * 做法：
  *   网关/包装脚本在 files/loader-bin/ 下为各个命令建指向本程序（$CCAPP_NATIVE_LIB/libccrun.so）
- *   的软链，并把 SHELL 指到 loader-bin/bash、把 loader-bin 挂到 agy 的 PATH 最前。
+ *   的软链，并把 SHELL 指到 loader-bin/bash、把 loader-bin 挂到子进程 PATH 最前。
  *   Linux execve 查的是软链目标 inode（apk_data_file）的 SELinux 权限，所以 Go 可以直接 exec。
  *   本程序起来后：
  *     1. 按 argv[0] 的 basename 认出要跑的命令（前导 '-' 视作登录 shell；若被 realpath 成 libccrun.so 则回落 bash）

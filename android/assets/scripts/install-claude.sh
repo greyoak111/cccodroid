@@ -1,4 +1,4 @@
-#!/bin/bash
+#!/system/bin/sh
 # ─────────────────────────────────────────────────────────────────────
 #  install-claude.sh —— 下载 Anthropic 官方的 Claude Code（原版二进制，不做任何修改）
 #
@@ -7,6 +7,9 @@
 #
 #  用法:  install-claude.sh [stable|latest|<版本号>]
 # ─────────────────────────────────────────────────────────────────────
+if [ "$CCAPP_EXEC" = "loader" ] && [ -n "$CCAPP_LOADER_BIN" ] && [ -e "$CCAPP_LOADER_BIN/node" ]; then
+  exec "$CCAPP_LOADER_BIN/node" "$(dirname "$0")/install-claude.mjs" "$@"
+fi
 NODE="${PREFIX}/bin/node"
 if [ "$CCAPP_EXEC" = "loader" ] && [ -z "$LD_PRELOAD" ] && [ -e /system/bin/linker64 ]; then
   exec /system/bin/linker64 "$NODE" "$(dirname "$0")/install-claude.mjs" "$@"

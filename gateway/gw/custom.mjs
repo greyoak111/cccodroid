@@ -159,6 +159,8 @@ function treeUsage(dir) {
 function runCapped(cmd, args, dir, max) {
   return new Promise((resolve) => {
     let f0; try { f0 = fs.statfsSync(dir); } catch {}
+    let baseTree = { bytes: 0, files: 0 };
+    if (dir) { try { baseTree = treeUsage(dir); } catch {} }
     let over = 0, done = false, killed = "", lastTree = 0;
     const out = [], err = [];
     let outN = 0, errN = 0;
@@ -172,11 +174,7 @@ function runCapped(cmd, args, dir, max) {
         : { code, out: Buffer.concat(out).toString("utf8"), err: Buffer.concat(err).toString("utf8") || msg || "" });
     };
     const tm = setTimeout(() => { killed = "timeout"; killTree(ch); }, 600000);
-    ch.stdout.on("data", (d) => { outN += d.length; if (outN <= (16 << 20)) out.push(d); });
-    ch.stderr.on("data", (d) => { errN += d.length; if (errN <= (16 << 20)) err.push(d); });
-    ch.on("error", (e) => finish(e.code || 1, e.message));
-    ch.on("close", (code) => finish(killed ? 1 : (code ?? 1), killed));
-    const t = setInterval(() => {
+    const checkQuota = (forceTree) => {
       if (over || done) return;
       let used = 0, files = 0, availOk = true;
       if (f0) {
@@ -188,11 +186,13 @@ function runCapped(cmd, args, dir, max) {
         } catch {}
       }
       const now = Date.now();
-      if (now - lastTree >= 400) {
+      if (forceTree || now - lastTree >= 400) {
         try {
           const tu = treeUsage(dir);
-          if (tu.bytes > used) used = tu.bytes;
-          if (tu.files > files) files = tu.files;
+          const dBytes = Math.max(0, tu.bytes - baseTree.bytes);
+          const dFiles = Math.max(0, tu.files - baseTree.files);
+          if (dBytes > used) used = dBytes;
+          if (dFiles > files) files = dFiles;
         } catch {}
         const dt = Date.now() - now;
         lastTree = Date.now() + dt * 2;
@@ -201,7 +201,15 @@ function runCapped(cmd, args, dir, max) {
         over = Math.max(used, 1);
         killTree(ch);
       }
-    }, 200);
+    };
+    ch.stdout.on("data", (d) => { outN += d.length; if (outN <= (16 << 20)) out.push(d); });
+    ch.stderr.on("data", (d) => { errN += d.length; if (errN <= (16 << 20)) err.push(d); });
+    ch.on("error", (e) => finish(e.code || 1, e.message));
+    ch.on("close", (code) => {
+      if (dir && !over && !killed) checkQuota(true);
+      finish(killed ? 1 : (code ?? 1), killed);
+    });
+    const t = setInterval(() => checkQuota(false), 200);
   });
 }
 function walkFiles(root, rel = "", out = [], cap = 50000) {

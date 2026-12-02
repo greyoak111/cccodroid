@@ -14,7 +14,7 @@ import { isLoginMode } from "./models.mjs";
 import { findSessionFile, sessionPresence } from "./sessions.mjs";
 import { sealSession } from "./integrity.mjs";
 import { killRunProcs, killTree, onSafeModeChange, safeModePerm } from "./claude.mjs";
-import { goalCheck, goalCheckAsync, tasksCheck } from "./goal.mjs";
+import { forgetTasksSeen, goalCheck, goalCheckAsync, tasksCheck } from "./goal.mjs";
 import { LAST_SESSION, RUNS, SESSIONS, TRASH_HOOKS, latestRun, maxParallel, runFlag, runList } from "./runs.mjs";
 import { NEXT, readJsonObj, sendJson } from "./http.mjs";
 import { BOOT, publish } from "./bus.mjs";
@@ -265,6 +265,8 @@ TRASH_HOOKS.push((id) => {
   SESSIONS.delete(id);
   idleDisarm(id);
   forgetRunSessionState(id);
+  forgetTasksSeen(id);
+  for (const [rid, sid] of RUN_SESSIONS) if (sid === id) RUN_SESSIONS.delete(rid);
   dropInterrupted(id);
   const incompleteSaved = clearIncomplete(id);   // 别把旧未完成标记留给同号的将来（FIND-040）
   // 排着的消息也丢掉：不然名额一空就拿已删的会话号去 --resume，claude 报 No conversation found，这条消息悄悄没了（0.6.9 审计 195-W.1）
@@ -555,13 +557,27 @@ export function endRun(run, fields = {}) {
  *  见 run.mjs 的 run.forceFinish，FIND-002）；没有 forceFinish 的才用最小收尾，保证车道不会一直占着 */
 export function forceEnd(run) {
   if (!run || run.ended) return false;
+  try { run.cancelPerms?.(); } catch {}
+  let pending = null;
   if (typeof run.forceFinish === "function") {
-    try { run.forceFinish(); } catch (e) { log(`${runTag(run)} 强制收尾出错: ${e.message}`); }
+    try { pending = run.forceFinish(); } catch (e) { log(`${runTag(run)} 强制收尾出错: ${e.message}`); }
   }
+  if (run.id) killRunProcs(run.id, run.childStart);
   if (run.ended) return true;
-  try { run.agents?.close(); } catch {}
-  try { run.requeuePending?.(); } catch (e) { log("退回未送达消息失败: " + e.message); }
-  endRun(run, run.sched && run.costSeen ? { costRaw: run.costSeen } : {});
+  const fallback = () => {
+    if (run.ended) return;
+    try { run.meter?.close(); } catch {}
+    try { run.agents?.close(); } catch {}
+    try { run.requeuePending?.(); } catch (e) { log("退回未送达消息失败: " + e.message); }
+    endRun(run, run.sched && run.costSeen ? { costRaw: run.costSeen } : {});
+  };
+  if (pending && typeof pending.then === "function") {
+    const t = setTimeout(fallback, 2000);
+    t.unref?.();
+    pending.then(() => clearTimeout(t), () => { clearTimeout(t); fallback(); });
+    return true;
+  }
+  fallback();
   return true;
 }
 
@@ -646,7 +662,7 @@ function idleFire(sid) {
   })();
   if (why) { log(`⏲ 空闲压缩跳过（${why}）：会话 ${sid.slice(0, 8)}`); return; }
   log(`⏲ 空闲压缩：会话 ${sid.slice(0, 8)} 闲置 ${Math.round((Date.now() - x.at) / 60000)} 分钟，上下文 ${x.ctx}`);
-  enqueue({ message: "/compact", sessionId: sid, auto: "idle" });
+  enqueue({ message: "/compact", sessionId: sid, auto: "idle", internal: true });
 }
 
 export function sessionGone(sid) { return sessionPresence(sid) === "missing"; }

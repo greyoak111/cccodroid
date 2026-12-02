@@ -74,7 +74,11 @@ const ok = (name, detail) => { results.push({ name, detail }); console.log(`PASS
 const q = JSON.stringify;
 try {
   fixture = await startManagedUiServer();
-  const clean = Object.fromEntries(Object.entries(process.env).filter(([k]) => !k.startsWith("CCAPP_")));
+  const LOADER_SHIM_VARS = new Set(["CCAPP_EXEC", "CCAPP_NATIVE_LIB", "CCAPP_LD", "CCAPP_BIONIC_PRELOAD", "CCAPP_GLIBC_PRELOAD", "CCAPP_LOADER_BIN", "CCAPP_LOADER_RUN", "CCAPP_SHELL"]);
+  const clean = Object.fromEntries(Object.entries(process.env).filter(([k]) => !k.startsWith("CCAPP_") || LOADER_SHIM_VARS.has(k)));
+  if (clean.PATH && process.env.CCAPP_LOADER_BIN) {
+    clean.PATH = clean.PATH.split(":").filter((p) => p && p !== process.env.CCAPP_LOADER_BIN).join(":");
+  }
   const profile = path.join(tmp, "profile");
   browser = spawn(process.env.CHROMIUM_BIN || "chromium-headless", [
     "--headless=new", "--disable-gpu", "--disable-dev-shm-usage",
@@ -90,7 +94,7 @@ try {
   const portFile = path.join(profile, "DevToolsActivePort");
   const port = await until(async () => {
     if (launchError) throw launchError;
-    if (browser.exitCode !== null) throw new Error(`Chromium exited (${browser.exitCode}): ${stderr}`);
+    if (browser.exitCode !== null || browser.signalCode !== null) throw new Error(`Chromium exited (${browser.exitCode ?? browser.signalCode}): ${stderr}`);
     try { return Number((await fs.readFile(portFile, "utf8")).split("\n")[0]); } catch { return false; }
   }, "Chromium CDP startup", 12000);
   const targets = await (await fetch(`http://127.0.0.1:${port}/json/list`)).json();

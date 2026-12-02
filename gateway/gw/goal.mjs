@@ -235,3 +235,8 @@ export function tasksCheck(sid) {
   if (TASKS_SEEN.size > 200) TASKS_SEEN.delete(TASKS_SEEN.keys().next().value);
   publish({ type: "tasks", sessionId: sid, tasks: t });
 }
+export function forgetTasksSeen(sid) {
+  if (!sid) return;
+  GOAL_SEEN.delete(sid);
+  TASKS_SEEN.delete(sid);
+}

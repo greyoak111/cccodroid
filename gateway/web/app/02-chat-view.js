@@ -80,6 +80,7 @@
   // 但跨页时可能先渲染），也可能卡片所在页已经被 MAX_PAGES 窗口裁掉、等往上翻回来时才重建；
   // 只贴着卡片存的话，裁掉再补回来结果正文和失败状态就没了。条数和总字数都有上限，长会话也不会一直涨。
   const TOOL_RESULTS = new Map();     // tool_use id → { ok, text }
+  const SUB_DONE_PENDING = new Map(); // tool_use id → sub_done status（结果先于卡片到达时暂存）
   const RESULT_MAX = 2000, RESULT_CHARS = 8000000;
   let resultChars = 0;
   function rememberResult(id, ok, text) {
@@ -94,7 +95,7 @@
     }
   }
   /** 换会话 / 重连时连同结果表一起清：历史重新加载时会再送一遍，跨会话的旧结果没必要留着 */
-  function clearToolResults() { TOOL_RESULTS.clear(); resultChars = 0; }
+  function clearToolResults() { TOOL_RESULTS.clear(); SUB_DONE_PENDING.clear(); resultChars = 0; }
   /** 用户亲手收起 / 展开过的步骤组、子代理卡：按会话记在内存里，切走再切回按原样还原（#87）。
    *  键是组里第一个工具的 id（"g:"）或代理卡第一个工具的 id（"a:"），值 true = 展开、false = 收起。只记这次打开应用期间 */
   const FOLDS = new Map();
@@ -654,7 +655,7 @@
     const calls = [];
     const c = { kind: "tool", lazy: true, id, name, input, live, calls, disposed: false, isAgent: name === "Agent" || name === "Task",
                 state: live ? "run" : "unknown", summary: summarizeTool(name, input), onChange: null };
-    for (const k of ["result", "subText", "subProgress", "subDone", "stop", "fail", "finish", "subLazy"]) {
+    for (const k of ["result", "subText", "subProgress", "subDone", "subResume", "stop", "fail", "finish", "subLazy"]) {
       c[k] = (...a) => {
         if (c.disposed) return;
         if ((k === "result" || k === "subText") && typeof a[k === "result" ? 1 : 0] === "string") {
@@ -678,6 +679,9 @@
           else c.bgEnded = true;
           if (c.isAgent || c.state === "run" || c.hasResult || a[0] !== "completed") c.state = a[0] === "completed" ? "ok" : "err";
         }
+        if (k === "subResume") {
+          c.subEnded = false; c.bgEnded = false; c.state = "run";
+        }
         if ((k === "stop" || k === "fail") && c.state === "run") c.state = "err";
         c.onChange && c.onChange();
       };
@@ -695,6 +699,11 @@
       calls.length = 0; input = null; c.input = null; c.host = null; c.onChange = null; c.reveal = null; c.bind = null;
     };
     c.remove = c.dispose;
+    if (id && typeof SUB_DONE_PENDING !== "undefined" && SUB_DONE_PENDING.has(id)) {
+      const pendSt = SUB_DONE_PENDING.get(id);
+      SUB_DONE_PENDING.delete(id);
+      c.subDone(pendSt);
+    }
     return c;
   }
   const SUB_SHOW = 50;
@@ -744,7 +753,7 @@
       `<div class="tool-body"></div>`;
     parent.appendChild(card);
     const st = card.querySelector(".tool-state"), bodyEl = card.querySelector(".tool-body");
-    let result = null, built = false, bgDone = false;
+    let result = null, built = false, bgDone = false, subEnded = false;
     // 子代理（Agent / 旧名 Task）：卡片下面挂一块「子代理过程」，它的每一步是嵌套的工具卡，默认收起
     const isAgent = name === "Agent" || name === "Task";
     let sub = null;
@@ -829,7 +838,7 @@
         }
         // 后台子代理：工具结果只是「已启动」，真正跑完靠 sub_done
         // 状态也记成在跑：不然步骤组的摘要按「完成」算（审查 #48 UI07-03）
-        if (isAgent && ok && /^Async agent launched/.test(result.text) && !(sub && sub.done)) {
+        if (isAgent && ok && /^Async agent launched/.test(result.text) && !subEnded && !(sub && sub.done)) {
           // 联络簿比这张卡先到、已经记着它结束了（翻历史时常见）：直接按终态收，别挂成「后台运行」（#95 01-003）
           const fin = AG.byTool.get(id)?.status;
           if (fin && fin !== "running") api.subDone(fin === "done" ? "completed" : fin);
@@ -920,6 +929,8 @@
         return b;
       },
       openSub,
+      hasSub() { return !!(sub && (sub.n > 0 || sub.lazy || sub.text != null || sub.queue.length || sub.kids.length)); },
+      openBody() { if (!disposed) { card.classList.add("open"); build(); syncCardFlags(card); } },
       // 联络卡要定位的孙代理在「更早的 n 步」里：把它所在的那一批建出来（#95 01-005）。找到了返回 true
       realizeFor(tid) {
         if (disposed) return false;
@@ -951,13 +962,24 @@
           if (api.state !== "run" && result && result.ok === ok) return;          // 工具结果已经说清楚了
           if (api.state !== "run" && !result && ok) return;                        // 结果马上就到，交给 result()
         } else {
-          const s = subArea();
-          s.done = true; s.now.textContent = "";
+          subEnded = true;
+          if (sub) { sub.done = true; sub.now.textContent = ""; }
         }
         st.className = "tool-state " + (ok ? "ok" : "err");
         st.textContent = ok ? t("完成") : status === "failed" ? t("失败") : t("已停止");
         api.state = ok ? "ok" : "err";
+        syncCardFlags(card);
         api.onChange && api.onChange();      // 步骤组的摘要跟着变（审查 #48 UI07-03）
+      },
+      subResume() {
+        if (disposed) return;
+        subEnded = false; bgDone = false;
+        if (sub) sub.done = false;
+        api.state = "run";
+        st.className = "tool-state run";
+        st.textContent = t("后台运行");
+        syncCardFlags(card);
+        api.onChange && api.onChange();
       },
       // 历史里的子代理：点开「过程」时才去取
       // mk(工具调用 id) → 取那个代理过程的函数：过程里又派了孙代理的，孙代理的卡也要能点开取它自己的（审查 #48 UI07-02）
@@ -976,6 +998,7 @@
             // 先按「收着」只记数据，再走 openSub 那套「一次只建最近 SUB_SHOW 步」；以前展开着来就逐项全建（#71）
             const wasOpen = s.box.classList.contains("open");
             s.box.classList.remove("open");
+            syncCardFlags(s.box);
             if (items.more) {
               const note = document.createElement("div");
               note.className = "ts-older ts-skipped"; note.textContent = t("过程太长，只显示最近的部分");
@@ -1004,6 +1027,11 @@
       if (!opts?.skipPendingResult) {
         const res = TOOL_RESULTS.get(id);
         if (res) api.result(res.ok, res.text);
+        if (typeof SUB_DONE_PENDING !== "undefined" && SUB_DONE_PENDING.has(id)) {
+          const pendSt = SUB_DONE_PENDING.get(id);
+          SUB_DONE_PENDING.delete(id);
+          api.subDone(pendSt);
+        }
       }
     }
     trackChatBlock(api);

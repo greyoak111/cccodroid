@@ -555,7 +555,7 @@ final class Priv {
                     boolean on = req.optBoolean("enable", true);
                     String pageVisit = on ? PageConsent.consume(ctx, req.optString("pageTicket"), "keepalive", "1") : null;
                     int pid = 0; try { pid = sock.getPeerCredentials().getPid(); } catch (IOException ignored) {}
-                    if (on && !Consent.on(ctx, Consent.KEEPALIVE) && !ask(Tr.t("打开后台保活增强：") + "\n" + String.join("\n", keepAliveOn()), caller(pid), "keepalive")) {
+                    if (on && !Consent.on(ctx, Consent.KEEPALIVE) && !confirm(Tr.t("打开后台保活增强：") + "\n" + String.join("\n", keepAliveOn()), caller(pid), "keepalive")) {
                         resp = new JSONObject().put("ok", false).put("message", Tr.t("没有允许，保活增强没有打开"));
                         break;
                     }
@@ -1000,6 +1000,7 @@ final class Priv {
             case "upd_repair":
             case "dev_set":
             case "keepalive":
+            case "noask":
             case "shz_install":
             case "shz_autostart":
             case "shz_repair":

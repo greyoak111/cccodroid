@@ -207,7 +207,7 @@
   /** 幂等剥离括号粘贴控制序列（防嵌套序列如 \x1b[2\x1b[201~01~ 绕过单次正则，及系统原生粘贴绕过） */
   function cleanTermPaste(s) {
     let cur = String(s || ""), prev;
-    do { prev = cur; cur = cur.replace(/\x1b\[20[01]~/g, ""); } while (cur !== prev);
+    do { prev = cur; cur = cur.replace(/\x1b\[20[01]~|\x9b20[01]~/g, ""); } while (cur !== prev);
     return cur;
   }
 

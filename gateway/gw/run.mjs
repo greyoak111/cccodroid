@@ -538,7 +538,7 @@ export async function startRun(item) {
       emit({ type: "error", message: msg });
       return endRun(run, { failed: true, finalText: msg });
     }
-    for (const n of prep.notes || []) log(`[封口] ${n}`);
+    for (const n of prep.notes || []) { log(`[封口] ${n}`); emit({ type: "note", key: "seal-note", text: n }); }
     argv.push(...prep.args);
     if (prep.settings && Object.keys(prep.settings).length) argv.push("--settings", JSON.stringify(prep.settings));
   }
@@ -1285,19 +1285,20 @@ export async function startRun(item) {
     endRun(run, { failed: true });
   });
   // 收尾出错也要把这一轮结束掉，不然车道永远占着（0.6.9 审计 P1-6）
-  let closed = false;
+  let closed = false, finishP = null;
   const finishSafe = (code, signal) => {
-    if (closed) return;
+    if (closed) return finishP;
     closed = true;
-    Promise.resolve().then(() => finish(code, signal))
+    finishP = Promise.resolve().then(() => finish(code, signal))
       .catch((e) => { log(`${runTag(run)} ⚠️ 收尾出错: ${(e && e.stack) || e}`); try { endRun(run, { failed: true }); } catch {} });
+    return finishP;
   };
   // 管道关不掉的兜底（queue.abortRun 5+2 秒后调）：走和正常退出同一条 finish —— 封签、账本、权限卡、未送达消息都要收，
   // 以前直接 endRun 把这些全跳过了（FIND-002）。进程树由调用方负责杀，这里只把管道拆掉
   run.forceFinish = () => {
     log(`${runTag(run)} ⏹ 强制收尾：按正常收尾处理`);
     for (const s of [child.stdin, child.stdout, child.stderr]) try { s?.destroy(); } catch {}
-    finishSafe(null, "SIGKILL");
+    return finishSafe(null, "SIGKILL");
   };
   child.on("close", finishSafe);
   // claude 已经退出、但另开进程组的子孙还攥着它的 stdout / stderr 时，close 永远不来：退出 5 秒后还没 close 就自己收尾（0.6.9 审计 195-T.1，同 terminal.mjs）

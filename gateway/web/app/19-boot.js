@@ -351,8 +351,10 @@
     let g = null, sus = 0, susAt = 0;
     document.addEventListener("touchstart", (e) => {
       g = null;
-      if (e.touches.length !== 1 || e.target.closest("textarea,input,.xterm")) return;
-      const el = scroller(e.target);
+      const tEl = e.target && e.target.nodeType === 1 ? e.target : e.target?.parentElement;
+      if (e.touches.length !== 1 || !tEl || tEl.closest("textarea,input,.xterm")) return;
+      const el = scroller(tEl);
+      if (el && el !== chatEl && chatEl && chatEl.contains(el)) return;
       if (el) g = { el, x: e.touches[0].clientX, y: e.touches[0].clientY, top: el.scrollTop, lo: el.scrollTop, hi: el.scrollTop, t: performance.now(), prevented: false };
     }, { capture: true, passive: true });
     document.addEventListener("touchmove", (e) => { if (g && e.defaultPrevented) g.prevented = true; }, { passive: true });
@@ -445,7 +447,7 @@
         panel.style.transition = drawerEl.style.transition = "none";
         panel.style.transform = rtl() ? "translateX(100%)" : "translateX(-100%)";   // 先藏在屏外再显示，别闪一下全开
         scrim(0);
-        openDrawer();
+        openDrawer(null, null, { deferRefresh: true });
         g.w = panel.getBoundingClientRect().width || 300;
         panel.style.transition = drawerEl.style.transition = "none";
       }
