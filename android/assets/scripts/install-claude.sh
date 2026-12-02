@@ -7,4 +7,8 @@
 #
 #  用法:  install-claude.sh [stable|latest|<版本号>]
 # ─────────────────────────────────────────────────────────────────────
-exec "$PREFIX/bin/node" "$(dirname "$0")/install-claude.mjs" "$@"
+NODE="${PREFIX}/bin/node"
+if [ "$CCAPP_EXEC" = "loader" ] && [ -z "$LD_PRELOAD" ] && [ -e /system/bin/linker64 ]; then
+  exec /system/bin/linker64 "$NODE" "$(dirname "$0")/install-claude.mjs" "$@"
+fi
+exec "$NODE" "$(dirname "$0")/install-claude.mjs" "$@"

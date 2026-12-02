@@ -10,7 +10,7 @@ import { i18nFnProblem } from "../i18n/fnsafe.mjs";
 const [base, head] = process.argv.slice(2).filter((a) => !a.startsWith("--"));
 const mdOut = process.argv.includes("--md") ? process.argv[process.argv.indexOf("--md") + 1] : "";
 if (!base || !head) { console.error("用法: node scripts/pr-guard.mjs <base> <head> [--md 报告文件]"); process.exit(2); }
-const git = (...a) => execFileSync("git", a, { encoding: "utf8", maxBuffer: 256 << 20 });
+const git = (...a) => execFileSync("git", ["-c", "core.quotePath=false", ...a], { encoding: "utf8", maxBuffer: 256 << 20 });
 const mb = git("merge-base", base, head).trim();
 
 // ── 路径规则 ──────────────────────────────────────────────
@@ -21,6 +21,10 @@ const HIGH_PATHS = [
   [/^devkit\//, "工具包构建配方（CI 里带签名钥匙跑）"],
   [/^devkit-(pin\.json|sources\.txt)$/, "钉的工具包版本与下载源"],
   [/^android\/AndroidManifest\.xml$/, "安卓权限与组件声明"],
+  [/^android\/native\//, "原生 C 代码（预加载垫片 / seccomp / 终端宿主）"],
+  [/^android\/prebuilt\//, "随包预构建二进制与加载器"],
+  [/^android\/assets\/(bin|pre|scripts)\//, "随包脚本与命令入口（PATH 最前 / 安装器 / 桥接）"],
+  [/^gateway\/(boot|server)\.mjs$/, "网关引导与主入口路由"],
   [/(^|\/)(package(-lock)?\.json|yarn\.lock|pnpm-lock\.yaml|requirements[^/]*\.txt|Cargo\.(toml|lock)|go\.(mod|sum)|[^/]*\.lock(\.json)?)$/, "依赖清单"],
   [/^(gateway\/web\/(vendor|office|pdfjs|mdedit)\/|gateway\/web\/xterm[^/]*$|devkit\/vendor\/|third_party\/|claude-code\/)/, "第三方代码（应与上游发布逐字节一致）"],
   [/^gateway\/guard\//, "敏感操作再确认（安全兜底）"],
@@ -89,12 +93,38 @@ for (const [f, x] of files) {
   // 删掉的文件 dst 模式是 000000：删符号链接、删可执行文件都不会落进上面几条
 }
 
+// 防御性还原 git diff 头里的 C 风格引号、尾随制表符分隔符与八进制转义（含空格/双引号/反斜杠或非 ASCII 路径）
+function unquoteDiffPath(rawPath) {
+  let p = String(rawPath || "").replace(/\r$/, "").replace(/\t$/, "");
+  if (p.length >= 2 && p.startsWith('"') && p.endsWith('"')) {
+    const bytes = [];
+    for (let i = 1; i < p.length - 1; i++) {
+      if (p[i] !== "\\") {
+        for (const b of Buffer.from(p[i], "utf8")) bytes.push(b);
+        continue;
+      }
+      const nx = p[++i];
+      if (nx >= "0" && nx <= "7") {
+        let oct = nx;
+        while (oct.length < 3 && i + 1 < p.length - 1 && p[i + 1] >= "0" && p[i + 1] <= "7") oct += p[++i];
+        bytes.push(parseInt(oct, 8) & 0xff);
+      } else {
+        const esc = { a: 7, b: 8, f: 12, n: 10, r: 13, t: 9, v: 11, "\\": 92, '"': 34 };
+        if (nx in esc) bytes.push(esc[nx]);
+        else for (const b of Buffer.from(nx || "", "utf8")) bytes.push(b);
+      }
+    }
+    p = Buffer.from(bytes).toString("utf8");
+  }
+  return p.replace(/^b\//, "");
+}
+
 // 逐行看新增的内容
 const hosts = knownHosts(), newHosts = new Map();
 const diff = git("diff", "--no-renames", "-U0", "--no-color", mb, head);
 let cur = "", ln = 0;
 for (const l of diff.split("\n")) {
-  if (l.startsWith("+++ ")) { cur = l.slice(4).replace(/^b\//, ""); continue; }
+  if (l.startsWith("+++ ")) { cur = unquoteDiffPath(l.slice(4)); continue; }
   if (l.startsWith("@@")) { ln = Number((/\+(\d+)/.exec(l) || [])[1] || 0); continue; }
   if (!l.startsWith("+") || l.startsWith("+++")) continue;
   const s = l.slice(1), here = ln++;

@@ -30,10 +30,10 @@ else
   # cccodroid 终端（作者 11-05 起在开发版里发版）：工具都在 PATH，钥匙与 android.jar 在 ~/.bldtools
   B=${BLDTOOLS:-$HOME/.bldtools}
   # 原生小库优先用旧开发端搬来的 GCC 10（~/.bldtools/cc4），产物和以前逐字节一致；没有才用 clang
-  if [ -x "$B/cc4" ]; then CC_ANDROID=${CC_ANDROID:-$B/cc4}; else CC_ANDROID=${CC_ANDROID:-cc}; fi
+  if [ -f "$B/cc4" ]; then CC_ANDROID=${CC_ANDROID:-$B/cc4}; else CC_ANDROID=${CC_ANDROID:-cc}; fi
   # 旧开发端搬来的 JDK 17 与 d8.jar（~/.bldtools/jdk17）：javac 21 编出的 dex 不同，用它才和以前的包逐字节一致
   K=$B/jdk17
-  if [ -x "$K/java-17-openjdk/bin/javac" ]; then
+  if [ -f "$K/java-17-openjdk/bin/javac" ]; then
     JAVAC=${JAVAC:-"env LD_LIBRARY_PATH=$K/prefixlib $K/java-17-openjdk/bin/javac"}
     D8=${D8:-"env LD_LIBRARY_PATH=$K/prefixlib $K/java-17-openjdk/bin/java -cp $K/d8.jar com.android.tools.r8.D8"}
   else
@@ -104,16 +104,44 @@ $CC_ANDROID -O2 -o "$NL/libccrun.so" "$A/native/loader-run.c"
 $CC_ANDROID -O2 -shared -fPIC -nostdlib -fno-stack-protector -Wl,-z,noexecstack -Wl,--hash-style=both \
   -o "$NL/libccnodump.so" "$A/native/nodump.c"
 # Termux 的 clang（没有 ~/.bldtools/cc4 时的回落）会给每个产物写死构建机的 RUNPATH（…/cc.codrdev/files/usr/lib）：
-# 装到别人手机上指向不存在、或别的应用的目录。去掉它；cc4 和 NDK 编的本来就没有，这步什么都不做
+# 装到别人手机上指向不存在、或别的应用的目录。去掉它；cc4 和 NDK 编的本来就没有。
+# 严格 Fail-Closed（P1-06）：缺 patchelf 时用 readelf/llvm-readelf 核查 ELF 动态段，只要存在 RPATH/RUNPATH 或两者都缺失就中止构建
+PATCHELF=$(command -v patchelf 2>/dev/null || true)
+READELF=$(command -v readelf 2>/dev/null || command -v llvm-readelf 2>/dev/null || true)
 for f in "$NL"/libcc*.so; do
-  [ -n "$(patchelf --print-rpath "$f" 2>/dev/null)" ] || continue
-  patchelf --remove-rpath "$f" && [ -z "$(patchelf --print-rpath "$f")" ] || { echo "✗ 去不掉 $(basename "$f") 的 RUNPATH（要 patchelf：C/C++ 构建模块）"; exit 1; }
+  if [ -n "$PATCHELF" ]; then
+    RP=$("$PATCHELF" --print-rpath "$f") || { echo "✗ patchelf 读不了 $(basename "$f") 的 RUNPATH"; exit 1; }
+    [ -n "$RP" ] || continue
+    "$PATCHELF" --remove-rpath "$f" && [ -z "$("$PATCHELF" --print-rpath "$f")" ] || { echo "✗ 去不掉 $(basename "$f") 的 RUNPATH（要 patchelf：C/C++ 构建模块）"; exit 1; }
+  elif [ -n "$READELF" ]; then
+    DYN=$("$READELF" -d "$f") || { echo "✗ $READELF 读不了 ${f##*/} 的动态段"; exit 1; }
+    case "$DYN" in
+      *"(RPATH)"*|*"(RUNPATH)"*)
+        echo "✗ ${f##*/} 带硬编码 RUNPATH/RPATH，但缺 patchelf 无法剥离（请装 patchelf：C/C++ 构建模块）"
+        exit 1
+        ;;
+    esac
+  else
+    echo "✗ 缺少 patchelf 且缺少 readelf/llvm-readelf，无法确认 ${f##*/} 是否带硬编码 RUNPATH/RPATH"
+    exit 1
+  fi
 done
 cp "$A/native/execpath.cjs" "$A/assets/app/lib/"
 # 7-Zip（压缩包浏览、解压、压缩）：成品存在仓库里，由 scripts/build-7zz.sh 从上游源码编出；核过哈希再进 APK
 ( cd "$A/prebuilt" && [ "$(sha256sum libcc7zz.so | cut -c1-64)" = "$(cat libcc7zz.so.sha256)" ] ) || { echo "✗ android/prebuilt/libcc7zz.so 和记下的哈希对不上：重跑 sh scripts/build-7zz.sh"; exit 1; }
 cp "$A/prebuilt/libcc7zz.so" "$NL/"
-TAG=$(cat "$A/assets/app/server.mjs" "$A/assets/app/boot.mjs" "$A/assets/app/gw/"* "$A/assets/app/archive/"* "$A/assets/app/guard/"* "$A/assets/app/TOOLS.md" $(find "$A/assets/app/web" -type f | sort) "$A/assets/app/scripts/"* "$A/assets/app/bin/"* "$A/assets/app/pre/"* "$A/assets/app/lib/"* "$NL/"libcc*.so | md5sum | cut -c1-12)
+TAG=$( (
+  LC_ALL=C; export LC_ALL
+  {
+    printf '%s\0' \
+      "$A/assets/app/server.mjs" "$A/assets/app/boot.mjs" "$A/assets/app/gw/"* \
+      "$A/assets/app/archive/"* "$A/assets/app/guard/"* "$A/assets/app/TOOLS.md"
+    find "$A/assets/app/web" -type f -print0 | LC_ALL=C sort -z
+    printf '%s\0' \
+      "$A/assets/app/scripts/"* "$A/assets/app/bin/"* "$A/assets/app/pre/"* \
+      "$A/assets/app/lib/"* "$NL/"libcc*.so
+  } | xargs -0 sha256sum | sha256sum | cut -c1-12
+) )
 echo "$TAG" > "$A/assets/app/TAG"
 echo "  tag $TAG"
 # 逐文件清单（sha256 + 相对路径）：启动时应用按它核对 files/app，被改过、多出来的就从安装包还原（防项目钩子 / MCP 之类偷偷改网关）
@@ -185,13 +213,15 @@ if [ "$SIGN" = apksigner ]; then
   rm -f "$OUT/cccodroid.apk.idsig"
   echo "  $(du -h "$OUT/cccodroid.apk" | cut -f1)"
 else
-node --input-type=module -e "
-import fs from 'node:fs'; import { signApk } from '$ROOT/scripts/apklib.mjs';
-const r = signApk('$A/build/unsigned.apk', '$OUT/cccodroid.apk',
-  [{ name: 'classes.dex', data: fs.readFileSync('$A/build/classes.dex'), method: 8 },
-   ...['libldlinux.so', ...fs.readdirSync('$NL').filter((n) => /^libcc.*\.so$/.test(n)).sort()]
-     .map((n) => ({ name: 'lib/arm64-v8a/' + n, data: fs.readFileSync('$A/build/lib/arm64-v8a/' + n), method: 0 }))], '$KEY');
-console.log('  ' + r.entries + ' 个条目 · ' + (r.size / 1048576).toFixed(2) + ' MB');
-"
+node --input-type=module -e '
+import fs from "node:fs"; import { pathToFileURL } from "node:url";
+const [root, a, out, nl, key] = process.argv.slice(1);
+const { signApk } = await import(pathToFileURL(root + "/scripts/apklib.mjs").href);
+const r = signApk(a + "/build/unsigned.apk", out + "/cccodroid.apk",
+  [{ name: "classes.dex", data: fs.readFileSync(a + "/build/classes.dex"), method: 8 },
+   ...["libldlinux.so", ...fs.readdirSync(nl).filter((n) => /^libcc.*\.so$/.test(n)).sort()]
+     .map((n) => ({ name: "lib/arm64-v8a/" + n, data: fs.readFileSync(a + "/build/lib/arm64-v8a/" + n), method: 0 }))], key);
+console.log("  " + r.entries + " 个条目 · " + (r.size / 1048576).toFixed(2) + " MB");
+' -- "$ROOT" "$A" "$OUT" "$NL" "$KEY"
 fi
 echo "✓ $OUT/cccodroid.apk"

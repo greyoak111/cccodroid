@@ -56,7 +56,9 @@
 
 #include <errno.h>
 #include <fcntl.h>
+#include <linux/audit.h>
 #include <signal.h>
+#include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -99,12 +101,28 @@
 #ifndef PTRACE_SETREGSET
 #define PTRACE_SETREGSET 0x4205
 #endif
+#ifndef PTRACE_GET_SYSCALL_INFO
+#define PTRACE_GET_SYSCALL_INFO 0x420e
+#endif
 #ifndef NT_PRSTATUS
 #define NT_PRSTATUS 1
+#endif
+#ifndef PSR_MODE32_BIT
+#define PSR_MODE32_BIT 0x00000010UL
 #endif
 
 #define SYS_SECCOMP_CODE 1      /* SIGSYS 的 si_code：由 seccomp 过滤器触发 */
 #define ENOSYS_ 38
+
+/* Linux UAPI ptrace_syscall_info (88 bytes)：直接声明稳定 ABI 布局，避免 glibc <sys/ptrace.h> 与 <linux/ptrace.h> 宏/结构体名冲突。 */
+struct cc_syscall_info {
+    uint8_t op;
+    uint8_t pad[3];
+    uint32_t arch;
+    uint64_t instruction_pointer;
+    uint64_t stack_pointer;
+    uint64_t payload[8];
+};
 
 /* arm64 的 NT_PRSTATUS 内容（struct user_pt_regs）。x0 = regs[0]。
    不包含 <sys/user.h>：bionic 上不一定有，而且这点结构自己写更稳。 */
@@ -234,8 +252,23 @@ static int wants_ptrace(pid_t pid) {
     return 0;
 }
 
+#ifndef PSR_MODE32_BIT
+#define PSR_MODE32_BIT 0x00000010UL
+#endif
+
+static pid_t wait_eintr(pid_t who, int *status, int options) {
+    pid_t p;
+    while ((p = waitpid(who, status, options)) < 0 && errno == EINTR) {}
+    return p;
+}
+
 /* 把 x0 写成 -ENOSYS。成功返回 0。 */
 static int set_return_enosys(pid_t pid) {
+    struct cc_syscall_info sci;
+    memset(&sci, 0, sizeof sci);
+    if (ptrace(PTRACE_GET_SYSCALL_INFO, pid, (void *)(long)sizeof sci, &sci) > 0) {
+        if (sci.arch != AUDIT_ARCH_AARCH64) return -1;
+    }
     struct arm64_regs regs;
     struct iovec iov;
     memset(&regs, 0, sizeof regs);
@@ -243,6 +276,9 @@ static int set_return_enosys(pid_t pid) {
     iov.iov_len = sizeof regs;
 
     if (ptrace(PTRACE_GETREGSET, pid, (void *)(long)NT_PRSTATUS, &iov) != 0) {
+        return -1;
+    }
+    if (iov.iov_len != sizeof regs || (regs.pstate & PSR_MODE32_BIT) != 0) {
         return -1;
     }
     regs.regs[0] = (unsigned long)-ENOSYS_;
@@ -259,7 +295,7 @@ static int supervise(pid_t leader) {
     pid_t pid;
     int exit_code = 127;
 
-    while ((pid = waitpid(-1, &status, __WALL)) > 0) {
+    while ((pid = wait_eintr(-1, &status, __WALL)) > 0) {
         if (WIFEXITED(status)) {
             if (pid == leader) exit_code = WEXITSTATUS(status);
             del_known(pid);
@@ -278,20 +314,29 @@ static int supervise(pid_t leader) {
         int deliver = sig;
 
         if (!is_known(pid)) {
-            /* 新线程第一次报到：就是那次初始 SIGSTOP，放行不投递 */
+            /* 新线程第一次报到：若是初始 SIGSTOP 则放行不投递；若先到的是其它信号，记录后按原信号继续处理/转发 */
             add_known(pid);
             if (sig == SIGSTOP) deliver = 0;
-        } else if (sig == SIGTRAP && (status >> 16) != 0) {
+        }
+        if (deliver != 0 && sig == SIGTRAP && (status >> 16) != 0) {
             /* ptrace 事件停（clone / fork / vfork / exec）：不是信号，别投进目标程序。
                开了 TRACEEXEC 之后 exec 也走这里，所以剩下的裸 SIGTRAP 就是真信号，照常投递 */
             deliver = 0;
-            if (follow && (status >> 16) == PTRACE_EVENT_EXEC && wants_ptrace(pid)) {
-                if (verbose) fprintf(stderr, "[enosys] pid %d: exec 了要用 ptrace 的工具，放手\n", (int)pid);
-                del_known(pid);
-                ptrace(PTRACE_DETACH, pid, 0, 0);
-                continue;
+            if ((status >> 16) == PTRACE_EVENT_EXEC) {
+                /* Go 等多线程运行时常由非组长工作线程发起 execve，旧线程 TID 被内核直接销毁且不发退出事件；
+                   若不从 known 表剔除，长会话 TID 回绕复用时会把新子线程的首个自动挂接 SIGSTOP 当真信号投递导致进程组挂死 */
+                unsigned long old_tid = 0;
+                if (ptrace(PTRACE_GETEVENTMSG, pid, 0, &old_tid) == 0 && old_tid > 0 && (pid_t)old_tid != pid) {
+                    del_known((pid_t)old_tid);
+                }
+                if (follow && wants_ptrace(pid)) {
+                    if (verbose) fprintf(stderr, "[enosys] pid %d: exec 了要用 ptrace 的工具，放手\n", (int)pid);
+                    del_known(pid);
+                    ptrace(PTRACE_DETACH, pid, 0, 0);
+                    continue;
+                }
             }
-        } else if (sig == SIGSYS) {
+        } else if (deliver != 0 && sig == SIGSYS) {
             siginfo_t si;
             memset(&si, 0, sizeof si);
             /* 只改安卓自己那层：它的过滤器是不带数据的 SECCOMP_RET_TRAP（si_errno = RET_DATA = 0）。
@@ -299,18 +344,25 @@ static int supervise(pid_t leader) {
                （审查 10-29 第六份 中2）。自带沙箱又用零数据的程序，把名字写进 ENOSYS_RUN_DETACH，exec 时整个放手 */
             if (ptrace(PTRACE_GETSIGINFO, pid, 0, &si) == 0 &&
                 si.si_code == SYS_SECCOMP_CODE && si.si_errno == 0) {
-                if (verbose) {
-                    fprintf(stderr, "[enosys] pid %d: 拦下 syscall %ld → ENOSYS\n",
-                            (int)pid, get_syscall_nr(pid, &si));
+#ifdef si_arch
+                if (si.si_arch != AUDIT_ARCH_AARCH64) {
+                    /* 非 AArch64 架构（如 32 位兼容进程）不改寄存器，原样投递 */
+                } else
+#endif
+                {
+                    if (verbose) {
+                        fprintf(stderr, "[enosys] pid %d: 拦下 syscall %ld → ENOSYS\n",
+                                (int)pid, get_syscall_nr(pid, &si));
+                    }
+                    if (set_return_enosys(pid) == 0) {
+                        deliver = 0;        /* 已经"返回"了 ENOSYS，别再投信号 */
+                    }
+                    /* 设置寄存器失败就按原样投递：退化成不介入，比吞掉信号安全 */
                 }
-                if (set_return_enosys(pid) == 0) {
-                    deliver = 0;        /* 已经"返回"了 ENOSYS，别再投信号 */
-                }
-                /* 设置寄存器失败就按原样投递：退化成不介入，比吞掉信号安全 */
             }
         }
 
-        if (ptrace(PTRACE_CONT, pid, 0, deliver) != 0) {
+        if (ptrace(PTRACE_CONT, pid, 0, (void *)(long)deliver) != 0) {
             if (errno == ESRCH) continue;   /* 线程刚好没了，无所谓 */
             perror("ptrace(PTRACE_CONT)");
             return 127;
@@ -390,26 +442,39 @@ int main(int argc, char **argv) {
 
     /* 父进程：先等 exec 后的初始 SIGTRAP，再设选项 */
     int status;
-    if (waitpid(pid, &status, 0) < 0) {
+    if (wait_eintr(pid, &status, 0) < 0) {
         perror("waitpid");
         return 127;
     }
     /* exec 之前到的信号也会先停一次：不是 exec 的 SIGTRAP 就原样投回去、接着等，别吞掉（11-04 报告 二） */
     for (int i = 0; i < 64 && WIFSTOPPED(status) && WSTOPSIG(status) != SIGTRAP; i++) {
         if (ptrace(PTRACE_CONT, pid, 0, (void *)(long)WSTOPSIG(status)) != 0) break;
-        while (waitpid(pid, &status, 0) < 0) if (errno != EINTR) { perror("waitpid"); return 127; }
+        if (wait_eintr(pid, &status, 0) < 0) { perror("waitpid"); return 127; }
     }
     if (!WIFSTOPPED(status)) {
         /* 还没进跟踪就结束了（比如 exec 失败） */
         /* 被信号结束的照 shell 的规矩报 128+信号（审查 #108 09-008）：以前一律 127，和「找不到命令」混在一起 */
         return WIFEXITED(status) ? WEXITSTATUS(status) : WIFSIGNALED(status) ? 128 + WTERMSIG(status) : 127;
     }
+    /* 自己不能被这些信号打死（要活着带回退出码），收到就转给目标，见 forward()。
+       提前到 wants_ptrace 早退分支之前安装，避免 `-f gdb` 等早放手路径下收到 SIGTERM 时被杀并漏转信号（P2-07） */
+    g_leader = pid;
+    struct sigaction sa;
+    memset(&sa, 0, sizeof sa);
+    sa.sa_sigaction = forward;
+    sa.sa_flags = SA_SIGINFO | SA_RESTART;
+    sigemptyset(&sa.sa_mask);
+    sigaction(SIGINT, &sa, NULL);
+    sigaction(SIGTERM, &sa, NULL);
+    sigaction(SIGHUP, &sa, NULL);
+    sigaction(SIGQUIT, &sa, NULL);
+
     /* 跟进模式下，一上来跑的就是 gdb / strace 这类要自己 ptrace 的：同中途 exec 到它们时一样放手（见 supervise），
        不然它 fork 出的被调试程序被我们先跟上了，它自己 attach 不上（11-04 报告 二） */
     if (follow && wants_ptrace(pid)) {
         if (verbose) fprintf(stderr, "[enosys] pid %d 自己要用 ptrace，放手\n", (int)pid);
         ptrace(PTRACE_DETACH, pid, 0, 0);
-        while (waitpid(pid, &status, 0) < 0) if (errno != EINTR) { perror("waitpid"); return 127; }
+        if (wait_eintr(pid, &status, 0) < 0) { perror("waitpid"); return 127; }
         return WIFEXITED(status) ? WEXITSTATUS(status) : WIFSIGNALED(status) ? 128 + WTERMSIG(status) : 127;
     }
 
@@ -421,17 +486,6 @@ int main(int argc, char **argv) {
         perror("ptrace(PTRACE_SETOPTIONS)");
         return 127;
     }
-    /* 自己不能被这些信号打死（要活着带回退出码），收到就转给目标，见 forward() */
-    g_leader = pid;
-    struct sigaction sa;
-    memset(&sa, 0, sizeof sa);
-    sa.sa_sigaction = forward;
-    sa.sa_flags = SA_SIGINFO | SA_RESTART;
-    sigemptyset(&sa.sa_mask);
-    sigaction(SIGINT, &sa, NULL);
-    sigaction(SIGTERM, &sa, NULL);
-    sigaction(SIGHUP, &sa, NULL);
-    sigaction(SIGQUIT, &sa, NULL);
 
     if (ptrace(PTRACE_CONT, pid, 0, 0) != 0) {
         perror("ptrace(PTRACE_CONT)");

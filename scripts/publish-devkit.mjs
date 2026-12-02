@@ -143,10 +143,16 @@ step.ci = async () => {
 
 step.fetch = async () => {
   for (const f of fs.readdirSync(REL)) fs.rmSync(path.join(REL, f));
-  gh("release", "download", TAG, "-R", REPO, "-D", REL, "-p", "devkit.lock.json", "-p", "modules.json", "-p", "modules.json.sig");
-  const lock = lockOf(), mods = json(path.join(REL, "modules.json"));
+  gh("release", "download", TAG, "-R", REPO, "-D", REL, "-p", "devkit.lock.json", "-p", "devkit.lock.json.sig", "-p", "modules.json", "-p", "modules.json.sig");
+  const lockBuf = fs.readFileSync(path.join(REL, "devkit.lock.json"));
+  const lock = JSON.parse(lockBuf.toString()), mods = json(path.join(REL, "modules.json"));
   if (!verifySig(fs.readFileSync(path.join(REL, "modules.json")), fs.readFileSync(path.join(REL, "modules.json.sig"), "utf8"))) fail("modules.json 验签失败");
-  say("  ✓ modules.json 验签");
+  if (mods.release !== TAG) fail(`modules.json 里的 release 是 ${mods.release || "（空）"}，不是 ${TAG}——App 会拒装`);
+  const lsigPath = path.join(REL, "devkit.lock.json.sig");
+  if (!fs.existsSync(lsigPath)) fail("devkit.lock.json.sig 不在 Release 上");
+  if (!verifySig(lockBuf, fs.readFileSync(lsigPath, "utf8"))) fail("devkit.lock.json 验签失败");
+  if (lock.release !== TAG) fail(`devkit.lock.json 签进去的 release 是 ${lock.release || "（空）"}，不是 ${TAG}——App 会拒装`);
+  say("  ✓ modules.json / devkit.lock.json 验签");
   // Release 里的每个 gz 都在，大小与清单一致
   const assets = new Map(JSON.parse(gh("release", "view", TAG, "-R", REPO, "--json", "assets")).assets.map((a) => [a.name, a.size]));
   const want = [[lock.gz.file, lock.gz.bytes], ...mods.modules.map((m) => [m.file || m.gz.file, m.bytes || m.gz.bytes])];
@@ -309,8 +315,12 @@ step.preview = async () => {
   const mf = path.join(ROOT, "android/AndroidManifest.xml");
   if (git(ROOT, "status", "--porcelain")) fail("工作区不干净，打预览包前先收拾");
   const m0 = fs.readFileSync(mf, "utf8");
-  const v = (/android:versionName="([^"]+)"/.exec(m0) || [])[1];
-  const [a, b2, c] = v.split(".").map(Number);
+  const v = (/android:versionName="([^"]+)"/.exec(m0) || [])[1] || "";
+  const parts = v.replace(/-.*$/, "").split(".").map(Number);
+  if (parts.length < 3 || parts.some((n) => !Number.isInteger(n) || n < 0)) {
+    fail(`无法解析 AndroidManifest.xml versionName: "${v}"`);
+  }
+  const [a, b2, c] = parts;
   const pv = `${a}.${b2}.${c + 1}-preview`;
   writeFresh(mf, m0.replace(`android:versionName="${v}"`, `android:versionName="${pv}"`));
   try { run("sh", [path.join(ROOT, "scripts/build.sh")], { cwd: ROOT }); }
@@ -318,14 +328,15 @@ step.preview = async () => {
   const apk = path.join(ROOT, "dist/cccodroid.apk");
   const inApk = sh("unzip", ["-p", apk, "assets/devkit-pin.json"]);
   if (inApk !== fs.readFileSync(path.join(ROOT, "devkit-pin.json"), "utf8").trim()) fail("APK 里带的 devkit-pin.json 和仓库里的不一样");
-  const out = `/sdcard/Download/cccodroid-${pv}.apk`;
-  fs.copyFileSync(apk, out);
-  const h = await shaFile(out);
-  say(`  ✓ 预览包 ${out}（${pv}，sha256 ${h.slice(0, 16)}…，钉 ${TAG}）`);
+  const h = await shaFile(apk);
+  const size = fs.statSync(apk).size;
+  say(`  ✓ 预览包 ${apk}（${pv}，sha256 ${h.slice(0, 16)}…，钉 ${TAG}）`);
   if (INSTALL) {
-    say(sh("priv", [`cp ${out} /data/local/tmp/ccp.apk && pm install -r /data/local/tmp/ccp.apk; rm -f /data/local/tmp/ccp.apk`]));
-  } else say(`  没装（加 --install 才装）。手动装：priv 'cp ${out} /data/local/tmp/ccp.apk && pm install -r /data/local/tmp/ccp.apk; rm -f /data/local/tmp/ccp.apk'`);
-  return { apk: out, version: pv, sha256: h };
+    // 经 stdin 流式传给 pm install -r -S（同 scripts/ship.mjs），避免落入共享存储或全局可读临时文件引发 TOCTOU 替换窗口
+    const fd = fs.openSync(apk, "r");
+    try { run("priv", [`pm install -r -S ${size}`], { stdio: [fd, "inherit", "inherit"] }); } finally { fs.closeSync(fd); }
+  } else say(`  没装（加 --install 才装）。手动装：priv 'pm install -r -S ${size}' < ${apk}`);
+  return { apk, version: pv, sha256: h };
 };
 
 step.testmerge = async () => {
@@ -348,13 +359,9 @@ step.check = async () => {
     const lockBuf = await getBuf(BASE + "devkit.lock.json"), lock = JSON.parse(lockBuf.toString());
     const mods = await getBuf(BASE + "modules.json"), sig = (await getBuf(BASE + "modules.json.sig")).toString();
     if (!verifySig(mods, sig)) fail("modules.json 验签失败");
-    // 整包清单的签名（10-29 起 CI 才签，之前的版本没有）：有就必须验得过
-    let lsig = null; try { lsig = (await getBuf(BASE + "devkit.lock.json.sig")).toString(); } catch {}
-    // 10-29 之后发的必须有：App 那边缺签名就拒装，这里不能比它松（审查 10-29 L21）
-    const ymd = (TAG.match(/(\d{4})\.(\d{1,2})\.(\d{1,2})/) || []).slice(1).map(Number);
-    if (lsig == null && ymd.length && ymd[0] * 1e4 + ymd[1] * 100 + ymd[2] >= 20261029) fail("devkit.lock.json.sig 不在 Release 上");
-    if (lsig != null && !verifySig(lockBuf, lsig)) fail("devkit.lock.json 验签失败");
-    if (lsig != null && lock.release !== TAG) fail(`devkit.lock.json 签进去的 release 是 ${lock.release || "（空）"}，不是 ${TAG}——App 会拒装`);
+    const lsig = (await getBuf(BASE + "devkit.lock.json.sig")).toString();
+    if (!verifySig(lockBuf, lsig)) fail("devkit.lock.json 验签失败");
+    if (lock.release !== TAG) fail(`devkit.lock.json 签进去的 release 是 ${lock.release || "（空）"}，不是 ${TAG}——App 会拒装`);
     if (lock.gz.sha256 !== gz) fail("线上清单的 gz 和本地留的那份不一致");
     if (state.done.fetch && state.done.fetch.gz !== gz) fail("线上清单的 gz 和 fetch 时记下的不一致");
     const src = fs.readFileSync(path.join(ROOT, "devkit-sources.txt"), "utf8").split("\n")[0].trim();

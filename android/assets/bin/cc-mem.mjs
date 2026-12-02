@@ -9,6 +9,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import os from "node:os";
+import crypto from "node:crypto";
 import { spawn, spawnSync } from "node:child_process";
 
 const HERE = path.dirname(new URL(import.meta.url).pathname);
@@ -77,7 +78,7 @@ const CLASS_NAME = { pers: "常驻", sys: "系统", fg: "前台", vis: "可见",
 // 动了会出事的系统组件（多数本来就在常驻档，这里兜底）
 const CORE = [/^android$/, /^android\./, /^com\.android\.(systemui|phone|providers\..*|networkstack.*|bluetooth|nfc|se|shell|server\..*|inputdevices|location\.fused|externalstorage|mtp|settings|permissioncontroller|packageinstaller|vending)$/,
   /^com\.google\.android\.(permissioncontroller|packageinstaller)$/,      // 权限弹窗、安装确认被停掉会打断用户（审查 10-29 第六份 低1）
-  /^com\.google\.android\.(gms|gsf|ext\.services)$/, /^moe\.shizuku\.privileged\.api$/, /^cc\.codroid$/, /^li\.dsh\./,
+  /^com\.google\.android\.(gms|gsf|ext\.services)$/, /^moe\.shizuku\.privileged\.api$/, /^ha\.chi\.mia$/, /^cc\.codroid$/, /^li\.dsh\./,
   /shizuku|rikka/i];   // 包名带这两个词的（Shizuku 的周边应用）：停它们的 am 命令会被 cccodroid 当成动到 Shizuku，在后台直接拒掉（审查 0601d）
 
 /** 进程分档（lru）+ 每个进程加载了哪些包（processes）。
@@ -319,13 +320,29 @@ async function cmdRun(argv) {
   process.exit(code);
 }
 
+function writeStateAtomic(st) {
+  const tmp = `${STATE_FILE}.tmp.${process.pid}.${crypto.randomBytes(6).toString("hex")}`;
+  let fd;
+  try {
+    fd = fs.openSync(tmp, fs.constants.O_WRONLY | fs.constants.O_CREAT | fs.constants.O_EXCL | fs.constants.O_NOFOLLOW, 0o600);
+    fs.writeFileSync(fd, JSON.stringify(st, null, 2));
+    fs.fsyncSync(fd);
+    fs.closeSync(fd); fd = undefined;
+    fs.renameSync(tmp, STATE_FILE);
+  } catch (e) {
+    if (fd !== undefined) { try { fs.closeSync(fd); } catch {} }
+    try { fs.rmSync(tmp, { force: true }); } catch {}
+    throw e;
+  }
+}
+
 // 限制一个包的后台，记下原来的级别；返回 priv 结果
 function tame(p) {
   const st = readJson(STATE_FILE, { tamed: {} });
   const prev = (priv(`am get-bg-restriction-level ${sh(p)}`).out.trim().split(/\s+/).pop()) || "adaptive_bucket";
   if (!(p in st.tamed)) st.tamed[p] = prev;
   const r = priv(`am set-bg-restriction-level ${sh(p)} restricted`);
-  if (r.code === 0) fs.writeFileSync(STATE_FILE, JSON.stringify(st, null, 2), { mode: 0o600 });
+  if (r.code === 0) writeStateAtomic(st);
   return { r, prev: st.tamed[p] };
 }
 
@@ -334,7 +351,7 @@ function untame(p) {
   const st = readJson(STATE_FILE, { tamed: {} });
   const prev = st.tamed[p] || "adaptive_bucket";
   const r = priv(`am set-bg-restriction-level ${sh(p)} ${sh(prev)}`);
-  if (r.code === 0) { delete st.tamed[p]; fs.writeFileSync(STATE_FILE, JSON.stringify(st, null, 2), { mode: 0o600 }); }
+  if (r.code === 0) { delete st.tamed[p]; writeStateAtomic(st); }
   return { ...r, prev };
 }
 
@@ -356,7 +373,7 @@ function cmdTame(pkgs, undo) {
       else console.log(`失败：${p} ${r.err.trim()}`);
     }
   }
-  fs.writeFileSync(STATE_FILE, JSON.stringify(st, null, 2), { mode: 0o600 });
+  writeStateAtomic(st);
 }
 
 // ── 并行数：留出系统和前台要用的，剩下的按每个任务的估计量分；不超过 CPU 核数 ──

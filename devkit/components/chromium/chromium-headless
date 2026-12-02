@@ -8,5 +8,10 @@
 #   chromium-headless --dump-dom https://example.com
 #   chromium-headless --print-to-pdf=out.pdf file.html
 export DBUS_SESSION_BUS_ADDRESS=disabled:
-exec "{{PREFIX}}/lib/chromium/chrome" --headless --no-sandbox --disable-gpu --no-first-run \
+CHROME="{{PREFIX}}/lib/chromium/chrome"
+if [ "$CCAPP_EXEC" = "loader" ] && [ -z "$LD_PRELOAD" ] && [ -e /system/bin/linker64 ]; then
+  exec /system/bin/linker64 "$CHROME" --headless --no-sandbox --disable-gpu --no-first-run \
+    --disable-dev-shm-usage --hide-scrollbars --log-level=3 "$@"
+fi
+exec "$CHROME" --headless --no-sandbox --disable-gpu --no-first-run \
   --disable-dev-shm-usage --hide-scrollbars --log-level=3 "$@"

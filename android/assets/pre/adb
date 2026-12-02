@@ -4,13 +4,19 @@
 # 自己指定了 -L / -H / -P 或 ADB_SERVER_SOCKET 的，原样交给真 adb。
 REAL="$PREFIX/bin/adb"
 [ -f "$REAL" ] || { echo "adb: 没装（工具包里的 adb 不在 $REAL）" >&2; exit 127; }
-[ -n "$ADB_SERVER_SOCKET" ] && exec "$REAL" "$@"
+run_adb() {
+  if [ "$CCAPP_EXEC" = "loader" ] && [ -z "$LD_PRELOAD" ] && [ -e /system/bin/linker64 ]; then
+    exec /system/bin/linker64 "$REAL" "$@"
+  fi
+  exec "$REAL" "$@"
+}
+[ -n "$ADB_SERVER_SOCKET" ] && run_adb "$@"
 # 只看子命令前面的全局选项：adb shell ls -L 里的 -L 是给 ls 的
 skip=0
 for a in "$@"; do
   if [ $skip = 1 ]; then skip=0; continue; fi
   case "$a" in
-    -L|-L*|-H|-H*|-P|-P*) exec "$REAL" "$@" ;;
+    -L|-L*|-H|-H*|-P|-P*) run_adb "$@" ;;
     -s|-t) skip=1 ;;
     -*) ;;
     *) break ;;
@@ -18,4 +24,4 @@ for a in "$@"; do
 done
 D="$HOME/.adb"
 mkdir -p "$D" && chmod 700 "$D"
-exec "$REAL" -L "localfilesystem:$D/adb.sock" "$@"
+run_adb -L "localfilesystem:$D/adb.sock" "$@"

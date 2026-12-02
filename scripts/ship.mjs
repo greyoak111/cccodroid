@@ -19,8 +19,9 @@ import fs from "node:fs";
 import path from "node:path";
 import crypto from "node:crypto";
 import { execFileSync, spawnSync } from "node:child_process";
+import { fileURLToPath } from "node:url";
 
-const ROOT = path.resolve(path.dirname(new URL(import.meta.url).pathname), "..");
+const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const HOME = process.env.HOME;
 const REPO = "greyoak111/cccodroid";
 // 旧开发端（li.dsh.claudecli）的工具链目录在就用它；否则是 cccodroid 终端：aapt2 在 PATH，钥匙在 ~/.bldtools（和 build.sh 一致）
@@ -95,6 +96,13 @@ const S = {
   preflight() {
     const br = git("rev-parse", "--abbrev-ref", "HEAD");
     if (br !== "main") throw new Error(`当前分支是 ${br}，发版要在 main 上`);
+    // 防未配 Git 身份把 @local 占位邮箱推上公开主干
+    let unpushed = "";
+    try { unpushed = git("log", "--format=%h %an <%ae> | %cn <%ce>", "origin/main..HEAD"); } catch {}
+    const badAuthors = unpushed.split("\n").filter((l) => /@local\b|antigravity@local/i.test(l));
+    if (badAuthors.length) {
+      throw new Error("待推送提交含占位邮箱（@local），请先 git rebase 修正作者身份后再发版：\n  " + badAuthors.join("\n  "));
+    }
     const cur = mani();
     if (cur.name !== VER && cmpVer(VER, cur.name) <= 0) throw new Error(`${VER} 不比当前 ${cur.name} 新`);
     for (const l of ["zh", "en"]) if (!fs.existsSync(wn(l)) || !fs.readFileSync(wn(l), "utf8").trim()) throw new Error(`缺更新说明 ${path.relative(ROOT, wn(l))}`);
@@ -104,13 +112,30 @@ const S = {
     const dirty = git("status", "--porcelain").split("\n").filter(Boolean).map((l) => l.replace(/^[ MADRCUT?!]{1,2} /, "")).filter((f) => !allowed(f));
     if (dirty.length) throw new Error("工作区还有别的没提交的改动，先提交或收起：\n  " + dirty.join("\n  "));
     for (const f of [`${BLD}/cccodroid-release.json`, `${BLD}/gh-token-cccodroid`]) if (!fs.existsSync(f)) throw new Error(`缺 ${f}`);
+    // 与 .github/workflows/apk.yml 全套门禁完全对齐
+    run("node", [path.join(ROOT, "scripts/appjs.mjs")], { cwd: ROOT });
+    run("node", [path.join(ROOT, "scripts/contrast.mjs")], { cwd: ROOT });
+    run("node", [path.join(ROOT, "i18n/scan.mjs"), "--all"], { cwd: ROOT });
     run("node", [path.join(ROOT, "scripts/test.mjs")], { cwd: ROOT });      // 网关测试不过就不发
+    run("sh", [path.join(ROOT, "scripts/java-tests.sh")], { cwd: ROOT });
     console.log(`  当前 ${cur.name}（${cur.code}）→ ${VER}`);
   },
   bump() {
     const cur = mani();
     if (cur.name === VER) { console.log(`  已是 ${VER}（versionCode ${cur.code}）`); state.code = cur.code; return; }
-    const code = cur.code + 1;
+    // 扫描所有历史标签的 versionCode 取最大值，避免预发布/测试包已占更高 versionCode 导致覆盖安装报降级
+    let maxTagCode = cur.code;
+    try {
+      const tags = git("tag", "-l", "v*").split("\n").filter(Boolean);
+      for (const t of tags) {
+        try {
+          const ms = git("show", `${t}:android/AndroidManifest.xml`);
+          const m = ms.match(/android:versionCode="(\d+)"/);
+          if (m && +m[1] > maxTagCode) maxTagCode = +m[1];
+        } catch {}
+      }
+    } catch {}
+    const code = maxTagCode + 1;
     let s = fs.readFileSync(MANI, "utf8");
     s = s.replace(/android:versionCode="\d+"/, `android:versionCode="${code}"`).replace(/android:versionName="[^"]*"/, `android:versionName="${VER}"`);
     fs.writeFileSync(MANI, s);
@@ -119,6 +144,7 @@ const S = {
   },
   changelog() {
     run("node", [path.join(ROOT, "scripts/changelog.mjs")], { cwd: ROOT });
+    if (VER.includes("-")) { console.log(`  预发布版本 ${VER} 不写入正式更新日志`); return; }
     for (const l of ["zh", "en"]) {
       const j = JSON.parse(fs.readFileSync(path.join(ROOT, `gateway/web/changelog/${l}.json`), "utf8"));
       if (!j.some((x) => x.v === VER)) throw new Error(`更新日志 ${l}.json 里没有 ${VER}`);

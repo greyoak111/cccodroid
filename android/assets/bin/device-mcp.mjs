@@ -9,15 +9,35 @@ import readline from "node:readline";
 
 // 私有目录里的文件套接字：别的应用抢不走（以前的抽象套接字 \0cc.codroid.priv 谁都能先绑 —— 审查 H2）
 const SOCKET = process.env.CCAPP_PRIV_SOCK || "/data/data/cc.codroid/files/.priv.sock";
+const MAX_RESP = 16 << 20;
 
 function app(req, timeoutMs = 20000) {
   return new Promise((resolve) => {
     const s = net.connect({ path: SOCKET }, () => s.write(JSON.stringify(req) + "\n"));
-    let buf = "";
-    const t = setTimeout(() => { s.destroy(); resolve({ ok: false, message: "timeout" }); }, timeoutMs);
-    s.on("data", (d) => (buf += d));
-    s.on("end", () => { clearTimeout(t); try { resolve(JSON.parse(buf)); } catch { resolve({ ok: false, message: buf.slice(0, 300) }); } });
-    s.on("error", (e) => { clearTimeout(t); resolve({ ok: false, message: "cccodroid app unreachable: " + e.message }); });
+    s.setEncoding("utf8");
+    let buf = "", bytes = 0, settled = false;
+    const finish = (val) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(t);
+      resolve(val);
+    };
+    const t = setTimeout(() => { s.destroy(); finish({ ok: false, message: "timeout" }); }, timeoutMs);
+    s.on("data", (d) => {
+      bytes += Buffer.byteLength(d);
+      if (bytes > MAX_RESP) {
+        s.destroy();
+        finish({ ok: false, message: "response too large" });
+        return;
+      }
+      buf += d;
+    });
+    s.on("end", () => {
+      if (settled) return;
+      try { finish(JSON.parse(buf)); } catch { finish({ ok: false, message: buf.slice(0, 300) }); }
+    });
+    s.on("error", (e) => finish({ ok: false, message: "cccodroid app unreachable: " + e.message }));
+    s.on("close", () => finish({ ok: false, message: "cccodroid app connection closed" }));
   });
 }
 
@@ -123,7 +143,7 @@ async function callTool(name, args) {
   if (!TOOLS[name]) return { isError: true, content: [{ type: "text", text: "unknown tool " + name }] };
   // 读写剪贴板、打开、每个会话第一次用屏幕工具都要等用户在 cccodroid 里点头（应用那头最多等 60 秒）：
   // 这边先超时报错、那边随后点了允许，就成了「报错了却做了」。屏幕工具以前只给 30 秒，首次原生确认必然丢（#123-4）
-  const ask = name === "clipboard_read" || name === "clipboard_write" || name === "open" || name.startsWith("screen") || name === "screenshot";
+  const ask = name === "clipboard_read" || name === "clipboard_write" || name === "open" || name === "share_file" || name.startsWith("screen") || name === "screenshot";
   const r = await app({ op: "dev", tool: name, args: args || {} }, ask ? 70000 : 20000);
   if (!r.ok && typeof r.tree === "string") {
     // 动作没做成（多半编号过期）也带着新屏幕回来：直接从里面重选，不用再 screen_read
@@ -146,10 +166,14 @@ async function callTool(name, args) {
 
 const send = (msg) => process.stdout.write(JSON.stringify({ jsonrpc: "2.0", ...msg }) + "\n");
 const rl = readline.createInterface({ input: process.stdin });
+let inflight = 0, stdinClosed = false;
+const maybeExit = () => { if (stdinClosed && inflight === 0) process.exit(0); };
 rl.on("line", async (line) => {
   let m;
   try { m = JSON.parse(line); } catch { return; }
+  if (!m || typeof m !== "object" || Array.isArray(m)) return;
   if (m.id === undefined || m.id === null) return;            // 通知（initialized 等）不用回
+  inflight++;
   try {
     switch (m.method) {
       case "initialize":
@@ -166,6 +190,9 @@ rl.on("line", async (line) => {
     }
   } catch (e) {
     send({ id: m.id, error: { code: -32603, message: String(e && e.message || e) } });
+  } finally {
+    inflight--;
+    maybeExit();
   }
 });
-rl.on("close", () => process.exit(0));
+rl.on("close", () => { stdinClosed = true; maybeExit(); });

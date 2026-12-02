@@ -11,8 +11,9 @@
 import fs from "node:fs";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
+import { fileURLToPath } from "node:url";
 
-const ROOT = path.resolve(path.dirname(new URL(import.meta.url).pathname), "..");
+const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const DIR = path.join(ROOT, "gateway/web/app");
 const parts = fs.readdirSync(DIR).filter((f) => f.endsWith(".js")).sort();
 const texts = parts.map((f) => fs.readFileSync(path.join(DIR, f), "utf8"));
@@ -49,3 +50,8 @@ for (let i = 0; i < parts.length; i++) {
 }
 if (r.status) { console.error(r.stderr.replace(/\[stdin\]:(\d+)/g, (m, n) => m + "（" + n + "）")); console.error("✗ 语法错误（行号用 --line 对回分段）"); process.exit(1); }
 console.log(`✓ ${parts.length} 段，${at - 1} 行，语法通过`);
+// 单段体积红线（v0.2.3）：热路径文件一长就容易把渲染 / 手势 / 状态机缠在一起（02-chat-view.js 曾涨到 2,300+ 行）。
+// 只提醒不拦：超了就按顶层分节注释原样搬出新段（如 02a-xxx.js），拼出来的 app.js 不变
+const SEG_WARN = 1200;
+const fat = parts.map((p, i) => [p, texts[i].split("\n").length - (texts[i].endsWith("\n") ? 1 : 0)]).filter(([, c]) => c > SEG_WARN);
+if (fat.length) console.warn(`⚠ 超过 ${SEG_WARN} 行的分段（该拆了）：` + fat.map(([p, c]) => `${p} ${c}`).join("，"));

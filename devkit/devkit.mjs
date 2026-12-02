@@ -1224,8 +1224,8 @@ if (cmd === "build" || cmd === "component") {
     const deb = await fetchDeb(p);
     // 解到临时文件再逐个条目读：ghc 的 data.tar.xz 解开约 2.9 GB，不能再整包进内存
     const tmpTar = path.join(OUT, `.data-${n.replace(/[^A-Za-z0-9.+~-]/g, "_")}.tar`);
-    await dataTarToFile(deb, tmpTar);
     try {
+      await dataTarToFile(deb, tmpTar);
       const sc = await controlScripts(deb);
       if (sc.postinst) {
         for (const a of parseAlternatives(sc.postinst)) {
@@ -1267,7 +1267,15 @@ if (cmd === "build" || cmd === "component") {
             listing.push("/" + R.to.replace(/^\//, "") + "files/" + clean + ".phar");
             tw.add({
               name: clean, type: "0", mode: 0o755, mtime: e.mtime,
-              data: Buffer.from("#!" + R.to + "files/usr/bin/sh\nexec \"" + R.to + "files/usr/bin/php\" \"" + R.to + "files/usr/" + clean.replace(/^usr\//, "") + ".phar\" \"$@\"\n"),
+              data: Buffer.from(
+                "#!" + R.to + "files/usr/bin/sh\n" +
+                "PHP=\"" + R.to + "files/usr/bin/php\"\n" +
+                "PHAR=\"" + R.to + "files/usr/" + clean.replace(/^usr\//, "") + ".phar\"\n" +
+                "if [ \"$CCAPP_EXEC\" = \"loader\" ] && [ -z \"$LD_PRELOAD\" ] && [ -e /system/bin/linker64 ]; then\n" +
+                "  exec /system/bin/linker64 \"$PHP\" \"$PHAR\" \"$@\"\n" +
+                "fi\n" +
+                "exec \"$PHP\" \"$PHAR\" \"$@\"\n"
+              ),
             });
             files += 2;
           } else {
@@ -1299,7 +1307,7 @@ if (cmd === "build" || cmd === "component") {
       });
       console.log(` ${String(files).padStart(5)} 文件  改写 ${hit}`);
     } finally {
-      fs.unlinkSync(tmpTar);
+      fs.rmSync(tmpTar, { force: true });
     }
   }
   // alternatives → 绝对路径软链（跟 update-alternatives 的结果一致，省掉它的数据库）
@@ -1454,41 +1462,44 @@ if (cmd === "build" || cmd === "component") {
   // 装出来的包若声明了不支持 android / arm64（npm 太老、忽略了 --os/--cpu 时会这样），直接失败，别打出一个装不了的包
   if (COMP && COMP.npm) {
     const w = fs.mkdtempSync(path.join(OUT, "npm-"));
-    for (const f of ["package.json", "package-lock.json"]) fs.copyFileSync(path.join(COMP_BASE, f), path.join(w, f));
-    console.log("  npm ci（android/arm64）…");
-    execFileSync("npm", ["ci", "--os=android", "--cpu=arm64", "--ignore-scripts", "--omit=dev", "--no-audit", "--no-fund"], { cwd: w, stdio: "inherit" });
-    const plock = JSON.parse(fs.readFileSync(path.join(w, "package-lock.json"), "utf8")).packages || {};
-    const nm = path.join(w, "node_modules");
-    let nfiles = 0;
-    const add = (abs, rel) => {
-      const st = fs.lstatSync(abs), name = `${COMP.npm.dir}/node_modules/${rel}`;
-      if (st.isSymbolicLink()) {
-        const t = fs.readlinkSync(abs);
-        // .bin 里的入口是相对软链；指出 node_modules 的一律不要
-        if (path.isAbsolute(t) || path.relative(nm, path.resolve(path.dirname(abs), t)).startsWith("..")) throw new Error("npm 软链指出了 node_modules: " + rel + " → " + t);
-        tw.add({ name, type: "2", mode: 0o777, mtime: 0, link: t });
-      } else if (st.isDirectory()) {
-        tw.add({ name: name + "/", type: "5", mode: 0o755, mtime: 0 });
-        for (const e of fs.readdirSync(abs).sort()) add(path.join(abs, e), rel + "/" + e);
-      } else if (st.isFile()) {
-        const data = fs.readFileSync(abs);
-        tw.add({ name, type: "0", mode: st.mode & 0o111 ? 0o755 : 0o644, mtime: 0, data });
-        fetchedBytes += data.length; nfiles++;
+    try {
+      for (const f of ["package.json", "package-lock.json"]) fs.copyFileSync(path.join(COMP_BASE, f), path.join(w, f));
+      console.log("  npm ci（android/arm64）…");
+      execFileSync("npm", ["ci", "--os=android", "--cpu=arm64", "--ignore-scripts", "--omit=dev", "--no-audit", "--no-fund"], { cwd: w, stdio: "inherit" });
+      const plock = JSON.parse(fs.readFileSync(path.join(w, "package-lock.json"), "utf8")).packages || {};
+      const nm = path.join(w, "node_modules");
+      let nfiles = 0;
+      const add = (abs, rel) => {
+        const st = fs.lstatSync(abs), name = `${COMP.npm.dir}/node_modules/${rel}`;
+        if (st.isSymbolicLink()) {
+          const t = fs.readlinkSync(abs);
+          // .bin 里的入口是相对软链；指出 node_modules 的一律不要
+          if (path.isAbsolute(t) || path.relative(nm, path.resolve(path.dirname(abs), t)).startsWith("..")) throw new Error("npm 软链指出了 node_modules: " + rel + " → " + t);
+          tw.add({ name, type: "2", mode: 0o777, mtime: 0, link: t });
+        } else if (st.isDirectory()) {
+          tw.add({ name: name + "/", type: "5", mode: 0o755, mtime: 0 });
+          for (const e of fs.readdirSync(abs).sort()) add(path.join(abs, e), rel + "/" + e);
+        } else if (st.isFile()) {
+          const data = fs.readFileSync(abs);
+          tw.add({ name, type: "0", mode: st.mode & 0o111 ? 0o755 : 0o644, mtime: 0, data });
+          fetchedBytes += data.length; nfiles++;
+        }
+      };
+      tw.add({ name: `${COMP.npm.dir}/`, type: "5", mode: 0o755, mtime: 0 });
+      tw.add({ name: `${COMP.npm.dir}/node_modules/`, type: "5", mode: 0o755, mtime: 0 });
+      for (const e of fs.readdirSync(nm).sort()) if (e !== ".package-lock.json") add(path.join(nm, e), e);
+      for (const [k, p] of Object.entries(plock)) {
+        if (!k || !fs.existsSync(path.join(w, k, "package.json"))) continue;       // 别的平台的可选依赖：没装
+        const pj = JSON.parse(fs.readFileSync(path.join(w, k, "package.json"), "utf8"));
+        const okOs = !pj.os || pj.os.some((o) => o === "android" || (o.startsWith("!") && o !== "!android"));
+        const okCpu = !pj.cpu || pj.cpu.some((c) => c === "arm64" || (c.startsWith("!") && c !== "!arm64"));
+        if (!okOs || !okCpu) throw new Error(`npm 装了不支持 android/arm64 的包 ${k}（os=${pj.os} cpu=${pj.cpu}）—— npm 太老？要 10 以上`);
+        lock.push({ name: k.replace(/^.*node_modules\//, ""), version: p.version, source: "npm", homepage: p.resolved, recipe: "-", file: p.resolved, sha256: p.integrity, size: 0, why: COMP.npm.why });
       }
-    };
-    tw.add({ name: `${COMP.npm.dir}/`, type: "5", mode: 0o755, mtime: 0 });
-    tw.add({ name: `${COMP.npm.dir}/node_modules/`, type: "5", mode: 0o755, mtime: 0 });
-    for (const e of fs.readdirSync(nm).sort()) if (e !== ".package-lock.json") add(path.join(nm, e), e);
-    for (const [k, p] of Object.entries(plock)) {
-      if (!k || !fs.existsSync(path.join(w, k, "package.json"))) continue;       // 别的平台的可选依赖：没装
-      const pj = JSON.parse(fs.readFileSync(path.join(w, k, "package.json"), "utf8"));
-      const okOs = !pj.os || pj.os.some((o) => o === "android" || (o.startsWith("!") && o !== "!android"));
-      const okCpu = !pj.cpu || pj.cpu.some((c) => c === "arm64" || (c.startsWith("!") && c !== "!arm64"));
-      if (!okOs || !okCpu) throw new Error(`npm 装了不支持 android/arm64 的包 ${k}（os=${pj.os} cpu=${pj.cpu}）—— npm 太老？要 10 以上`);
-      lock.push({ name: k.replace(/^.*node_modules\//, ""), version: p.version, source: "npm", homepage: p.resolved, recipe: "-", file: p.resolved, sha256: p.integrity, size: 0, why: COMP.npm.why });
+      console.log(`  npm：${lock.filter((l) => l.source === "npm").length} 个包、${nfiles} 个文件`);
+    } finally {
+      fs.rmSync(w, { recursive: true, force: true });
     }
-    fs.rmSync(w, { recursive: true, force: true });
-    console.log(`  npm：${lock.filter((l) => l.source === "npm").length} 个包、${nfiles} 个文件`);
   }
   // 组件自带的文件（入口包装、给 Claude 的 skill）：{{PREFIX}} 换成本应用的前缀
   for (const [p, f] of Object.entries((COMP && COMP.files) || {})) {
@@ -1508,7 +1519,18 @@ if (cmd === "build" || cmd === "component") {
     fr.push(`echo "▸ ${f.pkg}"; "${R.to}files/${p}" configure || echo "  （${f.pkg} 的 postinst 失败，rc=$?）"`);
   }
   const py = R.to + "files/usr/bin/python3";
-  if (EXTRAS) fr.push(`if [ -x "${py}" ]; then echo "▸ 预编译 Python 标准库与 site-packages"; LD_PRELOAD= "${py}" -m compileall -q -j 0 "$(LD_PRELOAD= "${py}" -c "import sysconfig; print(sysconfig.get_path(\x27stdlib\x27))")" >/dev/null 2>&1; fi`);
+  if (EXTRAS) {
+    fr.push(
+      `if [ -f "${py}" ]; then`,
+      `  echo "▸ 预编译 Python 标准库与 site-packages"`,
+      `  if [ "$CCAPP_EXEC" = "loader" ]; then`,
+      `    "${py}" -m compileall -q -j 0 "$("${py}" -c "import sysconfig; print(sysconfig.get_path('stdlib'))")" >/dev/null 2>&1`,
+      `  else`,
+      `    LD_PRELOAD= "${py}" -m compileall -q -j 0 "$(LD_PRELOAD= "${py}" -c "import sysconfig; print(sysconfig.get_path('stdlib'))")" >/dev/null 2>&1`,
+      `  fi`,
+      `fi`
+    );
+  }
   tw.add({ name: `${LX}/first-run.sh`, type: "0", mode: 0o755, mtime: 0, data: Buffer.from(fr.join("\n") + "\n") });
   const manText = [...manifest].sort((a, b) => (a[0] < b[0] ? -1 : 1)).map(([p, [h, n]]) => `${h} ${n} ${p}`).join("\n") + "\n";
   twAdd({ name: `${LX}/MANIFEST`, type: "0", mode: 0o644, mtime: 0, data: Buffer.from(manText) });

@@ -66,11 +66,27 @@ const jsonOf = (b) => { try { return b && JSON.parse(b.toString("utf8")); } catc
 const isVer = (v) => /^\d{1,6}\.\d{1,6}\.\d{1,6}(-[0-9A-Za-z.]{1,40})?$/.test(v || "");
 const sha = (f, alg = "sha256", enc = "hex") => { const h = crypto.createHash(alg), fd = fs.openSync(f, "r"), b = Buffer.alloc(1 << 20); let n; while ((n = fs.readSync(fd, b, 0, b.length)) > 0) h.update(b.subarray(0, n)); fs.closeSync(fd); return h.digest(enc); };
 const size = (f) => { try { return fs.statSync(f).size; } catch { return 0; } };
+const isElf = (f) => {
+  let fd = null;
+  try {
+    fd = fs.openSync(f, "r");
+    const b = Buffer.alloc(4);
+    return fs.readSync(fd, b, 0, 4, 0) === 4 && b[0] === 0x7f && b[1] === 0x45 && b[2] === 0x4c && b[3] === 0x46;
+  } catch { return false; } finally { if (fd != null) try { fs.closeSync(fd); } catch {} }
+};
 
 // 签过名的官方清单存进版本目录：网关每轮起 claude 前拿它验签、比 sha256（gw/claudeseal.mjs），被改过的程序不起
 function keepManifest(dir, raw) {
   if (!raw) return;
-  try { fs.writeFileSync(path.join(dir, "manifest.json"), raw.m); fs.writeFileSync(path.join(dir, "manifest.json.sig"), raw.sig); }
+  try {
+    const wm = (name, buf) => {
+      const p = path.join(dir, name), tmp = p + ".tmp." + process.pid;
+      fs.writeFileSync(tmp, buf);
+      fs.renameSync(tmp, p);
+    };
+    wm("manifest.json", raw.m);
+    wm("manifest.json.sig", raw.sig);
+  }
   catch (e) { say("  签名清单没存上：" + e.message); }
 }
 // ── 补核：npm 签名装上的（.npm-only），连得上官方清单时核 sha256。网关定时调；退出码 3 = 对不上 ──
@@ -213,6 +229,7 @@ else {
     if (s.kind === "raw") {
       const got = sha(raw);
       if (got !== SUM) { say(`  sha256 不符（期望 ${SUM.slice(0, 12)}…，实得 ${got.slice(0, 12)}…），丢掉换来源`); fs.rmSync(raw, { force: true }); continue; }
+      if (!isElf(raw)) { say("  下载的文件不是有效 ELF 可执行程序，丢掉换来源"); fs.rmSync(raw, { force: true }); continue; }
       fs.renameSync(raw, BIN);
     } else {
       const got = "sha512-" + sha(tgz, "sha512", "base64");
@@ -222,6 +239,7 @@ else {
       if (r.status !== 0 || !fs.existsSync(path.join(x, "package/claude"))) { say("  解包失败：" + String(r.stderr || "").trim()); fs.rmSync(tgz, { force: true }); continue; }
       const f = path.join(x, "package/claude");
       if (SUM) { const g = sha(f); if (g !== SUM) { say(`  解出的程序与官方清单不符（实得 ${g.slice(0, 12)}…），丢掉换来源`); fs.rmSync(x, { recursive: true, force: true }); fs.rmSync(tgz, { force: true }); continue; } }
+      if (!isElf(f)) { say("  解出的程序不是有效 ELF 可执行程序，丢掉换来源"); fs.rmSync(x, { recursive: true, force: true }); fs.rmSync(tgz, { force: true }); continue; }
       fs.renameSync(f, BIN); fs.rmSync(x, { recursive: true, force: true }); fs.rmSync(tgz, { force: true });
     }
     for (const f of [raw, tgz]) { fs.rmSync(f, { force: true }); fs.rmSync(f + ".for", { force: true }); fs.rmSync(f + ".seg", { force: true }); }

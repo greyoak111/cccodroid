@@ -2,6 +2,11 @@
 # 官方 Claude Code（原样二进制，经 devkit 的 glibc 加载器运行）。
 # --preload 的小库把"被安卓 seccomp 拦下的调用"改成返回 ENOSYS（Android 14 拦 epoll_pwait2，不挂它 claude 一跑就 SIGSYS）。
 # 注意：LD_PRELOAD 留到下面执行完 sed / node "$SEAL" 后、exec glibc claude 紧前再清（SDK 36 loader 模式下 sed/node 依赖它走 linker64）。
+[ -z "$NODE_TEST_CONTEXT" ] && unset CCAPP_TEST
+if [ "${1:-}" = "update" ]; then
+  echo "cccodroid: Claude Code 由应用托管与验签，请到 设置 → 更新 页升级，不要直接执行 claude update。" >&2
+  exit 1
+fi
 # 自带的 ripgrep 经加载器调不起来（Grep / Glob 一律「没找到」），改用 PATH 里的 rg，见 bin/rg
 export USE_BUILTIN_RIPGREP=0
 # 经加载器时（targetSdk 36）：ld.so 用 APK 里那份（CCAPP_LD），预加载列表多一个 exec-shim.so（CCAPP_GLIBC_PRELOAD）
