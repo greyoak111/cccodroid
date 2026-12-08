@@ -2,6 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import crypto from "node:crypto";
 import readline from "node:readline";
+import { DatabaseSync } from "node:sqlite";
 import { CFG, LAST_LANG, PATHS, SID_RE, log, tr, tz } from "./config.mjs";
 import { TRASH_KEEP_DAYS, inTrash, exportSessions, deleteMessage, forkSession, importSessions, listTrash, locateUserTurn, purgeTrash, realWorkspace, restoreSession, rewindFiles, rewindFixup, trashPresence, trashSession, undoDelete } from "./sessionops.mjs";
 import { goalStateOf, goalStateOfAsync, tasksOf } from "./goal.mjs";
@@ -110,7 +111,56 @@ export function peekSession(file, st = null) {
   if (PEEK_CACHE.size > 5000) PEEK_CACHE.delete(PEEK_CACHE.keys().next().value);   // 只增不减（200-6-05）
   return rec;
 }
-function peekSessionRaw(file) {
+function parseWorkspaceUris(raw) {
+  try {
+    const arr = JSON.parse(raw || "[]");
+    const first = Array.isArray(arr) ? arr.find((x) => typeof x === "string" && x.startsWith("file://")) : "";
+    if (!first) return "";
+    const m = /^file:\/\/\/([A-Za-z]:\/.*)$/.exec(first);
+    if (m) return decodeURIComponent(m[1]);
+    return decodeURIComponent(first.replace(/^file:\/\//, ""));
+  } catch { return ""; }
+}
+
+function summariesMap() {
+  const m = new Map();
+  try {
+    if (!PATHS.summariesDb || !fs.existsSync(PATHS.summariesDb)) return m;
+    const db = new DatabaseSync(PATHS.summariesDb, { readOnly: true });
+    try {
+      const rows = db.prepare("SELECT conversation_id, title, preview, step_count, last_modified_time, workspace_uris, last_user_input_time FROM conversation_summaries").all();
+      for (const r of rows) m.set(r.conversation_id, r);
+    } finally { db.close(); }
+  } catch {}
+  return m;
+}
+
+function peekSessionRaw(file, sumRow = null) {
+  if (String(file).endsWith(".db")) {
+    const id = path.basename(file, ".db");
+    const row = sumRow || summariesMap().get(id);
+    if (row) {
+      const rawTitle = String(row.title || row.preview || "").replace(/\s+/g, " ").trim().slice(0, 90);
+      return {
+        title: rawTitle || "(新对话)",
+        cwd: parseWorkspaceUris(row.workspace_uris),
+        created: Date.parse(row.last_user_input_time || row.last_modified_time) || 0,
+        entrypoint: "agy",
+      };
+    }
+    let cwd = "";
+    try {
+      const db = new DatabaseSync(file, { readOnly: true });
+      try {
+        const b = db.prepare("SELECT data FROM trajectory_metadata_blob LIMIT 1").get();
+        if (b?.data) {
+          const m = /file:\/\/\/?[A-Za-z0-9_.~/%:-]+/.exec(Buffer.from(b.data).toString("utf8"));
+          if (m) cwd = parseWorkspaceUris(JSON.stringify([m[0]]));
+        }
+      } finally { db.close(); }
+    } catch {}
+    return { title: "(新对话)", cwd, created: 0, entrypoint: "agy" };
+  }
   let title = "", cwd = "", firstMsg = "", created = 0, entrypoint = "";
   let fd = null;
   try {
@@ -147,11 +197,10 @@ function peekSessionRaw(file) {
 
 export function listSessions(limit = 150) {
   const found = [];
-  let dirs = [];
+  let ents = [];
   try {
-    dirs = fs.readdirSync(PATHS.projects, { withFileTypes: true }).filter((d) => d.isDirectory());
+    ents = fs.readdirSync(PATHS.projects, { withFileTypes: true });
   } catch (e) {
-    // 目录还不存在是正常的（刚装、还没跑过会话）；读不了（权限、IO 错误）不能当成空表（FIND-015）
     if (e.code === "ENOENT") return [];
     const out = [];
     out.error = e.code || e.message || "read_failed";
@@ -159,30 +208,45 @@ export function listSessions(limit = 150) {
     return out;
   }
 
-  for (const d of dirs) {
-    const dir = path.join(PATHS.projects, d.name);
-    let files = [];
-    // 只认普通文件：以 .jsonl 结尾的目录以前会被当成会话，peek 每次读它都漏一个 fd，最终 EMFILE
-    try { files = fs.readdirSync(dir, { withFileTypes: true }).filter((d) => d.isFile() && d.name.endsWith(".jsonl")).map((d) => d.name); } catch { continue; }
-    for (const f of files) {
-      const full = path.join(dir, f);
+  for (const e of ents) {
+    if (e.isFile() && e.name.endsWith(".db")) {
+      const full = path.join(PATHS.projects, e.name);
       let st;
       try { st = fs.statSync(full); } catch { continue; }
       found.push({
-        id: f.replace(/\.jsonl$/, ""),
+        id: e.name.slice(0, -3),
         file: full,
-        project: d.name,
+        project: "__agy__",
+        db: true,
         mtime: st.mtimeMs,
         size: st.size,
         ino: st.ino,
       });
+    } else if (e.isDirectory()) {
+      const dir = path.join(PATHS.projects, e.name);
+      let files = [];
+      try { files = fs.readdirSync(dir, { withFileTypes: true }).filter((d) => d.isFile() && d.name.endsWith(".jsonl")).map((d) => d.name); } catch { continue; }
+      for (const f of files) {
+        const full = path.join(dir, f);
+        let st;
+        try { st = fs.statSync(full); } catch { continue; }
+        found.push({
+          id: f.replace(/\.jsonl$/, ""),
+          file: full,
+          project: e.name,
+          mtime: st.mtimeMs,
+          size: st.size,
+          ino: st.ino,
+        });
+      }
     }
   }
 
-  // 最近的保留给下次，扫描时不要截断：仍须核对所有守护进程会话、置顶和总数。
   found.sort((a, b) => b.mtime - a.mtime);
+  const sumMap = found.some((x) => x.db) ? summariesMap() : null;
   const next = new Map(), visible = [];
   for (const s of found) {
+    if (s.db) { visible.push(s); continue; }
     const rec = sessionKindRecord(s);
     if (rec && next.size < KIND_MAX) next.set(s.file, rec);
     if (!HIDDEN_KINDS.has(rec?.kind)) visible.push(s);
@@ -190,7 +254,9 @@ export function listSessions(limit = 150) {
   KIND_CACHE = next;
   const shown = visible.filter((s, i) => i < limit || PINS[s.id]);
   const out = shown.map((s) => {
-    const meta = peekSession(s.file, { size: s.size, mtimeMs: s.mtime, ino: s.ino }), ab = archiveBrief(s.id, s.size, lineageCached(s.id)?.compacts?.length || 0);
+    const meta = s.db ? peekSessionRaw(s.file, sumMap?.get(s.id) || null) : peekSession(s.file, { size: s.size, mtimeMs: s.mtime, ino: s.ino });
+    if (s.db) { meta.size = s.size; meta.mtimeMs = s.mtime; meta.ino = s.ino; PEEK_CACHE.set(s.file, meta); }
+    const ab = archiveBrief(s.id, s.size, lineageCached(s.id)?.compacts?.length || 0);
     return {
       id: s.id,
       no: ab.no, misc: sessionMisc(s.id, ab.misc, meta),
@@ -362,6 +428,59 @@ async function searchSessionsNow(q) {
   for (const k of SEARCH_IDX.keys()) if (!seen.has(k)) SEARCH_IDX.delete(k);
 
   const results = [];
+  // Antigravity SQLite (.db + conversations_fts) search
+  let topEnts = [];
+  try { topEnts = fs.readdirSync(PATHS.projects, { withFileTypes: true }); } catch {}
+  const dbSessions = [];
+  for (const e of topEnts) {
+    if (e.isFile() && e.name.endsWith(".db")) {
+      const full = path.join(PATHS.projects, e.name);
+      try { const st = fs.statSync(full); dbSessions.push({ id: e.name.slice(0, -3), file: full, mtime: st.mtimeMs, size: st.size, ino: st.ino }); } catch {}
+    }
+  }
+  if (dbSessions.length) {
+    dbSessions.sort((a, b) => b.mtime - a.mtime);
+    const sumMap = summariesMap();
+    const bodyMap = new Map();
+    try {
+      if (PATHS.summariesDb && fs.existsSync(PATHS.summariesDb)) {
+        const db = new DatabaseSync(PATHS.summariesDb, { readOnly: true });
+        try {
+          const rows = db.prepare("SELECT conversation_id, user_body, agent_body FROM conversations_fts WHERE conversations_fts MATCH ? OR user_body LIKE ? OR agent_body LIKE ?").all(needle.replace(/["'*]/g, " ").trim() || needle, `%${needle}%`, `%${needle}%`);
+          for (const r of rows) {
+            const joined = [r.user_body, r.agent_body].filter(Boolean).join(" ").replace(/\s+/g, " ");
+            if (joined) bodyMap.set(r.conversation_id, (bodyMap.get(r.conversation_id) || "") + " " + joined);
+          }
+        } catch {
+          const rows = db.prepare("SELECT conversation_id, user_body, agent_body FROM conversations_fts").all();
+          for (const r of rows) {
+            const joined = [r.user_body, r.agent_body].filter(Boolean).join(" ").replace(/\s+/g, " ");
+            if (joined && normText(joined).includes(needle)) bodyMap.set(r.conversation_id, joined);
+          }
+        } finally { db.close(); }
+      }
+    } catch {}
+    for (const s of dbSessions) {
+      const meta = peekSessionRaw(s.file, sumMap.get(s.id) || null);
+      const title = sessionTitle(s.id, meta);
+      const inTitle = normText(title).includes(needle);
+      const txt = bodyMap.get(s.id) || "";
+      const low = normText(txt);
+      const i = low.indexOf(needle);
+      if (!inTitle && i < 0) continue;
+      let count = 0, snippet = "";
+      if (i >= 0) {
+        const src = txt.length === low.length ? txt : low;
+        const a = Math.max(0, i - 30), b = Math.min(src.length, i + needle.length + 60);
+        snippet = (a > 0 ? "…" : "") + src.slice(a, b).replace(/\n/g, " ") + (b < src.length ? "…" : "");
+        for (let j = i; j >= 0 && count < 99; j = low.indexOf(needle, j + needle.length)) count++;
+      }
+      results.push({
+        id: s.id, title, renamed: !!NAMES[s.id], cwd: meta.cwd, mtime: s.mtime, created: meta.created || 0,
+        pinned: PINS[s.id] || 0, sizeKb: Math.round(s.size / 1024), snippet, count, inTitle,
+      });
+    }
+  }
   let kept = 0;
   for (const f of files) {
     const meta = peekSession(f.file, { size: f.size, mtimeMs: f.mtime, ino: f.ino });
@@ -404,6 +523,8 @@ const projEnc = (p) => { const s = p.replace(/[^a-zA-Z0-9]/g, "-"); return s.len
  *  两个项目目录里（手工拷会话）时，封签核对的和 --resume 读的才是同一份（0.6.9 审计 200-S-07，F8）。没给或那里没有，照旧按目录顺序取第一份 */
 export function findSessionFile(id, cwd) {
   if (!SID_RE.test(id)) return null;   // 防目录穿越
+  const dbPath = path.join(PATHS.projects, id + ".db");
+  if (fs.existsSync(dbPath)) return { file: dbPath, project: "__agy__" };
   if (cwd && typeof cwd === "string") {
     let real = cwd; try { real = fs.realpathSync(cwd); } catch {}
     for (const name of new Set([projEnc(real), projEnc(path.resolve(cwd))])) {
@@ -425,6 +546,17 @@ export function findSessionFile(id, cwd) {
 /** 恢复待发消息时用：existsSync 把读错也当作不存在。没能检查完项目目录时宁可保留消息。 */
 export function sessionPresence(id) {
   if (typeof id !== "string" || !SID_RE.test(id)) return "missing";
+  const dbPath = path.join(PATHS.projects, id + ".db");
+  try {
+    const st = fs.statSync(dbPath, { throwIfNoEntry: false });
+    if (st) {
+      if (!st.isFile()) return "unreadable";
+      fs.accessSync(dbPath, fs.constants.R_OK);
+      return "present";
+    }
+  } catch (e) {
+    if (e.code !== "ENOENT") return "unreadable";
+  }
   let dirs;
   try { dirs = fs.readdirSync(PATHS.projects, { withFileTypes: true }); }
   catch { return "unreadable"; }

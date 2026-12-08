@@ -7,8 +7,9 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import crypto from "node:crypto";
+import { createAcpMock } from "./fixtures/acp-mock.mjs";
 
-process.env.ANTHROPIC_API_KEY = "fixture-only-do-not-forward";
+process.env.GEMINI_API_KEY = "fixture-only-do-not-forward";
 const home = process.env.CCAPP_HOME;
 const root = fs.mkdtempSync(path.join(process.env.CCAPP_WORKSPACE, "stab-e-ff-"));
 const providerFile = path.join(home, "ccapp-providers.json");
@@ -17,16 +18,10 @@ const hadProviders = fs.existsSync(providerFile) ? fs.readFileSync(providerFile)
 fs.writeFileSync(providerFile, JSON.stringify({ active: PID, providers: {
   [PID]: { label: "Fixture", baseUrl: "https://fixture.example.invalid", apiKey: "fixture-only", authStyle: "bearer", defaultModel: "fixture-model", fallbackModels: [{ id: "fixture-model" }] },
 } }));
-const cli = path.join(root, "fake-cli.sh");
-const sh = fs.existsSync("/system/bin/sh") ? "/system/bin/sh" : "/bin/sh";
-const SLEEP = ["/system/bin/sleep", "/bin/sleep", "/usr/bin/sleep"].find((p) => fs.existsSync(p));
-if (!SLEEP) throw new Error("找不到 sleep");
-const sid = crypto.randomUUID();
-const init = JSON.stringify({ type: "system", subtype: "init", session_id: sid, model: "fixture-model", tools: [], permissionMode: "default" });
-fs.writeFileSync(cli, `#!${sh}\nprintf '%s\\n' '${init}'\n${SLEEP} 5\nexit 0\n`, { mode: 0o700 });
-const previousPaths = { claude: PATHS.claude, loader: PATHS.loader, claudeLoader: PATHS.claudeLoader };
-PATHS.claude = process.execPath;
-PATHS.loader = PATHS.claudeLoader = cli;
+const mock = createAcpMock(root);
+mock.setScript({ sessionId: crypto.randomUUID(), turns: [[{ hold: true }]] });
+const previousPaths = { agy: PATHS.agy };
+PATHS.agy = mock.cli;
 const { startRun } = await import("../gw/run.mjs");
 const { RUNS } = await import("../gw/runs.mjs");
 const { onPublish } = await import("../gw/bus.mjs");
@@ -34,12 +29,17 @@ const { forceEnd } = await import("../gw/queue.mjs");
 const originalFetch = globalThis.fetch;
 globalThis.fetch = async () => { throw new Error("fixture must not send a request"); };
 let started = null;
-after(() => {
+after(async () => {
   globalThis.fetch = originalFetch;
   Object.assign(PATHS, previousPaths);
   if (hadProviders) fs.writeFileSync(providerFile, hadProviders); else fs.rmSync(providerFile, { force: true });
-  try { if (started?.child) process.kill(-started.child.pid, "SIGKILL"); } catch {}
-  fs.rmSync(root, { recursive: true, force: true });
+  const c = started?.child;
+  if (c && c.exitCode === null && c.signalCode === null) {
+    const exited = new Promise((r) => c.once("exit", r));
+    try { c.kill("SIGKILL"); } catch {}
+    await Promise.race([exited, new Promise((r) => setTimeout(r, 1500))]);
+  }
+  fs.rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
 });
 async function until(f, ms = 15000) { const t = Date.now(); while (!f()) { if (Date.now() - t > ms) throw new Error("等不到"); await new Promise((r) => setTimeout(r, 30)); } }
 

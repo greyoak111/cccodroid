@@ -466,7 +466,7 @@ export function uniquePath(p) {
 export const CREATE_FORMATS = { zip: "zip", "7z": "7z", tar: "tar", "tar.gz": "gzip", "tar.xz": "xz", "tar.bz2": "bzip2" };
 /** 不打进压缩包的：凭据目录与凭据文件名（同 files.mjs 的 SECRET_RE / SECRET_NAMES） */
 const EXCLUDE_DIRS = [".ssh", ".gnupg", ".aws", ".config/gcloud"];
-const SECRET_DIR_RE = /(^|\/)(\.ssh|\.gnupg|\.aws|\.config\/gcloud)$/i;
+const SECRET_DIR_RE = /(^|[\\/])(\.ssh|\.gnupg|\.aws|\.config[\\/]gcloud)$/i;
 
 /** 扫描待压缩条目里的大小写变体凭据路径与逃逸/指向凭据的软链（/sdcard 不区分大小写，7zz 默认 -xr! 区分大小写，
  *  且 7zz 打包 zip 默认跟随软链会直接把指向的私有/凭据文件内容打进压缩包；

@@ -8,6 +8,8 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
+import { createAcpMock } from "./fixtures/acp-mock.mjs";
+
 const home = process.env.CCAPP_HOME;
 const root = fs.mkdtempSync(path.join(process.env.CCAPP_WORKSPACE, "stab-e-out-"));
 const providerFile = path.join(home, "ccapp-providers.json");
@@ -16,14 +18,11 @@ const hadProviders = fs.existsSync(providerFile) ? fs.readFileSync(providerFile)
 fs.writeFileSync(providerFile, JSON.stringify({ active: PID, providers: {
   [PID]: { label: "Fixture", baseUrl: "https://fixture.example.invalid", apiKey: "fixture-only", authStyle: "bearer", defaultModel: "fixture-model", fallbackModels: [{ id: "fixture-model" }] },
 } }));
-const cli = path.join(root, "fake-cli.sh");
-const sh = fs.existsSync("/system/bin/sh") ? "/system/bin/sh" : "/bin/sh";
-const big = "A".repeat(30000);
-fs.writeFileSync(cli, `#!${sh}\nprintf '%s' '${big}' >&2\nprintf '\\nSTDERR-TAIL-MARKER-9137\\n' >&2\nexit 1\n`, { mode: 0o700 });
-const previousPaths = { claude: PATHS.claude, loader: PATHS.loader, claudeLoader: PATHS.claudeLoader };
-PATHS.claude = process.execPath;
-PATHS.loader = PATHS.claudeLoader = cli;
-process.env.ANTHROPIC_API_KEY = "fixture-only-do-not-forward";
+const mock = createAcpMock(root);
+mock.setScript({ rawBeforeHandshake: { stderr: "A".repeat(30000) + "\nSTDERR-TAIL-MARKER-9137\n", exitCode: 1 } });
+const previousPaths = { agy: PATHS.agy };
+PATHS.agy = mock.cli;
+process.env.GEMINI_API_KEY = "fixture-only-do-not-forward";
 const { translate } = await import("../gw/stream.mjs");
 const { resolveTermCwd, _termForTest } = await import("../gw/terminal.mjs");
 const { startRun } = await import("../gw/run.mjs");

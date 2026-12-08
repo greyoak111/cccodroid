@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import crypto from "node:crypto";
 import { spawn } from "node:child_process";
-import { killRunProcs } from "../gw/claude.mjs";
+import { killRunProcs } from "../gw/agy.mjs";
 
 const SLEEP = ["/system/bin/sleep", "/bin/sleep", "/usr/bin/sleep"].find((p) => fs.existsSync(p));
 if (!SLEEP) throw new Error("找不到 sleep");

@@ -27,15 +27,20 @@ before(() => { fs.mkdirSync(PATHS.projects, { recursive: true }); });
 after(() => { try { fs.chmodSync(PATHS.projects, 0o755); } catch {} });
 after(() => fs.rmSync(path.join(PATHS.projects, "-b2-bm"), { recursive: true, force: true }));
 
-test("projects 目录读不出来：书签原样回、标 unreadable，不清空（195-Y.8）", async () => {
+test("projects 目录读不出来：书签原样回、标 unreadable，不清空（195-Y.8）", async (t) => {
   fs.chmodSync(PATHS.projects, 0o000);
+  const origReaddir = fs.readdirSync;
+  const m = process.platform === "win32" ? t.mock.method(fs, "readdirSync", (p, o) => {
+    if (path.resolve(String(p)) === path.resolve(PATHS.projects)) throw Object.assign(new Error("EACCES"), { code: "EACCES" });
+    return origReaddir.call(fs, p, o);
+  }) : null;
   try {
     const r = await call("GET", "/api/bookmarks");
     assert.equal(r.code, 200);
     assert.equal(r.body.unreadable, true);
     assert.equal(r.body.items.length, 1);
     assert.deepEqual(JSON.parse(fs.readFileSync(BM_FILE, "utf8")).map((x) => x.id), ["b1"], "盘上的书签不能被清掉");
-  } finally { fs.chmodSync(PATHS.projects, 0o755); }
+  } finally { m?.mock.restore(); fs.chmodSync(PATHS.projects, 0o755); }
 });
 
 test("写入失败：回 500 write_failed，内存里也回滚（195-N.1）", async () => {

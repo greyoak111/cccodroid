@@ -10,8 +10,8 @@ import { guardRegistryFlock, installRegistryFlock, registryFlockFixture } from "
 import { routeComponents } from "../gw/components.mjs";
 
 // 环境中只留确定的假凭据；fixture 不会接触调用者的真实令牌。
-process.env.ANTHROPIC_API_KEY = "fixture-only-do-not-forward";
-process.env.ANTHROPIC_AUTH_TOKEN = "fixture-only-do-not-forward";
+process.env.GEMINI_API_KEY = "fixture-only-do-not-forward";
+process.env.GOOGLE_API_KEY = "fixture-only-do-not-forward";
 const home = process.env.CCAPP_HOME, prefix = process.env.CCAPP_PREFIX;
 const root = fs.mkdtempSync(path.join(process.env.CCAPP_WORKSPACE, "managed-removal-"));
 const reg = path.join(home, ".cccodroid/services/openai-bridge.json");
@@ -31,7 +31,7 @@ async function until(check, message, ms = 3000) {
 const fixtureSource = `const fs=require('node:fs'),path=require('node:path');
 const args=process.argv.slice(2),dir=args[args.indexOf('--dir')+1];
 fs.appendFileSync(path.join(dir,'calls'),JSON.stringify(args)+'\\n');
-fs.writeFileSync(path.join(dir,'env-present.json'),JSON.stringify({api:!!process.env.ANTHROPIC_API_KEY,token:!!process.env.ANTHROPIC_AUTH_TOKEN}));
+fs.writeFileSync(path.join(dir,'env-present.json'),JSON.stringify({api:!!process.env.GEMINI_API_KEY,token:!!process.env.GOOGLE_API_KEY}));
 const mode=fs.readFileSync(path.join(dir,'mode'),'utf8');
 if(args[0]!=='uninstall'){process.exitCode=2;}
 else if(mode==='fail'){process.stderr.write('fixture uninstall rejected');process.exitCode=19;}

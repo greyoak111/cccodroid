@@ -1,0 +1,188 @@
+{
+ "target": "ag.nyavity",
+ "key": "gwpin3:devkit-2026.11.21.2:da6f96cfa2bbdad8ba332efcac8a7c1b0e78cf553b3950697216a8977827885f",
+ "gw": {
+  "node": {
+   "src": "bin/node",
+   "sha256": "39a0467a5042de9a699fdba2faa2bc39d3b882003c4a529775e5ec4ee4375eb1"
+  },
+  "libtermux-exec-linker-ld-preload.so": {
+   "src": "lib/libtermux-exec-linker-ld-preload.so",
+   "sha256": "24d0e766f67319d42c5e12e3ae95ecff0311e51da88322145274e128d82af13a"
+  },
+  "libz.so.1": {
+   "src": "lib/libz.so.1.4",
+   "sha256": "19d65cfc8677e9595ce34a0bd0f719d24d699d7715adddec267107c7380a9100"
+  },
+  "libcares.so": {
+   "src": "lib/libcares.so",
+   "sha256": "f920e7fe876e2176d00f66309da0f610fe83c7b65a8d562775a3d1683130a154"
+  },
+  "libsqlite3.so": {
+   "src": "lib/libsqlite3.so.3.54.1",
+   "sha256": "4d3e56d27b3306447b881a5015a01d377b20e7e2b4a7544563d1e26e8af5d92a"
+  },
+  "libffi.so": {
+   "src": "lib/libffi.so",
+   "sha256": "03a9328d693e7038c6bb6ad56e906c7463c39b7b8b389e691868852aa05b175b"
+  },
+  "libcrypto.so.3": {
+   "src": "lib/libcrypto.so.3",
+   "sha256": "29dd0f7283fd8485aeb9d91e7334fe667de1b609db09bc7fac1c20f723fd2ce6"
+  },
+  "libssl.so.3": {
+   "src": "lib/libssl.so.3",
+   "sha256": "41096f62581697633c346fae30383b3317e36dec29572c55d9898795110d5787"
+  },
+  "libicui18n.so.79": {
+   "src": "lib/libicui18n.so.79.1",
+   "sha256": "6e350e4385f5df1a30f618eebe098e1a96498367759d48ae6b5c7d656f2f6695"
+  },
+  "libicuuc.so.79": {
+   "src": "lib/libicuuc.so.79.1",
+   "sha256": "d8576d019d5bc471015b6bd3524a3672e188820ef69dde990cb9f7ed3afd4b2c"
+  },
+  "libc++_shared.so": {
+   "src": "lib/libc++_shared.so",
+   "sha256": "05bef9d3901910c3ff8ab450b03bc8b28383d363a2290f2f7b9aed7331ea6ff7"
+  },
+  "libicudata.so.79": {
+   "src": "lib/libicudata.so.79.1",
+   "sha256": "d1bd0818acd643a17bd5594d42c8c08aaba4675bad2f71e10ec359fddf32adcf"
+  },
+  "libz.so": {
+   "src": "lib/libz.so.1.4",
+   "sha256": "19d65cfc8677e9595ce34a0bd0f719d24d699d7715adddec267107c7380a9100"
+  }
+ },
+ "glibc": {
+  "ld-linux-aarch64.so.1": {
+   "src": "glibc/lib/ld-linux-aarch64.so.1",
+   "sha256": "99db08e24e618e7750202d79663f78e11e482e3e1cd06c7054cfcc051b2e5234"
+  },
+  "libc.so.6": {
+   "src": "glibc/lib/libc.so.6",
+   "sha256": "0e62fda07b7a4b78a7e86328e24c527339d3a878230692f01a6be52443ef93b7"
+  },
+  "librt.so.1": {
+   "src": "glibc/lib/librt.so.1",
+   "sha256": "a941a6c9eb45597c47597e7711e8cd24b039eb488f20337d2a96e35c22daf327"
+  },
+  "libpthread.so.0": {
+   "src": "glibc/lib/libpthread.so.0",
+   "sha256": "adf2a3b38694cdd6b8e6c08f56a64786420cb20d736ceece48c3871147357ff2"
+  },
+  "libdl.so.2": {
+   "src": "glibc/lib/libdl.so.2",
+   "sha256": "9c8504547ea2ae94146760551135ae49b19659ee3f6d913c1f2f055695a7fce7"
+  },
+  "libm.so.6": {
+   "src": "glibc/lib/libm.so.6",
+   "sha256": "511fcebf014458bfc84ecd6bd51090944c44eee4118584a21ab9cde96a4d2250"
+  },
+  "ld.so": {
+   "src": "glibc/lib/ld-linux-aarch64.so.1",
+   "sha256": "99db08e24e618e7750202d79663f78e11e482e3e1cd06c7054cfcc051b2e5234"
+  },
+  "libBrokenLocale.so": {
+   "src": "glibc/lib/libBrokenLocale.so.1",
+   "sha256": "3cbd8a43dda38d2d4756916d1dd7f9da17d9bbabcd37362fa79d402d631293de"
+  },
+  "libBrokenLocale.so.1": {
+   "src": "glibc/lib/libBrokenLocale.so.1",
+   "sha256": "3cbd8a43dda38d2d4756916d1dd7f9da17d9bbabcd37362fa79d402d631293de"
+  },
+  "libanl.so": {
+   "src": "glibc/lib/libanl.so.1",
+   "sha256": "47d787bd4aca76bbb469481351463c9b754bbbee72bf5e508dd03750bba7df52"
+  },
+  "libanl.so.1": {
+   "src": "glibc/lib/libanl.so.1",
+   "sha256": "47d787bd4aca76bbb469481351463c9b754bbbee72bf5e508dd03750bba7df52"
+  },
+  "libc_malloc_debug.so": {
+   "src": "glibc/lib/libc_malloc_debug.so.0",
+   "sha256": "d537b377c47135bb74848005eb08916ec924f33b68decfcb87b4f1944e130a6d"
+  },
+  "libc_malloc_debug.so.0": {
+   "src": "glibc/lib/libc_malloc_debug.so.0",
+   "sha256": "d537b377c47135bb74848005eb08916ec924f33b68decfcb87b4f1944e130a6d"
+  },
+  "libmemusage.so": {
+   "src": "glibc/lib/libmemusage.so",
+   "sha256": "11725a6873b161f7367991a90741021d8c644b929646c1abea32487545190eff"
+  },
+  "libmvec.so": {
+   "src": "glibc/lib/libmvec.so.1",
+   "sha256": "8a2882e7c92ef61f9530a659b16e7fcd61555c933035e5338f48e8edf2959457"
+  },
+  "libmvec.so.1": {
+   "src": "glibc/lib/libmvec.so.1",
+   "sha256": "8a2882e7c92ef61f9530a659b16e7fcd61555c933035e5338f48e8edf2959457"
+  },
+  "libnsl.so.1": {
+   "src": "glibc/lib/libnsl.so.1",
+   "sha256": "846ea06baca11b9aea007c743447a41568a13a97eb00ce7c248914b1df9f5e71"
+  },
+  "libnss_compat.so": {
+   "src": "glibc/lib/libnss_compat.so.2",
+   "sha256": "d242847211e6ef9852aa5cbda0f73b628a6ad4e6ca02ac4ef65dac1b682f030a"
+  },
+  "libnss_compat.so.2": {
+   "src": "glibc/lib/libnss_compat.so.2",
+   "sha256": "d242847211e6ef9852aa5cbda0f73b628a6ad4e6ca02ac4ef65dac1b682f030a"
+  },
+  "libnss_db.so": {
+   "src": "glibc/lib/libnss_db.so.2",
+   "sha256": "047c713d5f03231db965854a66daae33e55bb6150c0b88010642ee2749eb0102"
+  },
+  "libnss_db.so.2": {
+   "src": "glibc/lib/libnss_db.so.2",
+   "sha256": "047c713d5f03231db965854a66daae33e55bb6150c0b88010642ee2749eb0102"
+  },
+  "libnss_dns.so.2": {
+   "src": "glibc/lib/libnss_dns.so.2",
+   "sha256": "1eaa206e5e1c7e5f983038de9c2c9aabb76337334c2f4e9fa46fe8058ebe7dbe"
+  },
+  "libnss_files.so.2": {
+   "src": "glibc/lib/libnss_files.so.2",
+   "sha256": "068976beb57afd439680a9c9ad72652562088efd50bd68e722144003632f5c96"
+  },
+  "libnss_hesiod.so": {
+   "src": "glibc/lib/libnss_hesiod.so.2",
+   "sha256": "040e04c1a5a1ef9cbae5bb8c59da9e72b07c377f62fddd62b156265ef6ea6dbb"
+  },
+  "libnss_hesiod.so.2": {
+   "src": "glibc/lib/libnss_hesiod.so.2",
+   "sha256": "040e04c1a5a1ef9cbae5bb8c59da9e72b07c377f62fddd62b156265ef6ea6dbb"
+  },
+  "libpcprofile.so": {
+   "src": "glibc/lib/libpcprofile.so",
+   "sha256": "a92bd70af0ca1bda95637b039f41671db0036da781ca8f31db12f6d8df88ea1f"
+  },
+  "libresolv.so": {
+   "src": "glibc/lib/libresolv.so.2",
+   "sha256": "867ba0dd3800052fe1a8db9daaf3dcb1969503fc397c942fa122c8e13e79a8e6"
+  },
+  "libresolv.so.2": {
+   "src": "glibc/lib/libresolv.so.2",
+   "sha256": "867ba0dd3800052fe1a8db9daaf3dcb1969503fc397c942fa122c8e13e79a8e6"
+  },
+  "libsyscall_without_fsc.so": {
+   "src": "glibc/lib/libsyscall_without_fsc.so",
+   "sha256": "18a15d3be511033f95a3987815e127c4b7a2fe7b01bfd71ffcd6de8e40086028"
+  },
+  "libthread_db.so": {
+   "src": "glibc/lib/libthread_db.so.1",
+   "sha256": "da854529d85741eb1d9697c1b6fed018f7696aa920b772816a66e4b73bbae4b2"
+  },
+  "libthread_db.so.1": {
+   "src": "glibc/lib/libthread_db.so.1",
+   "sha256": "da854529d85741eb1d9697c1b6fed018f7696aa920b772816a66e4b73bbae4b2"
+  },
+  "libutil.so.1": {
+   "src": "glibc/lib/libutil.so.1",
+   "sha256": "652a19f51c45f7ce9b9cf73dfd7527bf4fe3129934898a6374db6f83042768ff"
+  }
+ }
+}

@@ -31,7 +31,8 @@ const log = () => { try { return fs.readFileSync(LOG, "utf8"); } catch { return 
 const lru = (rows) => rows.map(([pid, pkg, cls = "cch+75"], i) => `  #${i}: ${cls} CEM  ---- ${pid}:${pkg}/u0a${100 + i}`).join("\n");
 const procs = (rows) => rows.map(([pid, list]) => `  *APP* UID 10100 ProcessRecord{abc ${pid}:${list[0]}/u0a100}\n    packageList={${list.join(", ")}}`).join("\n");
 
-test("09-003 有一个包没停下：只报真停了的，没停下的单独列出", () => {
+const WIN = process.platform === "win32";
+test("09-003 有一个包没停下：只报真停了的，没停下的单独列出", { skip: WIN }, () => {
   settings(true); fs.rmSync(LOG, { force: true });
   fixture({ lru: lru([[101, "com.ex.a"], [102, "com.ex.b"]]), procs: procs([[101, ["com.ex.a"]], [102, ["com.ex.b"]]]), fail: ["com.ex.a"] });
   const r = run("clear", "--json");
@@ -41,7 +42,7 @@ test("09-003 有一个包没停下：只报真停了的，没停下的单独列�
   assert.deepEqual(j.failed, ["com.ex.a"]);
 });
 
-test("09-011 白名单包和别的包同一个进程：两个都不停", () => {
+test("09-011 白名单包和别的包同一个进程：两个都不停", { skip: WIN }, () => {
   settings(true, ["com.ex.kept"]); fs.rmSync(LOG, { force: true });
   // 两个包都在 LRU 里（同一个 pid）：只有一行时 apps 里只有白名单包，旧逻辑也停不到谁，判别不出（DeepSeek 复核 低-8）
   fixture({ lru: lru([[201, "com.ex.kept"], [201, "com.ex.component"]]), procs: procs([[201, ["com.ex.kept", "com.ex.component"]]]) });
@@ -51,7 +52,7 @@ test("09-011 白名单包和别的包同一个进程：两个都不停", () => {
   assert.doesNotMatch(log(), /stop-app|force-stop/);
 });
 
-test("09-012 一个进程加载两个包：合计占用只算一份", () => {
+test("09-012 一个进程加载两个包：合计占用只算一份", { skip: WIN }, () => {
   settings(true); fs.rmSync(LOG, { force: true });
   fixture({ lru: lru([[301, "com.ex.x"]]), procs: procs([[301, ["com.ex.x", "com.ex.y"]]]),
     meminfo: "Total PSS by process:\n    1,024K: com.ex.x (pid 301)\n\n" });
@@ -62,16 +63,16 @@ test("09-012 一个进程加载两个包：合计占用只算一份", () => {
   assert.equal(apps.reduce((s, a) => s + a.pss, 0), 1024 * 1024);
 });
 
-test("09-002 cc-mem run 跑着时关掉内存管家：之后的巡检不再停应用", async () => {
+test("09-002 cc-mem run 跑着时关掉内存管家：之后的巡检不再停应用", { skip: WIN }, async () => {
   settings(true); fs.rmSync(LOG, { force: true });
   fixture({ lru: lru([[401, "com.ex.r"]]), procs: procs([[401, ["com.ex.r"]]]) });
   // 被包的命令睡 7 秒：开跑清一次；关掉开关后巡检（每 2 秒）不该再停
   const child = spawn(process.execPath, [path.join(dir, "cc-mem.mjs"), "run", "--", "sleep", "7"], { env, stdio: ["ignore", "ignore", "pipe"] });
   let err = ""; child.stderr.on("data", (d) => { err += d; });
-  for (let i = 0; i < 100 && !/开始执行/.test(err); i++) await new Promise((r) => setTimeout(r, 100));
+  for (let i = 0; i < 100 && child.exitCode === null && !/开始执行/.test(err); i++) await new Promise((r) => setTimeout(r, 100));
   settings(false);
   const n0 = (log().match(/force-stop/g) || []).length;
-  const code = await new Promise((r) => child.on("exit", r));
+  const code = child.exitCode !== null ? child.exitCode : await new Promise((r) => child.on("exit", r));
   assert.equal(code, 0, err);
   assert.equal(n0, 1, "开跑清了一次");
   assert.equal((log().match(/force-stop/g) || []).length, 1, "关掉之后没再停：" + log());

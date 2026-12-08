@@ -208,8 +208,13 @@ if (LIVE) setInterval(() => {
 
 // 任务清单（TaskCreate / TaskUpdate）：claude 存在 ~/.claude/tasks/<会话号>/<编号>.json，--resume 沿用同一会话号，所以每轮换进程也接得上
 const TASKS_DIR = path.join(CFG.home, ".claude", "tasks");
+const ACP_TASKS = new Map();
 export function tasksOf(sid) {
   if (!sid || !/^[0-9a-f-]{36}$/.test(sid)) return null;
+  if (ACP_TASKS.has(sid)) {
+    const a = ACP_TASKS.get(sid);
+    return a && a.length ? a : null;
+  }
   const d = path.join(TASKS_DIR, sid);
   let names; try { names = fs.readdirSync(d).filter((n) => /^\d+\.json$/.test(n)); } catch { return null; }
   const list = [];
@@ -227,6 +232,22 @@ export function tasksOf(sid) {
   return list.slice(0, 60);
 }
 const TASKS_SEEN = new Map();
+export function setAcpTasks(sid, list) {
+  if (!sid || !/^[0-9a-f-]{36}$/.test(sid)) return;
+  const clean = Array.isArray(list)
+    ? list.filter((x) => x && x.subject).slice(0, 60).map((x, i) => ({
+        id: String(x.id || i + 1),
+        subject: String(x.subject).slice(0, 200),
+        status: x.status === "completed" || x.status === "in_progress" ? x.status : "pending",
+        active: x.active ? String(x.active).slice(0, 200) : "",
+        ...(Array.isArray(x.blocked) && x.blocked.length ? { blocked: x.blocked.map(String) } : {}),
+      }))
+    : [];
+  if (clean.length) ACP_TASKS.set(sid, clean);
+  else ACP_TASKS.delete(sid);
+  if (ACP_TASKS.size > 200) ACP_TASKS.delete(ACP_TASKS.keys().next().value);
+  tasksCheck(sid);
+}
 export function tasksCheck(sid) {
   if (!sid) return;
   const t = tasksOf(sid), j = JSON.stringify(t);
@@ -239,4 +260,5 @@ export function forgetTasksSeen(sid) {
   if (!sid) return;
   GOAL_SEEN.delete(sid);
   TASKS_SEEN.delete(sid);
+  ACP_TASKS.delete(sid);
 }

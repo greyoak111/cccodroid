@@ -3,7 +3,7 @@ import path from "node:path";
 import { spawn } from "node:child_process";
 import crypto from "node:crypto";
 import { performance } from "node:perf_hooks";
-import { CFG, PREFIX, log, tz } from "./config.mjs";
+import { CFG, PREFIX, log, myUid, tz } from "./config.mjs";
 import { componentEnv as sharedComponentEnv } from "./component-env.mjs";
 import { readBodyBuf, sendJson } from "./http.mjs";
 import { RUNS } from "./runs.mjs";
@@ -111,6 +111,10 @@ const componentEnv = () => sharedComponentEnv(HOME_ROOT(), PREFIX);
 
 function stopLauncher(child, signal) {
   if (!child?.pid) return;
+  if (process.platform === "win32") {
+    try { child.kill(signal); } catch {}
+    return;
+  }
   const groups = new Set();
   if (child.exitCode === null && child.signalCode === null) groups.add(child.pid);
   // 只取消固定入口的短命 session；已 setsid 的常驻服务不在其中，不能按后代树误杀。
@@ -428,6 +432,23 @@ const providerStateFile = () => path.join(HOME_ROOT(), ".cccodroid", "services",
 
 export function clearBridgeConfigMapping(id) {
   if (id !== ID) return false;
+  if (process.platform === "win32") {
+    try {
+      let cur = HOME_ROOT();
+      for (const name of [".cccodroid", "services"]) {
+        cur = path.join(cur, name);
+        const st = fs.lstatSync(cur);
+        if (!st.isDirectory() || st.isSymbolicLink()) throw failure("mapping_clear_failed");
+      }
+      const targetFile = path.join(cur, "openai-bridge-app.json");
+      fs.lstatSync(targetFile);
+      fs.unlinkSync(targetFile);
+      return true;
+    } catch (error) {
+      if (error.code === "ENOENT") return false;
+      throw failure("mapping_clear_failed");
+    }
+  }
   let fd;
   try {
     fd = fs.openSync(HOME_ROOT(), fs.constants.O_RDONLY | fs.constants.O_DIRECTORY);
@@ -648,9 +669,11 @@ function repairFailure(code = "REPAIR_UNAVAILABLE") { return Object.assign(failu
 function repairFile(file, max) {
   let fd;
   try {
-    fd = fs.openSync(file, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW | fs.constants.O_NONBLOCK);
+    if (process.platform === "win32" && fs.lstatSync(file).isSymbolicLink()) throw repairFailure();
+    fd = fs.openSync(file, fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW || 0) | (fs.constants.O_NONBLOCK || 0));
     const a = fs.fstatSync(fd, { bigint: true });
-    if (!a.isFile() || a.nlink !== 1n || a.size > BigInt(max) || (a.mode & 0o077n) !== 0n || a.uid !== BigInt(process.getuid())) throw repairFailure();
+    const badMode = process.platform !== "win32" && (a.mode & 0o077n) !== 0n;
+    if (!a.isFile() || a.nlink !== 1n || a.size > BigInt(max) || badMode || a.uid !== BigInt(myUid())) throw repairFailure();
     const bytes = Buffer.alloc(Number(a.size) + 1);
     let length = 0, n;
     while (length < bytes.length && (n = fs.readSync(fd, bytes, length, bytes.length - length, null))) length += n;
@@ -668,7 +691,7 @@ function repairSnapshot() {
     path.join(target, "runtime-home/.claude-code-router")];
   const identities = directories.map(dir => {
     const st = fs.lstatSync(dir, { bigint: true });
-    if (!st.isDirectory() || st.isSymbolicLink() || fs.realpathSync(dir) !== dir || st.uid !== BigInt(process.getuid())) throw repairFailure();
+    if (!st.isDirectory() || st.isSymbolicLink() || fs.realpathSync(dir) !== dir || st.uid !== BigInt(myUid())) throw repairFailure();
     return [String(st.dev), String(st.ino), String(st.mode)];
   });
   // 只绑定文件身份/哈希，不把路径、Key 或哈希投影到 HTTP；运行配置由固定组件自己只读校验。

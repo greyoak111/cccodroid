@@ -36,14 +36,14 @@ const mk = (id, sid) => { const t = { id, name: id, prompt: "做事", on: true, 
 const drop = (t, it) => { if (it && QUEUE.includes(it)) QUEUE.splice(QUEUE.indexOf(it), 1); S.DB.tasks.splice(S.DB.tasks.indexOf(t), 1); };
 
 test("前提：官方账户没填 Key 是订阅登录，项目默认那家不是", () => {
-  assert.equal(isLoginMode(providerById("anthropic")), true);
+  assert.equal(isLoginMode(providerById("antigravity")), true);
   assert.equal(isLoginMode(providerById(api.id)), false);
 });
 
 // 接着的会话得真有记录文件：会话不在了的任务开跑前会放下 lastSid、新开一个（#173-3），
-// 且单独跑本文件时 ~/.claude/projects 尚未创建，sessionPresence 会判 unreadable（见 bgseal.test.mjs）
+// 且单独跑本文件时 conversations 目录尚未创建，sessionPresence 会判 unreadable（见 bgseal.test.mjs）
 const realSid = () => {
-  const sid = crypto.randomUUID(), d = path.join(CFG.home, ".claude", "projects", "-sched-real");
+  const sid = crypto.randomUUID(), d = path.join(CFG.home, ".gemini", "antigravity-cli", "conversations", "-sched-real");
   fs.mkdirSync(d, { recursive: true });
   fs.writeFileSync(path.join(d, sid + ".jsonl"), JSON.stringify({ type: "user", sessionId: sid, uuid: crypto.randomUUID(), message: { role: "user", content: "hi" } }) + "\n");
   return sid;
@@ -51,7 +51,7 @@ const realSid = () => {
 
 test("会话钉了官方账户、项目默认 API：没许可就跳过，许可了才入队", async () => {
   const sid = realSid();
-  setSessModel(sid, { provider: "anthropic" });
+  setSessModel(sid, { provider: "antigravity" });
   S.DB.allowLogin = false;
   const t = mk("s0520-a", sid);
   const it = await S.fire(t, { reason: "due" });
@@ -70,7 +70,7 @@ test("入队后会话被改钉到官方账户：开跑前再核一次，拦下",
   const it = await S.fire(t, { reason: "due" });
   assert.ok(it && QUEUE.includes(it), "走项目默认的 API：照常入队");
   assert.equal(START_GUARDS.every((g) => g(it) !== false), true, "没改钉：放行");
-  setSessModel(sid, { provider: "anthropic" });
+  setSessModel(sid, { provider: "antigravity" });
   assert.equal(START_GUARDS.every((g) => g(it) !== false), false, "改钉成订阅：拦下");
   drop(t, it);
 });

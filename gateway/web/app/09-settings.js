@@ -10,8 +10,8 @@
   // 状态里的当前接口名：同上规则（旧网关没有 providerLabelEn 就用中文名）
   const provName = (s) => (s && ((provEn() && s.providerLabelEn) || s.providerLabel || s.provider)) || "";
   const pHint = (x) => (provEn() && x.hintEn) || x.hint || "";
-  const GROUP_NAME = provEn() ? { claude: "Claude", third: "Third-party (just add a key)", local: "On-device", custom: "Custom endpoints" }
-    : { claude: "Claude", third: t("第三方（填 Key 即用）"), local: t("端侧（本机运行）"), custom: t("自定义接口") };
+  const GROUP_NAME = provEn() ? { official: "Google Antigravity / Gemini", third: "Cloud / ADC", local: "On-device", custom: "Custom endpoints" }
+    : { official: "Google / Antigravity 官方", third: t("云端平台（ADC）"), local: t("端侧（本机运行）"), custom: t("自定义接口") };
   const post = (p, body) => api(p, {
     method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body || {}),
   });
@@ -34,8 +34,8 @@
         const st = p.login ? "" : (p.hasKey ? "" : (provEn() ? " · no key yet" : t(" · 未配 Key")));
         return `<option value="${esc(p.id)}">${tag}${esc(pLabel(p))}${st}</option>`;
       };
-      sel.innerHTML = ["claude", "third", "local", "custom"].filter((g) => g !== "local" || groups.local).map((g) =>
-        `<optgroup label="${GROUP_NAME[g]}">` + (groups[g] || []).map(opt).join("") +
+      sel.innerHTML = ["official", "third", "local", "custom"].filter((g) => (g === "official" || g === "custom" || (groups[g] && groups[g].length))).map((g) =>
+        `<optgroup label="${GROUP_NAME[g] || g}">` + (groups[g] || []).map(opt).join("") +
         (g === "custom" ? `<option value="__new__">${provEn() ? "+ Add a custom endpoint…" : t("＋ 新增自定义接口…")}</option>` : "") + `</optgroup>`).join("");
       sel.value = state.provView;
       $("provider-count").textContent = t("{n} 个", { n: state.providers.length });
@@ -119,7 +119,7 @@
     const gb = (n) => (n / 1073741824).toFixed(1) + " GB";
     const ok = (b) => b ? "✓" : "✗";
     const sv = j.server || {}, cu = j.custom || {};
-    const cmdText = t("请阅读 {skill}，帮我给端侧小模型配置一个自定义模式。", { skill: (cu.skill || "~/.claude/skills/local-model-mode/SKILL.md") });
+    const cmdText = t("请阅读 {skill}，帮我给端侧小模型配置一个自定义模式。", { skill: (cu.skill || "~/.gemini/skills/local-model-mode/SKILL.md") });
     const svText = sv.state === "ready" ? t("已加载 {name}（{min} 分钟不用自动卸载）", { name: sv.model, min: Math.round(sv.idleMs / 60000) })
       : sv.state === "loading" ? t("正在加载 {name}…", { name: sv.model })
       : sv.state === "error" ? t("上次没起来：{msg}", { msg: sv.err || "?" })
@@ -192,7 +192,11 @@
     try { st = await api("/api/login/status"); } catch (e) { if (live()) mine.textContent = t("查询失败：{msg}", { msg: e.message }); return; }
     if (!live()) return;
     paintLoginState(st, p);
-    if (st.pending) watchLogin(p);
+    if (st.pending) {
+      const m = p.enterprise ? "oauth-business" : "oauth-personal";
+      paintLoginFlow(st.url || "", m);
+      watchLogin(p, m);
+    }
   }
   function paintLoginState(st, p) {
     const el = $("login-state"); if (!el) return;
@@ -210,14 +214,14 @@
     }
     $("login-actions").innerHTML = (st.pending
       ? `<button class="btn sm ghost" data-act="cancel">${t("取消登录")}</button>`
-      : `<button class="btn sm" data-act="login">${st.loggedIn ? t("换个账户登录") : t("登录 Claude 账户")}</button>` +
-        `<button class="btn sm ghost" data-act="login-console">${t("用 Console 账户")}</button>` +
+      : `<button class="btn sm" data-act="login">${st.loggedIn ? t("换个 Google 账户") : t("登录 Google 账户")}</button>` +
+        `<button class="btn sm ghost" data-act="login-enterprise">${t("Gemini Enterprise")}</button>` +
         (st.loggedIn ? `<button class="btn sm ghost danger" data-act="logout">${t("退出登录")}</button>` : "")) +
       (st.loggedIn ? useBtn(p) : "");
     $("login-actions").onclick = (e) => {
       const act = e.target.dataset && e.target.dataset.act;
-      if (act === "login") startLogin(p, "claudeai");
-      else if (act === "login-console") startLogin(p, "console");
+      if (act === "login") startLogin(p, p.enterprise ? "oauth-business" : "oauth-personal");
+      else if (act === "login-enterprise") startLogin(p, "oauth-business");
       else if (act === "cancel") {
         const mine = $("login-state");
         stopLoginWatch();
@@ -229,17 +233,28 @@
       else if (act === "use") useProvider(p);
     };
   }
-  /** 额度窗口列表：5 小时、每周，再加分模型的周窗口（只在它成了最紧的那个窗口时报过，见 gw/stream.mjs noteRateLimit） */
+  const normWin = (w) => {
+    if (!w || typeof w !== "object") return null;
+    const resetsAt = w.resetsAt || (w.resets_at ? Math.floor(Date.parse(w.resets_at) / 1000) : 0);
+    return { used: +w.utilization || 0, remaining: w.remaining, resetsAt: Number.isFinite(resetsAt) ? resetsAt : 0 };
+  };
   function quotaWins(l) {
-    const mw = (l && l.modelWeek) || {}, now = Date.now() / 1000;
-    const ws = [["5h", t("5 小时"), l && l.fiveHour], ["wk", t("每周"), l && l.sevenDay]];
-    for (const [k, name] of [["opus", "Opus"], ["sonnet", "Sonnet"]])
-      if (mw[k] && (!mw[k].resetsAt || mw[k].resetsAt > now)) ws.push(["wk-" + k, t("每周 · {model}", { model: name }), mw[k]]);
+    if (!l || typeof l !== "object") return [];
+    const ws = [
+      ["5h", t("Gemini 5 小时"), normWin(l.fiveHour || l.five_hour)],
+      ["wk", t("Gemini 每周"), normWin(l.sevenDay || l.seven_day)],
+      ["p5h", t("Claude/GPT 5 小时"), normWin(l.partner_five_hour)],
+      ["pwk", t("Claude/GPT 每周"), normWin(l.partner_seven_day)],
+    ];
+    if (Array.isArray(l.groups) && !l.five_hour && !l.fiveHour) {
+      for (const g of l.groups) for (const b of g.buckets || []) {
+        ws.push([g.name + ":" + (b.id || b.window), `${g.name} · ${b.name || b.window}`, normWin(b)]);
+      }
+    }
     return ws.filter((x) => x[2]);
   }
-  /** 订阅额度：claude 每轮回报一次，网关记下最近一次（不另外查接口） */
   function quotaHtml(l) {
-    if (!l) return `<div class="quota tiny">${t("额度：发一条消息后显示（5 小时 / 每周）")}</div>`;
+    if (!l) return `<div class="quota tiny">${t("额度：发一条消息或刷新状态后显示")}</div>`;
     const when = (sec) => {
       if (!sec) return "";
       const d = new Date(sec * 1000), now = new Date();
@@ -248,17 +263,17 @@
     };
     const row = (label, w) => {
       if (!w) return "";
-      // 网关给的已经是百分数，超额度时大于 100：数字如实显示，只把条子画满（197-5.7）
       const pct = Math.round(Math.max(0, +w.used || 0)), bar = Math.min(100, pct);
       const cls = pct >= 90 ? " hot" : pct >= 70 ? " warm" : "";
-      return `<div class="quota-row"><span class="quota-l">${label}</span>
+      return `<div class="quota-row"><span class="quota-l">${esc(label)}</span>
         <span class="quota-bar"><i class="${cls.trim()}" style="width:${bar}%"></i></span>
         <span class="quota-v">${pct}%</span>
         <span class="tiny">${w.resetsAt ? t("{time} 重置", { time: esc(when(w.resetsAt)) }) : ""}</span></div>`;
     };
-    const ago = Math.max(0, Math.round((Date.now() - l.at) / 60000));
-    return `<div class="quota">${quotaWins(l).map(([, label, w]) => row(label, w)).join("")}
-      <div class="tiny">${ago < 1 ? t("额度刚刚更新") : t("额度更新于 {n} 分钟前（每轮对话后刷新）", { n: ago })}</div></div>`;
+    const cred = l.credits ? `<div class="tiny" style="margin-top:4px">${t("AI Credits 余额：{n}", { n: esc(String(l.credits.remaining ?? 0)) })}</div>` : "";
+    const ago = Math.max(0, Math.round((Date.now() - (l.at || Date.now())) / 60000));
+    return `<div class="quota">${quotaWins(l).map(([, label, w]) => row(label, w)).join("")}${cred}
+      <div class="tiny">${ago < 1 ? t("额度刚刚更新") : t("额度更新于 {n} 分钟前", { n: ago })}</div></div>`;
   }
   /** 用量页的额度面板：只有用 Claude 账户登录时才显示，大数字 + 进度条 + 重置时间 */
   async function loadQuota() {
@@ -291,7 +306,7 @@
     $("quota-tiles").innerHTML = quotaWins(l).map(([, label, w]) => tile(label, w)).join("");
     const lq = $("login-state") && $("login-state").querySelector(".quota");   // 设置里登录卡片上的那两条
     if (lq) lq.outerHTML = quotaHtml(l);
-    usDash.quota = l.sevenDay || null; usPaint(); paintSetUsage();
+    usDash.quota = (l.sevenDay || l.seven_day) ? normWin(l.sevenDay || l.seven_day) : null; usPaint(); paintSetUsage();
     const ago = Math.max(0, Math.round((Date.now() - l.at) / 60000));
     $("quota-note").textContent = ago < 1 ? t("额度刚刚更新") : t("额度更新于 {n} 分钟前（每轮对话后刷新）", { n: ago });
   }
@@ -324,18 +339,29 @@
     const f = $("login-flow");
     if (!f) return;
     f.innerHTML = (url
-      ? `<div class="tiny">${t("已在浏览器打开授权页。授权后浏览器会跳回本机，登录自动完成。")}
+      ? `<div class="tiny">${t("已在浏览器打开 Google 授权页。授权后若浏览器跳回本机，登录会自动完成；")}
         ${t("没自动打开？")}<a href="${esc(webUrl(url))}" target="_blank" rel="noopener">${t("点这里打开")}</a></div>`
-      : `<div class="tiny">${t("登录还在进行，拿到授权地址后会自动打开。")}</div>`) +
-      `<div class="prov-manual">
-        <div class="tiny">${t("也可在内置终端直接运行登录命令：")}</div>
-        <button class="btn sm" id="btn-login-term">${t("在终端里登录")}</button>
+      : `<div class="tiny">${t("正在准备授权地址，请稍候…")}</div>`) +
+      `<div class="row-actions" style="margin-top:6px">
+        <input id="login-code-inp" placeholder="${esc(t("若浏览器显示授权码，可粘贴到这里"))}" autocomplete="off" style="flex:1;min-width:140px">
+        <button class="btn sm" id="btn-login-code">${t("提交授权码")}</button>
+      </div>
+      <div class="prov-manual">
+        <div class="tiny">${t("也可在内置终端运行登录命令：")}</div>
+        <button class="btn sm ghost" id="btn-login-term">${t("在终端里登录")}</button>
       </div>`;
+    const codeBtn = $("btn-login-code");
+    if (codeBtn) codeBtn.onclick = async () => {
+      const code = String(($("login-code-inp") && $("login-code-inp").value) || "").trim();
+      if (!code) return toast(t("请粘贴授权码"), true);
+      const res = await post("/api/login/code", { code }).catch((e) => ({ ok: false, message: e.message }));
+      toast(res.ok ? t("授权码已提交，等待完成…") : (res.message || t("提交失败")), !res.ok);
+    };
     $("btn-login-term").onclick = async () => {
       await post("/api/login/cancel").catch(() => {});
       stopLoginWatch();
-      closeSettings();       // 终端窗格在设置模态下面，不关设置就点不着（审查 P2-6）
-      openLoginTerm(method === "console" ? "console" : "claudeai");
+      closeSettings();
+      openLoginTerm(method === "oauth-business" ? "oauth-business" : "oauth-personal");
     };
   }
   async function startLogin(p, method) {
@@ -375,6 +401,8 @@
           loginUrlOpened = st.url;
           openExternal(st.url);
           if (state.provView === p.id) paintLoginFlow(st.url, method);
+        } else if (state.provView === p.id && !$("login-code-inp")) {
+          paintLoginFlow(st.url || "", method);
         }
         if (state.provView === p.id) paintLoginState(st, p);
         state.loginTimer = setTimeout(step, 2000);
@@ -390,7 +418,7 @@
   }
   async function logout(p) {
     if (logout._busy) return;
-    if (!confirm(t("退出这台设备上的 Claude 账户登录？"))) return;
+    if (!confirm(t("退出这台设备上的 Antigravity / Google 账户登录？"))) return;
     logout._busy = true;
     try {
       const r = await post("/api/login/logout").catch((e) => ({ ok: false, output: e.message }));
@@ -745,7 +773,7 @@
       <div class="prov-state" id="pc-result"></div>
       <div class="tiny">${t("端点")} <code>${esc(p.baseUrl)}</code>${p.defaultModel ? ` · ${t("默认模型")} <code>${esc(p.defaultModel)}</code>` : ""}
         ${webUrl(p.keyUrl) ? `<br><a href="${esc(p.keyUrl)}" target="_blank" rel="noopener">${t("去官网创建 Key ↗")}</a>` : ""}
-        <br>${esc(pHint(p) || t("Key 只存在本机应用私有目录，由 claude 的 apiKeyHelper 按需读取（不进环境变量），直连厂商的 Anthropic 兼容端点。"))}
+        <br>${esc(pHint(p) || t("Key 只存在本机应用私有目录，运行时注入隔离环境或本地协议桥。"))}
         <br>${t("建议在服务商后台设置额度上限；若怀疑泄漏请及时轮换 Key。")}</div>
       ${p.hasKey ? `<div id="pc-bill" class="bill"></div>` : ""}`;
     if (p.hasKey) loadBill(p);
@@ -1025,7 +1053,7 @@
   function renderMsgActs() {
     const box = $("ma-list"); if (!box) return;
     const h = msgActsHidden();
-    box.innerHTML = [["user", t("你的消息")], ["bot", t("Claude 的回复")]].map(([w, lab]) => `<div class="ma-line"><span class="ma-who">${esc(lab)}</span>`
+    box.innerHTML = [["user", t("你的消息")], ["bot", t("Antigravity 的回复")]].map(([w, lab]) => `<div class="ma-line"><span class="ma-who">${esc(lab)}</span>`
       + ACTS[w].map((k) => `<button type="button" class="ma-chip${h[w].includes(k) ? "" : " on"}" data-w="${w}" data-k="${k}" aria-pressed="${!h[w].includes(k)}"><svg viewBox="0 0 24 24">${ICONS[k]}</svg><span>${esc(t(ACT_NAME[k]))}</span></button>`).join("") + "</div>").join("");
   }
   $("ma-list")?.addEventListener("click", (e) => {

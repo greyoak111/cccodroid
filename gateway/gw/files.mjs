@@ -33,7 +33,7 @@ export const SECRET_NAMES = new Set([
   "keystore.json", "debug.keystore", "id_ed25519", "id_rsa", "id_ecdsa",
 ]);
 // 大小写不敏感：/sdcard（FUSE）不区分大小写，.SSH / ID_RSA 等同样指向敏感路径（与列目录 L479、preview.mjs 保持一致）
-const SECRET_RE = /(^|\/)(\.ssh|\.gnupg|\.aws|\.config\/gcloud)(\/|$)/i;
+const SECRET_RE = /(^|[\\/])(\.ssh|\.gnupg|\.aws|\.config[\\/]gcloud)([\\/]|$)/i;
 
 /** 读文件和列目录共用的路径政策：应用私有目录（home、运行时、工具链、整个应用数据目录；工作区除外）、种子文件和凭据目录一律不碰。
  *  私有目录按目录身份判（gw/pathguard.mjs）：/data/data/<包名> 与 /data/user/0/<包名> 这类别名一并认得（0.6.9 审计 P0-1） */
@@ -192,7 +192,7 @@ function screencapOnce(shot) {
       // 直接走 priv 的套接字（协议见 Priv.java / priv.mjs）：界面领来的一次性截屏码放在请求里，不进命令行和环境变量
       const out = [], err = [];
       let buf = Buffer.alloc(0), code = null, got = 0;
-      const s = net.connect({ path: process.env.CCAPP_PRIV_SOCK || "/data/data/cc.codroid/files/.priv.sock" }, () => {
+      const s = net.connect({ path: process.env.CCAPP_PRIV_SOCK || "/data/data/ag.nyavity/files/.priv.sock" }, () => {
         s.write(JSON.stringify({ op: "exec", argv: ["/system/bin/sh", "-c", "screencap -p"], cwd: "/", shot: String(shot || "") }) + "\n");
         s.write(Buffer.from([0, 0, 0, 0, 0]));          // 没有 stdin：空帧
       });

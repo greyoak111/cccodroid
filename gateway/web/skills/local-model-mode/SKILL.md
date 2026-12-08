@@ -26,12 +26,12 @@ cccodroid 用 llama.cpp 在手机上跑 GGUF 小模型，内置只有「聊天�
 | 字段 | 含义 | 默认 |
 |---|---|---|
 | `label` | 设置页上显示的名字（≤40 字） | 自定义 |
-| `tools` | 传给 `claude --tools`，逗号分隔，如 `"Bash"`、`"Bash,Read"`；空串 = 不给工具 | 空 |
+| `tools` | 限制 Antigravity 可用工具（由网关拦截控制），逗号分隔，如 `"Bash"`、`"Bash,Read"`；空串 = 不给工具 | 空 |
 | `systemPrompt` | 追加到系统提示末尾，**替换**内置那句身份说明（≤20000 字） | 内置身份句 |
 | `llamaArgs` | 追加到 llama-server 命令行末尾，同名参数覆盖网关默认（不能改 `-m --host --port -np`） | 无 |
 | `ctx` | 上下文长度（512–262144），覆盖网关按内存给的默认值 | 按内存 |
 
-claude 始终以 `--bare` 运行（极简系统提示，不读 CLAUDE.md、不加载技能/MCP）。
+Antigravity 本地模式下以极简配置运行（本地端口自动经由内置协议代理转接到 llama.cpp OpenAI 服务）。
 上下文压缩线对端侧不生效。
 
 ## 生效与恢复
@@ -52,12 +52,12 @@ GPU 驱动装了：-ngl 99（全部层放 GPU）；没装：-dev none。想强�
 
 ## 怎么测（不用开界面）
 
-模型目录：`/sdcard/cccodroid/models/`（扩展页 llama-cpp 组件下能一键下载 26 个常见模型，也能贴 .gguf 直链）。先在设置页发一条消息让网关拉起服务（或自己另起一个端口），然后：（网关起的服务要密钥，在 `~/.cache/llama-api-key`；自己另起的没加 `--api-key` 就随便填）
+模型目录：`/sdcard/Nyavity/models/`（扩展页 llama-cpp 组件下能一键下载 26 个常见模型，也能贴 .gguf 直链）。先在设置页发一条消息让网关拉起服务（或自己另起一个端口），然后：（网关起的服务要密钥，在 `~/.cache/llama-api-key`；自己另起的没加 `--api-key` 就随便填）
 
 ```sh
 cd 某个测试目录
-env ANTHROPIC_BASE_URL=http://127.0.0.1:8811 ANTHROPIC_API_KEY="$(cat ~/.cache/llama-api-key)" \
-  claude --model <模型 id> -p "统计一下这里有几个文件" \
+env GEMINI_API_KEY="$(cat ~/.cache/llama-api-key)" GOOGLE_GEMINI_BASE_URL=http://127.0.0.1:8811 \
+  agy --model <模型 id> -p "统计一下这里有几个文件" \
   --bare --tools Bash --permission-mode bypassPermissions \
   --append-system-prompt "$(cat prompt.txt)" \
   --output-format stream-json --verbose | grep -o '"name":"Bash","input":{[^}]*'

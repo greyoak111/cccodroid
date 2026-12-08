@@ -13,7 +13,7 @@ const runProvider = (sid) => providerById(effectiveModel(sid).provider) || PROVI
 import { isLoginMode } from "./models.mjs";
 import { findSessionFile, sessionPresence } from "./sessions.mjs";
 import { sealSession } from "./integrity.mjs";
-import { killRunProcs, killTree, onSafeModeChange, safeModePerm } from "./claude.mjs";
+import { killRunProcs, killTree, onSafeModeChange, safeModePerm } from "./agy.mjs";
 import { forgetTasksSeen, goalCheck, goalCheckAsync, tasksCheck } from "./goal.mjs";
 import { LAST_SESSION, RUNS, SESSIONS, TRASH_HOOKS, latestRun, maxParallel, runFlag, runList } from "./runs.mjs";
 import { NEXT, readJsonObj, sendJson } from "./http.mjs";
@@ -587,6 +587,7 @@ export function abortRun(run, { hold = true, userStopped = false } = {}) {
   if (userStopped) run.userStopped = true;   // 起进程前可能同步收尾，必须先记下停止意图
   run.aborted = true;
   run.readyAbort?.abort();
+  run.cancelAcp?.();
   // 停止要和排队的消息严格隔开：此刻排着的一律挂起，不许这一轮一结束就自动发出去
   // （以前点停止反而是"立刻发下一条"）。用户点 ⚡ 才发；停止之后新发的消息不受影响，照常先跑
   // 并行时只挂起这个会话自己排着的，别的会话不受影响。

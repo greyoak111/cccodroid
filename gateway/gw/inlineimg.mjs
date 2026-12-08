@@ -15,7 +15,7 @@ import { readHeadFile, readSmallFile } from "./saferead.mjs";
 const MAX_IMAGES = 5;
 const MAX_RAW = 3.75 * 1024 * 1024;        // base64 后 5 MB 是官方单图上限，第三方只会更紧
 const MAX_SHRINK = 64 * 1024 * 1024;       // 再大的原图不交给 magick 缩（缩在别的进程里，但也要读、要时间），只走 Read
-const REF = /@"(\/[^"<>`\r\n]+?\.(?:png|jpe?g|gif|webp))"|@(\/[^\s"'<>`]+?\.(?:png|jpe?g|gif|webp))(?=[\s"'<>`),.;，。；]|$)/gi;
+const REF = /@"((?:\/|[A-Za-z]:[\\/])[^"<>`\r\n]+?\.(?:png|jpe?g|gif|webp))"|@((?:\/|[A-Za-z]:[\\/])[^\s"'<>`]+?\.(?:png|jpe?g|gif|webp))(?=[\s"'<>`),.;，。；]|$)/gi;
 
 /** 按文件头认格式：扩展名和内容对不上时，按扩展名报 media_type 会被拒 */
 function sniff(buf) {

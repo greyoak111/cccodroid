@@ -8,7 +8,7 @@ import { spawn } from "node:child_process";
 import crypto from "node:crypto";
 import { CFG, GLIBC_PRELOAD, PATHS, PREFIX, glibcEnv, loadPgp, log, tz } from "./config.mjs";
 import { SETTINGS } from "./settings-store.mjs";
-import { enosysRun, killTree } from "./claude.mjs";
+import { enosysRun, killTree } from "./agy.mjs";
 import { NEXT, readBody, sendJson } from "./http.mjs";
 import { termEnv } from "./terminal.mjs";
 import { sha256File } from "./components.mjs";

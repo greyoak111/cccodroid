@@ -25,7 +25,12 @@ async function serve(...routes) {
 }
 const gitGo = await serve(routeGit);
 // 网关跑 git 用终端那套 PATH（假 PREFIX/bin）：把本机的 git 链进去
-{ const real = execFileSync("sh", ["-c", "command -v git"], { encoding: "utf8" }).trim(), bin = path.join(process.env.CCAPP_PREFIX, "bin", "git");
+if (process.platform === "win32") {
+  const real = execFileSync("where.exe", ["git"], { encoding: "utf8" }).split(/\r?\n/).map((s) => s.trim()).find((s) => s.toLowerCase().endsWith(".exe"));
+  const bin = path.join(process.env.CCAPP_PREFIX, "bin", "git.exe");
+  fs.mkdirSync(path.dirname(bin), { recursive: true });
+  if (real && !fs.existsSync(bin)) fs.symlinkSync(real, bin);
+} else { const real = execFileSync("sh", ["-c", "command -v git"], { encoding: "utf8" }).trim(), bin = path.join(process.env.CCAPP_PREFIX, "bin", "git");
   if (!fs.existsSync(bin)) fs.symlinkSync(real, bin); }
 
 function repo(name) {
@@ -111,7 +116,7 @@ test("B10 CRLF 切在 \\r 与 \\n 之间：事件名和 data 不被拆开", asyn
 
 // ── 会话记录类 ──
 import crypto from "node:crypto";
-const proj = path.join(CFG.home, ".claude", "projects", "-audit");
+const proj = path.join(CFG.home, ".gemini", "antigravity-cli", "conversations", "-audit");
 fs.mkdirSync(proj, { recursive: true });
 /** turns：[[提问, [回复行…]], …]；回复行是对象（会补 uuid / sessionId / parentUuid 链） */
 function session(turns) {
@@ -253,7 +258,7 @@ test("B19 全局是第三方、某个会话单独用官方账户在跑：不许�
   const { routeLogin } = await import("../gw/login.mjs");
   const { RUNS } = await import("../gw/runs.mjs");
   const { providerById } = await import("../gw/providers.mjs");
-  const login = ["anthropic", "claude"].map((id) => providerById(id)).find((p) => p && p.login);
+  const login = ["antigravity", "anthropic", "claude"].map((id) => providerById(id)).find((p) => p && p.login);
   assert.ok(login, "找到官方账户那家");
   const { routeProviders, applyProvider } = await import("../gw/providers.mjs");
   const { SETTINGS } = await import("../gw/settings-store.mjs");
@@ -273,7 +278,7 @@ test("B19 全局是第三方、某个会话单独用官方账户在跑：不许�
 test("B29 历史补算把子代理的 token 也算上（和实时统计同一口径）", async () => {
   const { routeUsage } = await import("../gw/usage.mjs");
   const go = await serve(routeUsage);
-  const sid = crypto.randomUUID(), dir = path.join(CFG.home, ".claude", "projects", "-b29"), ts = "2026-01-02T03:04:05.000Z";
+  const sid = crypto.randomUUID(), dir = path.join(CFG.home, ".gemini", "antigravity-cli", "conversations", "-b29"), ts = "2026-01-02T03:04:05.000Z";
   fs.mkdirSync(path.join(dir, sid, "subagents"), { recursive: true });
   const asst = (id, i, o) => JSON.stringify({ type: "assistant", sessionId: sid, timestamp: ts, uuid: crypto.randomUUID(), message: { id, role: "assistant", model: "m-b29", usage: { input_tokens: i, output_tokens: o }, content: [{ type: "text", text: "x" }] } });
   fs.writeFileSync(path.join(dir, sid + ".jsonl"), [JSON.stringify({ type: "user", sessionId: sid, timestamp: ts, uuid: crypto.randomUUID(), message: { role: "user", content: "问" } }), asst("msg-main", 100, 20)].join("\n") + "\n");
@@ -354,7 +359,7 @@ test("B15 会话包里的数据坏了：按 CRC 认出来，不导入；好的�
   }
   assert.ok(found, "造出一个能解开但内容变了的包");
   await assert.rejects(importSessions(bad), /损坏/);
-  assert.equal(fs.existsSync(path.join(CFG.home, ".claude", "projects")) && fs.readdirSync(path.join(CFG.home, ".claude", "projects"), { recursive: true }).some((f) => String(f).includes(sidBad)), false, "坏的没发布出来");
+  assert.equal(fs.existsSync(path.join(CFG.home, ".gemini", "antigravity-cli", "conversations")) && fs.readdirSync(path.join(CFG.home, ".gemini", "antigravity-cli", "conversations"), { recursive: true }).some((f) => String(f).includes(sidBad)), false, "坏的没发布出来");
   const sidOk = crypto.randomUUID(), ok = path.join(CFG.home, "b15-ok.zip");
   await zipToFile(ok, mk(sidOk));
   assert.deepEqual((await importSessions(ok)).imported, [sidOk]);

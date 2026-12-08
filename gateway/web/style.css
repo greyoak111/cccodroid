@@ -151,6 +151,9 @@ html[dir="rtl"]:not([data-skin="zhuyue"]) #ctxbar:not(.warn):not(.danger) #ctxtx
 #ctxbar:is(.warn,.danger) #ctxtxt *,#ctxbar:is(.warn,.danger) #ctxtxt *::before{color:transparent!important}
 :root{--ctx-warn:#c98f4e;--ctx-err:#c95f4a}
 html[data-theme="light"]{--ctx-warn:#dba15c;--ctx-err:#cf6a4c}
+html[data-skin="nyavity"]{--ctx-warn:#b89252;--ctx-err:#b35f82}
+html[data-skin="nyavity"][data-theme="light"]{--ctx-warn:#cfa663;--ctx-err:#cf7c9e}
+html[data-skin="nyavity"] #ctxbar:not(.warn):not(.danger) #ctxfill{background:linear-gradient(90deg,color-mix(in srgb,var(--accent) 38%,var(--bg4)),color-mix(in srgb,var(--ny-pink,#d99ab4) 34%,var(--bg4)))}
 html[data-skin="qiusuo"]{--ctx-warn:#b9955f;--ctx-err:#c46a78}
 html[data-skin="qiusuo"][data-theme="light"]{--ctx-warn:#e5b467;--ctx-err:#e07b86}
 html[data-skin="zhuyue"]{--ctx-warn:#a8916b;--ctx-err:#b5675f}
@@ -2811,6 +2814,61 @@ html[data-skin="zhuyue"][data-theme="light"] #pages{background:var(--bg2)}
 html[data-skin="zhuyue"] .bubble ol > li::marker{color:var(--zy-blue);font-weight:600}
 html[data-skin="zhuyue"] .sel-menu button.on{color:var(--fg)}
 html[data-skin="zhuyue"] .sel-menu button.on svg{color:var(--zy-blue)}
+
+/* ── 星喵外观（nyavity）：柔和低饱和的暮紫猫耳 × 浅樱耳内 × 暖金星瞳，护眼耐看 ── */
+html[data-skin="nyavity"]{
+  --bg:#16151c; --bg2:#1d1b24; --bg3:#25222e; --bg4:#2d2a38; --line:#312e3d;
+  --fg:#e5e0ec; --fg2:#aba4b8; --fg3:#787187;
+  --accent:#a79be0; --accent-btn:#7568b5; --accent-dim:#665c94; --on-accent:#ffffff;
+  --ny-pink:#d99ab4; --ny-gold:#d9b573;
+  --ok:#7db89c; --err:#d4748f; --warn:#d9b573; --tool:#8aa8d9; --purple:#b8a3de;
+  --bar-bg:#16151c; --bar-bg2:#16151c; --veil:rgba(22,21,28,.88);
+  --strong:#f3effa; --code-bg:#121117; --think-bg:#1a1821; --more-bg:#22202b; --more-line:#353144;
+  --user-bg:#262332; --user-line:#363147; --sys-bg:#1c1a26; --sys-line:#332e42;
+  --tool-bg:#1a1821; --tool-line:#2e2a3b; --tool-sep:#24212e; --cmd-bg:#18161f;
+  --err-bg:#2e1c24; --err-line:#5c3345; --err-fg:#e8a9be; --err-btn:#b5476e; --on-err:#ffffff; --active-bg:#282438;
+  --shadow:rgba(8,7,14,.48); --scrim:rgba(8,7,14,.52);
+  --input-bg:#211f2b;
+  --think-ink:#a89fd1;
+  --think-shine:#d9a7c4;
+}
+html[data-skin="nyavity"][data-theme="light"]{
+  --bg:#f8f5f9; --bg2:#f1ecf4; --bg3:#e8e1ee; --bg4:#dfd6e8; --line:#ddd4e6;
+  --fg:#2d2738; --fg2:#5f566e; --fg3:#8b819b;
+  --accent:#7464b8; --accent-btn:#6656a8; --accent-dim:#cfc6ea; --on-accent:#ffffff;
+  --ny-pink:#c46e95; --ny-gold:#a87c32;
+  --ok:#358562; --err:#bf496f; --warn:#a87c32; --tool:#4c6cc4; --purple:#8266c4;
+  --bar-bg:#f8f5f9; --bar-bg2:#f8f5f9; --veil:rgba(248,245,249,.90);
+  --strong:#1e1926; --code-bg:#f2edf6; --think-bg:#f5f0f8; --more-bg:#ece5f2; --more-line:#d8cee3;
+  --user-bg:#ece5f4; --user-line:#dcd2ea; --sys-bg:#f3edf8; --sys-line:#ded3eb;
+  --tool-bg:#f5f0f8; --tool-line:#e3daec; --tool-sep:#ece4f3; --cmd-bg:#f1ebf6;
+  --err-bg:#faebf0; --err-line:#ecc0cf; --err-fg:#963254; --err-btn:#b84068; --on-err:#ffffff; --active-bg:#e9e0f4;
+  --shadow:rgba(45,39,56,.08); --scrim:rgba(45,39,56,.24);
+  --input-bg:#fbf9fc;
+  --think-ink:#7464b8;
+  --think-shine:#c46e95;
+}
+html[data-skin="nyavity"] #composer{border-top-color:transparent}
+html[data-skin="nyavity"] #topbar{border-bottom-color:transparent}
+html[data-skin="nyavity"] #composer-inner{background:var(--input-bg);border-radius:24px;border-color:color-mix(in srgb,var(--accent) 18%,var(--line));box-shadow:0 2px 12px var(--shadow)}
+html[data-skin="nyavity"] .msg.user .bubble{border-radius:20px;border:1px solid var(--user-line)}
+html[data-skin="nyavity"] .think summary{color:var(--think-ink)}
+html[data-skin="nyavity"] .think.live:last-child > summary,
+html[data-skin="nyavity"] .run-phase,
+html[data-skin="nyavity"] #sub-title:is(.warn,.live){
+  color:transparent;
+  background:linear-gradient(105deg,var(--think-ink) 0 35%,var(--think-shine) 48%,var(--think-ink) 65% 100%) 0 0/300% 100% no-repeat;
+  -webkit-background-clip:text;background-clip:text;
+  animation:qs-shimmer 1.8s steps(48,end) .2s infinite;
+}
+html[data-skin="nyavity"] .dots span{background:var(--accent);animation:qs-pending 1s ease-in-out infinite alternate}
+html[data-skin="nyavity"] .dots span:nth-child(2){background:var(--ny-pink);animation-delay:.2s}
+html[data-skin="nyavity"] .dots span:nth-child(3){background:var(--ny-gold);animation-delay:.4s}
+html[data-skin="nyavity"] .cursor{width:8px;height:8px;border-radius:50%;vertical-align:1px;background:var(--ny-pink);animation:qs-pending 1s ease-in-out infinite alternate}
+@media (prefers-reduced-motion:reduce){
+  html[data-skin="nyavity"] .think.live:last-child > summary,html[data-skin="nyavity"] .run-phase,html[data-skin="nyavity"] #sub-title:is(.warn,.live){animation:none;background:none;color:var(--think-ink)}
+  html[data-skin="nyavity"] .dots span,html[data-skin="nyavity"] .cursor{animation:none}
+}
 
 /* ───────────── 构成风格（设置 → 外观 → 构成 · 浅色 / 深色）─────────────
    出自用户早年 mazz-editor 的「构成主义」主题（原件与视觉基线在 claude-workspace/themes/construct-from-mazz/）：

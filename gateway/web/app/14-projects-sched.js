@@ -47,7 +47,7 @@
         <span class="mono muted pj-path">\u200e${esc(p.path)}\u200e</span>
         <span class="muted pj-meta">${esc(t("{n} 个对话", { n: p.sessions || 0 }))} · ${esc(relTime(p.lastAt || p.created))}${p.exists === false ? ` · <span class="pj-gone">${esc(t("目录不在了"))}</span>` : ""}</span></button>`;
     box.innerHTML = pageHead(esc(t("项目")), `<button class="btn sm pj-primary" data-a="new">${pi("plus")}${esc(t("新建项目"))}</button>`) +
-      `<p class="pj-lead muted">${esc(t("一个项目 = 一个工作目录，带自己的指令（CLAUDE.md）、默认型号与权限。项目里开的对话都在这个目录里跑。"))}</p>` +
+      `<p class="pj-lead muted">${esc(t("一个项目 = 一个工作目录，带自己的指令（GEMINI.md）、默认型号与权限。项目里开的对话都在这个目录里跑。"))}</p>` +
       // 没读成功过：说读取失败、给重试，别显示「还没有项目」让人以为全丢了（审查 E07 / #49 P2-9）
       (!PJ.loaded && PJ.err ? `<div class="panel">${emptyRow(t("项目列表读取失败：{msg}", { msg: PJ.err }))}<div class="row"><button class="btn sm" data-a="pj-retry">${esc(t("重试"))}</button></div></div>` :
       !PJ.loaded ? `<div class="muted">${esc(t("加载中…"))}</div>` :
@@ -100,7 +100,7 @@
       `<div class="mono muted pj-dpath">${esc(p.path)}${p.exists === false ? ` · <span class="pj-gone">${esc(t("目录不在了"))}</span>` : ""}</div>` +
       `<div class="pj-sec"><span class="grow">${esc(t("对话"))}（${d.sessions.length}）</span></div>
       <div class="panel">${d.sessions.length ? d.sessions.slice(0, 30).map((s) => `<div class="row pj-row" data-sid="${esc(s.id)}"><div class="grow"><div class="t1">${schedSids().has(s.id) ? pi("clock", "pj-ic") : ""}${esc(s.title)}</div><div class="muted pj-sub">${esc(relTime(s.mtime))}</div></div></div>`).join("") : emptyRow(t("还没有对话"))}${d.sessions.length > 30 ? `<div class="row muted pj-sub">${esc(t("还有 {n} 个", { n: d.sessions.length - 30 }))}</div>` : ""}</div>
-      <div class="pj-sec"><span class="grow">${esc(t("指令 · CLAUDE.md"))}</span><span class="muted pj-note">${esc(t("每次对话自动带上"))}</span></div>
+      <div class="pj-sec"><span class="grow">${esc(t("指令 · GEMINI.md"))}</span><span class="muted pj-note">${esc(t("每次对话自动带上"))}</span></div>
       ${d.instrErr ? `<div class="muted pj-gone">${esc(t("指令读取失败：{msg}。为免盖掉原文，这里先不让改。", { msg: d.instrErr }))}</div>` : ""}
       <textarea class="pj-field pj-instr" data-pid="${esc(id)}"${d.instrErr ? " readonly" : ""} placeholder="${esc(t("这个项目是什么、怎么构建、有什么规矩…"))}">${esc(d.instr || "")}</textarea>
       <div class="pj-save hidden"><button class="btn sm ghost" data-a="instr-undo">${esc(t("还原"))}</button><button class="btn sm" data-a="instr-save">${esc(t("保存"))}</button></div>
@@ -115,7 +115,7 @@
       <div class="pj-sec"><span class="grow">${esc(t("文件"))}</span><button class="btn sm ghost" data-a="files">${esc(t("在文件浏览器打开"))}</button></div>
       <div class="panel pj-files">${files.length ? files.slice(0, 12).map((f) => `<div class="row pj-row" data-file="${esc(f.name)}" data-dir="${f.dir ? 1 : ""}"><span class="mono grow">${esc(f.name)}${f.dir ? "/" : ""}</span></div>`).join("") + (files.length > 12 ? `<div class="row"><span class="muted">${esc(t("还有 {n} 项", { n: files.length - 12 }))}</span></div>` : "") : emptyRow(t("（空目录）"))}</div>
       <div class="pj-sec"><span class="grow">${esc(t("记忆"))}</span></div>
-      <div class="panel"><div class="row"><div class="grow"><b>${esc(t("{n} 条", { n: (d.memory || []).length }))}</b><div class="muted pj-sub">${esc(t("Claude 在这个项目里记下的事"))}</div></div>${(d.memory || []).length ? `<button class="btn sm ghost" data-a="memory">${esc(t("查看"))}</button>` : ""}</div></div>
+      <div class="panel"><div class="row"><div class="grow"><b>${esc(t("{n} 条", { n: (d.memory || []).length }))}</b><div class="muted pj-sub">${esc(t("Antigravity 在这个项目里记下的事"))}</div></div>${(d.memory || []).length ? `<button class="btn sm ghost" data-a="memory">${esc(t("查看"))}</button>` : ""}</div></div>
       <div class="pj-sec"><span class="grow">${esc(t("定时任务"))}</span><button class="btn sm ghost" data-a="newtask">${pi("plus")}${esc(t("新建"))}</button></div>
       <div class="panel">${tasks.length ? tasks.map((x) => `<div class="row pj-row" data-task="${esc(x.id)}"><div class="grow"><div class="t1">${pi("clock", "pj-ic")}${esc(x.name)}</div><div class="muted pj-sub">${esc(freqText(x.freq))}</div></div><span class="pill ${x.on ? "acc" : ""}">${esc(x.on ? t("开") : t("关"))}</span></div>`).join("") : emptyRow(t("没有"))}</div>`;
     const ta = box.querySelector(".pj-instr");
@@ -259,7 +259,7 @@
         ["git", t("从 git 克隆"), esc(t("填仓库地址，克隆到工作区"))],
       ], "new") + `<input class="pj-field mono hidden" id="np-dir" placeholder="${esc(ws + "/…")}" value="${esc(ws + "/")}" autocomplete="off" spellcheck="false">
         <input class="pj-field mono hidden" id="np-url" placeholder="https://github.com/…" autocomplete="off" spellcheck="false">`) +
-      frow(t("指令（写进 CLAUDE.md，可留空）"), `<textarea class="pj-field" id="np-instr" placeholder="${esc(t("这个项目是什么、怎么构建、有什么规矩…"))}"></textarea>`),
+      frow(t("指令（写进 GEMINI.md，可留空）"), `<textarea class="pj-field" id="np-instr" placeholder="${esc(t("这个项目是什么、怎么构建、有什么规矩…"))}"></textarea>`),
       `<button class="btn sm ghost" data-close>${esc(t("取消"))}</button><button class="btn sm" id="np-ok">${esc(t("创建"))}</button>`);
     const name = o.querySelector("#np-name");
     const sync = () => {
@@ -287,7 +287,7 @@
         await loadProjects();
         // 选了已有目录、里面本来就有 CLAUDE.md：填的指令没写进去，要说一声，并且别让填的内容跟着弹窗一起丢（0.6.9 审计 195-K.4）
         if (r.instrSkipped && body.instr.trim()) PJ.instrDraft = { id: r.project.id, text: body.instr.trim() };
-        toast(r.instrSkipped ? t("项目已创建；目录里已有 CLAUDE.md，填的指令没写进去") : t("已创建项目"));
+        toast(r.instrSkipped ? t("项目已创建；目录里已有 GEMINI.md，填的指令没写进去") : t("已创建项目"));
         openProject(r.project.id);
       }
       catch (err) { b.disabled = false; b.textContent = t("创建"); toast(err.message, true); }
@@ -327,7 +327,7 @@
     const paintList = () => {
       titleEl.textContent = t("记忆");
       setFoot(`<button class="btn sm ghost" data-close>${esc(t("关闭"))}</button>`);
-      const note = `<div class="muted pj-sub pj-mem-note">${esc(t("只读"))} · ${esc(t("Claude 在这个项目里记下的事"))}</div>`;
+      const note = `<div class="muted pj-sub pj-mem-note">${esc(t("只读"))} · ${esc(t("Antigravity 在这个项目里记下的事"))}</div>`;
       if (!list || !list.length) {
         main.innerHTML = note + `<div class="panel">${emptyRow(t("没有"))}</div>`;
         return;
@@ -597,7 +597,7 @@
   $("tab-sched").addEventListener("change", async (e) => {
     const sl = e.target.closest("[data-swlogin]");
     if (sl) {
-      if (sl.checked && !confirm(t("用订阅账户跑定时任务？\n\n定时任务会在没人看着的时候自动跑。无人值守使用以 Anthropic 条款为准，请自己确认你的用法符合条款；条款以后收紧，这一项可能要关掉。"))) { sl.checked = false; return; }
+      if (sl.checked && !confirm(t("用订阅账户跑定时任务？\n\n定时任务会在没人看着的时候自动跑。无人值守使用以 Google Antigravity 服务条款为准，请自己确认你的用法符合条款。"))) { sl.checked = false; return; }
       try { await jsend("/api/sched/allow-login", { on: sl.checked }, "PUT"); toast(sl.checked ? t("已允许用订阅账户跑定时任务") : t("已关闭：订阅账户不跑定时任务")); }
       catch (err) { sl.checked = !sl.checked; toast(err.message, true); }
       return loadSched(true);
@@ -685,7 +685,7 @@
     const projOpts = [["", t("工作区")], ...PJ.list.map((p) => [p.id, t("项目：{n}", { n: p.name })])];
     if (v.projectId && !PJ.list.some((p) => p.id === v.projectId)) projOpts.push([v.projectId, t("已删除的项目（{id}）", { id: v.projectId })]);
     const body = frow(t("名称"), `<input class="pj-field" id="t-name" value="${esc(v.name)}" placeholder="${esc(t("比如：每天早上看 CI"))}" autocomplete="off">`) +
-      frow(t("要 Claude 做什么"), `<textarea class="pj-field" id="t-prompt" placeholder="${esc(t("写清楚做什么、做完怎么交代。没人在旁边：它不能问你问题。"))}">${esc(v.prompt)}</textarea>`,
+      frow(t("要 Antigravity 做什么"), `<textarea class="pj-field" id="t-prompt" placeholder="${esc(t("写清楚做什么、做完怎么交代。没人在旁边：它不能问你问题。"))}">${esc(v.prompt)}</textarea>`,
         esc(t("想「没事就别吵我」：让它没发现时只回一句固定的话（比如「全绿」），下面的通知选「只在有发现时」。"))) +
       frow(t("在哪跑"), sel("t-proj", projOpts, v.projectId || "")) +
       frow(t("什么时候"), `<div class="seg-scroll">${segOf("kind", [["daily", t("每天")], ["weekly", t("每周")], ["monthly", t("每月")], ["every", t("每隔几小时")], ["once", t("仅一次")], ["cron", t("自定义")]], f.kind)}</div><div class="pj-sub-form" id="t-freq">${FREQ[f.kind]()}</div><div class="pj-hint" id="t-next"></div>`) +

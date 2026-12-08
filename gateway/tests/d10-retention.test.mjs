@@ -14,18 +14,16 @@ import { PassThrough, Writable } from "node:stream";
 import { fileURLToPath } from "node:url";
 import { _setSealed, sealed } from "../gw/edition.mjs";
 import { RETENTION_DAYS, sessionRetention } from "../gw/retention.mjs";
-import { settingsArgs } from "../gw/claude.mjs";
 import { rewindFiles } from "../gw/sessionops.mjs";
 import { ensureSessionRetention } from "../gw/extensions.mjs";
 import { sealPrepare, sealCleanup } from "../gw/seal.mjs";
 import { UC_SEALED, ucKeep, ucPending } from "../gw/userconf.mjs";
 
-const F = path.join(CFG.home, ".claude", "settings.json");
+const F = path.join(CFG.home, ".gemini", "settings.json");
 const had = fs.existsSync(F) ? fs.readFileSync(F) : null;
 const put = (s) => { fs.mkdirSync(path.dirname(F), { recursive: true }); fs.writeFileSync(F, s); };
 const read = () => JSON.parse(fs.readFileSync(F, "utf8"));
-const flagSettings = () => { const a = settingsArgs(); return JSON.parse(a[a.indexOf("--settings") + 1]); };
-const pendingSettings = () => (ucPending()?.rels || []).includes(".claude/settings.json");
+const pendingSettings = () => (ucPending()?.rels || []).includes(".gemini/settings.json");
 after(() => {
   _setSealed(true);
   if (had) fs.writeFileSync(F, had); else fs.rmSync(F, { force: true });
@@ -48,7 +46,7 @@ test("启动补写：没有文件就新建；有别的键照留并留 .bak；用
   fs.rmSync(F, { force: true });
   // 同一个池共用一个 home：前面的测试可能在这里留过 settings.json，fixture 已把它记成「已确认」。
   // 删掉文件后要让 userconf 也忘掉那条记录，否则应用自己补写会被当成「写之前就有没确认的改动」而拒绝认领。
-  ucKeep([".claude/settings.json"]);
+  ucKeep([".gemini/settings.json"]);
   let r = await ensureSessionRetention();
   assert.equal(r.changed, true);
   assert.deepEqual(read(), { cleanupPeriodDays: RETENTION_DAYS });
@@ -56,7 +54,7 @@ test("启动补写：没有文件就新建；有别的键照留并留 .bak；用
 
   put(JSON.stringify({ model: "x", hooks: { Stop: [] } }, null, 2));
   ucPending(); // 当前样子先让卡片看见（hooks 是要问的键），再认下，模拟用户已确认过
-  ucKeep([".claude/settings.json"]);
+  ucKeep([".gemini/settings.json"]);
   r = await ensureSessionRetention();
   assert.equal(r.changed, true);
   assert.deepEqual(read(), { model: "x", hooks: { Stop: [] }, cleanupPeriodDays: RETENTION_DAYS });
@@ -74,51 +72,10 @@ test("启动补写：没有文件就新建；有别的键照留并留 .bak；用
   assert.equal(fs.readFileSync(F, "utf8"), "{oops");
 });
 
-test("每轮 --settings 带核过的保留期（项目设置压不过它）", () => {
-  fs.rmSync(F, { force: true });
-  assert.equal(flagSettings().cleanupPeriodDays, RETENTION_DAYS);
-  put('{"cleanupPeriodDays":120}');
-  assert.equal(flagSettings().cleanupPeriodDays, 120);
-  put('{"cleanupPeriodDays":0}');
-  assert.equal(flagSettings().cleanupPeriodDays, RETENTION_DAYS, "写坏的值不往下传");
-});
-
-test("回退试算和执行都只把核过的保留期传给 CLI", async (t) => {
-  const before = sealed(), calls = [];
-  const spawn = t.mock.method(childProcess, "spawn", (_cmd, argv) => {
-    const child = new EventEmitter();
-    child.stdout = new PassThrough(); child.stderr = new PassThrough();
-    child.stdin = new Writable({ write(chunk, _encoding, done) {
-      calls.push({ argv, request: JSON.parse(chunk).request });
-      child.stdout.write(JSON.stringify({ type: "control_response", response: { subtype: "success", response: { canRewind: true, filesChanged: [] } } }) + "\n");
-      done();
-      queueMicrotask(() => child.emit("close", 0));
-    } });
-    return child;
-  });
-  syncBuiltinESMExports();
-  try {
-    for (const [isSealed, userDays, days] of [[true, undefined, RETENTION_DAYS], [false, 120, 120], [false, "30", RETENTION_DAYS]]) {
-      _setSealed(isSealed);
-      if (userDays === undefined) fs.rmSync(F, { force: true }); else put(JSON.stringify({ cleanupPeriodDays: userDays }));
-      // 前面的测试也改过临时用户配置。先按正常确认流程认下当前版本，不绕过回退检查（含发行版 UC_SEALED）。
-      const pending = ucPending(isSealed ? UC_SEALED : null);
-      if (pending) assert.deepEqual(ucKeep(pending.rels, pending.ticket), []);
-      const sid = "retention-rewind-fixture", uuid = "retention-rewind-turn";
-      for (const dry of [true, false]) {
-        assert.deepEqual(await rewindFiles(sid, uuid, dry), { ok: true, canRewind: true, filesChanged: [] });
-        const { argv, request } = calls.at(-1);
-        assert.deepEqual(request, { subtype: "rewind_files", user_message_id: uuid, dry_run: dry });
-        assert.equal(argv[argv.indexOf("--resume") + 1], sid);
-        assert.equal(argv.includes("--setting-sources"), isSealed);
-        assert.equal(argv.filter((x) => x === "--settings").length, 1);
-        assert.deepEqual(JSON.parse(argv[argv.indexOf("--settings") + 1]), { cleanupPeriodDays: days });
-      }
-    }
-  } finally {
-    _setSealed(before);
-    spawn.mock.restore(); syncBuiltinESMExports();
-  }
+test("Antigravity ACP 检查点回退接口安全返回不支持提示", async () => {
+  const res = await rewindFiles("sid-1", "uuid-1", true);
+  assert.equal(res.ok, false);
+  assert.match(String(res.error || ""), /Antigravity/);
 });
 
 test("发行版回填不再照搬用户写的 cleanupPeriodDays（由 settingsArgs 统一给）", () => {
@@ -132,28 +89,10 @@ test("发行版回填不再照搬用户写的 cleanupPeriodDays（由 settingsAr
   sealCleanup(1010);
 });
 
-test("终端包装脚本：照用户级的合法值带上，没写或不合法就按 36500", () => {
-  const src = path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "..", "android", "assets", "bin", "claude");
-  const dir = fs.mkdtempSync(path.join(process.env.CCAPP_TMP || CFG.home, "d10w-"));
-  fs.mkdirSync(path.join(dir, "bin"));
-  const w = path.join(dir, "bin", "claude"), fake = path.join(dir, "ld.sh");
-  fs.writeFileSync(w, fs.readFileSync(src, "utf8").replace(/^SEALED=1$/m, "SEALED=0"), { mode: 0o700 });
-  const sh = fs.existsSync("/system/bin/sh") ? "/system/bin/sh" : "/bin/sh";
-  const sysEcho = fs.existsSync("/system/bin/echo") ? "/system/bin/echo" : null;
-  if (!sysEcho) fs.writeFileSync(fake, `#!${sh}\nfor a in "$@"; do printf '%s\\n' "$a"; done\n`, { mode: 0o700 });
-  const days = () => {
-    const r = spawnSync(sh, [w, "-p", "hi"], { encoding: "utf8", env: { ...process.env, CCAPP_LD: sysEcho || fake, CCAPP_KEY_FILE: "", HOME: CFG.home } });
-    const a = sysEcho ? r.stdout.trim().split(/\s+/) : r.stdout.split("\n");
-    return JSON.parse(a[a.indexOf("--settings") + 1]).cleanupPeriodDays;
-  };
-  try {
-    fs.rmSync(F, { force: true });
-    assert.equal(days(), RETENTION_DAYS);
-    put(JSON.stringify({ model: "x", cleanupPeriodDays: 45 }, null, 2));
-    assert.equal(days(), 45);
-    put('{"cleanupPeriodDays": 0}');
-    assert.equal(days(), RETENTION_DAYS);
-    put('{"cleanupPeriodDays":"7"}');
-    assert.equal(days(), RETENTION_DAYS);
-  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+test("终端包装脚本 bin/agy：清理环境变量、校验 --bin 与参数透传", () => {
+  const src = path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "..", "android", "assets", "bin", "agy");
+  const txt = fs.readFileSync(src, "utf8");
+  assert.match(txt, /--bin "\$REAL_BIN"/);
+  assert.match(txt, /unset GEMINI_CLI_SYSTEM_SETTINGS_PATH/);
+  assert.match(txt, /exec "\$REAL_BIN" "\$@"/);
 });

@@ -12,8 +12,8 @@ import { normalizeBridgeEndpoint, saveBridgeConfig } from "../gw/bridge-config.m
 import { PROVIDER, PROVIDERS_CFG, upsertProvider } from "../gw/providers.mjs";
 import { SETTINGS } from "../gw/settings-store.mjs";
 import { RUNS } from "../gw/runs.mjs";
-import { cachedModels, fetchModels, routeModels } from "../gw/models.mjs";
-import { claudeEnv } from "../gw/claude.mjs";
+import { cachedModels, currentModelInfo, fetchModels, routeModels } from "../gw/models.mjs";
+import { agyEnv } from "../gw/agy.mjs";
 
 const home = process.env.CCAPP_HOME, prefix = process.env.CCAPP_PREFIX;
 const root = fs.mkdtempSync(path.join(process.env.CCAPP_WORKSPACE, "bridge-config-"));
@@ -31,7 +31,7 @@ const source = `const fs=require('node:fs'),path=require('node:path');
 const marker=${JSON.stringify(marker)},stateFile=${JSON.stringify(stateFile)},modeFile=${JSON.stringify(modeFile)},target=${JSON.stringify(target)},reg=${JSON.stringify(registration)};
 let input='';process.stdin.on('data',c=>input+=c);process.stdin.on('end',()=>{
  const command=process.argv[2],mode=fs.readFileSync(modeFile,'utf8');
- fs.appendFileSync(marker,JSON.stringify({args:process.argv.slice(2),hasUpstreamEnv:!!process.env.ANTHROPIC_API_KEY||!!process.env.OPENAI_API_KEY,hasAppEnv:!!process.env.CCAPP_RUN,fields:input?Object.keys(JSON.parse(input)):[],input:input?JSON.parse(input):null})+'\\n');
+ fs.appendFileSync(marker,JSON.stringify({args:process.argv.slice(2),hasUpstreamEnv:!!process.env.GEMINI_API_KEY||!!process.env.OPENAI_API_KEY,hasAppEnv:!!process.env.CCAPP_RUN,fields:input?Object.keys(JSON.parse(input)):[],input:input?JSON.parse(input):null})+'\\n');
  const write=(p,v)=>{fs.mkdirSync(path.dirname(p),{recursive:true});fs.writeFileSync(p,JSON.stringify(v),{mode:0o600});};
  if(mode==='conflict'){console.error(JSON.stringify({schema:1,id:'openai-bridge',error:{code:'RUNTIME_CONFLICT',check:'APP_PROVIDER',detail:${JSON.stringify(upstreamSecret)},message:'must not forward '+${JSON.stringify(upstreamSecret)}}}));process.exitCode=1;return;}
  let state=fs.existsSync(stateFile)?JSON.parse(fs.readFileSync(stateFile,'utf8')):null;
@@ -72,11 +72,21 @@ async function request(body, endpoint = "/api/components/openai-bridge/config") 
   return { status: response.status, body: JSON.parse(text) };
 }
 const input = (more = {}) => ({ endpoint: "https://api.example.invalid/v1", apiKey: upstreamSecret, model: "fixture-model", consent: true, ...more });
-const providerTempWrite = (name) => {
-  try {
-    const file = typeof name === "number" ? fs.readlinkSync(`/proc/self/fd/${name}`) : String(name);
-    return file.startsWith(path.join(home, "ccapp-providers.json") + ".") && file.endsWith(".tmp");
-  } catch { return false; }
+const hookProviderTempWrite = (onTempWrite) => {
+  const openSync = fs.openSync, writeFileSync = fs.writeFileSync;
+  const fds = new Map();
+  const isTemp = (file) => typeof file === "string" && file.startsWith(path.join(home, "ccapp-providers.json") + ".") && file.endsWith(".tmp");
+  fs.openSync = function(name, ...args) {
+    const fd = openSync.call(this, name, ...args);
+    if (isTemp(name)) fds.set(fd, name);
+    return fd;
+  };
+  fs.writeFileSync = function(name, ...args) {
+    const tracked = typeof name === "number" ? fds.get(name) : (isTemp(name) ? String(name) : "");
+    if (tracked && onTempWrite(tracked)) throw Object.assign(new Error("fixture write failure"), { code: "ENOSPC" });
+    return writeFileSync.call(this, name, ...args);
+  };
+  return () => { fs.openSync = openSync; fs.writeFileSync = writeFileSync; };
 };
 beforeEach(() => {
   for (const file of [marker, stateFile, registration, record, component, path.join(path.dirname(registration), "openai-bridge-app.json")]) fs.rmSync(file, { force: true });
@@ -111,7 +121,7 @@ test("保存必须明确consent且拒绝dir/port/命令等额外字段，不执�
 });
 
 test("三字段只经stdin，本地密钥不回HTTP且保存不发送远端测试", async () => {
-  process.env.ANTHROPIC_API_KEY = "fixture-ambient-secret"; process.env.CCAPP_RUN = "fixture-run";
+  process.env.GEMINI_API_KEY = "fixture-ambient-secret"; process.env.CCAPP_RUN = "fixture-run";
   try {
     const active = PROVIDER.id, setting = SETTINGS.provider;
     const result = await request(input());
@@ -122,12 +132,12 @@ test("三字段只经stdin，本地密钥不回HTTP且保存不发送远端测�
     assert.equal(provider.baseUrl, "http://127.0.0.1:34597"); assert.equal(provider.apiKey, localSecret);
     assert.equal(provider.defaultModel, "fixture-model");
     assert.equal(JSON.stringify(provider).includes(upstreamSecret), false);
-    assert.equal(fs.statSync(path.join(home, "ccapp-providers.json")).mode & 0o777, 0o600);
+    if (process.platform !== "win32") assert.equal(fs.statSync(path.join(home, "ccapp-providers.json")).mode & 0o777, 0o600);
     assert.equal(result.body.endpoint, "https://api.example.invalid/v1/chat/completions");
     assert.deepEqual(calls().map((call) => call.args), [["gui-status"], ["gui-configure"]]);
     assert.deepEqual(calls()[1].fields.sort(), ["apiKey", "endpoint", "model"]);
     assert.equal(calls().some((call) => call.hasUpstreamEnv || call.hasAppEnv), false);
-  } finally { delete process.env.ANTHROPIC_API_KEY; delete process.env.CCAPP_RUN; }
+  } finally { delete process.env.GEMINI_API_KEY; delete process.env.CCAPP_RUN; }
 });
 
 test("同origin留空保留旧key；换host没新key必须拒绝且不执行configure", async () => {
@@ -509,7 +519,7 @@ test("修复写入不跟随旧固定tmp软链，不覆写其他文件或把接�
     const plan = await inspectRepair(); assert.equal(plan.status, 200, JSON.stringify(plan.body));
     const result = await applyRepair(plan.body.repair.ticket); assert.equal(result.status, 200, JSON.stringify(result.body));
     assert.equal(fs.readFileSync(sentinel, "utf8"), "sentinel must stay byte identical");
-    assert.equal(fs.lstatSync(file).isSymbolicLink(), false); assert.equal(fs.statSync(file).mode & 0o077, 0);
+    assert.equal(fs.lstatSync(file).isSymbolicLink(), false); if (process.platform !== "win32") assert.equal(fs.statSync(file).mode & 0o077, 0);
   } finally {
     if (fs.lstatSync(file).isSymbolicLink()) { fs.unlinkSync(file); put(file, JSON.parse(fs.readFileSync(sentinel))); }
     fs.rmSync(temp, { force: true }); fs.rmSync(sentinel, { force: true });
@@ -533,13 +543,10 @@ test("接口保存失败时修复回滚映射并保留旧接口，用户可重�
   const first = await request(input()), id = first.body.providerId;
   upsertProvider(id, { authStyle: "x-api-key" }); const plan = await inspectRepair(); assert.equal(plan.status, 200, JSON.stringify(plan.body));
   const file = path.join(home, "ccapp-providers.json"), mapping = path.join(path.dirname(registration), "openai-bridge-app.json"), before = fs.readFileSync(file), beforeMapping = fs.readFileSync(mapping);
-  const original = fs.writeFileSync; let injected = false;
-  fs.writeFileSync = function(name, ...args) {
-    if (providerTempWrite(name)) { injected = true; throw Object.assign(new Error("fixture disk full"), { code: "ENOSPC" }); }
-    return original.call(this, name, ...args);
-  };
+  let injected = false;
+  const unhook = hookProviderTempWrite(() => { injected = true; return true; });
   try { assert.equal((await applyRepair(plan.body.repair.ticket)).body.code, "REPAIR_UNAVAILABLE"); }
-  finally { fs.writeFileSync = original; }
+  finally { unhook(); }
   assert.equal(injected, true); assert.deepEqual(fs.readFileSync(file), before); assert.deepEqual(fs.readFileSync(mapping), beforeMapping);
   assert.equal(PROVIDERS_CFG.providers[id].authStyle, "x-api-key");
   const retry = await inspectRepair(); assert.equal(retry.status, 200, JSON.stringify(retry.body)); assert.equal((await applyRepair(retry.body.repair.ticket)).status, 200);
@@ -649,7 +656,8 @@ test("同一桥保存多个模型，窗口逐模型持久化，冷缓存/会话�
   for (const list of [cachedModels(provider), await fetchModels(true, provider)])
     assert.deepEqual(list.map((m) => [m.id, m.context_window]), expected.map((m) => [m.id, m.contextWindow]));
   for (const m of expected) {
-    assert.equal(claudeEnv({ model: m.id, provider }).CLAUDE_CODE_MAX_CONTEXT_TOKENS, String(m.contextWindow));
+    assert.equal(agyEnv({ model: m.id, provider }).GEMINI_API_KEY, provider.apiKey);
+    assert.equal(currentModelInfo(m.id, provider).context_window, m.contextWindow);
     const url = new URL("http://127.0.0.1/api/models?provider=" + id + "&model=" + m.id);
     let body;
     await routeModels({ method: "GET" }, { writeHead() {}, end(text) { body = JSON.parse(text); } }, url, url.pathname);
@@ -774,16 +782,11 @@ test("接口文件写入失败保留旧内存和磁盘，写前事务允许原�
   const models = [{ id: "fixture-model", contextWindow: 1048576 }, { id: "second", contextWindow: 128000 }];
   const first = await request(input({ models })), id = first.body.providerId;
   const originalUrl = PROVIDERS_CFG.providers[id].modelsUrl, file = path.join(home, "ccapp-providers.json"), disk = fs.readFileSync(file);
-  const writeFileSync = fs.writeFileSync; let failed = false;
-  fs.writeFileSync = function(name, ...args) {
-    if (!failed && providerTempWrite(name)) {
-      failed = true; const error = new Error("fixture write failure"); error.code = "ENOSPC"; throw error;
-    }
-    return writeFileSync.call(this, name, ...args);
-  };
+  let failed = false;
+  const unhook = hookProviderTempWrite(() => (failed ? false : (failed = true)));
   const updated = [{ ...models[0], contextWindow: 512000 }, models[1]];
   try { assert.equal((await request(input({ models: updated }))).status, 400); }
-  finally { fs.writeFileSync = writeFileSync; }
+  finally { unhook(); }
   assert.equal(failed, true); assert.equal(PROVIDERS_CFG.providers[id].modelsUrl, originalUrl);
   assert.deepEqual(fs.readFileSync(file), disk); assert.deepEqual((await request()).body.models, models);
   const retried = await request(input({ models: updated }));
@@ -793,15 +796,10 @@ test("接口文件写入失败保留旧内存和磁盘，写前事务允许原�
 
 test("首次provider写入失败撤销预备映射，普通接口复用ID后不会卡死桥或被覆盖", async () => {
   const file = path.join(home, "ccapp-providers.json"), mapping = path.join(path.dirname(registration), "openai-bridge-app.json");
-  const writeFileSync = fs.writeFileSync; let failed = false;
-  fs.writeFileSync = function(name, ...args) {
-    if (!failed && providerTempWrite(name)) {
-      failed = true; const error = new Error("fixture write failure"); error.code = "ENOSPC"; throw error;
-    }
-    return writeFileSync.call(this, name, ...args);
-  };
+  let failed = false;
+  const unhook = hookProviderTempWrite(() => (failed ? false : (failed = true)));
   try { assert.equal((await request(input())).status, 400); }
-  finally { fs.writeFileSync = writeFileSync; }
+  finally { unhook(); }
   assert.equal(failed, true); assert.equal(fs.existsSync(mapping), false);
   const unrelated = upsertProvider(null, { baseUrl: "https://unrelated.example.invalid", label: "Unrelated fixture" });
   assert.equal(unrelated.ok, true);
@@ -814,16 +812,11 @@ test("首次provider写入失败撤销预备映射，普通接口复用ID后不�
 test("provider落盘失败且组件已换默认模型：不借旧默认窗口，不将不一致接口提供新会话", async () => {
   const models = [{ id: "fixture-model", contextWindow: 1048576 }, { id: "second", contextWindow: 128000 }];
   const first = await request(input({ models }));
-  const updated = [...models, { id: "new-default", contextWindow: 64000 }], file = path.join(home, "ccapp-providers.json"), writeFileSync = fs.writeFileSync;
+  const updated = [...models, { id: "new-default", contextWindow: 64000 }], file = path.join(home, "ccapp-providers.json");
   let failed = false;
-  fs.writeFileSync = function(name, ...args) {
-    if (!failed && providerTempWrite(name)) {
-      failed = true; const error = new Error("fixture write failure"); error.code = "ENOSPC"; throw error;
-    }
-    return writeFileSync.call(this, name, ...args);
-  };
+  const unhook = hookProviderTempWrite(() => (failed ? false : (failed = true)));
   try { assert.equal((await request(input({ model: "new-default", models: updated }))).status, 400); }
-  finally { fs.writeFileSync = writeFileSync; }
+  finally { unhook(); }
   assert.equal(failed, true);
   const pending = await request();
   assert.equal(pending.status, 200, JSON.stringify(pending.body)); assert.equal(pending.body.providerId, "");

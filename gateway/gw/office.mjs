@@ -3,7 +3,7 @@ import path from "node:path";
 import { spawn } from "node:child_process";
 import crypto from "node:crypto";
 import { CFG, HERE, PREFIX, log, tz } from "./config.mjs";
-import { ensureShell, killTree } from "./claude.mjs";
+import { ensureShell, killTree } from "./agy.mjs";
 import { NEXT, rangeOf, readJsonObj, sendJson } from "./http.mjs";
 import { safeFilePath } from "./files.mjs";
 import { termEnv } from "./terminal.mjs";

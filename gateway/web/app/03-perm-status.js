@@ -147,13 +147,13 @@
     const el = document.createElement("div");
     el.className = p.guard ? "perm guard" : "perm";
     el.dataset.id = p.id;
-    const kind = p.tool === "ExitPlanMode" ? t("计划待批准") : p.tool === "AskUserQuestion" ? t("Claude 想问你") : p.guard ? t("敏感操作") : t("需要确认");
+    const kind = p.tool === "ExitPlanMode" ? t("计划待批准") : p.tool === "AskUserQuestion" ? t("Antigravity 想问你") : p.guard ? t("敏感操作") : t("需要确认");
     el.innerHTML = `
       <div class="perm-head"><span class="perm-kind">${uiI("pause")}${kind}</span><span class="perm-tool">${esc(p.tool)}</span>${p.agentId ? `<span class="perm-sub">${t("子代理")}</span>` : ""}</div>
       <div class="perm-body">${permPreview(p)}</div>
       <div class="perm-acts">${permActions(p, runId)}</div>
       <div class="perm-deny hidden">
-        <textarea rows="2" placeholder="${p.tool === "ExitPlanMode" ? t("说说要怎么改（会发回给 Claude）") : t("可选：告诉 Claude 为什么 / 该怎么做")}"></textarea>
+        <textarea rows="2" placeholder="${p.tool === "ExitPlanMode" ? t("说说要怎么改（会发回给 Antigravity）") : t("可选：告诉 Antigravity 为什么 / 该怎么做")}"></textarea>
         <div class="perm-acts">
           <button class="pa-deny">${p.tool === "ExitPlanMode" ? t("发回意见") : p.tool === "UserConfig" ? t("撤销改动") : t("拒绝")}</button>
           <button class="pa-stop">${p.tool === "UserConfig" ? t("撤销并停止") : t("拒绝并停止")}</button>
@@ -186,8 +186,13 @@
           const q = (p.input.questions || [])[+qe.dataset.q];
           const other = qe.querySelector(".perm-other").value.trim();
           const picked = [...qe.querySelectorAll("input:checked")].map((x) => x.value);
-          const v = other || picked.join(", ");
-          if (q && v) answers[q.question] = v;
+          if (q) {
+            if (picked.length) answers[q.question] = q.multiSelect ? picked : picked[0];
+            if (other) {
+              if (!picked.length) answers[q.question] = other;
+              answers[q.question + "\0other"] = other;
+            }
+          }
         });
         if (!Object.keys(answers).length) return toast(t("先选一个选项，或者写下你的回答"), true);
         return permAnswer(p.id, { behavior: "allow", answers });
@@ -320,7 +325,7 @@
     // 一次只登记这一条：以前把同批全部记成「已提醒」，后面的卡再也不弹（0.6.9 审计 195-B.8）
     ASK_SEEN.add(first.id);
     const r = srv.runs.find((y) => y.id === first.runId);
-    toastAct(t("Claude 在等你确认"), t("查看"), () => {
+    toastAct(t("Antigravity 在等你确认"), t("查看"), () => {
       if (r && r.sessionId && r.sessionId !== view.sessionId) { revealChat(); return openSession(r.sessionId); }
       revealChat();
     });
@@ -506,7 +511,7 @@
     permBar.innerHTML = `
       <div class="pb-main">
         ${list.length > 1 ? `<span class="pb-n">${t("第 {i}/{n} 个", { i: 1, n: list.length })}</span>` : ""}
-        <span class="pb-txt${f.guard ? " wrap" : ""}">${uiI("pause")}${f.tool === "ExitPlanMode" ? t("计划待批准") : f.tool === "AskUserQuestion" ? t("Claude 想问你") : t("Claude 在等你确认") + " · "}${simple(list[0]) ? `<b>${esc(f.tool)}</b> <span class="mono">${esc(String(what || "").replace(/\s+/g, " ").trim().slice(0, 80))}</span>`
+        <span class="pb-txt${f.guard ? " wrap" : ""}">${uiI("pause")}${f.tool === "ExitPlanMode" ? t("计划待批准") : f.tool === "AskUserQuestion" ? t("Antigravity 想问你") : t("Antigravity 在等你确认") + " · "}${simple(list[0]) ? `<b>${esc(f.tool)}</b> <span class="mono">${esc(String(what || "").replace(/\s+/g, " ").trim().slice(0, 80))}</span>`
           : quick(list[0]) ? `<b>${t("敏感操作")}</b> ${esc(permGuardWhat(f.guard, f.input))}` : ""}</span>
         ${quick(list[0]) ? `<button class="pb-allow primary" data-id="${esc(String(f.id))}">${t("允许")}</button>` : ""}
         <button class="pb-view">${t("查看")}</button>
@@ -564,8 +569,8 @@
       default: t("读文件不问；改文件、跑命令、联网前先问你"),
       acceptEdits: t("改文件不问，跑命令还要问"),
       plan: t("只读和出计划，等你批准再动手"),
-      auto: t("由 Claude 的分类器判断哪些要问（实验）"),
-      bypassPermissions: t("什么都不问。Claude 可以不经你同意删文件、跑任意命令"),
+      auto: t("由 Antigravity 智能判断哪些要问（实验）"),
+      bypassPermissions: t("什么都不问。Antigravity 可以不经你同意删文件、跑任意命令"),
     };
     m.innerHTML = MODE_KEYS.map((k) => `
       <button data-mode="${k}" class="${k === state.permissionMode ? "cur" : ""}${k === "bypassPermissions" ? " danger" : ""}">
@@ -589,7 +594,7 @@
   async function changePermMode(mode) {
     // 不能只看标签一样就不发：标签可能是旧的（重放过旧事件），用户要收紧时必须真送到网关（安全通告 GHSA-2w6p）
     if (!mode || (mode === state.permissionMode && mode === "bypassPermissions")) return;
-    if (mode === "bypassPermissions" && !confirm(t("切到「全部放行」？\n\nClaude 将不再询问，可以直接改写、删除文件，运行任意命令，访问网络。只在你信任当前任务、且出了事能承受的时候用。"))) {
+    if (mode === "bypassPermissions" && !confirm(t("切到「全部放行」？\n\nAntigravity 将不再询问，可以直接改写、删除文件，运行任意命令，访问网络。只在你信任当前任务、且出了事能承受的时候用。"))) {
       // 取消：下拉框回到全局设置，不能被 chip 的运行模式带跑（0.6.9 审计 195-B.9）
       $("set-perm").value = state.settings.permissionMode || state.permissionMode;
       return;
@@ -657,7 +662,7 @@
     // 记录是原地重写的，删点之后的字节偏移都会挪：把手里的游标交给网关一起换算（#153-1）
     const pages = [...histPages()], gen = view.gen;
     const offs = [view.next, view.cursor, ...pages.flatMap((p) => [p.dataset.from, p.dataset.to])].filter((x) => x != null && x !== "").map(Number);
-    if (!confirm(which === "user" ? t("删掉这条提问？Claude 之后就看不到它了（它的回复保留）。") : t("删掉这条回复？连同它的工具调用和结果一起删，Claude 之后就看不到了。"))) return;
+    if (!confirm(which === "user" ? t("删掉这条提问？Antigravity 之后就看不到它了（它的回复保留）。") : t("删掉这条回复？连同它的工具调用和结果一起删，Antigravity 之后就看不到了。"))) return;
     deleteMsg._busy = true;
     try {
       const r = await api("/api/session/" + encodeURIComponent(sid) + "/delmsg", {
@@ -773,8 +778,8 @@
       const list = files.slice(0, 8).map((f) => `<li title="${esc(f)}"><span class="mono">${esc(f.split("/").pop())}</span> <span class="rw-dir">${esc(f.replace(/\/[^/]*$/, ""))}</span></li>`).join("") +
         (files.length > 8 ? `<li>${esc(t("还有 {n} 个", { n: files.length - 8 }))}</li>` : "");
       const what = files.length
-        ? `<p>${esc(t("会撤销 Claude 在这之后对 {n} 个文件的修改", { n: files.length }))} <span class="rw-stat">+${+d.insertions || 0} −${+d.deletions || 0}</span></p><ul class="rw-files">${list}</ul>`
-        : `<p>${esc(d.canRewind ? t("这之后 Claude 没有用编辑工具改过文件。") : t("这之后的文件改动没有留底（这个版本之前的消息不支持），只能回退对话。"))}</p>`;
+        ? `<p>${esc(t("会撤销 Antigravity 在这之后对 {n} 个文件的修改", { n: files.length }))} <span class="rw-stat">+${+d.insertions || 0} −${+d.deletions || 0}</span></p><ul class="rw-files">${list}</ul>`
+        : `<p>${esc(d.canRewind ? t("这之后 Antigravity 没有用编辑工具改过文件。") : t("这之后的文件改动没有留底（这个版本之前的消息不支持），只能回退对话。"))}</p>`;
       ov.innerHTML = `<div class="rw-dlg" role="dialog" aria-modal="true" aria-labelledby="rw-title">
         <h3 id="rw-title">${esc(t("回退到这条消息之前"))}</h3>${what}
         <p class="rw-note">${esc(t("只撤销编辑工具（Edit / Write）做的修改；用命令改的文件、装的包不会还原。"))}</p>
@@ -895,9 +900,9 @@
       phase: setPhase,
       /** 工具结果回来：这一批工具都有结果了，下一步就是再请求模型 */
       toolDone(id) { if (pendTools.delete(id) && !pendTools.size) setPhase({ phase: "connect" }); },
-      delta(t) { textB().append(t); },
+      delta(t) { if (live && ph) phClear(); textB().append(t); },
       text(t, uuid) { const b = push(TextBlock(bubble, live)); b.set(t); if (uuid) b.el.dataset.uuid = uuid; },
-      thinkDelta(t) { thinkB().append(t); },
+      thinkDelta(t) { if (live && (!phEv || phEv.phase !== "think")) setPhase({ phase: "think" }); thinkB().append(t); },
       thinking(t) { (inGroup() ? groupThink() : push(ThinkBlock(bubble))).set(t); },
       /** 流断了重来：删掉上一次请求逐字推出、却没进对话的半截（正文在最后一块，思考在它前面或步骤组里） */
       discard(nText, nThink) {

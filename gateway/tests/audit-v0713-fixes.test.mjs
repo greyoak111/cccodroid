@@ -63,10 +63,17 @@ test("files：/api/file/rename 支持目录软链与悬空软链，且不改目�
 });
 
 test("git：/api/git/log 拒绝仓外 file 参数，与 /api/git/diff 一致", async () => {
-  const gitBin = path.join(PREFIX, "bin", "git");
-  if (!fs.existsSync(gitBin)) {
-    const realGit = execFileSync("sh", ["-c", "command -v git"], { encoding: "utf8" }).trim();
-    if (realGit) fs.symlinkSync(realGit, gitBin);
+  if (process.platform === "win32") {
+    const realGit = execFileSync("where.exe", ["git"], { encoding: "utf8" }).split(/\r?\n/).map((s) => s.trim()).find((s) => s.toLowerCase().endsWith(".exe"));
+    const gitBin = path.join(PREFIX, "bin", "git.exe");
+    fs.mkdirSync(path.dirname(gitBin), { recursive: true });
+    if (realGit && !fs.existsSync(gitBin)) fs.symlinkSync(realGit, gitBin);
+  } else {
+    const gitBin = path.join(PREFIX, "bin", "git");
+    if (!fs.existsSync(gitBin)) {
+      const realGit = execFileSync("sh", ["-c", "command -v git"], { encoding: "utf8" }).trim();
+      if (realGit) fs.symlinkSync(realGit, gitBin);
+    }
   }
   const repo = path.join(CFG.workspace, "git-log-guard");
   fs.mkdirSync(repo, { recursive: true });

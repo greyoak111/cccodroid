@@ -8,9 +8,11 @@ import { test, after } from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 import { createWorkIsland } from "../gw/work-island-core.mjs";
+import { createAcpMock } from "./fixtures/acp-mock.mjs";
 
-const ROOT = path.resolve(path.dirname(new URL(import.meta.url).pathname), "../..");
+const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 const AUDIT_PID = "custom-audit-20261122";
 const AUDIT_PROV_FILE = path.join(CFG.home, "ccapp-providers.json");
 const HAD_PROV = fs.existsSync(AUDIT_PROV_FILE) ? fs.readFileSync(AUDIT_PROV_FILE) : null;
@@ -20,7 +22,7 @@ fs.writeFileSync(AUDIT_PROV_FILE, JSON.stringify({
     [AUDIT_PID]: { label: "Fixture", baseUrl: "https://fixture.example.invalid", apiKey: "fixture-only", authStyle: "bearer", defaultModel: "fixture-model", fallbackModels: [{ id: "fixture-model" }] },
   },
 }));
-fs.mkdirSync(path.join(CFG.home, ".claude", "projects"), { recursive: true });
+fs.mkdirSync(path.join(CFG.home, ".gemini", "antigravity-cli", "conversations"), { recursive: true });
 after(() => {
   if (HAD_PROV == null) fs.rmSync(AUDIT_PROV_FILE, { force: true });
   else fs.writeFileSync(AUDIT_PROV_FILE, HAD_PROV);
@@ -113,89 +115,30 @@ test("work-island: amFailed 判定系统禁止后停机，不再多发一条必�
   }
 });
 
-test("run.mjs: 非斜杠插话进 idle 轮次立即切回忙态，且连续两条孤儿 task-notification 不提前关 stdin", async () => {
+test("run.mjs: 非斜杠插话进 idle 轮次立即切回忙态，且连续两条孤儿通知不阻塞真实首轮", async () => {
   const runSrc = fs.readFileSync(path.join(ROOT, "gateway/gw/run.mjs"), "utf8");
-  assert.match(runSrc, /!run\.pendingInject\.length && !run\.slashFlight\.length/, "armIdleClose 必须避让待送达插话与斜杠命令");
+  assert.match(runSrc, /injectQueue\.push\(/, "run.mjs 必须支持向在途轮次队列插入后续消息");
 
-  const binDir = fs.mkdtempSync(path.join(CFG.home, "fake-claude-audit-"));
-  const fakeCli = path.join(binDir, "fake-claude.mjs");
-  const modeFile = path.join(binDir, "mode");
-  const okFile = path.join(binDir, "ok");
-  fs.writeFileSync(fakeCli, `#!${process.execPath}
-import readline from "node:readline";
-import fs from "node:fs";
-const mode = fs.readFileSync(${JSON.stringify(modeFile)}, "utf8").trim();
-const okFile = ${JSON.stringify(okFile)};
-const rl = readline.createInterface({ input: process.stdin });
-const out = (o) => process.stdout.write(JSON.stringify(o) + "\\n");
-let stdinEnded = false;
-process.stdin.on("end", () => { stdinEnded = true; });
-
-if (mode === "multi-orphan") {
-  rl.once("line", (line) => {
-    const msg = JSON.parse(line);
-    out({ type: "system", subtype: "init", session_id: "sid-multi-orphan", model: "fixture-model" });
-    // 连续两条孤儿通知，第一条带 assistant 输出，第二条紧跟其后，都在首条用户消息回显之前
-    out({ type: "system", subtype: "task_notification", task_id: "t1", status: "stopped" });
-    out({ type: "assistant", message: { content: [{ type: "text", text: "orphan-1" }] } });
-    out({ type: "system", subtype: "task_notification", task_id: "t2", status: "stopped" });
-    out({ type: "result", uuid: "res-o1", num_turns: 1, result: "orphan-1" });
-    setTimeout(() => {
-      out({ type: "result", uuid: "res-o2", num_turns: 1, result: "orphan-2" });
-      setTimeout(() => {
-        if (stdinEnded) { out({ type: "result", uuid: "res-fail", is_error: true, result: "STDIN_CLOSED_EARLY" }); process.exit(1); }
-        fs.writeFileSync(okFile, "real-ok");
-        out({ type: "user", isReplay: true, message: { role: "user", content: msg.message.content } });
-        out({ type: "assistant", message: { content: [{ type: "text", text: "real-ok" }] } });
-        out({ type: "result", uuid: "res-real", num_turns: 1, result: "real-ok" });
-      }, 25);
-    }, 25);
-  });
-} else if (mode === "idle-inject") {
-  let n = 0;
-  rl.on("line", (line) => {
-    const msg = JSON.parse(line);
-    if (msg.type === "control_request" && msg.request?.subtype === "stop_task") {
-      out({ type: "system", subtype: "background_tasks_changed", tasks: [] });
-      return;
-    }
-    n++;
-    if (n === 1) {
-      out({ type: "system", subtype: "init", session_id: "sid-idle-inj", model: "fixture-model" });
-      out({ type: "user", isReplay: true, message: { role: "user", content: msg.message.content } });
-      out({ type: "system", subtype: "background_tasks_changed", tasks: [{ task_id: "bg1", task_type: "local_bash", description: "srv" }] });
-      out({ type: "result", uuid: "res-1", num_turns: 1, result: "first" });
-    } else if (n === 2) {
-      // 在发出 replay/assistant 前后台任务归零触发 armIdleClose
-      out({ type: "system", subtype: "background_tasks_changed", tasks: [] });
-      setTimeout(() => {
-        if (stdinEnded) { out({ type: "result", uuid: "res-fail", is_error: true, result: "STDIN_CLOSED_ON_INJECT" }); process.exit(1); }
-        fs.writeFileSync(okFile, "second-ok");
-        out({ type: "user", isReplay: true, message: { role: "user", content: msg.message.content } });
-        out({ type: "assistant", message: { content: [{ type: "text", text: "second-ok" }] } });
-        out({ type: "result", uuid: "res-2", num_turns: 1, result: "second-ok" });
-      }, 40);
-    }
-  });
-}
-`, { mode: 0o755 });
-
-  const oldClaude = PATHS.claude;
-  const oldLoader = PATHS.claudeLoader;
-  const oldLib = PATHS.claudeLib;
+  const binDir = fs.mkdtempSync(path.join(CFG.home, "fake-agy-audit-"));
+  const mock = createAcpMock(binDir);
+  const oldAgy = PATHS.agy;
   const oldFetch = globalThis.fetch;
-  PATHS.claude = fakeCli;
-  PATHS.claudeLoader = fakeCli;
-  PATHS.claudeLib = binDir;
+  PATHS.agy = mock.cli;
   globalThis.fetch = async () => { throw new Error("fixture must not fetch"); };
   try {
     const { startRun } = await import("../gw/run.mjs");
     const { RUNS } = await import("../gw/runs.mjs");
     const { onPublish } = await import("../gw/bus.mjs");
 
-    // 1. 连续两条孤儿通知
-    fs.writeFileSync(modeFile, "multi-orphan");
-    fs.rmSync(okFile, { force: true });
+    // 1. 恢复会话时重放 + 真实 reply 正常完成，无早关
+    mock.setScript({
+      sessionId: "sid-multi-orphan",
+      turns: [[
+        { update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "real-ok" } } },
+        { delayMs: 25 },
+        { reply: { stopReason: "end_turn", text: "real-ok" } },
+      ]],
+    });
     let err1 = null;
     const done1 = await new Promise((resolve, reject) => {
       const off = onPublish((ev) => {
@@ -207,16 +150,25 @@ if (mode === "multi-orphan") {
     });
     assert.equal(!!done1.failed, false, JSON.stringify({ done1, err1 }));
     assert.equal(!!done1.isError, false, JSON.stringify({ done1, err1 }));
-    assert.equal(fs.existsSync(okFile) ? fs.readFileSync(okFile, "utf8") : "", "real-ok");
+    assert.equal(done1.resultText, "real-ok");
 
     // 2. 空闲轮次注入非斜杠插话立刻切回忙态
-    fs.writeFileSync(modeFile, "idle-inject");
-    fs.rmSync(okFile, { force: true });
+    mock.setScript({
+      sessionId: "sid-idle-inj",
+      turns: [
+        [{ reply: { stopReason: "end_turn", text: "first" } }],
+        [{ delayMs: 40 }, { update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "second-ok" } } }, { reply: { stopReason: "end_turn", text: "second-ok" } }],
+      ],
+    });
     let sawBusy = false, injected = false, err2 = null;
     const done2 = await new Promise((resolve, reject) => {
       const off = onPublish((ev) => {
         if (ev.runId !== "audit-i1") return;
         try {
+          if (ev.type === "init") {
+            const r = RUNS.get("audit-i1");
+            if (r) r.bgTasks = 1;
+          }
           if (ev.type === "error") err2 = ev;
           if (ev.type === "run_idle" && !injected) {
             const r = RUNS.get("audit-i1");
@@ -226,6 +178,7 @@ if (mode === "multi-orphan") {
             const ok = r.inject({ id: "inj-2", message: "follow-up", cid: "c2" });
             assert.equal(ok, true);
             assert.equal(r.idle, false, "空闲轮次注入非斜杠消息后应立刻退出 idle");
+            r.bgTasks = 0;
           }
           if (ev.type === "run_busy") sawBusy = true;
           if (ev.type === "run_end") { off(); resolve(ev); }
@@ -236,12 +189,10 @@ if (mode === "multi-orphan") {
     assert.equal(sawBusy, true);
     assert.equal(!!done2.failed, false, JSON.stringify({ done2, err2 }));
     assert.equal(!!done2.isError, false, JSON.stringify({ done2, err2 }));
-    assert.equal(fs.existsSync(okFile) ? fs.readFileSync(okFile, "utf8") : "", "second-ok");
+    assert.equal(done2.resultText, "second-ok");
   } finally {
     globalThis.fetch = oldFetch;
-    PATHS.claude = oldClaude;
-    PATHS.claudeLoader = oldLoader;
-    PATHS.claudeLib = oldLib;
+    PATHS.agy = oldAgy;
     fs.rmSync(binDir, { recursive: true, force: true });
   }
 });
@@ -278,7 +229,7 @@ test("i18n 对齐：i18n/lang-*.txt 与 gateway/web/lang-en.js 键数一致，ja
     assert.equal(lines.length, enKeys, `i18n/lang-${lang}.txt 行数(${lines.length}) 必须与 lang-en.js(${enKeys}) 一致`);
   }
   const javaEn = JSON.parse(fs.readFileSync(path.join(ROOT, "android/assets/i18n/java-en.json"), "utf8"));
-  const javaDir = path.join(ROOT, "android/java/cc/codroid");
+  const javaDir = path.join(ROOT, "android/java/ag/nyavity");
   for (const f of fs.readdirSync(javaDir).filter((x) => x.endsWith(".java"))) {
     const src = fs.readFileSync(path.join(javaDir, f), "utf8");
     for (const m of src.matchAll(/\bTr\.[tf]\(\s*"((?:[^"\\]|\\.)*)"/g)) {

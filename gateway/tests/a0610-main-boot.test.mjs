@@ -7,7 +7,9 @@ import net from "node:net";
 import path from "node:path";
 import { spawn } from "node:child_process";
 
-const SERVER = new URL("../server.mjs", import.meta.url).pathname;
+import { fileURLToPath } from "node:url";
+
+const SERVER = fileURLToPath(new URL("../server.mjs", import.meta.url));
 const home = fs.mkdtempSync(path.join(process.env.CCAPP_TMP, "boot-t2-"));
 const busy = net.createServer();
 after(() => { busy.close(); fs.rmSync(home, { recursive: true, force: true }); });
@@ -15,8 +17,8 @@ const sid = "0b0e0000-0000-4000-8000-000000000002";
 
 test("端口被旧网关占着：重复拉起的这个退出，旧网关的运行标记原样不动", async () => {
   await new Promise((r) => busy.listen(0, "127.0.0.1", r));
-  fs.mkdirSync(path.join(home, ".claude/projects/p"), { recursive: true });
-  fs.writeFileSync(path.join(home, ".claude/projects/p", sid + ".jsonl"), "");
+  fs.mkdirSync(path.join(home, ".gemini/antigravity-cli/conversations/p"), { recursive: true });
+  fs.writeFileSync(path.join(home, ".gemini/antigravity-cli/conversations/p", sid + ".jsonl"), "");
   const mark = path.join(home, "ccapp-run-mark.json");
   const body = JSON.stringify({ runs: [{ id: "r1", sessionId: sid, text: "一", startedAt: 1 }], queue: [{ id: "q1", sessionId: sid, message: "来" }] });
   fs.writeFileSync(mark, body);

@@ -1,5 +1,5 @@
-// F5（11-09）：扩展「停用 / 启用」——技能走 skillOverrides（发行版打包时跳过关掉的）、
-// 用户级 MCP 停用 = 定义存进名单再 claude mcp remove，启用 = add-json 加回；组件 / 模块只记名单
+// F5：扩展「停用 / 启用」——技能走 skillOverrides（发行版打包时跳过关掉的）、
+// MCP 停用/启用走 agy mcp disable/enable（兼容旧 extoff.json 迁移）；组件 / 模块只记名单
 import { PATHS, CFG } from "../gw/config.mjs";
 import "./fixtures/uc-baseline.mjs";
 import { test, after } from "node:test";
@@ -9,30 +9,37 @@ import path from "node:path";
 import { _setSealed } from "../gw/edition.mjs";
 
 const root = fs.mkdtempSync(path.join(process.env.CCAPP_WORKSPACE, "f5-"));
-const cli = path.join(root, "fake-cli.sh"), argLog = path.join(root, "argv.log");
-const sh = fs.existsSync("/system/bin/sh") ? "/system/bin/sh" : "/bin/sh";
+const cli = path.join(root, "fake-agy.mjs"), argLog = path.join(root, "argv.log"), codeFile = path.join(root, "code");
 let exitCode = 0;
-const writeCli = () => fs.writeFileSync(cli, `#!${sh}\nfor a in "$@"; do printf '%s\\n' "$a"; done > '${argLog}'\nprintf '\\n' >> '${argLog}'\nexit ${exitCode}\n`, { mode: 0o700 });
-const prev = { claude: PATHS.claude, loader: PATHS.loader, claudeLoader: PATHS.claudeLoader };
-PATHS.claude = process.execPath; PATHS.loader = PATHS.claudeLoader = cli;
+const setExit = (c) => { exitCode = c; fs.writeFileSync(codeFile, String(c)); };
+fs.writeFileSync(cli, `import fs from "node:fs";
+const args = process.argv.slice(2);
+const i = args.indexOf("mcp");
+fs.writeFileSync(${JSON.stringify(argLog)}, JSON.stringify(i >= 0 ? args.slice(i) : args) + "\\n");
+let c = 0; try { c = Number(fs.readFileSync(${JSON.stringify(codeFile)}, "utf8")); } catch {}
+process.exit(c || 0);
+`);
+setExit(0);
+const prev = { agy: PATHS.agy };
+PATHS.agy = cli;
 const { _extForTest, SKILLS_DIR } = await import("../gw/extensions.mjs");
 const { sealPrepare, sealCleanup } = await import("../gw/seal.mjs");
-const { extOff, EXT_OFF_FILE } = await import("../gw/extoff.mjs");
+const { extOff, saveExtOff, EXT_OFF_FILE } = await import("../gw/extoff.mjs");
 const X = _extForTest;
 const H = (r) => path.join(CFG.home, r);
 const put = (f, s) => { fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f, s); };
-const settings = () => JSON.parse(fs.readFileSync(H(".claude/settings.json"), "utf8"));
-const lastArgv = () => { const a = fs.readFileSync(argLog, "utf8").split("\n"); const i = a.indexOf("mcp"); return a.slice(i).filter(Boolean); };
+const settings = () => JSON.parse(fs.readFileSync(H(".gemini/settings.json"), "utf8"));
+const lastArgv = () => JSON.parse(fs.readFileSync(argLog, "utf8").trim().split("\n").pop());
 after(() => {
   Object.assign(PATHS, prev); _setSealed(true);
-  for (const r of [".claude/skills/f5a", ".claude/skills/f5b", ".claude.json", "sealproj-f5"]) fs.rmSync(H(r), { recursive: true, force: true });
+  for (const r of [".gemini/skills/f5a", ".gemini/skills/f5b", ".gemini/config/mcp_config.json", "sealproj-f5"]) fs.rmSync(H(r), { recursive: true, force: true });
   fs.rmSync(EXT_OFF_FILE, { force: true }); fs.rmSync(root, { recursive: true, force: true });
 });
 
 test("技能模式：开发版四档写进 skillOverrides（键是目录名）、列表读回；开 = 删键；乱填拒绝", async () => {
   _setSealed(false);
   put(path.join(SKILLS_DIR, "f5a/SKILL.md"), "---\nname: 显示名\ndescription: d\n---\nx\n");
-  put(H(".claude/settings.json"), JSON.stringify({ permissions: { allow: ["Read"] } }));
+  put(H(".gemini/settings.json"), JSON.stringify({ permissions: { allow: ["Read"] } }));
   assert.equal((await X.setSkillMode("f5a", "name-only")).ok, true);
   assert.deepEqual(settings().skillOverrides, { f5a: "name-only" });
   assert.deepEqual(settings().permissions, { allow: ["Read"] }, "别的键原样留着");
@@ -58,32 +65,26 @@ test("发行版：只认开 / 关；关掉的技能不打进 user 插件", async
   await X.setSkillMode("f5a", "on");
 });
 
-test("MCP 停用：定义先进名单（0600）再 mcp remove -s user；启用用 add-json 加回、出名单；remove 失败名单退回", async () => {
+test("MCP 停用 / 启用：走 agy mcp disable/enable，并兼容旧 extoff.mcp 迁回；坏名字拒绝", async () => {
   _setSealed(false);
   const def = { command: "node", args: ["srv.mjs"], env: { K: "v" } };
-  put(H(".claude.json"), JSON.stringify({ mcpServers: { f5m: def } }));
-  exitCode = 0; writeCli();
+  put(H(".gemini/config/mcp_config.json"), JSON.stringify({ mcpServers: { f5m: def } }));
+  setExit(0);
   assert.equal((await X.disableMcp("f5m")).ok, true);
-  assert.deepEqual(lastArgv(), ["mcp", "remove", "-s", "user", "f5m"]);
-  assert.deepEqual(extOff().mcp.f5m, def);
-  assert.equal(fs.statSync(EXT_OFF_FILE).mode & 0o777, 0o600);
-  // 名单里的条目在列表里出现成「已停用」（假 CLI 的 mcp list 什么也不输出）
-  const li = (await X.listMcp()).find((m) => m.name === "f5m");
-  assert.equal(li.disabled, true); assert.equal(li.target, "node srv.mjs [env: K]", "环境变量只亮名字，不亮值");
+  assert.deepEqual(lastArgv(), ["mcp", "disable", "f5m"]);
   assert.equal((await X.enableMcp("f5m")).ok, true);
-  const a = lastArgv();
-  assert.deepEqual(a.slice(0, 5), ["mcp", "add-json", "-s", "user", "f5m"]);
-  assert.deepEqual(JSON.parse(a[5]), def);
-  assert.equal(extOff().mcp.f5m, undefined);
-  // remove 失败：名单退回，不留「停了却没停」的条目
-  exitCode = 1; writeCli();
+  assert.deepEqual(lastArgv(), ["mcp", "enable", "f5m"]);
+  saveExtOff({ mcp: { f5legacy: def } });
+  const li = (await X.listMcp()).find((m) => m.name === "f5legacy");
+  assert.equal(li.disabled, true);
+  assert.equal(li.target, "node srv.mjs [env: K]", "环境变量只亮名字，不亮值");
+  assert.equal((await X.enableMcp("f5legacy")).ok, true);
+  assert.deepEqual(lastArgv(), ["mcp", "add", "--type", "stdio", "-e", "K=v", "f5legacy", "--", "node", "srv.mjs"]);
+  assert.equal(extOff().mcp.f5legacy, undefined);
+  setExit(1);
   assert.equal((await X.disableMcp("f5m")).ok, false);
-  assert.equal(extOff().mcp.f5m, undefined);
-  // 不是用户级的（.claude.json 里没有）不给停；名字乱填拒绝
-  assert.equal((await X.disableMcp("nope")).ok, false);
   assert.equal((await X.disableMcp("-rf")).ok, false);
-  assert.equal((await X.enableMcp("nope")).ok, false);
-  exitCode = 0; writeCli();
+  setExit(0);
 });
 
 test("组件 / 模块：没装的组件、不认识的模块、乱填的 kind 都拒绝，名单不动", async () => {

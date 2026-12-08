@@ -6,7 +6,8 @@ import fs from "node:fs";
 export function readSmallFile(file, max = 64 << 10, enc = "utf8") {
   let fd = -1;
   try {
-    fd = fs.openSync(file, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW | fs.constants.O_NONBLOCK);
+    if (process.platform === "win32" && fs.lstatSync(file).isSymbolicLink()) return null;
+    fd = fs.openSync(file, fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW || 0) | (fs.constants.O_NONBLOCK || 0));
     const st = fs.fstatSync(fd);
     if (!st.isFile() || st.size > max) return null;
     const buf = Buffer.alloc(st.size);
@@ -25,7 +26,8 @@ export function readSmallFile(file, max = 64 << 10, enc = "utf8") {
 export function readHeadFile(file, max = 64 << 10, enc = "utf8") {
   let fd = -1;
   try {
-    fd = fs.openSync(file, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW | fs.constants.O_NONBLOCK);
+    if (process.platform === "win32" && fs.lstatSync(file).isSymbolicLink()) return null;
+    fd = fs.openSync(file, fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW || 0) | (fs.constants.O_NONBLOCK || 0));
     const st = fs.fstatSync(fd);
     if (!st.isFile()) return null;
     const n = Math.min(st.size, max);

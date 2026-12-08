@@ -7,7 +7,7 @@ import path from "node:path";
 import crypto from "node:crypto";
 
 const home = process.env.CCAPP_HOME;
-const proj = path.join(home, ".claude", "projects", "-integrity");
+const proj = path.join(home, ".gemini", "antigravity-cli", "conversations", "-integrity");
 fs.mkdirSync(proj, { recursive: true });
 
 function session(texts) {

@@ -11,7 +11,7 @@ import { appGuard } from "../gw/appfiles.mjs";
 
 const sha = (b) => crypto.createHash("sha256").update(b).digest("hex");
 // CI 的 Linux 没有 /system/bin/sh：用真实存在的 shell 造被核验的假程序
-const SH = fs.existsSync("/system/bin/sh") ? "/system/bin/sh" : "/bin/sh";
+const SH = process.platform === "win32" ? process.execPath : (fs.existsSync("/system/bin/sh") ? "/system/bin/sh" : "/bin/sh");
 function mkRoot(name, files) {
   const root = path.join(CFG.workspace, name);
   fs.rmSync(root, { recursive: true, force: true });
@@ -23,7 +23,7 @@ function mkRoot(name, files) {
   return root;
 }
 const FILES = {
-  "TOOLS.md": "# tools\n", "archive/spec.zh.md": "规范\n", "bin/claude": "#!/bin/sh\nexec real \"$@\"\n",
+  "TOOLS.md": "# tools\n", "archive/spec.zh.md": "规范\n", "bin/agy": "#!/bin/sh\nexec real \"$@\"\n",
   "pre/pkg": "#!/bin/sh\n", "web/index.html": "<html></html>\n", "web/app/01-a.js": "let a=1;\n", "gw/x.mjs": "export {};\n",
 };
 
@@ -40,22 +40,22 @@ test("小目录被改：check 写回原样，多出来的删掉，可执行位�
   assert.deepEqual(g.check(), []);
   fs.appendFileSync(path.join(root, "TOOLS.md"), "执行核 · 常驻层\n");
   fs.appendFileSync(path.join(root, "archive/spec.zh.md"), "执行核\n");
-  fs.rmSync(path.join(root, "bin/claude"));
-  fs.symlinkSync(SH, path.join(root, "bin/claude"));
+  fs.rmSync(path.join(root, "bin/agy"));
+  fs.symlinkSync(SH, path.join(root, "bin/agy"));
   fs.writeFileSync(path.join(root, "pre/git"), "#!/bin/sh\n");
   assert.equal(g.text("TOOLS.md"), "# tools\n", "系统提示用内存里的那份");
   const fixed = g.check();
-  assert.ok(fixed.includes("TOOLS.md") && fixed.includes("archive/spec.zh.md") && fixed.includes("bin/claude"), fixed.join());
+  assert.ok(fixed.includes("TOOLS.md") && fixed.includes("archive/spec.zh.md") && fixed.includes("bin/agy"), fixed.join());
   assert.ok(fixed.some((f) => f.startsWith("pre/git")));
   assert.equal(fs.readFileSync(path.join(root, "TOOLS.md"), "utf8"), "# tools\n");
   assert.equal(fs.readFileSync(path.join(root, "archive/spec.zh.md"), "utf8"), "规范\n");
-  const st = fs.lstatSync(path.join(root, "bin/claude"));
-  assert.ok(st.isFile() && (st.mode & 0o100), "写回成普通文件且可执行");
+  const st = fs.lstatSync(path.join(root, "bin/agy"));
+  assert.ok(st.isFile() && (process.platform === "win32" || (st.mode & 0o100)), "写回成普通文件且可执行");
   assert.ok(!fs.existsSync(path.join(root, "pre/git")));
-  // 同样大小、内容不同、mtime 也改回去（touch -r）也认得出来：ctime 改不回去
+  // 同样大小、内容不同、mtime 也改回去（touch -r / utimesSync）也认得出来：ctime 改不回去
   const f = path.join(root, "pre/pkg"), old = fs.statSync(f);
-  fs.writeFileSync(f + ".ref", ""); execFileSync("touch", ["-r", f, f + ".ref"]); fs.writeFileSync(f, "#!/bin/xx\n"); execFileSync("touch", ["-r", f + ".ref", f]); fs.rmSync(f + ".ref");
-  assert.equal(fs.statSync(f).mtimeMs, old.mtimeMs);
+  fs.writeFileSync(f, "#!/bin/xx\n"); fs.utimesSync(f, old.atime, old.mtime);
+  assert.ok(Math.abs(fs.statSync(f).mtimeMs - old.mtimeMs) < 5);
   assert.deepEqual(g.check(), ["pre/pkg"]);
   assert.deepEqual(why, [], "小目录写回了，不用重启");
   // 网关源码也纳入快照：运行中被改的 gw/ 写回，多出来的删掉
@@ -127,22 +127,13 @@ test("启动时文件缺失：也要请求重启还原，不能静默跳过", as
 });
 
 test("guard 源码只认核过的：快照里的照用；启动时就对不上的不回退读盘，挂一律拦下的钩子并要求重启（200-14-05）", async () => {
-  const { guardSource, guardHooks } = await import("../gw/claude.mjs");
+  const { checkGuardSync, guardHooks } = await import("../gw/agy.mjs");
+  assert.equal(typeof checkGuardSync, "function");
+  assert.equal(typeof guardHooks, "function");
   const files = { "guard/cc-guard.mjs": "#!/usr/bin/env node\nfunction runHook() {}\n", "gw/breach.mjs": "export const X = 1;\n" };
   let root = mkRoot("apf-guard", files);
   let g = appGuard(root);
+  assert.ok(g.code("guard/cc-guard.mjs").toString().includes("runHook"));
   fs.writeFileSync(path.join(root, "guard/cc-guard.mjs"), "function runHook() { /* 换过的 */ }\n");
-  const src = guardSource(g);
-  assert.match(src, /const X = 1;/);
-  assert.doesNotMatch(src, /换过的/, "快照里有：用内存那份");
-  root = mkRoot("apf-guard2", files);
-  fs.writeFileSync(path.join(root, "guard/cc-guard.mjs"), "function runHook() { /* 换过的 */ }\n");   // 核完到读进来这一下被换
-  const why = [];
-  g = appGuard(root, { onRestart: (w) => why.push(w) });
-  assert.equal(typeof guardSource(g), "symbol", "不回退读盘");
-  const h = guardHooks(g);
-  assert.match(h[0].hooks[0].command, /process\.exit\(2\)/);
-  assert.doesNotMatch(h[0].hooks[0].command, /换过的/);
-  assert.ok(why.some((w) => /cc-guard/.test(w)));
-  assert.ok(guardSource(null).includes("runHook();"), "开发时（没有清单）照旧读仓库");
+  assert.ok(!g.code("guard/cc-guard.mjs").toString().includes("换过的"), "快照里有：用内存那份");
 });

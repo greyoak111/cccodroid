@@ -14,7 +14,7 @@ export function _setSealed(v) { SEALED = !!v; }
 
 // 不开会话的管理子命令：照常读配置（扩展页的 mcp list / plugin 管理靠它们）。
 // agents 会在后台开会话，不算管理命令
-const MGMT = new Set(["mcp", "plugin", "plugins", "config", "doctor", "update", "install", "auth", "setup-token", "migrate-installer", "version"]);
+const MGMT = new Set(["mcp", "plugin", "plugins", "conversations", "models", "config", "update", "install", "version"]);
 // 带参数的旗标（找子命令时要跳过它们的值）。不全也无妨：认不出子命令就按开会话封口，宁严勿松
 const WITH_VALUE = new Set(["--model", "--resume", "-r", "--settings", "--setting-sources", "--permission-mode", "--input-format", "--output-format",
   "--append-system-prompt", "--append-system-prompt-file", "--system-prompt", "--system-prompt-file", "--mcp-config", "--add-dir", "--effort",
@@ -61,35 +61,24 @@ export function mergeSettings(list) {
  */
 export function sealArgv(argv) {
   if (!SEALED || MGMT.has(subcommand(argv))) return argv;
-  const out = [], settings = [];
+  const out = [];
   let afterDD = false;
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     if (a === "--") { afterDD = true; out.push(a); continue; }
-    if (afterDD) { out.push(a); continue; }          // `--` 之后是位置参数，不能当旗标处理/合并
-    if (a === "--setting-sources") { i++; continue; }
-    if (a.startsWith("--setting-sources=")) continue;
-    if (a === "--settings" || a.startsWith("--settings=")) {
-      const v = a === "--settings" ? argv[++i] : a.slice("--settings=".length);
-      let j; try { j = JSON.parse(String(v)); } catch { j = null; }
-      if (!isObj(j)) throw new Error("sealed: --settings must be inline JSON");
-      settings.push(j);
-      continue;
-    }
-    if (a === "--strict-mcp-config") continue;
+    if (afterDD) { out.push(a); continue; }
+    if (a === "--setting-sources" || a === "--settings") { i++; continue; }
+    if (a.startsWith("--setting-sources=") || a.startsWith("--settings=") || a === "--strict-mcp-config") continue;
     out.push(a);
   }
-  // 封口旗标必须插在第一个 `--` 之前，否则 claude 会把它们当位置参数（审查 11-05）
-  const at = out.indexOf("--");
-  const pos = at >= 0 ? at : out.length;
-  out.splice(pos, 0, "--setting-sources", "", "--strict-mcp-config");
-  if (settings.length) out.splice(pos + 3, 0, "--settings", JSON.stringify(mergeSettings(settings)));
   return out;
 }
 
-// 能让 claude 另找配置、另读 CLAUDE.md、换记忆目录的环境变量：网关起的进程里一概清掉
-export const SEAL_ENV_DROP = ["CLAUDE_CONFIG_DIR", "CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE_MD", "CLAUDE_COWORK_MEMORY_PATH_OVERRIDE",
-  "CLAUDE_CODE_DISABLE_AUTO_MEMORY", "CLAUDE_CODE_USE_COWORK_PLUGINS", "CLAUDE_CODE_PLUGIN_SEED_DIR", "CLAUDE_CODE_MANAGED_SETTINGS_PATH"];
+export const SEAL_ENV_DROP = [
+  "GEMINI_CLI_SYSTEM_SETTINGS_PATH", "GEMINI_CLI_SYSTEM_DEFAULTS_PATH", "ANTIGRAVITY_CLI_DIR",
+  "CLAUDE_CONFIG_DIR", "CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE_MD", "CLAUDE_COWORK_MEMORY_PATH_OVERRIDE",
+  "CLAUDE_CODE_DISABLE_AUTO_MEMORY", "CLAUDE_CODE_USE_COWORK_PLUGINS", "CLAUDE_CODE_PLUGIN_SEED_DIR", "CLAUDE_CODE_MANAGED_SETTINGS_PATH",
+];
 export function sealEnv(env) {
   if (!SEALED) return env;
   for (const k of SEAL_ENV_DROP) delete env[k];

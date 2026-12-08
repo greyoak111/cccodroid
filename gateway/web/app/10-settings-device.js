@@ -2,7 +2,7 @@
   const PRIV_TEXT = {
         not_installed: ["warn", t("没装 Shizuku")],
         not_running: ["warn", t("Shizuku 已安装，但服务没在运行（重启手机后需要在 Shizuku 里重新启动）")],
-        no_permission: ["warn", t("Shizuku 在运行，还没授权给 cccodroid")],
+        no_permission: ["warn", t("Shizuku 在运行，还没授权给 Nyavity")],
         unreachable: ["err", t("连不上应用的后台服务")],
   };
   const SETUP_BUSY = ["downloading", "installing", "connecting", "pairing", "starting", "permission"];
@@ -40,17 +40,17 @@
         oppo: t("OPPO / 一加 / 真我：应用信息 → 耗电管理 → <b>允许后台行为</b>、<b>允许自启动</b>（常见路径）"),
         oneplus: t("OPPO / 一加 / 真我：应用信息 → 耗电管理 → <b>允许后台行为</b>、<b>允许自启动</b>（常见路径）"),
         realme: t("OPPO / 一加 / 真我：应用信息 → 耗电管理 → <b>允许后台行为</b>、<b>允许自启动</b>（常见路径）"),
-        vivo: t("vivo / iQOO：设置 → 电池 → 后台耗电管理 → cccodroid <b>允许后台高耗电</b>；i管家里允许<b>自启动</b>（常见路径）"),
-        huawei: t("华为 / 荣耀：设置 → 应用启动管理 → cccodroid 关闭「自动管理」，手动允许<b>自启动</b>和<b>后台活动</b>（常见路径）"),
-        honor: t("华为 / 荣耀：设置 → 应用启动管理 → cccodroid 关闭「自动管理」，手动允许<b>自启动</b>和<b>后台活动</b>（常见路径）"),
+        vivo: t("vivo / iQOO：设置 → 电池 → 后台耗电管理 → Nyavity <b>允许后台高耗电</b>；i管家里允许<b>自启动</b>（常见路径）"),
+        huawei: t("华为 / 荣耀：设置 → 应用启动管理 → Nyavity 关闭「自动管理」，手动允许<b>自启动</b>和<b>后台活动</b>（常见路径）"),
+        honor: t("华为 / 荣耀：设置 → 应用启动管理 → Nyavity 关闭「自动管理」，手动允许<b>自启动</b>和<b>后台活动</b>（常见路径）"),
   };
   function renderBg(fz) {
     const show = fz && fz.count > 0;
     $("bg-field").classList.toggle("hidden", !show);
     if (!show) return;
-        $("bg-state").textContent = t("检测到 cccodroid 在后台被系统冻结过 {n} 次（最近一次约 {sec} 秒，{at}）。", { n: fz.count, sec: Math.round(fz.ms / 1000), at: new Date(fz.at).toLocaleString() }) +
+        $("bg-state").textContent = t("检测到 Nyavity 在后台被系统冻结过 {n} 次（最近一次约 {sec} 秒，{at}）。", { n: fz.count, sec: Math.round(fz.ms / 1000), at: new Date(fz.at).toLocaleString() }) +
       t("冻结期间网关和正在跑的任务全部停住，回到前台才继续。前台服务挡不住这类厂商冻结器。");
-    $("bg-how").innerHTML = BG_HOW[fz.vendor] || t("在系统设置里给 cccodroid 允许后台运行、关闭电池优化、允许自启动（各家叫法不同）。");
+    $("bg-how").innerHTML = BG_HOW[fz.vendor] || t("在系统设置里给 Nyavity 允许后台运行、关闭电池优化、允许自启动（各家叫法不同）。");
   }
   $("bg-actions").addEventListener("click", async (e) => {
     const act = e.target.dataset && e.target.dataset.act;
@@ -74,11 +74,31 @@
     if (cat === "run") { renderBg(st.frozen); return; }
     $("priv-field").classList.toggle("hidden", st.state === "unsupported");
     if (st.state === "unsupported") { privBusy = false; return; }          // 旧版：没有这项集成
+    // ── 特权通道（后端）── su：以 root 身份执行；shizuku：以 shell 身份执行。切换由 App 侧的 Priv 落盘
+    const be = st.backend || "shizuku";
+    const suMode = be === "su";
+    const suAv = !!(st.su && st.su.available);
+    const suDetail = (st.su && st.su.detail) || "";
+    const whoText = st.execUid === 0 ? "root" : st.execUid === 2000 ? "shell" : "uid " + st.execUid;
+    const beSel = $("priv-backend"), beState = $("priv-backend-state");
+    if (beSel) {
+      if (document.activeElement !== beSel) beSel.value = be;     // 正在下拉时别把用户的选择顶回去
+      beSel.disabled = false;
+    }
+    if (beState) {
+      beState.className = "prov-state " + (suMode ? (suAv ? "ok" : "warn") : "");
+      beState.textContent = suMode
+        ? (suAv ? t("✓ 已切到 Root（su）：特权命令以 root 身份执行") : t("暂不可用：{why}", { why: suDetail || t("没有可用的 su") }))
+        : t("✓ 已切到 Shizuku：以 shell 身份执行") + (suAv ? t("（这台机器也有可用的 su，可以切过去）") : "");
+    }
     paintSplitPairing(st);
     const el = $("priv-state");
     if (st.state === "ok") {
       el.className = "prov-state ok";
-      el.textContent = t("✓ 已就绪 · 以 {who} 身份执行", { who: st.uid === 0 ? "root" : st.uid === 2000 ? "shell" : "uid " + st.uid }) + (st.sui ? " · Sui" : st.version ? " · Shizuku v" + st.version : "");
+      el.textContent = t("✓ 已就绪 · 以 {who} 身份执行", { who: whoText }) + (suMode ? " · su" : st.sui ? " · Sui" : st.version ? " · Shizuku v" + st.version : "");
+    } else if (st.state === "not_rooted") {
+      el.className = "prov-state warn";
+      el.textContent = t("Root（su）通道不可用：{why}。可以切回 Shizuku，或先给手机获取 root。", { why: suDetail || t("没有可用的 su") });
     } else {
       const [cls, txt] = PRIV_TEXT[st.state] || ["err", st.message || t("状态未知")];
       el.className = "prov-state " + cls;
@@ -102,7 +122,7 @@
         <a class="btn sm ghost" href="https://shizuku.rikka.app/download/" target="_blank" rel="noopener">${t("手动下载")} ↗</a>` :
       st.state === "not_running" ? (wl ? `<button class="btn sm" data-act="activate" ${busy ? "disabled" : ""}>${t("一键激活（无线调试）")}</button>` : "") +
         `<button class="btn sm ghost" data-act="open">${t("打开 Shizuku")}</button>` :
-      st.state === "no_permission" ? `<button class="btn sm" data-act="request">${t("授权给 cccodroid")}</button>` : "";
+      st.state === "no_permission" ? `<button class="btn sm" data-act="request">${t("授权给 Nyavity")}</button>` : "";
     // Shizuku 在跑，但没有（或已失效的）无线调试配对：重启后就没法自动激活。这种情况平时看不出来，主动提示
     const pairingWasLost = st.pairOk === 0 || (!st.paired && st.pairedBefore);
     const adbNeedsRepair = st.adbKeepalive && (pairingWasLost || ["unauthorized", "unavailable"].includes(st.adbKeepaliveState));
@@ -110,8 +130,8 @@
       se.classList.remove("hidden");
       se.className = "prov-state warn";
       se.textContent = pairingWasLost
-                ? t("无线调试里 cccodroid 的配对已被取消：现在还能用，但重启手机后没法自动激活。")
-        : t("Shizuku 不是由 cccodroid 激活的：重启手机后 cccodroid 没法自动激活它。配对一次即可。");
+                ? t("无线调试里 Nyavity 的配对已被取消：现在还能用，但重启手机后没法自动激活。")
+        : t("Shizuku 不是由 Nyavity 激活的：重启手机后 Nyavity 没法自动激活它。配对一次即可。");
     }
     const needsFirstPair = !st.paired && !pairingWasLost;
     if (st.state === "ok" && wl && !busy && (needsFirstPair || adbNeedsRepair)) {
@@ -121,8 +141,8 @@
     if (st.bootMissed && !(st.bootAt && Math.abs(st.bootAt - (+localStorage.getItem("cc.bootAck") || 0)) <= 1)) {
       se.classList.remove("hidden");
       se.className = "prov-state warn";
-      se.textContent = t("这次开机系统没通知 cccodroid（被系统的「自启动」管理拦了），所以开机没能自动激活；打开 cccodroid 时会补上。") +
-        t("想开机就激活：在应用详情里允许 cccodroid 自启动 / 后台启动，下次开机生效。");
+      se.textContent = t("这次开机系统没通知 Nyavity（被系统的「自启动」管理拦了），所以开机没能自动激活；打开 Nyavity 时会补上。") +
+        t("想开机就激活：在应用详情里允许 Nyavity 自启动 / 后台启动，下次开机生效。");
       $("priv-actions").insertAdjacentHTML("beforeend", `<button class="btn sm ghost" data-act="appsettings">${t("去允许自启动")}</button>` +
         (st.bootAt ? `<button class="btn sm ghost" data-act="bootack" data-boot="${esc(st.bootAt)}">${t("已允许，下次开机再看")}</button>` : ""));
     }
@@ -132,6 +152,13 @@
         se.classList.remove("hidden");
         se.className = "prov-state warn";
         se.textContent = t("在 Shizuku 应用里启动服务（建议开「开机启动（无线调试）」），并确认已授权给本应用。") + (st.message ? "（" + st.message + "）" : "");
+      }
+    }
+    if (suMode) {
+      // root 通道用不上 Shizuku 的一键安装 / 激活 / 配对 / 无线 ADB 保活：这些行收起来，动作只留刷新与记录
+      $("priv-actions").innerHTML = "";
+      for (const id of ["priv-setup", "priv-pair", "priv-split", "priv-auto-row", "priv-adb-keepalive-row"]) {
+        const n = $(id); if (n) n.classList.add("hidden");
       }
     }
     $("priv-actions").insertAdjacentHTML("beforeend", `<button class="btn sm ghost" data-act="refresh">${t("刷新")}</button>` +
@@ -192,7 +219,7 @@
     privPoll = setTimeout(() => { if (setVisible("device", visit)) loadPriv(); }, ms);
   }
   // 经 priv 执行过的命令（谁发起、命令、退出码、用时）。再点一次收起
-  const privBy = (k) => ({ claude: "Claude", terminal: t("终端"), gateway: "cccodroid", "cc-mem": t("内存管家"), other: t("其他") })[k] || k;
+  const privBy = (k) => ({ agy: "Antigravity", claude: "Antigravity", terminal: t("终端"), gateway: "agydroid", "cc-mem": t("内存管家"), other: t("其他") })[k] || k;
   async function togglePrivAudit() {
     const box = $("priv-audit");
     if (!box.classList.contains("hidden")) { box.classList.add("hidden"); return; }
@@ -248,6 +275,17 @@
     $("priv-code").value = "";
     await post("/api/app/shz_pair", { code: code + " " + port }).catch((e2) => toast(e2.message, true));
     privLater(500, visit);
+  });
+  // 特权通道：su（root）/ Shizuku（shell）之间切换。App 侧会先真跑一次 su 探活；切不过去就把下拉框弹回原值
+  if ($("priv-backend")) $("priv-backend").addEventListener("change", async (e) => {
+    const sel = e.target, want = sel.value;
+    sel.disabled = true;
+    const r = await post("/api/priv/backend", { backend: want }).catch((err) => ({ ok: false, message: err.message }));
+    sel.disabled = false;
+    if (!r || r.ok === false) toast((r && r.message) || t("切换失败"), true);
+    else if (r.warning) toast(r.warning, true);
+    else toast(want === "su" ? t("已切到 Root（su）通道") : t("已切回 Shizuku 通道"));
+    await loadPriv();
   });
   // 打开要在原生对话框里点头（再验一次锁屏存档）：没允许时开关按实际状态弹回去
   $("priv-auto").addEventListener("change", (e) => {
@@ -375,7 +413,7 @@
       const prog = it.state === "downloading" && it.total ? `（${fmtSize(it.done) || "0 MB"} / ${fmtSize(it.total)} · ${Math.floor(it.done * 100 / it.total)}%）`
         : (it.state === "installing" || it.state === "verifying") && it.total ? `（${Math.floor(it.done * 100 / it.total)}%）` : "";
       const cls = it.state === "error" || it.state === "damaged" || it.state === "missing" ? "err" : it.state === "uptodate" ? "ok" : it.state === "unknown" ? "" : "warn";
-      const btn = it.state === "missing" ? t("安装…") : it.state === "available" ? (it.id === "claude" ? t("更新") : t("下载并安装"))
+      const btn = it.state === "missing" ? t("安装…") : it.state === "available" ? (it.id === "agy" ? t("更新") : t("下载并安装"))
         : it.state === "ready" ? t("安装") : it.state === "damaged" ? t("修复") : it.state === "error" && it.latest ? t("重试") : "";
       // 工具包：随时可以逐个核对文件；坏了就「修复」（重装同一版本）
       const act = it.state === "damaged" ? "repair" : it.state === "missing" ? "pick" : "";
@@ -384,11 +422,10 @@
       // 从本地文件装（离线、或者已经用电脑下好了）：外壳弹系统文件选择器，认身份、替换都在外壳里做
       const localBtn = it.id === "devkit" && !busy && window.CCApp && CCApp.pickDevkit
         ? `<button class="btn sm ghost" data-item="devkit" data-act="local" title="${esc(t("选一个已经下好的工具包文件来安装"))}">${t("本地文件…")}</button>` : "";
-      // 卸载：工具包回到首装（重选来源和模块）、Claude Code 重新下载；外壳做，老外壳没有这个接口就不显示
-      const unBtn = (it.id === "devkit" || it.id === "claude") && it.current && !busy && window.CCApp && CCApp.uninstall
+      const unBtn = (it.id === "devkit" || it.id === "agy") && it.current && !busy && window.CCApp && CCApp.uninstall
         ? `<button class="btn sm ghost danger" data-item="${esc(it.id)}" data-act="uninstall">${t("卸载")}</button>` : "";
-      const verBtn = it.id === "claude" && it.current && !busy
-        ? `<button class="btn sm ghost" data-item="claude" data-act="versions">${t("版本…")}</button>` : "";
+      const verBtn = it.id === "agy" && it.current && !busy
+        ? `<button class="btn sm ghost" data-item="agy" data-act="versions">${t("版本…")}</button>` : "";
       return `<div class="row-actions" style="justify-content:space-between">
         <div><b>${esc(it.name)}</b> <span class="tiny">${ver}</span><br>
           <span class="prov-state ${cls}" style="margin:0">${UPD_TEXT[it.state] || esc(it.state)}${prog}${it.message ? " · " + esc(it.message) : ""}</span></div>
@@ -409,23 +446,22 @@
   /** Claude Code 版本选单：跟随 stable / latest，或固定到某一版（固定后自动更新、检查更新都不动它） */
   async function openClaudeVersions() {
     if ($("ccv-pick")) return;
-    const it = ((lastUpd && lastUpd.items) || []).find((x) => x.id === "claude") || {};
+    const it = ((lastUpd && lastUpd.items) || []).find((x) => x.id === "agy") || {};
     const mode = (lastUpd && lastUpd.channel) || "stable", pin = (lastUpd && lastUpd.pin) || "";
     const m = document.createElement("div");
     m.id = "ccv-pick";
     m.innerHTML = `<div class="sheet-panel mp-panel">
-      <div class="mp-head"><b>${t("Claude Code 版本")}</b><button class="mp-x" type="button" aria-label="${t("关闭")}">${uiI("x")}</button></div>
+      <div class="mp-head"><b>${t("Antigravity 版本")}</b><button class="mp-x" type="button" aria-label="${t("关闭")}">${uiI("x")}</button></div>
       <div class="mp-lbl">${t("跟随渠道（自动更新跟着它走）")}</div><div class="ccv-ch"><div class="tiny">${t("读取中…")}</div></div>
       <div class="mp-lbl">${t("固定到某一版（自动更新不再改它）")}</div>
       <label class="searchbox mp-sb"><svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="M20 20l-4-4"/></svg><input class="mp-q" type="search" inputmode="decimal" autocomplete="off" placeholder="${t("搜索版本号")}"></label>
       <div class="mp-list"><div class="tiny">${t("读取中…")}</div></div>
-      <div class="tiny mp-note">${t("登录、会话和设置不受影响；版本越旧，越可能缺新功能。")}</div>
-      <div class="tiny mp-note">${t("「已验证」：维护者在真机上跑过这一版（下载、调用工具、接着上次的会话）。标了「有已知问题」的版本，自动更新不会装。")}</div></div>`;
+      <div class="tiny mp-note">${t("登录、会话和设置不受影响。")}</div></div>`;
     OV.open(m, { kind: "modal", keep: true, cover: true });
     const close = () => OV.close(m);
     m.addEventListener("click", (e) => { if (e.target === m || e.target.closest(".mp-x")) close(); });
     let info;
-    try { info = await api("/api/claude/versions?lang=" + encodeURIComponent(I18N.lang || "zh")); } catch (e) { info = { ok: false, message: e.message, versions: [] }; }
+    try { info = await api("/api/agy/versions?lang=" + encodeURIComponent(I18N.lang || "zh")); } catch (e) { info = { ok: false, message: e.message, versions: [] }; }
     if (!m.isConnected) return;
     const chBox = m.querySelector(".ccv-ch"), list = m.querySelector(".mp-list"), q = m.querySelector(".mp-q");
     const ver = info.verified || {}, bad = info.bad || {};
@@ -461,7 +497,7 @@
       const r = await post("/api/app/upd_set", ch === "pinned" ? { channel: ch, version: v } : { channel: ch }).catch((e2) => ({ ok: false, message: e2.message }));
       // 卸载过（未安装）：改设置不会自动装回，要再明说装一次
       if (it.state === "missing" && r.ok !== false) {
-        const r2 = await post("/api/app/upd_apply", { item: "claude", version: ch === "pinned" ? v : ch }).catch((e2) => ({ ok: false, message: e2.message }));
+        const r2 = await post("/api/app/upd_apply", { item: "agy", version: ch === "pinned" ? v : ch }).catch((e2) => ({ ok: false, message: e2.message }));
         toast(r2.message || (r2.ok ? t("开始") : t("失败")), !r2.ok);
       } else toast(r.ok === false ? (r.message || t("失败")) : ch === "pinned" ? t("已固定到 {v}，正在切换", { v }) : t("已改为跟随 {ch}", { ch }), r.ok === false);
       followUpd(); updRev++; updLater(500);
@@ -476,7 +512,7 @@
     if (act === "uninstall") {
       const msg = item === "devkit"
         ? t("卸载开发工具包？\n\n会删掉整个工具包，连同装在里面的组件、加装的模块、你用 pip / npm -g / pkg 装的东西，然后回到首次安装，重新选下载来源和模块。\n\n会话、工作区、登录和设置都保留。正在跑的终端会被关掉。")
-        : t("卸载 Claude Code？\n\n删掉已下载的 Claude Code 程序，之后不会自动装回。要用时在这里点「安装…」，自己选版本（stable、latest 或具体版本号）。\n\n登录、会话和设置都保留；没装的时候发消息会提示先安装。");
+        : t("卸载 Antigravity？\n\n删掉已下载的 Antigravity 程序，之后不会自动装回。要用时在这里点「安装…」装回。\n\n登录、会话和设置都保留；没装的时候发消息会提示先安装。");
       if (!confirm(msg)) return;
       CCApp.uninstall(item);
       return;
@@ -576,7 +612,7 @@
     s.textContent = a.connected ? t("无障碍服务：已连接") : a.mode === "off" ? t("无障碍服务：关") : t("无障碍服务：现在没开（用到时再开）");
     // 自己开不了（没 WRITE_SECURE_SETTINGS）时，只能让用户去系统设置里开；安卓 13+ 侧载的应用还要先「允许受限设置」
     $("dev-a11y-how").textContent = a.mode !== "off" && !a.canToggle
-      ? t("还没激活 Shizuku，应用没法自己开关无障碍：去系统无障碍设置里手动打开 cccodroid。安卓 13 起，侧载的应用要先在 应用信息 → 右上角菜单 → 允许受限设置。")
+      ? t("还没激活 Shizuku，应用没法自己开关无障碍：去系统无障碍设置里手动打开 Nyavity。安卓 13 起，侧载的应用要先在 应用信息 → 右上角菜单 → 允许受限设置。")
       : "";
     if (st.message) toast(st.message, true);
   }
@@ -920,7 +956,7 @@
     h += enChart(t("本应用 CPU 时间"), "", enBars(d.bars, [["c", ""]], (v) => fmtDur(v * 1000), every));
     if (d.native) h += enChart(t("亮屏时间"), enDot("s", t("亮屏")) + enDot("f", t("本应用在前台")), enBars(d.bars, [["s", "s"], ["f", "f"]], (v) => fmtDur(v * 1000), every));
     if (empty) h += `<div class="tiny">${esc(t("刚开始记录，每 5 分钟采一次，过一会儿再来看。"))}</div>`;
-    if (!d.native) h += `<div class="tiny">${esc(t("这个版本没有原生层，只记 CPU 时间（电量、亮屏、前台时长要 cccodroid）。"))}</div>`;
+    if (!d.native) h += `<div class="tiny">${esc(t("这个版本没有原生层，只记 CPU 时间（电量、亮屏、前台时长要 Nyavity）。"))}</div>`;
     box.innerHTML = h;
     const b = d.battery;
     // currentUa 按微安上报（Android BATTERY_PROPERTY_CURRENT_NOW 的口径）：一律 /1000 成 mA。

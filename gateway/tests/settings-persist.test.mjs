@@ -54,8 +54,8 @@ test("设置写盘失败：返回 500，磁盘旧值原样保留（#122-3）", a
 
 test("输出风格的 name / description：冒号后没空格、值以 s 开头也照原样读（PR #118 第 3 条）", async (t) => {
   const { CFG } = await import("../gw/config.mjs");
-  // 只列用户目录里的；工作区 .claude/output-styles 是谁都能放文件的地方，不列（输出风格目录的安全报告）
-  const dir = path.join(CFG.home, ".claude", "output-styles"), wdir = path.join(CFG.workspace, ".claude", "output-styles");
+  // 只列用户目录里的；工作区 .gemini/output-styles 是谁都能放文件的地方，不列（输出风格目录的安全报告）
+  const dir = path.join(CFG.home, ".gemini", "output-styles"), wdir = path.join(CFG.workspace, ".gemini", "output-styles");
   fs.mkdirSync(dir, { recursive: true }); fs.mkdirSync(wdir, { recursive: true });
   const a = path.join(dir, "fmt-a.md"), b = path.join(dir, "fmt-b.md"), w = path.join(wdir, "fmt-w.md");
   fs.writeFileSync(a, "---\nname:sunny\ndescription:short and sweet\n---\nbody\n");

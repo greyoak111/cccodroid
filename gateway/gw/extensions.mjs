@@ -3,7 +3,7 @@ import crypto from "node:crypto";
 import path from "node:path";
 import { spawn } from "node:child_process";
 import { CFG, PREFIX, log, tz } from "./config.mjs";
-import { claudeBlocked, claudeCmd, claudeEnv, ensureShell, killTree } from "./claude.mjs";
+import { agyBlocked as claudeBlocked, agyCmd as claudeCmd, agyEnv as claudeEnv, ensureShell, killTree } from "./agy.mjs";
 import { SID_RE, skillDirOk, zipReadAsync } from "./sessionops.mjs";
 import { NEXT, readBodyBuf, readJsonObj, sendJson } from "./http.mjs";
 import { termEnv } from "./terminal.mjs";
@@ -31,8 +31,8 @@ function extExecRaw(args, timeoutMs = 180000) {
   const writes = ["plugin", "mcp"].includes(args[0]) && !args.includes("list") && !args.includes("get");
   const appWrote = (ucb) => {
     if (!writes) return;
-    if (args[0] === "mcp") ucAppWrote([".claude.json"], ucb);
-    else ucAppWrote([".claude/settings.json", ".claude/plugins/"], ucb, { ".claude/settings.json": ["enabledPlugins", "extraKnownMarketplaces"] });
+    if (args[0] === "mcp") ucAppWrote([".gemini/config/mcp_config.json"], ucb);
+    else ucAppWrote([".gemini/settings.json", ".gemini/antigravity-cli/"], ucb);
   };
   return Promise.resolve().then(() => claudeBlocked()).then((blocked) => blocked ? { code: -1, out: "", err: blocked } : new Promise((resolve) => {
     const [cmd0, args0] = claudeCmd(args);
@@ -67,11 +67,43 @@ async function pluginState(withAvailable) {
   if (PLUGIN_STATE_FLIGHT && (!withAvailable || PLUGIN_STATE_FLIGHT.withAvailable)) return PLUGIN_STATE_FLIGHT.p;
   const p = withExtLock(async () => {
     const fresh = PLUGIN_CATALOG && Date.now() - PLUGIN_CATALOG.at < 600000;
-    const r = await extExecRaw(["plugin", "list", "--json", ...(withAvailable && !fresh ? ["--available"] : [])], 120000);
+    const r = await extExecRaw(["plugin", "list", "--json"], 120000);
     const j = lastJson(r.out);
-    if (!j) throw new Error(cliMsg(r) || "claude plugin list 没有输出");
+    if (!j) throw new Error(cliMsg(r) || "agy plugin list 没有输出");
     const installed = Array.isArray(j) ? j : j.installed || [];
+    const seenIds = new Set(installed.map((x) => x.id));
+    try {
+      const bdir = path.join(CFG.geminiDir || path.join(CFG.home, ".gemini"), "antigravity-cli", "builtin", "plugins");
+      for (const e of fs.readdirSync(bdir, { withFileTypes: true })) {
+        if (!e.isDirectory() && !e.isSymbolicLink()) continue;
+        const bid = `${e.name}@builtin`;
+        if (!seenIds.has(e.name) && !seenIds.has(bid)) {
+          installed.push({ id: bid, version: "builtin", scope: "builtin", enabled: true });
+        }
+      }
+    } catch {}
     if (!Array.isArray(j) && j.available) PLUGIN_CATALOG = { at: Date.now(), list: j.available };
+    else if (withAvailable && !fresh) {
+      let avail = [];
+      try {
+        const cr = await fetch("https://raw.githubusercontent.com/anthropics/claude-plugins-official/main/.claude-plugin/marketplace.json", {
+          headers: { "User-Agent": "nyavity" },
+          signal: AbortSignal.timeout(15000),
+        });
+        if (cr.ok) {
+          const mj = await cr.json();
+          const mp = mj?.name || "claude-plugins-official";
+          avail = (mj?.plugins || []).map((p) => ({
+            pluginId: `${p.name}@${mp}`,
+            name: p.name,
+            description: p.description || "",
+            marketplaceName: mp,
+            version: p.version || "",
+          }));
+        }
+      } catch {}
+      PLUGIN_CATALOG = { at: Date.now(), list: avail };
+    }
     return installed;
   }).finally(() => { if (PLUGIN_STATE_FLIGHT && PLUGIN_STATE_FLIGHT.p === p) PLUGIN_STATE_FLIGHT = null; });
   PLUGIN_STATE_FLIGHT = { withAvailable: !!withAvailable, p };
@@ -107,29 +139,29 @@ function badArg(...xs) {
   return xs.some((x) => x != null && (!x || x.length > 1024 || x.startsWith("-") || /[\x00-\x1f\x7f]/.test(x)));
 }
 
-async function installPlugin(id, accept) {
-  if (badArg(id, accept)) return { ok: false, message: tz("名字格式不对") };
-  const r = await extRun(["plugin", "install", id, "--json", ...(accept ? ["--accept-command", accept] : [])], 600000);
+async function installPlugin(id, _accept) {
+  if (badArg(id)) return { ok: false, message: tz("名字格式不对") };
+  const r = await extRun(["plugin", "install", id], 600000);
   const j = lastJson(r.out) || {};
-  const shown = j.shownCommand || j.command;
-  if (r.code !== 0 && shown && shown.sha256 && !accept) {
-    return { ok: false, needConfirm: true, command: shown.command || shown.display || JSON.stringify(shown), sha256: shown.sha256 };
-  }
   return r.code === 0 ? { ok: true } : { ok: false, message: j.error || j.message || cliMsg(r) };
 }
 
 async function pluginOp(op, id) {
   if (badArg(id)) return { ok: false, message: tz("名字格式不对") };
-  const args = op === "uninstall" ? ["plugin", "uninstall", id, "--json"] : ["plugin", op, id];
-  const r = await extRun(args, 120000);
+  if (op === "uninstall" && id.endsWith("@builtin")) return { ok: false, message: tz("内置插件不能卸载") };
+  const r = await extRun(["plugin", op, id], 120000);
   const j = lastJson(r.out) || {};
   return r.code === 0 ? { ok: true } : { ok: false, message: j.error || j.message || cliMsg(r) };
 }
 
 async function listMarketplaces() {
-  const r = await extRun(["plugin", "marketplace", "list", "--json"], 60000);
-  const j = lastJson(r.out);
-  return Array.isArray(j) ? j.map((m) => ({ name: m.name, source: m.source?.repo || m.source?.url || m.source?.path || m.url || "" })) : [];
+  try {
+    const f = path.join(CFG.geminiDir || path.join(CFG.home, ".gemini"), "plugins", "known_marketplaces.json");
+    const raw = readSmallFile(f, 1 << 20);
+    if (!raw) return [];
+    const j = JSON.parse(raw);
+    return Object.entries(j || {}).map(([name, m]) => ({ name, source: m?.source?.repo || m?.source?.url || m?.source?.path || m?.url || "" }));
+  } catch { return []; }
 }
 
 async function marketplaceOp(op, arg) {
@@ -139,55 +171,132 @@ async function marketplaceOp(op, arg) {
   return r.code === 0 ? { ok: true } : { ok: false, message: cliMsg(r) };
 }
 
-/** claude mcp list 只有给人看的文本：「名字: 目标 - ✔ Connected」。顺带做了连通检查，所以慢几秒 */
-async function listMcp() {
-  const r = await extRun(["mcp", "list"], 90000);
-  const out = [];
-  for (const line of r.out.replace(/\x1b\[[0-9;]*m/g, "").split("\n")) {
-    const m = line.match(/^(.+?): (.+) - ([✔✗⚠!]|[^\s]+)\s*(.*)$/u);
-    if (!m) continue;
-    const name = m[1].trim();
-    const def = userMcpDef(name);
-    out.push({ name, target: m[2].trim(), ok: m[3] === "✔", status: (m[3] + " " + m[4]).trim().slice(0, 200), cloud: name.startsWith("claude.ai "), user: !!def, hdr: headerNames(def) });
+const mcpConfigFile = () => path.join(CFG.geminiDir || path.join(CFG.home, ".gemini"), "config", "mcp_config.json");
+
+function readMcpConfig() {
+  const file = mcpConfigFile();
+  const r = readSettingsFile(file);
+  if (r.error) throw new Error(r.badJson ? tz("~/.gemini/config/mcp_config.json 不是合法的 JSON，先修好它") : r.error);
+  const j = r.j || {};
+  const servers = j.mcpServers && typeof j.mcpServers === "object" && !Array.isArray(j.mcpServers) ? { ...j.mcpServers } : {};
+  return { file, exists: r.exists, j, servers };
+}
+
+function writeMcpConfig(edit) {
+  const { file, exists, j, servers } = readMcpConfig();
+  const changed = edit(servers, j);
+  if (changed === false) return { ok: true, changed: false };
+  const ucb = ucAppBegin();
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  if (exists) {
+    try {
+      const bakTmp = file + ".bak.tmp-" + process.pid;
+      fs.copyFileSync(file, bakTmp);
+      fs.renameSync(bakTmp, file + ".bak");
+    } catch {}
   }
-  for (const [name, d] of Object.entries(extOff().mcp)) if (!out.some((x) => x.name === name)) out.push({ name, target: mcpTarget(d), ok: false, status: "", disabled: true });
+  if (Object.keys(servers).length) j.mcpServers = servers;
+  else delete j.mcpServers;
+  if (!writeAtomic(file, JSON.stringify(j, null, 2) + "\n")) throw new Error(tz("写入 ~/.gemini/config/mcp_config.json 失败"));
+  ucAppWrote([".gemini/config/mcp_config.json"], ucb);
+  return { ok: true, changed: true };
+}
+
+async function listMcp() {
+  const out = [];
+  let servers = {};
+  try { servers = readMcpConfig().servers; } catch {}
+  for (const [name, d] of Object.entries(servers)) {
+    if (!d || typeof d !== "object" || Array.isArray(d)) continue;
+    const disabled = d.disabled === true;
+    out.push({
+      name,
+      target: mcpTarget(d),
+      ok: !disabled,
+      disabled,
+      status: disabled ? "disabled" : "enabled",
+      cloud: false,
+      user: true,
+      hdr: headerNames(d),
+    });
+  }
+  for (const [name, d] of Object.entries(extOff().mcp)) {
+    if (!out.some((x) => x.name === name)) {
+      out.push({ name, target: mcpTarget(d), ok: false, status: "disabled", disabled: true, cloud: false, user: true, hdr: headerNames(d) });
+    }
+  }
   return out;
 }
 
-/** mcp add 的参数拼装（addMcp 与 editMcp 共用；parts 给 stdio 用，还原存量定义时按字段精确传，别再按空白重切） */
 const mcpAddArgs = (transport, name, target, env, headers, parts) => {
-  // -e / --header 是可变参数，会把后面的名字吞掉：名字放前面，选项跟在后面、用 -- 收尾
-  const args = ["mcp", "add", "-s", "user", "--transport", transport, name];
-  if (transport !== "stdio") args.push(target);
+  const args = ["mcp", "add", "--type", transport === "stdio" ? "stdio" : "http"];
   for (const kv of [].concat(env || [])) if (/^[A-Za-z_][A-Za-z0-9_]*=/.test(kv)) args.push("-e", kv);
   for (const h of [].concat(headers || [])) if (String(h).includes(":")) args.push("--header", String(h));
+  args.push(name);
   if (transport === "stdio") {
-    // 命令行按 shell 引号规则切开（与 editMcp 共用 parseStdioTarget，支持双引号内转义 \" / \\ 与单引号）
     args.push("--", ...(parts || parseStdioTarget(target)));
+  } else {
+    args.push(target);
   }
   return args;
 };
 export async function addMcp(b) {
   const name = String(b.name || "").trim();
-  // 横线开头的名字会被当成 claude 的选项（11-03 审查 L-19，同 badArg）
   if (!/^[A-Za-z0-9._-]{1,64}$/.test(name) || badArg(name)) return { ok: false, message: tz("名字只能用字母、数字、点、下划线、横线") };
   const transport = ["stdio", "http", "sse"].includes(b.transport) ? b.transport : "stdio";
   const target = String(b.target || "").trim();
   if (!target) return { ok: false, message: tz("缺少命令或地址") };
-  // http / sse 的地址是位置参数：只收 http(s) 网址，别的（横线开头、控制字符）不进命令行
   if (transport !== "stdio" && (badArg(target) || !/^https?:\/\/[^\s]+$/i.test(target))) return { ok: false, message: tz("地址要以 http:// 或 https:// 开头") };
-  const envs = [].concat(b.env || []);
-  // http / sse 没有子进程，-e 无处注入。前端已拦，这里再挡一次（API 直调 / 旧版页面），
-  // 免得把 Authorization=Bearer … 当成环境变量，生成一条不带令牌、注定 401 的配置。
+  const envs = [].concat(b.env || []).filter((kv) => /^[A-Za-z_][A-Za-z0-9_]*=/.test(kv));
   if (transport !== "stdio" && envs.length) return { ok: false, message: tz("远程 MCP 不支持环境变量：请求头要写成 Header: 值，例如 Authorization: Bearer 你的令牌") };
-  const r = await extRun(mcpAddArgs(transport, name, target, envs, [].concat(b.headers || [])), 60000);
-  return r.code === 0 ? { ok: true } : { ok: false, message: cliMsg(r) };
+  const hdrs = [].concat(b.headers || []).filter((h) => String(h).includes(":") && !/^[A-Za-z_][A-Za-z0-9_]*=/.test(h));
+  let def;
+  if (transport !== "stdio") {
+    const headers = {};
+    for (const h of hdrs) { const i = h.indexOf(":"); if (i > 0) headers[h.slice(0, i).trim()] = h.slice(i + 1).trim(); }
+    def = { type: transport, url: target, ...(Object.keys(headers).length ? { headers } : {}) };
+  } else {
+    const parts = parseStdioTarget(target);
+    if (!parts.length) return { ok: false, message: tz("缺少命令或地址") };
+    const env = {};
+    for (const kv of envs) { const i = kv.indexOf("="); if (i > 0) env[kv.slice(0, i)] = kv.slice(i + 1); }
+    def = { type: "stdio", command: parts[0], args: parts.slice(1), ...(Object.keys(env).length ? { env } : {}) };
+  }
+  return withExtLock(async () => {
+    try {
+      const off = extOff();
+      if (off.mcp[name]) return { ok: false, message: tz("已经有叫这个名字的 MCP 服务器了") };
+      let dup = false;
+      writeMcpConfig((servers) => {
+        if (servers[name]) { dup = true; return false; }
+        servers[name] = def;
+      });
+      if (dup) return { ok: false, message: tz("已经有叫这个名字的 MCP 服务器了") };
+      log(`MCP ${name} 已添加`);
+      return { ok: true };
+    } catch (e) {
+      return { ok: false, message: e.message };
+    }
+  });
 }
 
 export async function removeMcp(name) {
-  if (badArg(String(name ?? ""))) return { ok: false, message: tz("名字格式不对") };
-  const r = await extRun(["mcp", "remove", String(name)], 60000);
-  return r.code === 0 ? { ok: true } : { ok: false, message: cliMsg(r) };
+  const n = String(name ?? "").trim();
+  if (!n || badArg(n)) return { ok: false, message: tz("名字格式不对") };
+  return withExtLock(async () => {
+    try {
+      let missing = false;
+      writeMcpConfig((servers) => {
+        if (!servers[n]) { missing = true; return false; }
+        delete servers[n];
+      });
+      if (missing) return { ok: false, message: tz("找不到这条 MCP 配置") };
+      log(`MCP ${n} 已删除`);
+      return { ok: true };
+    } catch (e) {
+      return { ok: false, message: e.message };
+    }
+  });
 }
 
 /** stdio MCP 参数拼回单行命令行时按需加引号，避免含空格 / 引号的参数在编辑保存时被切碎 */
@@ -277,16 +386,17 @@ export function editMcp(b) {
   });
 }
 
-/** remove → add-json（在 editMcp 持有的单把 EXT_LOCK 内原子执行）；add 失败就把旧定义原样加回，不丢用户原本的配置 */
-async function execEdit(name, newName, nd, oldDef) {
-  const rm = await extExecRaw(["mcp", "remove", "-s", "user", name], 60000);
-  if (rm.code !== 0) return { ok: false, message: cliMsg(rm) };
-  const r = await extExecRaw(["mcp", "add-json", "-s", "user", newName, JSON.stringify(nd)], 60000);
-  if (r.code === 0) return { ok: true };
-  const back = await extExecRaw(["mcp", "add-json", "-s", "user", name, JSON.stringify(oldDef)], 60000);
-  return { ok: false, message: back.code === 0
-    ? tz("保存失败：{msg}，旧配置已原样恢复", { msg: cliMsg(r) })
-    : tz("保存失败：{msg}，而且旧配置没能恢复，请手动检查", { msg: cliMsg(r) }) };
+async function execEdit(name, newName, nd, _oldDef) {
+  try {
+    writeMcpConfig((servers) => {
+      if (newName !== name) delete servers[name];
+      servers[newName] = nd;
+    });
+    log(`MCP ${name}${newName !== name ? " → " + newName : ""} 已更新`);
+    return { ok: true };
+  } catch (e) {
+    return { ok: false, message: tz("保存失败：{msg}", { msg: e.message }) };
+  }
 }
 
 // 技能：~/.claude/skills/<名字>/SKILL.md（开头 YAML 里有 name / description）
@@ -298,19 +408,18 @@ async function execEdit(name, newName, nd, oldDef) {
 const HOOK_EVENTS = ["PreToolUse", "PostToolUse", "PostToolUseFailure", "PermissionRequest", "UserPromptSubmit", "Stop",
   "SubagentStart", "SubagentStop", "SessionStart", "SessionEnd", "Notification", "PreCompact", "PostCompact",
   "InstructionsLoaded", "ConfigChange", "TaskCompleted", "TeammateIdle", "WorktreeCreate", "Setup"];
-const HOOK_SCRIPTS_DIR = path.join(CFG.home, ".claude", "hooks");
+const HOOK_SCRIPTS_DIR = path.join(CFG.geminiDir || path.join(CFG.home, ".gemini"), "hooks");
 // 常用规则用到的小脚本（源码在 claude-apk/hooks/，用 hooks/embed.mjs 生成这一行）；添加规则时写进 ~/.claude/hooks/
-const HOOK_SCRIPTS = {"cc-autosave.mjs":"// cccodroid 内置 hook（Claude 答完一轮时）：项目是 git 仓库、且有改动，就自动提交一次存档。只提交，不推送。\n// 用法：node cc-autosave.mjs '自动存档'   （参数是提交说明的前缀，后面自动加时间）\nimport fs from \"node:fs\";\nimport { execFileSync } from \"node:child_process\";\nlet j = {};\ntry { j = JSON.parse(fs.readFileSync(0, \"utf8\")); } catch {}\nconst cwd = j.cwd || process.env.CLAUDE_PROJECT_DIR || process.cwd();\nconst git = (...a) => execFileSync(\"git\", a, { cwd, encoding: \"utf8\", stdio: [\"ignore\", \"pipe\", \"pipe\"] });\ntry { if (git(\"rev-parse\", \"--is-inside-work-tree\").trim() !== \"true\") process.exit(0); } catch { process.exit(0); }\ntry {\n  if (!git(\"status\", \"--porcelain\").trim()) process.exit(0);\n  git(\"add\", \"-A\");\n  const id = [];\n  try { git(\"config\", \"user.name\"); } catch { id.push(\"-c\", \"user.name=cccodroid\"); }\n  try { git(\"config\", \"user.email\"); } catch { id.push(\"-c\", \"user.email=autosave@cccodroid.local\"); }\n  const d = new Date(), p = (n) => String(n).padStart(2, \"0\");\n  const when = `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`;\n  git(...id, \"commit\", \"-q\", \"-m\", `${process.argv[2] || \"自动存档\"} ${when}`);\n} catch (e) {\n  process.stderr.write(\"自动存档失败：\" + String(e.stderr || e.message).slice(0, 300) + \"\\n\");\n}\n","cc-bash-log.mjs":"// cccodroid 内置 hook（用完工具之后，只管 Bash）：把 Claude 跑过的命令记进日志，方便事后翻看。\n// 用法：node cc-bash-log.mjs [日志文件]   默认 ~/.claude/bash-history.log\nimport fs from \"node:fs\";\nimport path from \"node:path\";\nlet j = {};\ntry { j = JSON.parse(fs.readFileSync(0, \"utf8\")); } catch {}\nconst cmd = String((j.tool_input || {}).command || \"\");\nif (!cmd) process.exit(0);\nconst file = process.argv[2] || path.join(process.env.HOME || \".\", \".claude\", \"bash-history.log\");\nconst d = new Date(), p = (n) => String(n).padStart(2, \"0\");\nconst when = `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}`;\ntry {\n  fs.mkdirSync(path.dirname(file), { recursive: true });\n  fs.appendFileSync(file, `${when}\\t${j.cwd || \"\"}\\n  ${cmd.replace(/\\n/g, \"\\n  \")}\\n`);\n} catch {}\n","cc-format.mjs":"// cccodroid 内置 hook（用完工具之后，管改文件的工具）：Claude 改完代码文件，用本机已装的格式化工具整理一遍。\n// 按扩展名找：ruff / black、prettier、gofmt、rustfmt、clang-format、shfmt，没装就什么也不做。\n// Markdown 和纯文本不碰（写作的稿子不该被工具改排版）。\nimport fs from \"node:fs\";\nimport path from \"node:path\";\nimport { spawnSync } from \"node:child_process\";\nlet j = {};\ntry { j = JSON.parse(fs.readFileSync(0, \"utf8\")); } catch {}\nconst f = String((j.tool_input || {}).file_path || \"\");\nif (!f || !fs.existsSync(f)) process.exit(0);\nconst ext = path.extname(f).toLowerCase();\nconst T = {\n  \".py\": [[\"ruff\", \"format\", \"-q\"], [\"black\", \"-q\"]],\n  \".js\": [[\"prettier\", \"--write\", \"--log-level\", \"warn\"]], \".mjs\": 0, \".cjs\": 0, \".jsx\": 0, \".ts\": 0, \".tsx\": 0,\n  \".json\": 0, \".css\": 0, \".scss\": 0, \".html\": 0, \".vue\": 0, \".yaml\": 0, \".yml\": 0,\n  \".go\": [[\"gofmt\", \"-w\"]], \".rs\": [[\"rustfmt\", \"-q\"]],\n  \".c\": [[\"clang-format\", \"-i\"]], \".h\": 0, \".cc\": 0, \".cpp\": 0, \".hpp\": 0,\n  \".sh\": [[\"shfmt\", \"-w\"]],\n};\nlet list = T[ext];\nif (list === 0) list = [\".c\", \".h\", \".cc\", \".cpp\", \".hpp\"].includes(ext) ? T[\".c\"] : T[\".js\"];\nif (!list) process.exit(0);\nconst has = (b) => (process.env.PATH || \"\").split(\":\").some((d) => { try { fs.accessSync(path.join(d, b), fs.constants.X_OK); return true; } catch { return false; } });\nconst tool = list.find(([b]) => has(b));\nif (tool) spawnSync(tool[0], [...tool.slice(1), f], { stdio: \"ignore\", timeout: 20000 });\n","cc-guard-bash.mjs":"// cccodroid 内置 hook（用工具之前，只管 Bash）：命令里出现这些内容就拦下。\n// 用法：node cc-guard-bash.mjs 'git push --force' '/git\\s+reset\\s+--hard/'\n// 普通写法按字面查找（空白宽松匹配）；写成 /…/ 就当正则。命中退出码 2，并告诉 Claude 原因。\nimport fs from \"node:fs\";\nconst pats = process.argv.slice(2).filter(Boolean);\nlet j = {};\ntry { j = JSON.parse(fs.readFileSync(0, \"utf8\")); } catch {}\nconst cmd = String((j.tool_input || {}).command || \"\");\nif (!cmd) process.exit(0);\nconst flat = cmd.replace(/\\s+/g, \" \");\nconst hit = pats.find((p) => {\n  const m = /^\\/(.+)\\/([a-z]*)$/.exec(p);\n  if (m) { try { return new RegExp(m[1], m[2]).test(cmd); } catch { return false; } }\n  return flat.includes(p.replace(/\\s+/g, \" \"));\n});\nif (hit) {\n  process.stderr.write(`这条命令触发了禁止规则「${hit}」，已拦下：\\n${cmd.slice(0, 300)}\\n换一种更安全的做法；如果确实需要，请让用户自己执行。\\n`);\n  process.exit(2);\n}\n","cc-guard-files.mjs":"// cccodroid 内置 hook（用工具之前）：不许 Claude 改动匹配这些模式的文件。\n// 用法：node cc-guard-files.mjs '.env' '*.pem' 'secrets/**'\n// 模式不带 / 时比对文件名，带 / 时比对完整路径；* 不跨目录，** 跨目录。命中就退出码 2 拦下，并告诉 Claude 原因。\nimport fs from \"node:fs\";\nconst pats = process.argv.slice(2).filter(Boolean);\nlet j = {};\ntry { j = JSON.parse(fs.readFileSync(0, \"utf8\")); } catch {}\nconst i = j.tool_input || {};\nconst f = String(i.file_path || i.notebook_path || \"\");\nif (!f) process.exit(0);\nconst rx = (p) => new RegExp(\"^\" + p.replace(/[.+^${}()|[\\]\\\\]/g, \"\\\\$&\").replace(/\\*\\*/g, \"\\0\").replace(/\\*/g, \"[^/]*\")\n  .replace(/\\?/g, \"[^/]\").replace(/\\0/g, \".*\") + \"$\");\nconst base = f.split(\"/\").pop();\nconst hit = pats.find((p) => rx(p).test(p.includes(\"/\") ? f : base) || (p.includes(\"/\") && rx(\"**/\" + p).test(f)));\nif (hit) {\n  process.stderr.write(`这个文件受保护（规则「${hit}」），不要修改：${f}\\n如果确实需要改，请告诉用户，让用户自己处理。\\n`);\n  process.exit(2);\n}\n"};
+const HOOK_SCRIPTS = {"cc-autosave.mjs":"// Nyavity 内置 hook（答完一轮时）：项目是 git 仓库、且有改动，就自动提交一次存档。只提交，不推送。\n// 用法：node cc-autosave.mjs '自动存档'   （参数是提交说明的前缀，后面自动加时间）\nimport fs from \"node:fs\";\nimport { execFileSync } from \"node:child_process\";\nlet j = {};\ntry { j = JSON.parse(fs.readFileSync(0, \"utf8\")); } catch {}\nconst cwd = j.cwd || process.env.AGY_PROJECT_DIR || process.env.CLAUDE_PROJECT_DIR || process.cwd();\nconst git = (...a) => execFileSync(\"git\", a, { cwd, encoding: \"utf8\", stdio: [\"ignore\", \"pipe\", \"pipe\"] });\ntry { if (git(\"rev-parse\", \"--is-inside-work-tree\").trim() !== \"true\") process.exit(0); } catch { process.exit(0); }\ntry {\n  if (!git(\"status\", \"--porcelain\").trim()) process.exit(0);\n  git(\"add\", \"-A\");\n  const id = [];\n  try { git(\"config\", \"user.name\"); } catch { id.push(\"-c\", \"user.name=nyavity\"); }\n  try { git(\"config\", \"user.email\"); } catch { id.push(\"-c\", \"user.email=autosave@nyavity.local\"); }\n  const d = new Date(), p = (n) => String(n).padStart(2, \"0\");\n  const when = `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`;\n  git(...id, \"commit\", \"-q\", \"-m\", `${process.argv[2] || \"自动存档\"} ${when}`);\n} catch (e) {\n  process.stderr.write(\"自动存档失败：\" + String(e.stderr || e.message).slice(0, 300) + \"\\n\");\n}\n","cc-bash-log.mjs":"// Nyavity 内置 hook（用完工具之后，只管命令执行）：把跑过的命令记进日志，方便事后翻看。\n// 用法：node cc-bash-log.mjs [日志文件]   默认 ~/.gemini/bash-history.log\nimport fs from \"node:fs\";\nimport path from \"node:path\";\nlet j = {};\ntry { j = JSON.parse(fs.readFileSync(0, \"utf8\")); } catch {}\nconst i = j.tool_input || {};\nconst cmd = String(i.command || i.CommandLine || \"\");\nif (!cmd) process.exit(0);\nconst file = process.argv[2] || path.join(process.env.HOME || \".\", \".gemini\", \"bash-history.log\");\nconst d = new Date(), p = (n) => String(n).padStart(2, \"0\");\nconst when = `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}`;\ntry {\n  fs.mkdirSync(path.dirname(file), { recursive: true });\n  fs.appendFileSync(file, `${when}\\t${j.cwd || \"\"}\\n  ${cmd.replace(/\\n/g, \"\\n  \")}\\n`);\n} catch {}\n","cc-format.mjs":"// Nyavity 内置 hook（用完工具之后，管改文件的工具）：改完代码文件后，用本机已装的格式化工具整理一遍。\n// 按扩展名找：ruff / black、prettier、gofmt、rustfmt、clang-format、shfmt，没装就什么也不做。\nimport fs from \"node:fs\";\nimport path from \"node:path\";\nimport { spawnSync } from \"node:child_process\";\nlet j = {};\ntry { j = JSON.parse(fs.readFileSync(0, \"utf8\")); } catch {}\nconst i = j.tool_input || {};\nconst f = String(i.file_path || i.TargetFile || i.Path || \"\");\nif (!f || !fs.existsSync(f)) process.exit(0);\nconst ext = path.extname(f).toLowerCase();\nconst T = {\n  \".py\": [[\"ruff\", \"format\", \"-q\"], [\"black\", \"-q\"]],\n  \".js\": [[\"prettier\", \"--write\", \"--log-level\", \"warn\"]], \".mjs\": 0, \".cjs\": 0, \".jsx\": 0, \".ts\": 0, \".tsx\": 0,\n  \".json\": 0, \".css\": 0, \".scss\": 0, \".html\": 0, \".vue\": 0, \".yaml\": 0, \".yml\": 0,\n  \".go\": [[\"gofmt\", \"-w\"]], \".rs\": [[\"rustfmt\", \"-q\"]],\n  \".c\": [[\"clang-format\", \"-i\"]], \".h\": 0, \".cc\": 0, \".cpp\": 0, \".hpp\": 0,\n  \".sh\": [[\"shfmt\", \"-w\"]],\n};\nlet list = T[ext];\nif (list === 0) list = [\".c\", \".h\", \".cc\", \".cpp\", \".hpp\"].includes(ext) ? T[\".c\"] : T[\".js\"];\nif (!list) process.exit(0);\nconst has = (b) => (process.env.PATH || \"\").split(\":\").some((d) => { try { fs.accessSync(path.join(d, b), fs.constants.X_OK); return true; } catch { return false; } });\nconst tool = list.find(([b]) => has(b));\nif (tool) spawnSync(tool[0], [...tool.slice(1), f], { stdio: \"ignore\", timeout: 20000 });\n","cc-guard-bash.mjs":"// Nyavity 内置 hook（用工具之前，只管命令执行）：命令里出现这些内容就拦下。\n// 用法：node cc-guard-bash.mjs 'git push --force' '/git\\s+reset\\s+--hard/'\nimport fs from \"node:fs\";\nconst pats = process.argv.slice(2).filter(Boolean);\nlet j = {};\ntry { j = JSON.parse(fs.readFileSync(0, \"utf8\")); } catch {}\nconst i = j.tool_input || {};\nconst cmd = String(i.command || i.CommandLine || \"\");\nif (!cmd) process.exit(0);\nconst flat = cmd.replace(/\\s+/g, \" \");\nconst hit = pats.find((p) => {\n  const m = /^\\/(.+)\\/([a-z]*)$/.exec(p);\n  if (m) { try { return new RegExp(m[1], m[2]).test(cmd); } catch { return false; } }\n  return flat.includes(p.replace(/\\s+/g, \" \"));\n});\nif (hit) {\n  process.stderr.write(`这条命令触发了禁止规则「${hit}」，已拦下：\\n${cmd.slice(0, 300)}\\n换一种更安全的做法；如果确实需要，请让用户自己执行。\\n`);\n  process.exit(2);\n}\n","cc-guard-files.mjs":"// Nyavity 内置 hook（用工具之前）：不许改动匹配这些模式的文件。\n// 用法：node cc-guard-files.mjs '.env' '*.pem' 'secrets/**'\nimport fs from \"node:fs\";\nconst pats = process.argv.slice(2).filter(Boolean);\nlet j = {};\ntry { j = JSON.parse(fs.readFileSync(0, \"utf8\")); } catch {}\nconst i = j.tool_input || {};\nconst f = String(i.file_path || i.TargetFile || i.Path || i.notebook_path || \"\");\nif (!f) process.exit(0);\nconst rx = (p) => new RegExp(\"^\" + p.replace(/[.+^${}()|[\\]\\\\]/g, \"\\\\$&\").replace(/\\*\\*/g, \"\\0\").replace(/\\*/g, \"[^/]*\")\n  .replace(/\\?/g, \"[^/]\").replace(/\\0/g, \".*\") + \"$\");\nconst base = f.split(\"/\").pop();\nconst hit = pats.find((p) => rx(p).test(p.includes(\"/\") ? f : base) || (p.includes(\"/\") && rx(\"**/\" + p).test(f)));\nif (hit) {\n  process.stderr.write(`这个文件受保护（规则「${hit}」），不要修改：${f}\\n如果确实需要改，请告诉用户，让用户自己处理。\\n`);\n  process.exit(2);\n}\n"};
 
 function hookSettingsFile(scope, dir) {
-  if (scope === "user") return path.join(CFG.home, ".claude", "settings.json");
+  if (scope === "user") return path.join(CFG.geminiDir || path.join(CFG.home, ".gemini"), "settings.json");
   const d = path.resolve(String(dir || CFG.workspace));
-  // 界面只管工作区这一份；别的目录不给读写（里面的 hooks 命令可能带密钥）
   if (d !== path.resolve(CFG.workspace)) throw new Error("only the workspace project is managed here");
   let ok = false;
   try { ok = fs.statSync(d).isDirectory(); } catch {}
   if (!ok) throw new Error("project dir not found: " + d);
-  return path.join(d, ".claude", scope === "local" ? "settings.local.json" : "settings.json");
+  return path.join(d, ".gemini", scope === "local" ? "settings.local.json" : "settings.json");
 }
 function readSettingsFile(file) {
   // FIFO/设备/软链不能裸读：会同步阻塞或无限读（审查 11-05）
@@ -400,7 +509,7 @@ export function saveHooks({ scope, dir, hooks, disableAll }) {
     if (!pause) try { fs.unlinkSync(pausedFile(file)); } catch {}
     log(`hooks 已保存：${file}`);
     if (scope !== "user") retrustProject(path.dirname(path.dirname(file)));
-    else ucAppWrote([".claude/settings.json"], ucb, { ".claude/settings.json": ["hooks"] });   // 用户在扩展页亲手改的钩子：只认 hooks 这一块（见 userconf.mjs）
+    else ucAppWrote([".gemini/settings.json"], ucb, { ".gemini/settings.json": ["hooks"] });   // 用户在扩展页亲手改的钩子：只认 hooks 这一块（见 userconf.mjs）
     return { ok: true, file };
   });
   EXT_LOCK = job.catch(() => {});
@@ -421,7 +530,7 @@ function installHookScripts() {
   const ucb = ucAppBegin();
   fs.mkdirSync(HOOK_SCRIPTS_DIR, { recursive: true });
   for (const [name, src] of Object.entries(HOOK_SCRIPTS)) fs.writeFileSync(path.join(HOOK_SCRIPTS_DIR, name), src);
-  ucAppWrote([".claude/hooks/"], ucb);
+  ucAppWrote([".gemini/hooks/"], ucb);
   return { ok: true, dir: HOOK_SCRIPTS_DIR };
 }
 /** 试运行用的 stdin：照 claude 真实传给 hook 的 JSON 造一份（工具类事件按匹配规则挑个像样的工具） */
@@ -471,7 +580,74 @@ function testHook({ command, event, matcher, dir, input, timeout }) {
   });
 }
 
-export const SKILLS_DIR = path.join(CFG.home, ".claude", "skills");
+/** 开发版（!sealed()）ACP 生命周期 Hook 执行器 */
+export async function runHooks(event, { cwd = CFG.workspace, sessionId = "", permMode = "default", toolName = "", toolInput = {}, toolResponse = undefined, error = "", prompt = "", trustedProject = false } = {}) {
+  if (sealed()) return { allow: true, outputs: [] };
+  const files = [hookSettingsFile("user")];
+  if (trustedProject) {
+    for (const sc of ["project", "local"]) {
+      try { files.push(hookSettingsFile(sc, cwd)); } catch {}
+    }
+  }
+  const matchOk = (m, val) => {
+    const pat = String(m || "").trim();
+    if (!pat || pat === "*") return true;
+    try { return new RegExp(pat).test(String(val || "")); } catch { return pat === val; }
+  };
+  const payload = JSON.stringify({
+    session_id: String(sessionId || ""),
+    transcript_path: "",
+    cwd,
+    permission_mode: permMode,
+    hook_event_name: event,
+    ...(toolName ? { tool_name: toolName, tool_input: toolInput || {} } : {}),
+    ...(toolResponse !== undefined ? { tool_response: toolResponse } : {}),
+    ...(error ? { error: String(error) } : {}),
+    ...(prompt ? { prompt: String(prompt) } : {}),
+  });
+  const outputs = [];
+  for (const f of files) {
+    const r = readSettingsFile(f);
+    if (r.error || !r.j?.hooks || r.j.disableAllHooks === true) continue;
+    const groups = Array.isArray(r.j.hooks[event]) ? r.j.hooks[event] : [];
+    for (const g of groups) {
+      if (!g || typeof g !== "object") continue;
+      if (toolName && !matchOk(g.matcher, toolName)) continue;
+      for (const h of Array.isArray(g.hooks) ? g.hooks : []) {
+        if (!h || h.type !== "command" || !h.command) continue;
+        const ms = Math.max(1, Math.min(600, Number(h.timeout) || 60)) * 1000;
+        const res = await new Promise((resolve) => {
+          const child = spawn(ensureShell(), ["-c", String(h.command)], {
+            cwd,
+            env: { ...termEnv(), CLAUDE_PROJECT_DIR: cwd, AGY_PROJECT_DIR: cwd },
+            stdio: ["pipe", "pipe", "pipe"],
+            detached: true,
+          });
+          let out = "", err = "";
+          child.stdout.setEncoding("utf8"); child.stderr.setEncoding("utf8");
+          child.stdout.on("data", (d) => { if (out.length < 65536) out += d; });
+          child.stderr.on("data", (d) => { if (err.length < 65536) err += d; });
+          const tm = setTimeout(() => killTree(child), ms);
+          child.on("close", (code) => { clearTimeout(tm); resolve({ code, out, err }); });
+          child.on("error", (e) => { clearTimeout(tm); resolve({ code: -1, out, err: e.message }); });
+          child.stdin.on("error", () => {});
+          child.stdin.end(payload);
+        });
+        let dec = null;
+        try { dec = JSON.parse(res.out.trim()); } catch {}
+        if (res.code === 2 || dec?.decision === "deny" || dec?.decision === "block") {
+          const reason = String(dec?.reason || res.err || res.out || `Blocked by ${event} hook`).trim().slice(0, 400);
+          return { allow: false, reason, outputs };
+        }
+        const txt = String(res.out || "").trim();
+        if (txt) outputs.push(txt);
+      }
+    }
+  }
+  return { allow: true, outputs };
+}
+
+export const SKILLS_DIR = path.join(CFG.geminiDir || path.join(CFG.home, ".gemini"), "skills");
 // SKILL.md 开头的 YAML：只取顶层的单个键；支持 description: > / | 这类多行块
 function fmField(md, k) {
   const fm = String(md).replace(/\r\n/g, "\n").match(/^---\n([\s\S]*?)\n---/);
@@ -526,14 +702,14 @@ export function skillOverrides() {
 function writeUserSetting(key, edit) {
   const job = EXT_LOCK.then(() => {
     const file = USER_SETTINGS(), r = readSettingsFile(file);
-    if (r.error) throw new Error(r.badJson ? tz("~/.claude/settings.json 不是合法的 JSON，先修好它") : r.error);
+    if (r.error) throw new Error(r.badJson ? tz("~/.gemini/settings.json 不是合法的 JSON，先修好它") : r.error);
     const j = r.j;
     if (edit(j) === false) return { ok: true, changed: false };
     const ucb = ucAppBegin();
     fs.mkdirSync(path.dirname(file), { recursive: true });
     if (r.exists) { try { writeAtomic(file + ".bak", fs.readFileSync(file)); } catch {} }
-    if (!writeAtomic(file, JSON.stringify(j, null, 2) + "\n")) throw new Error(tz("写入 ~/.claude/settings.json 失败"));
-    ucAppWrote([".claude/settings.json"], ucb, { ".claude/settings.json": [key] });
+    if (!writeAtomic(file, JSON.stringify(j, null, 2) + "\n")) throw new Error(tz("写入 ~/.gemini/settings.json 失败"));
+    ucAppWrote([".gemini/settings.json"], ucb, { ".gemini/settings.json": [key] });
     return { ok: true, changed: true };
   });
   EXT_LOCK = job.catch(() => {});
@@ -553,7 +729,7 @@ export async function ensureSessionRetention() {
     if (j.cleanupPeriodDays !== undefined) return false;
     j.cleanupPeriodDays = RETENTION_DAYS;
   });
-  if (r.changed) log(`会话保留期：~/.claude/settings.json 没写 cleanupPeriodDays，已补成 ${RETENTION_DAYS} 天（claude 缺省 30 天就删会话）`);
+  if (r.changed) log(`会话保留期：~/.gemini/settings.json 没写 cleanupPeriodDays，已补成 ${RETENTION_DAYS} 天`);
   return r;
 }
 async function setSkillMode(dir, mode) {
@@ -565,10 +741,10 @@ async function setSkillMode(dir, mode) {
   return { ok: true };
 }
 
-/** 用户级 MCP 定义（~/.claude.json 顶层 mcpServers，只读）；项目级、账户连接器不归这里管 */
 function userMcpDef(name) {
   try {
-    const j = JSON.parse(readSmallFile(path.join(CFG.home, ".claude.json"), 32 << 20) || "{}");
+    const file = path.join(CFG.geminiDir || path.join(CFG.home, ".gemini"), "config", "mcp_config.json");
+    const j = JSON.parse(readSmallFile(file, 32 << 20) || "{}");
     const d = j && j.mcpServers && j.mcpServers[name];
     return d && typeof d === "object" && !Array.isArray(d) ? d : null;
   } catch { return null; }
@@ -586,31 +762,59 @@ const mcpTarget = (d) => {
   return (String(d.url || [d.command, ...(Array.isArray(d.args) ? d.args : [])].filter((x) => x != null).join(" ")).slice(0, 300)
     + (env ? ` [env: ${env}]` : "") + (hdr ? ` [headers: ${hdr}]` : "")).slice(0, 500);
 };
-/** 停用 = 先把定义存进停用名单，再用 claude mcp remove 拿掉；remove 失败就把名单退回去（整段在单把锁内原子化） */
 function disableMcp(name) {
   if (!extIdOk(name) || badArg(name)) return Promise.resolve({ ok: false, message: tz("名字格式不对") });
   return withExtLock(async () => {
-    const def = userMcpDef(name);
-    if (!def) return { ok: false, message: tz("只能停用你自己加的（用户级）MCP 服务器") };
-    const off = extOff();
-    off.mcp[name] = def;
-    if (!saveExtOff(off)) return { ok: false, message: tz("停用名单写不进去") };
-    const r = await extExecRaw(["mcp", "remove", "-s", "user", name], 60000);
-    if (r.code !== 0) { const o2 = extOff(); delete o2.mcp[name]; saveExtOff(o2); return { ok: false, message: cliMsg(r) }; }
-    log(`MCP ${name} 已停用`);
-    return { ok: true };
+    try {
+      const off = extOff();
+      if (off.mcp[name]) return { ok: true };
+      let def = null;
+      writeMcpConfig((servers) => {
+        if (!servers[name]) return false;
+        def = servers[name];
+        delete servers[name];
+      });
+      if (!def) return { ok: false, message: tz("找不到这条 MCP 配置") };
+      off.mcp[name] = def;
+      if (!saveExtOff(off)) {
+        writeMcpConfig((servers) => { servers[name] = def; });
+        return { ok: false, message: tz("停用名单写不进去") };
+      }
+      log(`MCP ${name} 已停用`);
+      return { ok: true };
+    } catch (e) {
+      return { ok: false, message: e.message };
+    }
   });
 }
-/** 启用 = claude mcp add-json 把存着的定义加回去，成功了才从名单里删（整段在单把锁内原子化） */
 function enableMcp(name) {
+  if (!extIdOk(name) || badArg(name)) return Promise.resolve({ ok: false, message: tz("名字格式不对") });
   return withExtLock(async () => {
-    const off = extOff(), def = extIdOk(name) ? off.mcp[name] : null;
-    if (!def) return { ok: false, message: tz("停用名单里没有它") };
-    const r = await extExecRaw(["mcp", "add-json", "-s", "user", name, JSON.stringify(def)], 60000);
-    if (r.code !== 0) return { ok: false, message: cliMsg(r) };
-    const o2 = extOff(); delete o2.mcp[name]; saveExtOff(o2);
-    log(`MCP ${name} 已启用`);
-    return { ok: true };
+    try {
+      const off = extOff();
+      if (off.mcp[name]) {
+        const def = { ...off.mcp[name] };
+        delete def.disabled;
+        writeMcpConfig((servers) => { servers[name] = def; });
+        const o2 = extOff();
+        delete o2.mcp[name];
+        saveExtOff(o2);
+        log(`MCP ${name} 已启用`);
+        return { ok: true };
+      }
+      let found = false;
+      writeMcpConfig((servers) => {
+        if (!servers[name]) return false;
+        found = true;
+        if (!servers[name].disabled) return false;
+        delete servers[name].disabled;
+      });
+      if (!found) return { ok: false, message: tz("找不到这条 MCP 配置") };
+      log(`MCP ${name} 已启用`);
+      return { ok: true };
+    } catch (e) {
+      return { ok: false, message: e.message };
+    }
   });
 }
 /** 停用着的 MCP 直接删掉（不再加回） */
@@ -660,12 +864,12 @@ function deleteSkill(dir) {
   if (!st.isDirectory() && !st.isSymbolicLink()) return { ok: false, message: "not found" };
   const ucb = ucAppBegin();
   fs.rmSync(p, { recursive: true, force: true });
-  ucAppWrote([".claude/skills/" + dir], ucb);
+  ucAppWrote([".gemini/skills/" + dir], ucb);
   return { ok: true };
 }
 // ── 官方目录：技能（anthropics/skills）与 MCP 注册表（registry.modelcontextprotocol.io）──
 // 只读公开目录；装卸都落在用户自己的 ~/.claude：技能拷进 skills/，MCP 走 claude mcp add（见 addMcp）。
-const SKILL_REPO = "anthropics/skills";
+const SKILL_REPO = "google-gemini/gemini-skills";
 let skillCat = null;                 // { at, sha, items }：一小时内复用，GitHub 未登录的 API 一小时只给 60 次
 let skillCatFlight = null;
 const SKILL_INSTALLING = new Set();
@@ -742,7 +946,7 @@ async function installCatalogSkill(dir) {
 
 // MCP 注册表：任何人都能发布，没人审 —— 界面写明，装 npm 包前把命令亮给人看。
 // 本机能直接用的两种：远程（streamable-http / sse）和 npm 包（npx 起 stdio）。pypi / docker 的标成装不了
-const onPath = (bin) => String(claudeEnv().PATH || "").split(":").some((d) => d && fs.existsSync(path.join(d, bin)));
+const onPath = (bin) => String(claudeEnv().PATH || "").split(path.delimiter).some((d) => d && fs.existsSync(path.join(d, bin)));
 async function listMcpCatalog(q, cursor) {
   const u = new URL("https://registry.modelcontextprotocol.io/v0/servers");
   u.searchParams.set("version", "latest"); u.searchParams.set("limit", "30");
@@ -804,7 +1008,7 @@ async function importSkill(buf) {
       fs.writeFileSync(path.join(tmp, "SKILL.md"), buf);
       fs.mkdirSync(SKILLS_DIR, { recursive: true });
       fs.renameSync(tmp, dst);
-      ucAppWrote([`.claude/skills/${dir}/`], ucb);
+      ucAppWrote([`.gemini/skills/${dir}/`], ucb);
     } catch (e) {
       try { fs.rmSync(tmp, { recursive: true, force: true }); } catch {}
       throw e;
@@ -830,7 +1034,7 @@ async function importSkill(buf) {
     const dir = skillDirName(md.data.toString("utf8"), root.replace(/\/$/, "").split("/").pop());
     if (!dir || !SID_RE.test(dir)) { skipped.push({ name: root || md.name, why: tz("技能名不合法") }); continue; }
     const dst = path.join(SKILLS_DIR, dir);
-    if (fs.existsSync(dst) && !fs.existsSync(path.join(dst, "SKILL.md"))) { skipped.push({ name: dir, why: tz("已有同名目录，但里面没有 SKILL.md（多半是以前导入到一半失败留下的）。到文件里删掉 ~/.claude/skills/{d} 再导入", { d: dir }) }); continue; }
+    if (fs.existsSync(dst) && !fs.existsSync(path.join(dst, "SKILL.md"))) { skipped.push({ name: dir, why: tz("已有同名目录，但里面没有 SKILL.md（多半是以前导入到一半失败留下的）。到文件里删掉 ~/.gemini/skills/{d} 再导入", { d: dir }) }); continue; }
     if (fs.existsSync(dst) || dirs.includes(dir)) { skipped.push({ name: dir, why: tz("已有同名技能") }); continue; }
     // 先写进临时目录，整个写完再改名过去：写到一半失败（满盘）不留下没有 SKILL.md 的半截目录占着名字（#151-2）。
     // 临时目录在 .claude 下、不在用户配置的监控范围里，和技能目录同一个文件系统，改名是原子的
@@ -849,7 +1053,7 @@ async function importSkill(buf) {
       }
       fs.mkdirSync(SKILLS_DIR, { recursive: true });
       fs.renameSync(tmp, dst);
-      ucAppWrote([`.claude/skills/${dir}/`], ucb);
+      ucAppWrote([`.gemini/skills/${dir}/`], ucb);
     } catch (e) {
       try { fs.rmSync(tmp, { recursive: true, force: true }); } catch {}
       throw e;

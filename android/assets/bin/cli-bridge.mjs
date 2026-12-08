@@ -2,7 +2,7 @@
 // 经 cccodroid 应用私有套接字（$CCAPP_PRIV_SOCK）调系统浏览器与系统剪贴板（协议见 Priv.java）。
 import net from "node:net";
 
-const SOCKET = process.env.CCAPP_PRIV_SOCK || "/data/data/cc.codroid/files/.priv.sock";
+const SOCKET = process.env.CCAPP_PRIV_SOCK || "/data/data/ag.nyavity/files/.priv.sock";
 const SOCKET_TIMEOUT_MS = Number(process.env.CCAPP_CLI_BRIDGE_TIMEOUT_MS) > 0 ? Number(process.env.CCAPP_CLI_BRIDGE_TIMEOUT_MS) : 70000;
 const STDIN_TIMEOUT_MS = Number(process.env.CCAPP_CLI_BRIDGE_STDIN_TIMEOUT_MS) > 0 ? Number(process.env.CCAPP_CLI_BRIDGE_STDIN_TIMEOUT_MS) : 10000;
 const MAX_CLIP_CHARS = 200000;

@@ -8,7 +8,7 @@ import net from "node:net";
 import readline from "node:readline";
 
 // 私有目录里的文件套接字：别的应用抢不走（以前的抽象套接字 \0cc.codroid.priv 谁都能先绑 —— 审查 H2）
-const SOCKET = process.env.CCAPP_PRIV_SOCK || "/data/data/cc.codroid/files/.priv.sock";
+const SOCKET = process.env.CCAPP_PRIV_SOCK || "/data/data/ag.nyavity/files/.priv.sock";
 const MAX_RESP = 16 << 20;
 
 function app(req, timeoutMs = 20000) {
@@ -180,8 +180,8 @@ rl.on("line", async (line) => {
         return send({ id: m.id, result: {
           protocolVersion: m.params?.protocolVersion || "2025-06-18",
           capabilities: { tools: {} },
-          serverInfo: { name: "cccodroid-device", version: "1.0.0" },
-          instructions: "Tools for the Android device cccodroid runs on. Things that open other apps only pre-fill; the user confirms in cccodroid first, then finishes in that app. Screen tools need the accessibility service, which the app switches on when needed.",
+          serverInfo: { name: "nyavity-device", version: "1.0.0" },
+          instructions: "Tools for the Android device Nyavity runs on. Things that open other apps only pre-fill; the user confirms in Nyavity first, then finishes in that app. Screen tools need the accessibility service, which the app switches on when needed.",
         } });
       case "ping": return send({ id: m.id, result: {} });
       case "tools/list": return send({ id: m.id, result: { tools: await listTools() } });

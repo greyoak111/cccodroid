@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,maximum-scale=1,user-scalable=no">
 <meta name="theme-color" content="#1f1e1d">
-<title>cccodroid</title>
+<title>Nyavity</title>
 <link rel="icon" type="image/png" href="/icon.png">
 <link rel="stylesheet" href="/style.css">
 <script src="/theme.js"></script>
@@ -17,7 +17,7 @@
     <svg viewBox="0 0 24 24"><path d="M3 6h18M3 12h18M3 18h18"/></svg>
   </button>
   <div id="title-block">
-    <div id="app-title">cccodroid</div>
+    <div id="app-title">Nyavity</div>
         <div id="sub-title" data-i18n>连接中…</div>
   </div>
   <!-- 工具键横向折叠：常态只露「⋯」，点开从它左边依次滑出，再点收回（状态记在 localStorage cc.tbOpen）。
@@ -104,7 +104,7 @@
     <!-- 侧栏（0.3.13 改版）：新对话 / 去哪（常驻项 + 「更多」原地展开，常驻项可自定）/ 最近的对话 / 底部账户行进设置。
          导航由 app.js renderSideNav 画；设置、能力、扩展、用量、帮助是主区域的整页（#pages），不再挤在侧栏里 -->
     <div class="side-head">
-      <div class="side-brand"><span id="side-title">cccodroid</span></div>
+      <div class="side-brand"><span id="side-title">Nyavity</span></div>
       <button id="btn-close-drawer" class="icon-btn" aria-label="收起侧栏" title="收起侧栏" data-i18n-attr="aria-label,title">
         <svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="M9 4v16M15 10l-2 2 2 2"/></svg>
       </button>
@@ -255,7 +255,7 @@
     <!-- 能力：这一轮 Claude 能用的全部东西（取自 init 报告）。顶上计数格点了跳到那一节；搜索框同时筛所有节 -->
     <section id="tab-caps" class="tab-pane hidden">
       <!-- 能力（照设计稿）：一句说明 → 计数格 → 搜索 → 各节（节头在外，列表是一张底板） -->
-      <div class="muted caps-lead" data-i18n>这一轮 Claude 能用的全部东西（取自启动时的 init 报告）。点斜杠命令插进输入框；工具的「允许 / 询问 / 拒绝」跟着权限模式和规则走。</div>
+      <div class="muted caps-lead" data-i18n>这一轮 Antigravity 能用的全部东西（取自启动时的能力清单）。点斜杠命令插进输入框；工具的「允许 / 询问 / 拒绝」跟着权限模式和规则走。</div>
       <div class="tiles" id="cap-tiles"></div>
       <label class="searchbox"><svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="M20 20l-4-4"/></svg><input id="caps-q" type="search" placeholder="搜命令、工具、技能…" data-i18n-attr="placeholder" autocomplete="off"></label>
       <div class="ext-sec-plain" data-sec="cmd"><div class="sec-h"><span class="icobox"><svg class="ei" viewBox="0 0 24 24"><path d="M15 4 9 20"/></svg></span><div class="grow"><h3 data-i18n>斜杠命令</h3></div></div>
@@ -307,7 +307,7 @@
         <div id="comp-list" class="list"></div>
       </details>
       <details class="field ext-sec hidden" id="custom-field" data-sec="custom" data-short="自定义" open><summary><span class="sec-ico"><svg viewBox="0 0 24 24"><path d="M14.7 6.3a4 4 0 0 0-5.4 5.4L3 18l3 3 6.3-6.3a4 4 0 0 0 5.4-5.4l-2.5 2.5-2.5-.5-.5-2.5z"/></svg></span><span data-i18n>自定义组件</span> <span id="custom-count" class="pill"></span></summary>
-        <div class="tiny" data-i18n>市场里没有的，可以自己导入 Linux arm64 程序：单个程序，或 .tar.gz / .zip 压缩包。会自动补缺的库、生成命令，Claude 和终端里都能直接用。</div>
+        <div class="tiny" data-i18n>市场里没有的，可以自己导入 Linux arm64 程序：单个程序，或 .tar.gz / .zip 压缩包。会自动补缺的库、生成命令，Antigravity 和终端里都能直接用。</div>
         <div class="it-acts"><button class="btn sm" id="custom-pick" data-i18n>导入程序…</button><input type="file" id="custom-file" class="hidden"></div>
         <div class="cu-row"><input id="custom-path" data-i18n-attr="placeholder" placeholder="或者填本机路径，如 /sdcard/Download/foo.tar.gz" spellcheck="false" autocapitalize="off"><button class="btn ghost sm" id="custom-path-go" data-i18n>分析</button></div>
         <div id="custom-wiz"></div>
@@ -332,7 +332,7 @@
       </details>
       <!-- 常用指令（0.4.20）：就是 Claude Code 的自定义命令文件（commands/*.md），逻辑在 app/08-extensions.js 的 UC 一节、网关 gw/commands.mjs -->
       <details class="field ext-sec" id="ext-cmd-sec" data-sec="ucmd" data-short="指令" open><summary><span class="sec-ico"><svg viewBox="0 0 24 24"><path d="M15 4 9 20"/></svg></span><span data-i18n>常用指令</span> <span id="ext-c-count" class="pill"></span></summary>
-        <div class="tiny" data-i18n>常发的长提示存成一条指令，输入框里打 / 就能选。/指令名 后面跟的话会填进正文里的 $ARGUMENTS。存的是 Claude Code 官方的命令文件，终端里的 claude 也能用。</div>
+        <div class="tiny" data-i18n>常发的长提示存成一条指令，输入框里打 / 就能选。/指令名 后面跟的话会填进正文里的 $ARGUMENTS。存的是通用自定义命令文件（.gemini/commands），终端里也能用。</div>
         <div class="ext-idx" id="cmd-scope"></div>
         <div id="ext-cmds" class="list"></div>
         <div class="row-actions"><button id="ext-c-new" class="btn sm ghost" data-i18n>新建指令</button></div>
@@ -345,8 +345,8 @@
           <button id="ext-s-import" class="btn sm ghost" data-i18n>从 zip 安装技能</button>
           <input id="ext-s-file" type="file" multiple hidden>
         </div>
-        <details class="ext-more" id="ext-s-catbox"><summary data-i18n>官方技能（anthropics/skills）</summary>
-          <div class="tiny" data-i18n>Anthropic 官方的技能仓库，装进 ~/.claude/skills；删除在上面的列表里。各个技能的许可证不同，装前可以点链接看一眼。</div>
+        <details class="ext-more" id="ext-s-catbox"><summary data-i18n>精选技能目录</summary>
+          <div class="tiny" data-i18n>公开精选技能仓库，装进 ~/.gemini/skills；删除在上面的列表里。各个技能的许可证不同，装前可以点链接看一眼。</div>
           <div id="ext-s-cat" class="list"></div>
         </details>
       </details>
@@ -383,7 +383,7 @@
           <div id="hook-form" class="ext-form"></div>
         </details>
         <details class="ext-more"><summary data-i18n>hooks 是怎么工作的</summary>
-          <div class="tiny hk-help" data-i18n-html>命令在项目目录里用 bash 运行，Claude 会把这一刻的情况（哪个工具、什么参数、你说了什么……）以 JSON 从标准输入传给它。<br>退出码决定结果：<b>0</b> 正常放行；<b>2</b> 拦下这一步（「用工具之前」「你发出消息时」），stderr 里写的原因会转告 Claude；其他退出码算出错，不拦，Claude 照常继续。<br>「你发出消息时」和「会话开始时」的命令打印出来的内容，会作为补充说明交给 Claude。<br>改动在下一条消息生效。规则是普通的 shell 命令，能做的事和你在终端里一样多——别加来路不明的命令。</div>
+          <div class="tiny hk-help" data-i18n-html>命令在项目目录里用 bash 运行，Antigravity 会把这一刻的情况（哪个工具、什么参数、你说了什么……）以 JSON 从标准输入传给它。<br>退出码决定结果：<b>0</b> 正常放行；<b>2</b> 拦下这一步（「用工具之前」「你发出消息时」），stderr 里写的原因会转告 Antigravity；其他退出码算出错，不拦，照常继续。<br>「你发出消息时」和「会话开始时」的命令打印出来的内容，会作为补充说明交给 Antigravity。<br>改动在下一条消息生效。规则是普通的 shell 命令，能做的事和你在终端里一样多——别加来路不明的命令。</div>
         </details>
       </details>
     </section>
@@ -406,7 +406,7 @@
         <nav class="set-cats" id="set-cats">
           <button data-cat="general"><svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="M3 9h18M8 4v5"/></svg><span data-i18n>通用</span><svg viewBox="0 0 24 24" class="chev"><path d="M9 6l6 6-6 6"/></svg></button>
           <button data-cat="provider"><svg viewBox="0 0 24 24"><path d="M7 7h11l-3-3M17 17H6l3 3"/></svg><span data-i18n>接口与型号</span><svg viewBox="0 0 24 24" class="chev"><path d="M9 6l6 6-6 6"/></svg></button>
-          <button data-cat="claude"><svg viewBox="0 0 24 24"><path d="M12 3l2.2 5.6L20 9.3l-4.4 3.9 1.3 5.8L12 16l-4.9 3 1.3-5.8L4 9.3l5.8-.7z"/></svg><span data-i18n>Claude 行为</span><svg viewBox="0 0 24 24" class="chev"><path d="M9 6l6 6-6 6"/></svg></button>
+          <button data-cat="claude"><svg viewBox="0 0 24 24"><path d="M12 3l2.2 5.6L20 9.3l-4.4 3.9 1.3 5.8L12 16l-4.9 3 1.3-5.8L4 9.3l5.8-.7z"/></svg><span data-i18n>Antigravity 行为</span><svg viewBox="0 0 24 24" class="chev"><path d="M9 6l6 6-6 6"/></svg></button>
           <button data-cat="run"><svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="6" rx="2"/><rect x="3" y="14" width="18" height="6" rx="2"/><path d="M7 7h.01M7 17h.01"/></svg><span data-i18n>后台与并行</span><svg viewBox="0 0 24 24" class="chev"><path d="M9 6l6 6-6 6"/></svg></button>
           <button data-cat="storage"><svg viewBox="0 0 24 24"><ellipse cx="12" cy="6" rx="8" ry="3"/><path d="M4 6v12c0 1.7 3.6 3 8 3s8-1.3 8-3V6M4 12c0 1.7 3.6 3 8 3s8-1.3 8-3"/></svg><span data-i18n>存储</span><svg viewBox="0 0 24 24" class="chev"><path d="M9 6l6 6-6 6"/></svg></button>
           <button data-cat="device"><svg viewBox="0 0 24 24"><rect x="6" y="2" width="12" height="20" rx="3"/><path d="M11 18h2"/></svg><span data-i18n>设备与权限</span><svg viewBox="0 0 24 24" class="chev"><path d="M9 6l6 6-6 6"/></svg></button>
@@ -442,14 +442,17 @@
             </div>
           </div>
           <div class="srow">
-            <div class="sl"><b data-i18n>外观</b><p data-i18n>原生、「求索」「逐月」「构成」或「拾色」配色</p></div>
-            <div class="sc"><span class="seg" id="seg-skin"><button data-sk="native" data-i18n>原生</button><button data-sk="qiusuo" data-i18n>求索</button><button data-sk="zhuyue" data-i18n>逐月</button><button data-sk="goucheng" data-i18n>构成</button><button data-sk="shise" data-i18n>拾色</button></span></div>
+            <div class="sl"><b data-i18n>外观</b><p data-i18n>星喵、原生、「求索」「逐月」「构成」或「拾色」配色</p></div>
+            <div class="sc"><span class="seg" id="seg-skin"><button data-sk="nyavity" data-i18n>星喵</button><button data-sk="native" data-i18n>原生</button><button data-sk="qiusuo" data-i18n>求索</button><button data-sk="zhuyue" data-i18n>逐月</button><button data-sk="goucheng" data-i18n>构成</button><button data-sk="shise" data-i18n>拾色</button></span></div>
           </div>
           <div class="srow">
             <div class="sl"><b data-i18n>深浅</b></div>
             <div class="sc"><span class="seg" id="seg-mode"><button data-md="auto" data-i18n>跟随系统</button><button data-md="light" data-i18n>浅</button><button data-md="dark" data-i18n>深</button></span>
               <!-- 真正的设置仍是这个下拉框（theme.js 读写它）；上面两组分段只是它的两半 -->
               <select id="set-theme" class="hidden">
+                <option value="ny-auto" data-i18n>星喵 · 跟随系统</option>
+                <option value="ny-light" data-i18n>星喵 · 浅色</option>
+                <option value="ny-dark" data-i18n>星喵 · 深色</option>
                 <option value="auto" data-i18n>原生 · 跟随系统</option>
                 <option value="light" data-i18n>原生 · 浅色</option>
                 <option value="dark" data-i18n>原生 · 深色</option>
@@ -497,7 +500,7 @@
             <div class="sc"><span class="seg" id="seg-uifont"><button data-uf="cc" data-i18n>默认</button><button data-uf="system" data-i18n>跟随系统</button><button data-uf="pick" class="uf-pick"><span data-i18n>自选…</span><i class="uf-cur"></i></button></span></div>
           </div>
           <div class="srow">
-            <div class="sl"><b data-i18n>回复字体</b><p data-i18n>Claude 回复正文的字体</p></div>
+            <div class="sl"><b data-i18n>回复字体</b><p data-i18n>Antigravity 回复正文的字体</p></div>
             <div class="sc"><span class="seg" id="seg-readfont"><button data-rf="serif" data-i18n>衬线</button><button data-rf="sans" data-i18n>无衬线</button><button data-rf="pick" class="uf-pick"><span data-i18n>自选…</span><i class="uf-cur"></i></button></span></div>
           </div>
           <div class="srow uf-row">
@@ -561,22 +564,22 @@
           </div>
           <!-- 压缩线：拖动设 autoCompactWindow（和「Claude 行为」里的数字框是同一项） -->
           <div class="sblock ac-slide" id="ac-slide">
-            <div class="ac-head"><b data-i18n>上下文压缩线</b><span id="ac-val"></span><button class="btn sm ghost" id="ac-auto" data-i18n>交给 claude</button></div>
+            <div class="ac-head"><b data-i18n>上下文压缩线</b><span id="ac-val"></span><button class="btn sm ghost" id="ac-auto" data-i18n>交给 Antigravity</button></div>
             <div class="ac-track"><input type="range" id="ac-range" min="0" max="100" step="1"></div>
             <div class="ac-scale"><span id="ac-min"></span><span id="ac-max"></span></div>
             <!-- 厂商清单没报窗口时滑块没法按窗口换算：换成数字框，设过的值照原样改 -->
             <div class="sinline hidden" id="ac-manual">
-              <input id="ac-num" type="number" inputmode="numeric" min="100000" max="1000000" step="1000" placeholder="留空 = 交给 claude 按窗口决定" data-i18n-attr="placeholder">
+              <input id="ac-num" type="number" inputmode="numeric" min="100000" max="1000000" step="1000" placeholder="留空 = 交给 Antigravity 按窗口决定" data-i18n-attr="placeholder">
             </div>
             <p class="tiny" data-i18n>用量逼近这条线时自动摘要历史。线放低更省、记得更少；放高记得多，但每轮更贵、更慢。</p>
           </div>
         </div>
   
-        <!-- ── Claude 行为 ── -->
+        <!-- ── Antigravity 行为 ── -->
         <div class="set-cat hidden" data-cat="claude">
-          <h3 class="set-h" data-i18n>Claude 行为</h3>
+          <h3 class="set-h" data-i18n>Antigravity 行为</h3>
           <div class="srow stack">
-            <div class="sl"><b data-i18n>权限模式</b><p data-i18n>新对话默认；输入栏下也能临时切</p><p class="clamp" data-i18n>默认逐项确认，和官方一致：改文件、跑命令前会在对话里问你。全部放行意味着 Claude 不问你就能删文件、跑任意命令。也可以点输入框下方的权限标签随时切换。</p></div>
+            <div class="sl"><b data-i18n>权限模式</b><p data-i18n>新对话默认；输入栏下也能临时切</p><p class="clamp" data-i18n>默认逐项确认，和官方一致：改文件、跑命令前会在对话里问你。全部放行意味着 Antigravity 不问你就能删文件、跑任意命令。也可以点输入框下方的权限标签随时切换。</p></div>
             <div class="sc">
               <select id="set-perm">
                 <option value="default" data-i18n>default · 逐项确认（默认）</option>
@@ -601,7 +604,7 @@
           </div>
           <div class="srow">
             <div class="sl"><b data-i18n>自动压缩窗口（token）</b><p data-i18n>上下文到多少 token 时压缩</p><p id="ac-info" class="clamp" data-i18n-html>用量逼近这个值时自动摘要历史。留空即不干预；也可在输入框打 <code>/autocompact &lt;n&gt;k</code>。</p></div>
-            <div class="sc"><input id="set-autocompact" type="number" inputmode="numeric" min="100000" max="1000000" step="1000" placeholder="留空 = 交给 claude 按窗口决定" data-i18n-attr="placeholder"></div>
+            <div class="sc"><input id="set-autocompact" type="number" inputmode="numeric" min="100000" max="1000000" step="1000" placeholder="留空 = 交给 Antigravity 按窗口决定" data-i18n-attr="placeholder"></div>
           </div>
           <div class="srow">
             <div class="sl"><b data-i18n>空闲压缩</b><p class="clamp" data-i18n>仅对官方渠道生效：超 20 万 token 的会话闲置约 54 分钟（缓存过期前）自动压缩，节省续聊额度与费用。</p></div>
@@ -642,7 +645,7 @@
             </div>
           </div>
           <div class="srow">
-            <div class="sl"><b data-i18n>安全模式</b><p class="clamp" data-i18n>临时跳过 CLAUDE.md、技能、插件、Hooks 与 MCP，不改本地文件，关闭即恢复。</p></div>
+            <div class="sl"><b data-i18n>安全模式</b><p class="clamp" data-i18n>临时跳过 GEMINI.md、技能、插件、Hooks 与 MCP，不改本地文件，关闭即恢复。</p></div>
             <div class="sc"><input type="checkbox" class="sw" id="safe-mode"></div>
           </div>
         </div>
@@ -703,7 +706,7 @@
           </div>
           <div class="sblock">
             <div class="srow head">
-              <div class="sl"><b data-i18n>自动清理</b><p data-i18n>只清缓存、7 天没动过的临时文件、30 天前的 Claude Code 杂物；会话、你的文件、程序永不自动删</p><p class="tiny" id="st-auto-last"></p></div>
+              <div class="sl"><b data-i18n>自动清理</b><p data-i18n>只清缓存、7 天没动过的临时文件、30 天前的 Antigravity 杂物；会话、你的文件、程序永不自动删</p><p class="tiny" id="st-auto-last"></p></div>
               <div class="sc"><select id="st-every"><option value="day" data-i18n>每天</option><option value="week" data-i18n>每周</option><option value="month" data-i18n>每月</option></select> <input type="checkbox" class="sw" id="st-auto"></div>
             </div>
           </div>
@@ -718,9 +721,21 @@
           <div class="sblock hidden" id="priv-field">
             <div class="srow head">
               <div class="sl"><b data-i18n>Shizuku（调试提权）</b>
-                <p class="clamp" data-i18n-html>开启后，终端里可用 <code>priv '命令'</code> 以 shell 身份执行（pm / am / settings / dumpsys / logcat / screencap…），Claude 也会用它。
+                <p class="clamp" data-i18n-html>开启后，终端里可用 <code>priv '命令'</code> 以 shell 身份执行（pm / am / settings / dumpsys / logcat / screencap…），Antigravity 也会用它。
                   没有 Shizuku 时基础开发功能照常，只是这些调试能力用不了。</p>
                 <p class="clamp" data-i18n>荣耀 / 华为等系统会冻住后台的 Shizuku、拖慢激活：到系统应用管理 → Shizuku 里打开「忽略电池优化」防冻。</p></div>
+            </div>
+            <!-- 特权通道：Shizuku（以 shell 身份执行，不用 root）/ su（已 root 的机器以 root 身份执行），可随时切换 -->
+            <div class="srow sub" id="priv-backend-row">
+              <div class="sl">
+                <p data-i18n>特权通道</p>
+                <p class="tiny" data-i18n>Shizuku / Sui：不用 root，以 shell 身份执行。Root（su）：手机已用 Magisk / KernelSU / APatch 等获取 root 时，直接用 su 以 root 身份执行。切换后立即生效，两种都能用时随便挑。</p>
+                <div class="prov-state" id="priv-backend-state" role="status"></div>
+              </div>
+              <div class="sc"><select id="priv-backend" aria-label="特权通道" data-i18n-attr="aria-label">
+                <option value="shizuku" data-i18n>Shizuku / Sui</option>
+                <option value="su" data-i18n>Root（su）</option>
+              </select></div>
             </div>
             <div class="prov-state" id="priv-state" data-i18n>查询中…</div>
             <div class="prov-state hidden" id="priv-setup"></div>
@@ -736,7 +751,7 @@
             <div class="row-actions" id="priv-actions"></div>
             <div class="priv-audit hidden" id="priv-audit"></div>
             <div class="srow sub hidden" id="priv-auto-row">
-              <div class="sl"><p data-i18n>重启手机后自动重新激活（需连着 Wi‑Fi；会在开机时启动 cccodroid 后台服务）</p></div>
+              <div class="sl"><p data-i18n>重启手机后自动重新激活（需连着 Wi‑Fi；会在开机时启动 Nyavity 后台服务）</p></div>
               <div class="sc"><input type="checkbox" class="sw" id="priv-auto"></div>
             </div>
             <div class="srow sub hidden" id="priv-adb-keepalive-row">
@@ -785,8 +800,8 @@
           <!-- 设备工具：给 Claude 挂的 MCP（device-mcp.mjs → DeviceTools.java）。只有 cccodroid 有，开发端整块隐藏 -->
           <div class="sblock hidden" id="dev-field">
             <div class="srow head">
-              <div class="sl"><b data-i18n>设备工具</b><p data-i18n>让 Claude 使用设备工具（通知、剪贴板、打开链接 / 日历 / 闹钟、分享文件…）</p>
-                <p class="clamp" data-i18n>默认关。让 Claude 测你自己做的 App、或把它生成的文件发到别的应用时再打开；开着时每轮对话会多带一两千 token 的工具说明。</p>
+              <div class="sl"><b data-i18n>设备工具</b><p data-i18n>让 Antigravity 使用设备工具（通知、剪贴板、打开链接 / 日历 / 闹钟、分享文件…）</p>
+                <p class="clamp" data-i18n>默认关。让 Antigravity 测你自己做的 App、或把它生成的文件发到别的应用时再打开；开着时每轮对话会多带一两千 token 的工具说明。</p>
                 <p class="clamp" data-i18n>调用时和其他工具一样，按你选的权限模式确认。会打开别的应用的只是预填，保存、发送、拨出都由你在那个应用里点。</p></div>
               <div class="sc"><input type="checkbox" class="sw" id="dev-on"></div>
             </div>
@@ -830,7 +845,7 @@
             </div>
             <div id="upd-items"></div>
             <div class="srow sub">
-              <div class="sl"><b data-i18n>Claude Code 跟哪个通道</b></div>
+              <div class="sl"><b data-i18n>Antigravity 跟哪个通道</b></div>
               <div class="sc">
                 <select id="upd-channel">
                   <option value="stable" data-i18n>CLI：stable</option>
@@ -844,7 +859,7 @@
               <div class="sc"><select id="upd-flavor"><option value="auto" data-i18n>自动</option><option value="28">targetSdk 28</option><option value="36">targetSdk 36</option></select></div>
             </div>
             <div class="srow sub">
-              <div class="sl"><b data-i18n>自动更新</b><p class="clamp" data-i18n>Claude Code 静默更新；新版应用下载后提示安装（有 Shizuku 时空闲自动装）；工具包仅在 Wi‑Fi 预下载，下次启动安装。</p></div>
+              <div class="sl"><b data-i18n>自动更新</b><p class="clamp" data-i18n>Antigravity CLI 静默更新；新版应用下载后提示安装（有 Shizuku 时空闲自动装）；工具包仅在 Wi‑Fi 预下载，下次启动安装。</p></div>
               <div class="sc"><input type="checkbox" class="sw" id="upd-auto"></div>
             </div>
             <div id="upd-orphans" class="hidden"></div>
@@ -893,7 +908,7 @@
             <div class="sc"><button class="btn sm" id="btn-factory-reset" data-i18n>恢复初始设置</button></div>
           </div>
           <div class="srow hidden" id="envfacts-row">
-            <div class="sl"><b data-i18n>本机自检</b><p class="clamp" data-i18n>检测编译器、Python、Node、git 等可用状态并同步给 Claude（更新后自动重测）。</p><div class="tiny" id="envfacts-state"></div></div>
+            <div class="sl"><b data-i18n>本机自检</b><p class="clamp" data-i18n>检测编译器、Python、Node、git 等可用状态并同步给 Antigravity（更新后自动重测）。</p><div class="tiny" id="envfacts-state"></div></div>
             <div class="sc"><button class="btn sm ghost" id="btn-envfacts" data-i18n>重新自检</button></div>
           </div>
           <div class="sblock">

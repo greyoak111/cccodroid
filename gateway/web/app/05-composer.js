@@ -48,10 +48,12 @@
       });
       try {
         addNote(t("正在启动登录…"));
-        const j = await post("/api/login/start", { method: arg === "console" ? "console" : "claudeai" });
+        const j = await post("/api/login/start", { method: arg === "enterprise" ? "oauth-business" : "oauth-personal" });
         if (!j.ok) throw new Error(j.message || t("启动登录失败"));
+        const msg = j.url ? t("已在浏览器打开 Google 授权页。若浏览器没跳转，打开终端运行 {cmd} 完成登录。", { cmd: "`agy acp --login`" }) : (j.message || t("请到 设置 → 接口 完成 Google 登录"));
+        toastAct(msg, j.url ? t("复制地址") : "", () => j.url && copyText(j.url));
         const bubble = addSysMsg(t("在浏览器打开下面的地址完成授权，授权后浏览器跳回本机，登录自动完成：") + `\n\n[${j.url}](${j.url})\n\n` +
-          t("浏览器跳不回来（比如在别的设备上授权）：打开终端运行 {cmd}，把页面给出的授权码直接贴给 claude。", { cmd: "`claude auth login`" }), "/login");
+          t("浏览器跳不回来（比如在别的设备上授权）：打开终端运行 {cmd}，把页面给出的授权码粘贴到 设置 → 接口 里的授权码框，或直接在终端运行完成登录。", { cmd: "`agy acp --login`" }), "/login");
         // OAuth 在应用内 WebView 里会被 Google 等拦：和设置页登录卡一样交给系统浏览器（0.6.9 审计 195-G.1）
         openExternal(j.url);
         bubble.querySelectorAll("a.weblink").forEach((a) => a.addEventListener("click", (e) => {
@@ -137,7 +139,7 @@
       view.pendingMerge = null;
       // 斜杠命令只在空闲时插进去，送进去就画出来了（gw/run.mjs 的 run.inject），不用再提示
       if (r.duplicate) { /* 网关早就收过这条（重发）：别把「已排队」再说一遍 */ }
-      else if (r.injected) { if (!text.trim().startsWith("/")) toast(t("已插话：当前这一步做完，Claude 就会看到")); }
+      else if (r.injected) { if (!text.trim().startsWith("/")) toast(t("已插话：当前这一步做完，Antigravity 就会看到")); }
       else if (!r.started) toast(mode === "inject" ? t("这一轮正在收尾，插不进去 —— 已排到最前，马上发出")
         : srv.run && !srv.run.idle ? t("已排队，这一轮结束后发出") : srv.run?.sealed ? t("已排队：后台任务还在跑，这一轮收不进新消息了。点「立即发送」会停掉后台任务再发") : atCap() ? t("同时在跑的会话已到上限，已排队，有空位就发出") : t("已排队：这个会话的上一轮还没完全结束，结束后发出"));
     } catch (e) {

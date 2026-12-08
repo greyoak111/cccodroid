@@ -42,13 +42,13 @@
   // 模块装完 / 卸完后组件卡要跟着刷新：组件装的正是刚补上的模块，不刷新的话安装按钮一直是灰的（0.6.10 审计 195-I.4）
   let modTouched = false;
   const MOD_USES = () => ({
-    claude: t("Claude Code 本身"), git: t("git 面板"), terminal: t("终端"), shizuku: t("Shizuku 一键启动（无线调试）"), search: t("Claude 搜代码、看差异"),
+    claude: t("Antigravity 本身"), git: t("git 面板"), terminal: t("终端"), shizuku: t("Shizuku 一键启动（无线调试）"), search: t("Antigravity 搜代码、看差异"),
     "native-build": t("编译原生程序"), apk: t("打 APK"), "usb-adb": t("USB 调试"), "gpu-components": t("GPU 组件（Blender、浏览器等）"),
     media: t("音视频处理"), docs: t("排版、表格分析、图片处理"),
   });
-  // 停用名单（F5）：组件、模块停用 = 不再告诉 Claude，命令文件还在
+  // 停用名单（F5）：组件、模块停用 = 不再告诉 Antigravity，命令文件还在
   const extOffNow = () => api("/api/ext/off").catch(() => ({ comp: [], mod: [] }));
-  const OFF_TIP = () => t("停用后 Claude 看不到它，命令文件还在，随时可以启用。");
+  const OFF_TIP = () => t("停用后 Antigravity 看不到它，命令文件还在，随时可以启用。");
   async function loadModules() {
     clearTimeout(modTimer);
     const visit = pageVisit, req = ++modLoad, live = () => pageVisible("ext", visit) && req === modLoad;
@@ -465,7 +465,7 @@
     const ok = new Set(["glibc", "bionic", "static", "script"]);
     const rows = r.programs.map((p, i) => {
       const can = ok.has(p.kind);
-      const clash = p.clash === "toolkit" ? t("工具包里已有同名命令，换个名字") : p.clash === "system" ? t("系统或 cccodroid 自带同名命令，换个名字") : p.clash === "custom" ? t("别的自定义组件占了这个名字") : p.clash === "busy" ? t("另一个组件正在安装这个名字，稍后再试或换个名字") : p.clash === "bad" ? t("改个名字（只能用字母、数字和 ._+-）") : "";
+      const clash = p.clash === "toolkit" ? t("工具包里已有同名命令，换个名字") : p.clash === "system" ? t("系统或 Nyavity 自带同名命令，换个名字") : p.clash === "custom" ? t("别的自定义组件占了这个名字") : p.clash === "busy" ? t("另一个组件正在安装这个名字，稍后再试或换个名字") : p.clash === "bad" ? t("改个名字（只能用字母、数字和 ._+-）") : "";
       return '<div class="cu-prog' + (can ? "" : " dim") + '" data-i="' + i + '">' +
         '<label class="cu-row"><input type="checkbox" class="cu-on"' + (can ? "" : " disabled") + (can && p.suggest && !p.clash ? " checked" : "") + "> <code>" + esc(p.rel) + "</code>" +
         ' <span class="tiny">' + esc(KIND()[p.kind] || p.kind) + "</span></label>" +
@@ -482,7 +482,7 @@
       '<div class="tiny">' + t("{src}：{n} 个文件，{size}", { src: esc(r.source), n: r.files, size: MB(r.bytes) }) + "</div>" +
       '<div class="cu-row"><span class="tiny">' + t("名称") + '</span> <input id="cu-name" value="' + esc(r.name) + '"></div>' +
       '<div class="cu-row"><span class="tiny">ID</span> <input id="cu-id" value="' + esc(r.id) + '" spellcheck="false" autocapitalize="off"></div>' +
-      '<div class="cu-row"><span class="tiny">' + t("说明") + '</span> <input id="cu-desc" placeholder="' + esc(t("可选：它是干什么的，Claude 会看到")) + '"></div>' +
+      '<div class="cu-row"><span class="tiny">' + t("说明") + '</span> <input id="cu-desc" placeholder="' + esc(t("可选：它是干什么的，Antigravity 会看到")) + '"></div>' +
       '<div class="tiny">' + t("要用哪些命令") + "</div>" + rows + fix + unres +
       r.warnings.map((w) => '<div class="tiny warn">' + esc(w) + "</div>").join("") +
       '<div class="tiny dim">' + t("程序来源由你负责：它能读写本应用里的所有文件。") + "</div>" +
@@ -509,7 +509,7 @@
         .catch((err) => ({ ok: false, message: err.message })).finally(() => { cust.installing = false; });
       if (!x.ok) { b.disabled = false; b.textContent = t("安装"); return toast(t("失败：{msg}", { msg: x.message || "" }), true); }
       if (cust.rep === r) { cust.rep = null; custSave(); renderCustomWiz(); }
-      toast(x.unresolved && x.unresolved.length ? t("已安装，但还缺 {n} 个库", { n: x.unresolved.length }) : t("已安装，Claude 和终端里都能用了"), !!(x.unresolved && x.unresolved.length));
+      toast(x.unresolved && x.unresolved.length ? t("已安装，但还缺 {n} 个库", { n: x.unresolved.length }) : t("已安装，Antigravity 和终端里都能用了"), !!(x.unresolved && x.unresolved.length));
       loadExtSkills();   // 自定义组件会生成一个技能：同页的技能列表跟着刷新（195-J.9）
       return loadCustom();
     }
@@ -593,7 +593,7 @@
     const fams = [];
     for (const m of r.items || []) if (!m.custom && !fams.includes(m.fam)) fams.push(m.fam);
     const custom = (r.items || []).filter((m) => m.custom);
-    const html = '<div class="tiny dim">' + t("存放在 /sdcard/cccodroid/models（Q4_K_M 量化），下载后在「设置 → 接口与型号」启用。本机内存 {ram} GB，建议选 1–4B。", { ram: r.ram || "?" }) + "</div>" +
+    const html = '<div class="tiny dim">' + t("存放在 /sdcard/Nyavity/models（Q4_K_M 量化），下载后在「设置 → 接口与型号」启用。本机内存 {ram} GB，建议选 1–4B。", { ram: r.ram || "?" }) + "</div>" +
       (r.err ? '<div class="tiny err">' + esc(r.err) + "</div>" : "") +
       fams.map((f) => {
         const list = r.items.filter((m) => !m.custom && m.fam === f);
@@ -793,14 +793,14 @@
       return;
     }
     $("ext-s-count").textContent = (r.items || []).length;
-    // 发行版：skill 经检查后以插件「user」交给 Claude Code，斜杠调用时名字带 user: 前缀（见 gw/seal.mjs）
-    // 模式（F5）：开 / 只露名字（省上下文）/ 只能你用斜杠调用 / 关。发行版的技能由网关打包交给 claude，只认开 / 关
+    // 发行版：skill 经检查后由网关随安全配置交给 Antigravity，斜杠调用时名字带 user: 前缀（见 gw/seal.mjs）
+    // 模式（F5）：开 / 只露名字（省上下文）/ 只能你用斜杠调用 / 关。发行版的技能由网关打包交给 Antigravity，只认开 / 关
     const modes = r.sealed ? [["on", t("开")], ["off", t("关")]] : [["on", t("开")], ["name-only", t("只露名字")], ["user-invocable-only", t("只能你调用")], ["off", t("关")]];
     const modeSel = (s) => s.orphan ? "" : `<select class="sk-mode" data-id="${esc(s.dir)}" data-prev="${esc(s.mode || "on")}" aria-label="${esc(t("技能模式"))}">${modes.map(([v, l]) => `<option value="${v}"${(s.mode || "on") === v ? " selected" : ""}>${esc(l)}</option>`).join("")}</select>`;
-    $("ext-skills").innerHTML = (r.sealed && (r.items || []).length ? `<div class="tiny">${esc(t("cccodroid 检查过这些技能再交给 Claude Code，用斜杠调用时名字前面带 user:，比如 /user:{name}。", { name: r.items[0].name }))}</div>` : "") + (r.items || []).map((s) => extItem(esc(s.name) + (s.mode && s.mode !== "on" ? ` <span class="badge">${esc((modes.find(([v]) => v === s.mode) || [, t("已停用")])[1])}</span>` : ""), "",
+    $("ext-skills").innerHTML = (r.sealed && (r.items || []).length ? `<div class="tiny">${esc(t("agydroid 检查过这些技能再交给 Antigravity，用斜杠调用时名字前面带 user:，比如 /user:{name}。", { name: r.items[0].name }))}</div>` : "") + (r.items || []).map((s) => extItem(esc(s.name) + (s.mode && s.mode !== "on" ? ` <span class="badge">${esc((modes.find(([v]) => v === s.mode) || [, t("已停用")])[1])}</span>` : ""), "",
       modeSel(s) + `<button data-x="skill-rm" data-id="${esc(s.dir)}">${t("删除")}</button>`,
       `<div class="tiny ext-desc">${esc(s.orphan ? t("这个文件夹里没有 SKILL.md（可能是以前导入到一半失败留下的），可以删掉。") : !isZh() && s.descEn ? s.descEn : s.description)}</div>`, [s.component ? "comp" : s.official ? "official" : "user"])).join("")
-      || `<div class="tiny">${t("~/.claude/skills 里还没有技能。插件也可能自带技能。")}</div>`;
+      || `<div class="tiny">${t("~/.gemini/skills 里还没有技能。插件也可能自带技能。")}</div>`;
     renderIdx("skill", [["official", t("官方")], ["comp", t("组件自带")], ["user", t("自己装的")]]);
     if ($("ext-s-catbox").open) loadSkillCat();
   }
@@ -824,13 +824,13 @@
   // ── Hooks（自动规则）：到某个时刻自动跑一条命令。常用规则点一下就加，也能自己写；每条都能先试运行看效果 ──
   const HK = { data: null, scope: localStorage.getItem("cc.hookScope") || "user", edit: null, recipe: null, saving: false };
   const HK_EV = {
-    PreToolUse: [tk("用工具之前"), tk("Claude 每次调用工具（改文件、跑命令、联网……）之前。退出码 2 会拦下这次调用，stderr 里写的原因会转告 Claude。")],
-    PostToolUse: [tk("用完工具之后"), tk("工具执行成功之后。适合格式化、记录、检查；动作已经做了，退出码 2 只会把 stderr 反馈给 Claude。")],
-    UserPromptSubmit: [tk("你发出消息时"), tk("你每发一条消息。命令打印的内容会作为补充说明一起交给 Claude；退出码 2 会拦下这条消息。")],
-    Stop: [tk("Claude 答完一轮时"), tk("Claude 这一轮回答结束。适合自动存档、提醒；退出码 2 会让它接着干（小心死循环）。")],
-    SessionStart: [tk("会话开始时"), tk("新开、继续、清空或压缩后的会话开始时。命令打印的内容会作为背景交给 Claude。")],
+    PreToolUse: [tk("用工具之前"), tk("Antigravity 每次调用工具（改文件、跑命令、联网……）之前。退出码 2 会拦下这次调用，stderr 里写的原因会转告 Antigravity。")],
+    PostToolUse: [tk("用完工具之后"), tk("工具执行成功之后。适合格式化、记录、检查；动作已经做了，退出码 2 只会把 stderr 反馈给 Antigravity。")],
+    UserPromptSubmit: [tk("你发出消息时"), tk("你每发一条消息。命令打印的内容会作为补充说明一起交给 Antigravity；退出码 2 会拦下这条消息。")],
+    Stop: [tk("Antigravity 答完一轮时"), tk("Antigravity 这一轮回答结束。适合自动存档、提醒；退出码 2 会让它接着干（小心死循环）。")],
+    SessionStart: [tk("会话开始时"), tk("新开、继续、清空或压缩后的会话开始时。命令打印的内容会作为背景交给 Antigravity。")],
     SessionEnd: [tk("会话结束时"), tk("会话结束时，适合收尾清理。")],
-    Notification: [tk("Claude 发提醒时"), tk("Claude 要你确认权限、或者闲着等你回复时。")],
+    Notification: [tk("Antigravity 发提醒时"), tk("Antigravity 要你确认权限、或者闲着等你回复时。")],
     PermissionRequest: [tk("要你确认权限时"), tk("弹出权限确认之前。进阶用法：输出 JSON 可以替你自动允许或拒绝。")],
     PostToolUseFailure: [tk("工具出错之后"), tk("工具执行失败之后。")],
     SubagentStart: [tk("子代理开始时"), ""],
@@ -863,29 +863,29 @@
     return out;
   }
   const lines = (s) => String(s || "").split("\n").map((x) => x.trim()).filter(Boolean);
-  const hkScript = (name) => `node "$HOME/.claude/hooks/${name}"`;
+  const hkScript = (name) => `node "$HOME/.gemini/hooks/${name}"`;
   const HK_RECIPES = [
-    { id: "guard-files", title: tk("保护重要文件"), desc: tk("Claude 想改 .env、密钥、签名文件时直接拦下，并告诉它原因。"),
+    { id: "guard-files", title: tk("保护重要文件"), desc: tk("Antigravity 想改 .env、密钥、签名文件时直接拦下，并告诉它原因。"),
       event: "PreToolUse", matcher: "Edit|Write|MultiEdit|NotebookEdit", script: "cc-guard-files.mjs",
       label: tk("受保护的文件（一行一个；* 是通配符，带 / 就按路径比）"), param: ".env\n.env.*\n*.pem\n*.key\n*.keystore\n*.jks\nid_rsa*\nid_ed25519*",
       cmd: (p) => hkScript("cc-guard-files.mjs") + " " + lines(p).map(shq).join(" "), back: (a) => a.slice(2).join("\n") },
-    { id: "guard-bash", title: tk("拦下危险命令"), desc: tk("命令里出现强推、硬重置、删根目录这类内容就不让跑，并告诉 Claude 换个做法。"),
+    { id: "guard-bash", title: tk("拦下危险命令"), desc: tk("命令里出现强推、硬重置、删根目录这类内容就不让跑，并告诉 Antigravity 换个做法。"),
       event: "PreToolUse", matcher: "Bash", script: "cc-guard-bash.mjs",
       label: tk("禁止的内容（一行一个；写成 /…/ 就是正则）"),
       param: "git push --force\ngit push -f\n/git\\s+reset\\s+--hard/\n/\\brm\\s+-\\w*[rR]\\w*\\s+(\\/|~\\/?|\\$HOME\\/?)(\\s|$)/\nmkfs\n/\\bdd\\s+if=/",
       cmd: (p) => hkScript("cc-guard-bash.mjs") + " " + lines(p).map(shq).join(" "), back: (a) => a.slice(2).join("\n") },
-    { id: "autosave", title: tk("每轮自动存档（git）"), desc: tk("Claude 每答完一轮，项目里有改动就自动提交一次，随时能退回任意一步。只提交不推送；不是 git 仓库的项目什么也不做。"),
+    { id: "autosave", title: tk("每轮自动存档（git）"), desc: tk("Antigravity 每答完一轮，项目里有改动就自动提交一次，随时能退回任意一步。只提交不推送；不是 git 仓库的项目什么也不做。"),
       event: "Stop", matcher: "", script: "cc-autosave.mjs", single: true, label: tk("提交说明的开头"), param: tk("自动存档"),
       cmd: (p) => hkScript("cc-autosave.mjs") + " " + shq(String(p).trim() || t("自动存档")), back: (a) => a[2] || "" },
-    { id: "prompt-note", title: tk("每条消息附上固定要求"), desc: tk("你每发一条消息，自动把这段话一起交给 Claude，比如「回答用中文」「改之前先说思路」。"),
+    { id: "prompt-note", title: tk("每条消息附上固定要求"), desc: tk("你每发一条消息，自动把这段话一起交给 Antigravity，比如「回答用中文」「改之前先说思路」。"),
       event: "UserPromptSubmit", matcher: "", label: tk("要附上的话"), param: tk("回答用中文；动手改之前先简单说一下打算怎么做。"),
       cmd: (p) => "printf '%s\\n' " + shq(String(p).trim()), test: (c) => /^printf '%s\\n' /.test(c), back: (a) => a[2] || "" },
-    { id: "session-file", title: tk("开会话时读入进度文件"), desc: tk("每次开新会话（或压缩上下文后），把项目里的一个文件读给 Claude，比如进度、大纲、人物表。文件不存在就跳过。"),
+    { id: "session-file", title: tk("开会话时读入进度文件"), desc: tk("每次开新会话（或压缩上下文后），把项目里的一个文件读给 Antigravity，比如进度、大纲、人物表。文件不存在就跳过。"),
       event: "SessionStart", matcher: "", single: true, label: tk("文件（相对项目目录）"), param: tk("进度.md"),
       cmd: (p) => "cat " + shq(String(p).trim()) + " 2>/dev/null || true", test: (c) => /^cat '.*' 2>\/dev\/null \|\| true$/.test(c), back: (a) => a[1] || "" },
-    { id: "bash-log", title: tk("记下 Claude 跑过的命令"), desc: tk("每条命令连同时间、目录追加到 ~/.claude/bash-history.log，方便事后翻看。"),
+    { id: "bash-log", title: tk("记下 Antigravity 跑过的命令"), desc: tk("每条命令连同时间、目录追加到 ~/.gemini/bash-history.log，方便事后翻看。"),
       event: "PostToolUse", matcher: "Bash", script: "cc-bash-log.mjs", cmd: () => hkScript("cc-bash-log.mjs") },
-    { id: "format", title: tk("改完代码自动格式化"), desc: tk("Claude 改完代码文件，用本机已装的工具（ruff / black、prettier、gofmt、clang-format……）整理格式；没装就不动。Markdown 和纯文本不碰。"),
+    { id: "format", title: tk("改完代码自动格式化"), desc: tk("Antigravity 改完代码文件，用本机已装的工具（ruff / black、prettier、gofmt、clang-format……）整理格式；没装就不动。Markdown 和纯文本不碰。"),
       event: "PostToolUse", matcher: "Edit|Write|MultiEdit", script: "cc-format.mjs", cmd: () => hkScript("cc-format.mjs") },
   ];
   const hkRecipeOf = (ev, h) => h && h.type === "command" && HK_RECIPES.find((r) => r.event === ev &&
@@ -931,7 +931,7 @@
       local: t("写在项目的 .claude/settings.local.json，只在这个项目、这台设备上生效。"),
     };
     // 发行版不跑这里配的钩子（见 gw/edition.mjs、seal.mjs）：配置照样能看能改，只是不加载
-    $("hook-bar").innerHTML = (d.sealed ? `<div class="tiny warn">${esc(t("发行版不运行这里配置的 hooks：hooks 能执行任意命令、把任意内容放进对话，cccodroid 没法检查。规则留在文件里，不会被删。"))}</div>` : "") + `<div class="tiny">${esc(SCD[HK.scope])}
+    $("hook-bar").innerHTML = (d.sealed ? `<div class="tiny warn">${esc(t("发行版不运行这里配置的 hooks：hooks 能执行任意命令、把任意内容放进对话，Nyavity 没法检查。规则留在文件里，不会被删。"))}</div>` : "") + `<div class="tiny">${esc(SCD[HK.scope])}
         ${sc && sc.file && sc.exists ? `<a href="#" data-hk="open-file">${t("打开配置文件")}</a>` : ""}</div>
       <label class="tiny hk-pause"><input type="checkbox" data-hk="pause"${sc && sc.disableAll ? " checked" : ""}> ${t("暂停这一层的 hooks（规则留着，先不跑）")}</label>`;
     if (!sc || sc.error && !sc.badJson) { $("ext-hooks").innerHTML = `<div class="tiny warn">${esc((sc && sc.error) || "")}</div>`; return; }
@@ -1198,7 +1198,7 @@
       `<span class="mono">${esc(m.target)}</span>` + (m.hdr ? ` <span class="badge">${esc(t("请求头"))}: ${esc(m.hdr)}</span>` : ""),
       m.cloud ? "" : m.disabled ? `<button data-x="mcp-on" data-id="${esc(m.name)}" data-target="${esc(m.target)}">${t("启用")}</button><button data-x="mcp-edit" data-id="${esc(m.name)}">${t("编辑")}</button><button data-x="mcp-forget" data-id="${esc(m.name)}">${t("移除")}</button>`
         : (m.user ? `<button data-x="mcp-off" data-id="${esc(m.name)}">${t("停用")}</button><button data-x="mcp-edit" data-id="${esc(m.name)}">${t("编辑")}</button>` : "") + `<button data-x="mcp-rm" data-id="${esc(m.name)}">${t("移除")}</button>`,
-      m.disabled ? `<div class="tiny ext-st">${esc(t("已停用：Claude 不会连它，定义存着，点启用就加回来。"))}</div>` : `<div class="tiny ext-st ${m.ok ? "ok" : "warn"}">${esc(m.status)}</div>`,
+      m.disabled ? `<div class="tiny ext-st">${esc(t("已停用：Antigravity 不会连它，定义存着，点启用就加回来。"))}</div>` : `<div class="tiny ext-st ${m.ok ? "ok" : "warn"}">${esc(m.status)}</div>`,
       m.cloud ? ["cloud"] : m.disabled ? ["off"] : [m.ok ? "ok" : "bad", /^https?:/i.test(m.target || "") ? "remote" : "local"])).join("")
       || `<div class="tiny">${esc(r.err || t("还没有 MCP 服务器。"))}</div>`;
     // 长按编辑要知道按的是哪条：条目顺序和 items 一一对应，渲染完把名字挂上去，不塞进 innerHTML 省得再转义一遍
@@ -1246,7 +1246,7 @@
         m.options.map((o) => `<span>${o.kind === "remote" ? esc(t("远程") + " · " + o.transport) : "npm"}</span>`).join("") +
         (m.other.length ? `<span class="warn">${t("另有 {kinds} 装法，本机用不了", { kinds: esc(m.other.join(" / ")) })}</span>` : "");
       const acts = usable.length ? `<button data-x="mcpcat-add" data-id="${esc(m.name)}">${t("添加")}</button>`
-        : `<span class="tiny warn">${m.options.length ? t("要 npx（cccodroid 的工具包里有）") : t("本机装不了")}</span>`;
+        : `<span class="tiny warn">${m.options.length ? t("要 npx（Nyavity 的工具包里有）") : t("本机装不了")}</span>`;
       return extItem(esc(m.title || m.name), meta, acts,
         `<div class="tiny mono">${esc(m.name)}</div><div class="tiny ext-desc">${esc(m.description)}</div>` +
         (webUrl(m.homepage) ? `<div class="tiny"><a class="weblink" href="${esc(m.homepage)}">${esc(m.homepage)}</a></div>` : "") + `<div class="mcpcat-form hidden"></div>`);
@@ -1621,7 +1621,7 @@
     if (on && !bar) {
       bar = document.createElement("div");
       bar.id = "safe-bar"; bar.className = "safe-bar";
-      bar.innerHTML = `<span>${t("安全模式：自定义配置（CLAUDE.md、技能、插件、钩子、MCP）没有加载")}</span> <button class="btn sm ghost" id="safe-off">${t("退出安全模式")}</button>`;
+      bar.innerHTML = `<span>${t("安全模式：自定义配置（GEMINI.md、技能、插件、钩子、MCP）没有加载")}</span> <button class="btn sm ghost" id="safe-off">${t("退出安全模式")}</button>`;
       $("chat").before(bar);
       $("safe-off").onclick = () => setSafe(false);
     } else if (!on && bar) bar.remove();
@@ -1659,24 +1659,16 @@
     const r = await post("/api/app/factory_reset").catch((e) => ({ ok: false, message: e.message }));
     if (!r.ok) toast(r.message || t("没弹出确认框"), true);
   });
-  // 到 GitHub 反馈：网关拼好链接（设备、ROM、自检、组件），先给用户看要填进去的内容，再用外部浏览器打开
-  $("btn-issue").addEventListener("click", async () => {
-    const b = $("btn-issue");
-    // 网关要现拼设备 / 自检 / 组件，最坏要等十来秒：这期间别让连点堆出一串请求（0.6.10 审计 196 端侧.5）
-    if (b.dataset.busy) return;
-    b.dataset.busy = "1"; b.disabled = true;
-    try {
-      let r;
-      try { r = await api("/api/issue-draft"); } catch (e) { return toast(e.message, true); }
-      const dev = r.body.slice(r.body.indexOf("### Device"), r.body.indexOf("<sub>")).trim();
-      if (!confirm(t("将打开 GitHub 的新建 Issue 页面，下面这些会预先填好，提交前还能改：") + "\n\n" + (dev.length > 1500 ? dev.slice(0, 1500) + "…" : dev))) return;
-      openExternal(r.url);
-    } finally { delete b.dataset.busy; b.disabled = false; }
+  // 到 GitHub 反馈：非官方版本，阻止跳转到官方仓库
+  $("btn-issue").addEventListener("click", () => {
+    const msg = t("本应用为 cccodroid 的非官方版本，请不要前往官方渠道反馈任何问题。已拒绝打开官方页面。");
+    toast(msg, true);
+    alert(msg);
   });
   // 状态对账：组件 / 模块 / 包清单 / 自定义组件的记录和磁盘对一遍（网关启动后自动核过一次，这里看结果或再核）
   // 能自动修的条目带「修补」，顶部「全部修补」：网关按顺序重装组件 / 模块、等做完，工具包和 Claude Code 交给应用，最后自动再核（用户 11-09）
   const fixWhat = (a) => ({ comp: t("重新安装这个组件（会重新下载）"), mod: t("重新安装这个工具包模块（会重新下载）"),
-    devkit: t("修复开发工具包：重新下载当前这一版并重装，装的时候暂停服务 1–2 分钟"), claude: t("重新安装 Claude Code") }[a] || "");
+    devkit: t("修复开发工具包：重新下载当前这一版并重装，装的时候暂停服务 1–2 分钟"), agy: t("重新安装 Antigravity"), claude: t("重新安装 Antigravity") }[a] || "");
   let fixTimer = 0;
   function paintReconcile(r, always) {
     const box = $("reconcile-box"), bad = (r.findings || []).filter((f) => f.level !== "info");
@@ -1847,7 +1839,7 @@
         ${c.description ? `<div class="tiny ext-desc">${esc(c.description)}</div>` : ""}
         <div class="it-snip">${esc(c.body.trim().slice(0, 240))}</div>
         <div class="it-acts"><button data-uc="use">${t("插入输入框")}</button>${c.editable ? `<button data-uc="edit">${t("修改")}</button>` : ""}<button data-uc="del">${t("删除")}</button></div></div>`).join("")
-      || `<div class="tiny">${UC.scope === "user" ? t("还没有常用指令。点「新建指令」存一条。") : t("这个项目还没有自己的指令。存在这里的指令写进项目的 .claude/commands，项目进了 git 会跟着仓库走。")}</div>`;
+      || `<div class="tiny">${UC.scope === "user" ? t("还没有常用指令。点「新建指令」存一条。") : t("这个项目还没有自己的指令。存在这里的指令写进项目的 .gemini/commands，项目进了 git 会跟着仓库走。")}</div>`;
   }
   function ucForm(c) {
     UC.edit = c ? c.name : "";
@@ -1860,7 +1852,7 @@
       <input data-f="description" maxlength="200" autocomplete="off" placeholder="${esc(t("例如：按议题模板整理问题"))}">
       <label class="tiny">${t("参数提示（可不填）")}</label>
       <input data-f="hint" maxlength="80" autocomplete="off" placeholder="${esc(t("例如：<问题描述>"))}">
-      <label class="tiny">${t("指令内容（发给 Claude 的话；$ARGUMENTS 换成 /名字 后面跟的内容）")}</label>
+      <label class="tiny">${t("指令内容（发给 Antigravity 的话；$ARGUMENTS 换成 /名字 后面跟的内容）")}</label>
       <textarea data-f="body" rows="7" spellcheck="false" placeholder="${esc(t("例如：把下面的问题整理成 GitHub 议题：标题一句话，正文分「现象」「复现步骤」「期望」三段。\n\n$ARGUMENTS"))}"></textarea>
       <div class="row-actions"><button class="btn sm" data-uc="f-save">${c ? t("保存修改") : t("添加")}</button>
         <button class="btn sm ghost" data-uc="f-cancel">${t("取消")}</button></div>`;

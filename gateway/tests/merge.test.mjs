@@ -21,7 +21,7 @@ function chain(sid, turns, start = 0, ans = (i) => "答 " + i) {
   return out;
 }
 function put(sid, lines, proj = "-merge") {
-  const dir = path.join(process.env.CCAPP_HOME, ".claude", "projects", proj);
+  const dir = path.join(process.env.CCAPP_HOME, ".gemini", "antigravity-cli", "conversations", proj);
   fs.mkdirSync(dir, { recursive: true });
   fs.writeFileSync(path.join(dir, sid + ".jsonl"), lines.map((l) => JSON.stringify(l)).join("\n") + "\n");
 }
@@ -171,7 +171,7 @@ test("档号引用：附那一章的压缩摘要；进行中 / 超出 / 找不�
   assert.equal(await refNote(`材料\n\n（汇合自 ${k}·1）`, null), "");
   // 前缀不存在：挑一个不撞的
   let miss = "0000"; for (const h of ["0000", "ffff", "1234", "abcd"]) if (!A.startsWith(h)) { miss = h; break; }
-  if (!(await import("node:fs")).readdirSync(path.join(process.env.CCAPP_HOME, ".claude", "projects", "-merge")).some((f) => f.startsWith(miss)))
+  if (!(await import("node:fs")).readdirSync(path.join(process.env.CCAPP_HOME, ".gemini", "antigravity-cli", "conversations", "-merge")).some((f) => f.startsWith(miss)))
     assert.match(await refNote(`${miss}·2`, null), /找不到/);
 });
 

@@ -2,12 +2,12 @@ import fs from "node:fs";
 import path from "node:path";
 import { spawn } from "node:child_process";
 import { LAST_LANG, PREFIX, log, tr, tz } from "./config.mjs";
-import { killTree } from "./claude.mjs";
+import { killTree } from "./agy.mjs";
 import { NEXT, readJsonObj, sendJson } from "./http.mjs";
 import { termEnv } from "./terminal.mjs";
 import {
   COMP_RUN_DIR, bootId, breathe, compBaseDeps, compFsExclusive, compJobsDeps, compNeeds, compRecords, compRun,
-  devkitIdentity, markChild, rmTreeBatched, sha256File, unmarkChild, uptimeMs,
+  devkitIdentity, markChild, relocateStageTree, rmTreeBatched, sha256File, unmarkChild, uptimeMs,
 } from "./components.mjs";
 import { archiveProblem, parseTarListing } from "./archive-check.mjs";
 
@@ -371,6 +371,21 @@ async function modRunInstall(mj, m, base, job) {
     let st; try { st = fs.statSync(f); } catch { throw new Error(tz("模块包缺文件：{file}", { file: e.rel })); }
     if (st.size !== e.n || (await sha256File(f, null, st.size)) !== e.h) throw new Error(tz("模块包里的文件校验不符：{file}", { file: e.rel }));
     job.done += st.size;
+  }
+  const curPkg = process.env.CCAPP_PKG || "ag.nyavity";
+  if (mj.target && curPkg && mj.target !== curPkg && Buffer.byteLength(mj.target) === Buffer.byteLength(curPkg)) {
+    const modReloc = await relocateStageTree(path.join(tree, "usr"), `/data/data/${mj.target}/`, `/data/data/${curPkg}/`);
+    if (modReloc.size) {
+      const mPath = path.join(tree, "usr", m.dir, "MANIFEST"), out = [];
+      for (const l of readLines(mPath)) {
+        const i = l.indexOf(" "), j = l.indexOf(" ", i + 1), rel = l.slice(j + 1);
+        if (i >= 0 && j >= 0 && modReloc.has(rel)) {
+          const rf = path.join(tree, "usr", rel);
+          out.push(`${await sha256File(rf)} ${fs.statSync(rf).size} ${rel}`);
+        } else out.push(l);
+      }
+      fs.writeFileSync(mPath, out.join("\n") + "\n");
+    }
   }
   // 搬进去：.ok 最后写，中途被打断就是「没装」，重装会覆盖、卸载按 FILES 删
   job.phase = "installing";

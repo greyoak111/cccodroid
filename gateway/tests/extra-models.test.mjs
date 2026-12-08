@@ -4,7 +4,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { withConfigured, extraModelsOf, cachedModels, fetchModels } from "../gw/models.mjs";
 import { upsertProvider, providerById } from "../gw/providers.mjs";
-import { claudeEnv } from "../gw/claude.mjs";
+import { agyEnv } from "../gw/agy.mjs";
 
 const P = (o) => ({ id: "custom-xm", custom: true, baseUrl: "http://127.0.0.1:1", apiKey: "fixture-only", defaultModel: "m-a", ...o });
 
@@ -35,16 +35,16 @@ test("型号名可以是中文、带方括号；空格 / 逗号 / 控制字符�
 });
 
 test("接口卡保存：存进配置、清单里出现、选它时下发它的窗口；空数组清掉；坏名字拒收", async () => {
-  const r = upsertProvider("", { label: "第三方端口", baseUrl: "http://127.0.0.1:1", defaultModel: "m-a", contextWindow: 1048576,
+  const r = upsertProvider("", { label: "第三方端口", baseUrl: "http://127.0.0.1:1", apiKey: "fixture-only", defaultModel: "m-a", contextWindow: 1048576,
     extraModels: [{ id: "m-b", contextWindow: 256000 }, { id: "m-c", contextWindow: 0 }] });
   assert.ok(r.ok, JSON.stringify(r));
   assert.deepEqual(r.provider.extraModels, [{ id: "m-b", contextWindow: 256000 }, { id: "m-c", contextWindow: 0 }]);
   const p = providerById(r.id);
   assert.deepEqual((await fetchModels(true, p)).map((m) => m.id), ["m-a", "m-b", "m-c"]);
   assert.deepEqual(cachedModels(p).map((m) => m.id), ["m-a", "m-b", "m-c"]);
-  const env = claudeEnv({ model: "m-b", provider: p });
-  assert.equal(env.ANTHROPIC_MODEL, "m-b");
-  assert.equal(env.CLAUDE_CODE_MAX_CONTEXT_TOKENS, "256000");
+  const env = agyEnv({ model: "m-b", provider: p });
+  assert.equal(env.GEMINI_API_KEY, "fixture-only");
+  assert.equal(env.GOOGLE_GEMINI_BASE_URL, "http://127.0.0.1:1");
   assert.equal(upsertProvider(r.id, { extraModels: [{ id: "a b" }] }).error, "bad_extra_models");
   assert.equal(upsertProvider(r.id, { extraModels: [{ id: "m-d", contextWindow: 5 }] }).error, "bad_context_window");
   assert.ok(upsertProvider(r.id, { extraModels: [] }).ok);

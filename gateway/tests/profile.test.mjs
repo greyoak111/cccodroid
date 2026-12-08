@@ -10,7 +10,7 @@ import { chapterProfile, routeProfile, saveExport, turnDetail } from "../gw/prof
 const id = () => crypto.randomUUID();
 const T0 = Date.parse("2026-10-21T00:00:00Z");
 const iso = (sec) => new Date(T0 + sec * 1000).toISOString();
-const dir = path.join(process.env.CCAPP_HOME, ".claude", "projects", "-profile");
+const dir = path.join(process.env.CCAPP_HOME, ".gemini", "antigravity-cli", "conversations", "-profile");
 const put = (f, lines) => { fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f, lines.map((l) => JSON.stringify(l)).join("\n") + "\n"); };
 const ask = (S, sec, q) => ({ type: "user", uuid: id(), sessionId: S, timestamp: iso(sec), message: { role: "user", content: q } });
 const call = (S, sec, tid, name, input) => ({ type: "assistant", uuid: id(), sessionId: S, timestamp: iso(sec), message: { role: "assistant", content: [{ type: "tool_use", id: tid, name, input }] } });

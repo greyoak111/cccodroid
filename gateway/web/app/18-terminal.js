@@ -108,7 +108,7 @@
     TERM.inst.delete(id);
   }
 
-  /** 手动登录：开一个新终端，网关替你敲好 claude auth login；授权码贴给 claude 自己的提示 */
+  /** 手动登录：开一个新终端，网关替你敲好 agy acp --login；授权码贴回界面或终端 */
   async function openLoginTerm(method) {
     const gen = ++TERM.gen;
     TERM.opening = null; TERM.pendCwd = null;

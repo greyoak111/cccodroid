@@ -93,7 +93,7 @@ export function projectRisks(cwd) {
   const risks = [], h = crypto.createHash("sha256");
   const take = (f, r) => { h.update(f + "\0" + (r.raw ?? "<big:" + r.big + ">") + "\0"); };
   for (const n of ["settings.json", "settings.local.json"]) {
-    const rel = path.join(".claude", n), f = path.join(cwd, rel), r = readSmall(f);
+    const rel = path.join(".gemini", n), f = path.join(cwd, rel), r = readSmall(f);
     if (!r) continue;
     take(f, r);
     if (r.big) risks.push(`${r.symlink ? rel : f}: ${r.symlink ? "symlink" : "?"}`); else settingsRisks(rel, r.raw, risks);
@@ -115,30 +115,30 @@ export function projectRisks(cwd) {
   }
   let n = 0;
   for (const sub of ["agents", "skills", "commands"]) {
-    const base = path.join(cwd, ".claude", sub);
+    const base = path.join(cwd, ".gemini", sub);
     let ents; try { ents = fs.readdirSync(base, { withFileTypes: true }); } catch { continue; }
     for (const e of ents) {
-      if (++n > 300) { h.update(`tree-overflow:.claude/${sub}\0`); risks.push(`${path.join(".claude", sub)}: > 300`); break; }
+      if (++n > 300) { h.update(`tree-overflow:.gemini/${sub}\0`); risks.push(`${path.join(".gemini", sub)}: > 300`); break; }
       const f = sub === "skills" ? path.join(base, e.name, "SKILL.md") : (e.name.endsWith(".md") ? path.join(base, e.name) : null);
       const r = f && readSmall(f);
       if (!r || (!r.big && !hasFrontHooks(r.raw))) continue;
       take(f, r);
-      risks.push(`${path.join(".claude", sub, sub === "skills" ? e.name + "/SKILL.md" : e.name)}: ${r.symlink ? "symlink" : r.big ? "?" : "hooks"}` + (r.big ? "" : breachNote(r.raw)));
+      risks.push(`${path.join(".gemini", sub, sub === "skills" ? e.name + "/SKILL.md" : e.name)}: ${r.symlink ? "symlink" : r.big ? "?" : "hooks"}` + (r.big ? "" : breachNote(r.raw)));
     }
   }
   // 项目自带的输出风格：选中（项目设置里的 outputStyle 就能选）就成了系统提示的一部分（输出风格目录的安全报告，11-04）
   {
-    const base = path.join(cwd, ".claude", "output-styles");
+    const base = path.join(cwd, ".gemini", "output-styles");
     let ents = []; try { ents = fs.readdirSync(base).filter((f) => f.endsWith(".md")).sort(); } catch {}
     for (const f of ents.slice(0, 50)) {
       const r = readSmall(path.join(base, f));
       if (!r) continue;
       take(path.join(base, f), r);
-      risks.push(`${path.join(".claude", "output-styles", f)}: ${r.symlink ? "symlink" : "output style"}` + (r.big ? "" : breachNote(r.raw)));
+      risks.push(`${path.join(".gemini", "output-styles", f)}: ${r.symlink ? "symlink" : "output style"}` + (r.big ? "" : breachNote(r.raw)));
     }
     if (ents.length > 50) {
       h.update(`styles-overflow:${ents.length}\0`);
-      risks.push(`${path.join(".claude", "output-styles")}: > 50`);
+      risks.push(`${path.join(".gemini", "output-styles")}: > 50`);
     }
   }
   return risks.length ? { fp: h.digest("hex").slice(0, 32), risks: risks.length > 40 ? [...risks.slice(0, 39), `… +${risks.length - 39}`] : risks } : null;

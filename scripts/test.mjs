@@ -66,16 +66,16 @@ const PROXY_VARS = new Set(["HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "http_prox
 const LOADER_SHIM_VARS = process.env.CCAPP_EXEC === "loader"
   ? new Set(["CCAPP_LD", "CCAPP_BIONIC_PRELOAD", "CCAPP_GLIBC_LIB", "CCAPP_GLIBC_PRELOAD"])
   : new Set();
-const clean = Object.fromEntries(Object.entries(process.env).filter(([k]) => (LOADER_SHIM_VARS.has(k) || !/^(CCAPP_|CLAUDE_CODE_|ANTHROPIC_)/.test(k)) && !PROXY_VARS.has(k)));
+const clean = Object.fromEntries(Object.entries(process.env).filter(([k]) => (LOADER_SHIM_VARS.has(k) || !/^(CCAPP_|CLAUDE_CODE_|ANTHROPIC_|GEMINI_API_KEY$|GOOGLE_GEMINI_BASE_URL$)/.test(k)) && !PROXY_VARS.has(k)));
 const loaderBin = process.env.CCAPP_LOADER_BIN ? path.resolve(process.env.CCAPP_LOADER_BIN) : "";
 if (clean.PATH) {
-  clean.PATH = clean.PATH.split(":").filter((d) => {
+  clean.PATH = clean.PATH.split(path.delimiter).filter((d) => {
     if (!d) return false;
     const norm = path.resolve(d);
     if (loaderBin && norm === loaderBin) return false;
     if (path.basename(norm) === "loader-bin") return false;
     return true;
-  }).join(":");
+  }).join(path.delimiter);
 }
 if (clean.SHELL && ((loaderBin && path.resolve(clean.SHELL).startsWith(loaderBin + path.sep)) || clean.SHELL.includes("/loader-bin/") || clean.SHELL.endsWith("/libccrun.so"))) {
   const realSh = process.env.CCAPP_SHELL || (process.env.PREFIX && fs.existsSync(path.join(process.env.PREFIX, "bin", "bash")) ? path.join(process.env.PREFIX, "bin", "bash") : "");

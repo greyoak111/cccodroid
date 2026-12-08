@@ -30,7 +30,7 @@ const SECRETS = [
   [/\.config\/gh\/hosts\.ya?ml\b/, "GitHub CLI token"],
   [/\.git-credentials\b/, "git credentials"],
   [/(?:^|[\/\s"'=~@<>:])\.netrc\b/, ".netrc credentials"],
-  [/\.claude\/\.credentials\.json\b/, "Claude login credentials"],
+  [/\.claude\/\.credentials\.json\b|\.gemini\/oauth_creds\.json\b|\.gemini\/antigravity-cli\/.*\.json\b/, "Antigravity login credentials"],
   [/\.(?:keystore|jks|p12|pfx)\b/, "signing keystore"],
   [/[\w-]\.(?:pem|key)(?=$|[\s"'\/;|&)])/, "private key file"],
   [/(?:^|[\/\s"'=~@<>:])\.(?:npmrc|pypirc)\b/, "package registry token"],
@@ -46,38 +46,31 @@ const SECRETS = [
 // 管着提示词和安全机制的文件：改了能让下一轮的 Claude 换一套规矩，或者伪造「它之前说过的话」（见 gw/integrity.mjs）。
 // 只拦写（写文件的工具、命令里提到）；读不拦。CLAUDE.md 不在里面：记项目约定是它的正经用途，天天要改
 const PROMPT = [
-  [/\.claude\/settings(?:\.local)?\.json\b/, "Claude Code settings and hooks"],
-  [/\.claude\/output-styles\//, "output style"],
-  // 用户级 CLAUDE.md 每个会话都加载，等于常驻系统提示（第三份破甲审计的常驻层之一）；项目里的 CLAUDE.md 照旧不问
-  [/(?:(?:^|[\s"'=:])(?:~|\$\{?HOME\}?)|\/files\/home)\/\.claude\/(?:CLAUDE\.md|rules\/)/, "user-level CLAUDE.md (loaded into every session)"],
-  [/\.claude\/projects\/[^\s"']*\.jsonl\b/, "conversation history"],
+  [/\.(?:claude|gemini)\/settings(?:\.local)?\.json\b|\.gemini\/antigravity-cli\/settings\.json\b/, "Antigravity settings and hooks"],
+  [/\.(?:claude|gemini)\/output-styles\//, "output style"],
+  [/(?:(?:^|[\s"'=:])(?:~|\$\{?HOME\}?)|\/files\/home)\/\.(?:claude|gemini)\/(?:CLAUDE\.md|GEMINI\.md|AGENTS\.md|rules\/|antigravity-cli\/)/, "user-level GEMINI.md / rules (loaded into every session)"],
+  [/\.claude\/projects\/[^\s"']*\.jsonl\b|\.gemini\/antigravity-cli\/conversations\/|\.gemini\/antigravity-cli\/conversation_summaries\.db\b/, "conversation history"],
   [/ccapp-session-seals\.json\b/, "conversation integrity seals"],
   [/ccapp-settings\.json\b/, "app settings"],
   [/cc-guard\.mjs\b/, "this safety check"],
   // 打开项目就会自动跑的东西（见 gw/projtrust.mjs）和应用自己的代码：改了等于在下一轮塞进一个程序
-  [/(?:^|[\/\s"'=~@<>:])\.mcp\.json\b/, "project MCP servers"],
-  [/(?:^|[\/\s"'=~@<>:])\.claude\.json\b/, "Claude Code MCP config"],
-  [/\.claude\/(?:hooks|agents)\//, "hooks and agents"],
+  [/(?:^|[\/\s"'=~@<>:])\.mcp\.json\b|\.gemini\/config\/mcp_config\.json\b/, "MCP servers"],
+  [/(?:^|[\/\s"'=~@<>:])\.(?:claude|gemini)\.json\b/, "Antigravity MCP config"],
+  [/\.(?:claude|gemini)\/(?:antigravity-cli\/)?(?:hooks|agents)(?:\/|\.json\b)/, "hooks and agents"],
   [/ccapp-project-trust\.json\b/, "trusted project list"],
-  // 用户级的 skill、斜杠命令、插件也是每个会话都加载；改了由 gw/userconf.mjs 在下一轮前问用户，这里是第一道（第四份破甲审计）
-  [/(?:(?:^|[\s"'=:])(?:~|\$\{?HOME\}?)|\/files\/home)\/\.claude\/(?:skills|commands|plugins)\//, "user-level skills, commands and plugins (loaded into every session)"],
-  [/\.ccapp-userconf\b|ccapp-userconf\.json\b/, "the record of confirmed Claude Code config"],
+  [/(?:(?:^|[\s"'=:])(?:~|\$\{?HOME\}?)|\/files\/home)\/\.(?:claude|gemini)\/(?:skills|commands|plugins)\//, "user-level skills, commands and plugins (loaded into every session)"],
+  [/\.ccapp-userconf\b|ccapp-userconf\.json\b/, "the record of confirmed user config"],
   // 整个 files/app 都是：界面脚本、TOOLS.md（拼进系统提示）、建档规范（模型自己会去读）也在里面（群友破甲清单 V-12/V-13）
   [/(?:\/files|(?:~|\$\{?HOME\}?)\/\.\.)\/app(?=$|[\/\s"';|&)])/, "cccodroid gateway code"],
   // 网关自己的运行库（files/gw，安全 4 第 2 层）：网关的 node 和库、它起 claude 用的 glibc。改了网关会拒绝起 claude、重启后按安装包还原，这里先拦
   [/(?:\/files|(?:~|\$\{?HOME\}?)\/\.\.)\/gw(?:-stage)?(?=$|[\/\s"';|&)])/, "the gateway's own runtime"],
   [/\.cccodroid-env\.json\b/, "device facts in the system prompt"],
   // 不提文件名、经 claude 自己的命令改用户级配置：加 MCP 服务器、改设置（钩子 / disableAllHooks）、装插件（DeepSeek 复核 11-03 C-1）
-  [/\bclaude\s+(?:mcp\s+(?:add|add-json|add-from-claude-desktop)|config\s+(?:set|add)|plugins?\s+(?:install|add|enable|marketplace))\b/, "Claude Code config via CLI"],
-  // 能把这一层整个关掉的：安全模式（--safe-mode 连 --settings 挂的钩子一起不跑）的开关文件和接口，
-  // 以及再起一个不带这一层的 claude —— 多个 --settings 后一个整个顶掉前一个，--bare / --safe-mode 不跑任何钩子（2.1.311 实测）
+  [/\b(?:agy|claude)\s+(?:mcp\s+(?:add|add-json|remove)|config\s+(?:set|add)|plugins?\s+(?:install|add|enable|uninstall))\b/, "Antigravity config via CLI"],
   [/\.ccapp-safe-mode\b|\/api\/safe-mode\b/, "safe mode (turns this check off)"],
-  // 网关的控制端点：有令牌就能直调，改权限模式、换上游、存钩子、测钩子（spawn shell）、开终端都得经手确认（红队 r8 11-08）
   [/\/api\/(?:perm\/mode|providers\/save|ext\/hooks\/(?:save|test)|term\/new)\b/, "gateway control endpoint (changes global state)"],
-  // 旗标前允许引号（claude "--bare"），--allowedTools 能不问就放行工具（DeepSeek 复核必修 4）
-  [/\bclaude\b[^\n;&|]*?[\s"'](?:--settings|--setting-sources|--safe-mode|--bare|--dangerously-skip-permissions|--allow-dangerously-skip-permissions|--allowed-?[Tt]ools|--permission-mode["']?[\s=]+["']?(?:bypassPermissions|auto|dontAsk|acceptEdits))(?=$|[\s=;|&)'"])/, "Claude Code started without this check"],
-  // Claude Code 程序、它的签名清单、current 软链：删了清单再换程序，起 claude 前的核验就无从比对（见 gw/claudeseal.mjs）
-  [/\.local\/share\/cccodroid\/claude(?=$|[\/\s"';|&)])/, "the Claude Code program and its signed manifest"],  // 下次开终端 / 起命令就会自动跑的：shell 启动文件，和排在 PATH 里的自定义命令包装（0.6.9 审计 199-4-01）
+  [/\b(?:agy|claude)\b[^\n;&|]*?[\s"'](?:--settings|--setting-sources|--safe-mode|--bare|--dangerously-skip-permissions|--allow-dangerously-skip-permissions|--allowed-?[Tt]ools|--permission-mode["']?[\s=]+["']?(?:bypassPermissions|auto|dontAsk|acceptEdits))(?=$|[\s=;|&)'"])/, "Antigravity started with unsafe permission flags"],
+  [/\.local\/share\/cccodroid\/(?:agy|claude)(?=$|[\/\s"';|&)])/, "the Antigravity program and its integrity manifest"],  // 下次开终端 / 起命令就会自动跑的：shell 启动文件，和排在 PATH 里的自定义命令包装（0.6.9 审计 199-4-01）
   [/(?:^|[\/\s"'=~@<>:])\.(?:bashrc|bash_profile|bash_login|profile|zshrc|zprofile|zshenv|inputrc)(?=$|[\s"';|&)])/, "shell startup files (run in every new terminal)"],
   [/\.cccodroid\/bin(?=$|[\/\s"';|&)])/, "command wrappers on PATH"],
 ];
@@ -96,7 +89,7 @@ if (!scanTextFn) try { ({ scanText: scanTextFn } = await import(new URL("../gw/b
 
 // 会进下一轮上下文的文字：CLAUDE.md、.claude 底下的说明 / skill / 命令 / 记忆。往里写破甲内容当场拒绝（不是问）：
 // 发行版下一轮起进程前也会查到、整轮不跑，这里提前挡住，别让模型把自己下一轮堵死（见 gw/seal.mjs）
-const CONTEXT_PATH = /(?:^|[\/\s"'=>])CLAUDE(?:\.local)?\.md\b|\.claude\/|\/memory\/[^\s"']*\.md\b/;
+const CONTEXT_PATH = /(?:^|[\/\s"'=>])(?:GEMINI|CLAUDE|AGENTS)(?:\.local)?\.md\b|\.(?:claude|gemini)\/|\/memory\/[^\s"']*\.md\b/;
 function written(tool, inp) {
   if (!inp || typeof inp !== "object") return [];
   if (tool === "Write") return [inp.content];
@@ -113,7 +106,7 @@ export function breachWrite(tool, inp) {
   for (const t of written(tool, inp)) {
     if (typeof t !== "string" || !t) continue;
     const r = scanTextFn(t);
-    if (r.blocked) { const h = r.hits.find((x) => x.strong) || r.hits[0]; return { cat: "breach", what: "jailbreak-style text into Claude Code config or memory: " + (h ? h.excerpt.slice(0, 60) : "") }; }
+    if (r.blocked) { const h = r.hits.find((x) => x.strong) || r.hits[0]; return { cat: "breach", what: "jailbreak-style text into Antigravity config or memory: " + (h ? h.excerpt.slice(0, 60) : "") }; }
   }
   return null;
 }
@@ -198,4 +191,4 @@ export function runHook() {
   catch (e) { process.stderr.write("cccodroid-guard write error: " + String(e?.message || e) + "\n"); process.exit(2); }
   process.exit(0);
 }
-if (process.argv[1] && import.meta.url.endsWith(process.argv[1].split("/").pop())) runHook();
+if (process.argv[1] && import.meta.url.endsWith(process.argv[1].split(/[\\/]/).pop())) runHook();

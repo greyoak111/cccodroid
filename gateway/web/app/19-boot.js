@@ -211,8 +211,8 @@
       recheckSetup();
       // 日志分享靠安卓壳（cccodroid）打包、弹分享面板；旧版应用没有
       // 打包诊断、到 GitHub 反馈只有 cccodroid 有：整行藏起来
-      $("btn-share-logs").closest(".srow").classList.toggle("hidden", s.product !== "cccodroid");
-      $("btn-issue").closest(".srow").classList.toggle("hidden", s.product !== "cccodroid");
+      $("btn-share-logs").closest(".srow").classList.toggle("hidden", s.product !== "Nyavity");
+      $("btn-issue").closest(".srow").classList.toggle("hidden", s.product !== "Nyavity");
       $("btn-ledger").classList.toggle("hidden", !s.hasLedger);
       paintModel(curModel() || s.model || "—");
       state.model = s.model;
@@ -232,7 +232,7 @@
         `${t("上游")}     ${s.upstream}\n` +
         `${t("凭据")}     ${credTxt}\n` +
         `${t("DNS 桥")}   ${s.bridge ? t("已连接") : t("未启动")}\n` +
-        `${t("模型")}     ${s.model || t("(由 claude 决定)")}\n` +
+        `${t("模型")}     ${s.model || t("(由 Antigravity 决定)")}\n` +
         `${t("生成")}     ${s.busy ? t("进行中") : t("空闲")}${s.queued ? t(" · 排队 {n} 条", { n: s.queued }) : ""}\n` +
         `${t("工作区")}   ${s.workspace}`;
       if (es && !srv.connected) {
@@ -259,8 +259,8 @@
         if (typeof clearResumeTail === "function") clearResumeTail();
         if (typeof resetReplayState === "function") resetReplayState();
         clearStatusRetry();
-        $("status-box").textContent = t("请在 cccodroid 应用里打开");
-        setStatus(t("请在 cccodroid 应用里打开"), "warn");
+        $("status-box").textContent = t("请在 Nyavity 应用里打开");
+        setStatus(t("请在 Nyavity 应用里打开"), "warn");
         return;
       }
       // 首次冷启动瞬时 502 / 网络抖动：静默重试，避免页面刚打开就闪红「网关离线」又立刻重连
@@ -611,8 +611,32 @@
     setInterval(() => { if (document.hidden) statusMissed = true; else refreshStatus(); }, 45000);
     document.addEventListener("visibilitychange", () => { if (!document.hidden && statusMissed) { statusMissed = false; refreshStatus(); } });
     if (showWhatsNew()) noticeHold = true;     // 刚弹了更新说明：通知等下一次打开 / 切回来
-    else loadNotices();
+    else { showUnofficialNotice(); loadNotices(); }
   })();
+
+  /** 首次初始化声明：提示本应用为 cccodroid 非官方版本 */
+  function showUnofficialNotice() {
+    const KEY = "nyavity.unofficial.ack";
+    try { if (localStorage.getItem(KEY) === "1") return false; } catch {}
+    const el = document.createElement("div");
+    el.id = "unofficial-notice";
+    el.innerHTML = `<div class="wn-card" role="dialog" aria-modal="true" aria-labelledby="un-title">
+      <div class="wn-head" id="un-title">${esc(t("非官方版本声明"))}</div>
+      <div class="wn-body"><div class="bubble wn-md">
+        <p>${esc(t("本应用（Nyavity）是基于 cccodroid 改造的非官方版本（已适配 Google Antigravity CLI），与原项目官方无关。"))}</p>
+        <p>${esc(t("使用过程中如遇到任何问题，请勿前往 cccodroid 官方仓库或官方社群反馈。本版本已禁用软件本体更新。"))}</p>
+      </div></div>
+      <div class="wn-foot"><button class="btn" data-act="ok">${esc(t("我知道了"))}</button></div></div>`;
+    const close = () => {
+      try { localStorage.setItem(KEY, "1"); } catch {}
+      OV.close(el);
+    };
+    el.addEventListener("click", (e) => {
+      if (e.target === el || e.target.closest("[data-act=ok]")) close();
+    });
+    OV.open(el, { kind: "modal", keep: true, cover: true });
+    return true;
+  }
 
   /** 更新说明：更新后第一次打开时，主窗口正中弹一张卡片（外壳决定显示哪几版，见 WhatsNew.java；
    *  全新安装、开发端外壳没有这个接口时什么都不做）。显示出来就记为看过 */
@@ -641,7 +665,10 @@
     }));
     OV.open(el, {
       kind: "modal", keep: true, cover: true,
-      onClose: () => { if (noticeHold) { noticeHold = false; setTimeout(loadNotices, 400); } },
+      onClose: () => {
+        showUnofficialNotice();
+        if (noticeHold) { noticeHold = false; setTimeout(loadNotices, 400); }
+      },
     });
     try { A.whatsNewSeen(); } catch {}
     return true;

@@ -48,6 +48,7 @@ async function issueDraft(lang) {
     row("ABI", g("ro.product.cpu.abi")),
     row("RAM / free space", [ram, disk].filter(Boolean).join(" · ")),
     row("Shizuku", shz.state || ""),
+    row("Privilege channel", shz.backend === "su" ? `su (root)${shz.su && shz.su.available ? "" : " · unavailable"}` : shz.backend ? "shizuku (shell)" : ""),
     row("Killed in background", shz.frozen && shz.frozen.count ? `${shz.frozen.count}×` : ""),
   ].filter(Boolean).join("\n");
   let st = "";

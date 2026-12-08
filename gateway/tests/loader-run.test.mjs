@@ -6,7 +6,7 @@ import os from "node:os";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
-import { claudeEnv, ensureLoaderBin, guardHooks, guardNodeCmd } from "../gw/claude.mjs";
+import { agyEnv, ensureLoaderBin, guardHooks, guardNodeCmd } from "../gw/agy.mjs";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "loader-run-cc-"));
@@ -34,7 +34,7 @@ test("ensureLoaderBin：仅在 CCAPP_EXEC=loader 且 libccrun.so 存在时生成
   assert.equal(got1, loaderBin);
   assert.equal(fs.readlinkSync(path.join(loaderBin, "bash")), fakeRun1);
   assert.equal(fs.readlinkSync(path.join(loaderBin, "xdg-open")), fakeRun1);
-  assert.equal(fs.readlinkSync(path.join(loaderBin, "gh")), fakeRun1);
+  if (process.platform !== "win32") assert.equal(fs.readlinkSync(path.join(loaderBin, "gh")), fakeRun1);
   assert.equal(fs.existsSync(path.join(loaderBin, "README.txt")), false, "非可执行文件不应放进 loader-bin");
   assert.equal(fs.existsSync(path.join(loaderBin, "subdir")), false, "子目录不应放进 loader-bin");
 
@@ -43,10 +43,11 @@ test("ensureLoaderBin：仅在 CCAPP_EXEC=loader 且 libccrun.so 存在时生成
     { extraDirs: [extraBin] }
   );
   assert.equal(got2, loaderBin);
-  assert.equal(fs.readlinkSync(path.join(loaderBin, "gh")), fakeRun2);
+  assert.equal(fs.readlinkSync(path.join(loaderBin, "bash")), fakeRun2);
+  if (process.platform !== "win32") assert.equal(fs.readlinkSync(path.join(loaderBin, "gh")), fakeRun2);
 });
 
-test("claudeEnv：loader 模式下把 loader-bin 挂到 PATH 首位，direct 模式保持原状", () => {
+test("agyEnv：loader 模式下把 loader-bin 挂到 PATH 首位，direct 模式保持原状", () => {
   const fakeRun = path.join(tmpDir, "libccrun-env.so");
   const loaderBin = path.join(tmpDir, "loader-bin-env");
   fs.writeFileSync(fakeRun, "#!/bin/sh\n", { mode: 0o755 });
@@ -60,12 +61,12 @@ test("claudeEnv：loader 模式下把 loader-bin 挂到 PATH 首位，direct 模
     process.env.CCAPP_EXEC = "direct";
     process.env.CCAPP_LOADER_RUN = fakeRun;
     process.env.CCAPP_LOADER_BIN = loaderBin;
-    const directEnv = claudeEnv();
-    assert.notEqual(directEnv.PATH.split(":")[0], loaderBin);
+    const directEnv = agyEnv();
+    assert.notEqual(directEnv.PATH.split(path.delimiter)[0], loaderBin);
 
     process.env.CCAPP_EXEC = "loader";
-    const loaderEnv = claudeEnv();
-    assert.equal(loaderEnv.PATH.split(":")[0], loaderBin);
+    const loaderEnv = agyEnv();
+    assert.equal(loaderEnv.PATH.split(path.delimiter)[0], loaderBin);
     assert.equal(loaderEnv.CCAPP_LOADER_BIN, loaderBin);
     assert.equal(loaderEnv.SHELL, path.join(loaderBin, "bash"), "loader 模式下 SHELL 应指向 loader-bin/bash 供 Go 子程序直调");
   } finally {

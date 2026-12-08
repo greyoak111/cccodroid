@@ -4,7 +4,7 @@ import path from "node:path";
 import { spawn, execFile } from "node:child_process";
 import crypto from "node:crypto";
 import { CFG, LIVE, LAST_LANG, PREFIX, log, tr, tz } from "./config.mjs";
-import { claudeEnv, killTree } from "./claude.mjs";
+import { agyEnv as claudeEnv, killTree } from "./agy.mjs";
 import { NEXT, readJsonObj, sendJson } from "./http.mjs";
 import { termEnv } from "./terminal.mjs";
 import { SKILLS_DIR, addMcp, removeMcp, skillMeta } from "./extensions.mjs";
@@ -719,6 +719,36 @@ export async function compRepair(id) {
   return x.job ? { ...x.r, done: x.job.promise.then(() => x.job.error || (x.job.cancelled ? tz("已取消") : "")) } : { ...x, done: Promise.resolve("") };
 }
 /** 起安装任务：起了返回 { r, job }，没起返回给界面的结果 */
+/** 将暂存树 usr/ 内的硬编码等长包名前缀替换为当前应用包名（symlinks + files），返回被改写过的相对路径集合。 */
+export async function relocateStageTree(usrDir, fromPrefix, toPrefix) {
+  const fromBuf = Buffer.from(fromPrefix), toBuf = Buffer.from(toPrefix);
+  const changed = new Set();
+  if (fromBuf.length !== toBuf.length || fromPrefix === toPrefix) return changed;
+  const walk = async (rel) => {
+    const dir = rel ? path.join(usrDir, rel) : usrDir;
+    for (const d of fs.readdirSync(dir, { withFileTypes: true })) {
+      await breathe();
+      const r = rel ? rel + "/" + d.name : d.name, p = path.join(usrDir, r);
+      if (d.isSymbolicLink()) {
+        const tgt = fs.readlinkSync(p);
+        if (tgt.includes(fromPrefix)) { fs.unlinkSync(p); fs.symlinkSync(tgt.replaceAll(fromPrefix, toPrefix), p); changed.add(r); }
+      } else if (d.isDirectory()) {
+        await walk(r);
+      } else if (d.isFile()) {
+        const b = fs.readFileSync(p);
+        let idx = b.indexOf(fromBuf);
+        if (idx >= 0) {
+          for (; idx >= 0; idx = b.indexOf(fromBuf, idx + fromBuf.length)) toBuf.copy(b, idx);
+          fs.writeFileSync(p, b);
+          changed.add(r);
+        }
+      }
+    }
+  };
+  await walk("");
+  return changed;
+}
+
 async function compStart(id) {
   if (!PREFIX) return { ok: false, message: "only available in cccodroid" };
   const cur = COMP_JOBS.get(id);
@@ -1201,6 +1231,24 @@ async function compRunInstall(id, b, job) {
     if (st.isSymbolicLink() || !st.isFile()) throw new Error(tz("组件包里的文件类型异常：{file}", { file: rel }));
     if (st.size !== Number(n) || (await sha256File(f, null, st.size)) !== h) throw new Error(tz("组件包里的文件校验不符：{file}", { file: rel }));
     job.done += st.size;
+  }
+  const curPkg = process.env.CCAPP_PKG || "ag.nyavity";
+  if (curPkg !== "cc.codroid" && Buffer.byteLength(curPkg) === 10) {
+    const compReloc = await relocateStageTree(path.join(tree, "usr"), "/data/data/cc.codroid/", `/data/data/${curPkg}/`);
+    if (compReloc.size) {
+      const mPath = path.join(tree, "usr", lx, "MANIFEST");
+      const out = [];
+      for (const l of fs.readFileSync(mPath, "utf8").split("\n")) {
+        const t = l.trim();
+        if (!t) continue;
+        const p = t.split(" "), rel = p.slice(2).join(" ");
+        if (compReloc.has(rel)) {
+          const rf = path.join(tree, "usr", rel);
+          out.push(`${await sha256File(rf)} ${fs.statSync(rf).size} ${rel}`);
+        } else out.push(t);
+      }
+      fs.writeFileSync(mPath, out.join("\n") + "\n");
+    }
   }
   // 下载、校验跨了很久：依赖的工具包模块这期间可能被卸了，搬进去之前再核一次（#134）
   // 剩下的窗口只有「核完到搬完」这几毫秒：模块和组件两个管理器之间没有锁，真要严丝合缝得加一把（DeepSeek 复核 11-04）

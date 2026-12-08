@@ -1,0 +1,9 @@
+# 行尾约束：这些文件会**原样装进 APK，并在 Android 上被直接执行**（shebang）。
+# Windows 上 core.autocrlf=true 的检出会把它们写成 CRLF，shebang 就成了 "#!/system/bin/sh\r"：
+# 内核 execve 找解释器时返回 ENOENT，报 "No such file or directory"。
+# 后果：agy 起不了浏览器 → 谷歌账号登录不了（只报 GEMINI_API_KEY 无效）；pkg / apt / 7z / priv /
+# enosys-run / xdg-open 这些垫片也全废。所以这几个目录里的文件在工作区一律 LF。
+android/assets/pre/**     text eol=lf
+android/assets/bin/**     text eol=lf
+android/assets/scripts/** text eol=lf
+scripts/*.sh              text eol=lf

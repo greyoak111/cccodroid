@@ -135,7 +135,7 @@ test("显式记录优先于推断；互指成环的记录会被断开", async ()
 
 test("网关：分叉时写显式记录，/api/lineage 的图里能看到（含回收站里的父会话）", async () => {
   const home = process.env.CCAPP_HOME;
-  const proj = path.join(home, ".claude", "projects", "-work");
+  const proj = path.join(home, ".gemini", "antigravity-cli", "conversations", "-work");
   fs.mkdirSync(proj, { recursive: true });
   const P = id();
   fs.writeFileSync(path.join(proj, P + ".jsonl"), chain(P, 3).map((l) => JSON.stringify(l)).join("\n") + "\n");
@@ -162,7 +162,7 @@ test("旧会话兼容：每章记下章首第一句提问；工具调用读过�
   const L = chain(S, 2);
   L.push({ type: "user", uuid: id(), sessionId: S, isCompactSummary: true, timestamp: iso(10), message: { role: "user", content: "摘要" } });
   L.push(...chain(S, 1, 12));
-  const read = { type: "assistant", uuid: id(), sessionId: S, timestamp: iso(15), message: { role: "assistant", content: [{ type: "tool_use", name: "Read", input: { file_path: `/x/.claude/projects/-w/${X}.jsonl` } }] } };
+  const read = { type: "assistant", uuid: id(), sessionId: S, timestamp: iso(15), message: { role: "assistant", content: [{ type: "tool_use", name: "Read", input: { file_path: `/x/.gemini/antigravity-cli/conversations/-w/${X}.jsonl` } }] } };
   L.push(read, { ...read, uuid: id(), timestamp: iso(16) });
   L.push({ type: "assistant", uuid: id(), sessionId: S, timestamp: iso(17), message: { role: "assistant", content: [{ type: "tool_use", name: "Bash", input: { command: `tail ${S}.jsonl` } }] } });
   const r = await scanSession(write(S, L));
@@ -184,7 +184,7 @@ test("旧会话兼容：每章记下章首第一句提问；工具调用读过�
 
 test("网关：图 v2 —— 章节题名（建档的 / 未建档用章首提问）、分叉后缀去掉、读记录的边、项目带", async () => {
   const home = process.env.CCAPP_HOME;
-  const proj = path.join(home, ".claude", "projects", "-v2");
+  const proj = path.join(home, ".gemini", "antigravity-cli", "conversations", "-v2");
   fs.mkdirSync(proj, { recursive: true });
   const A = id(), B = id();
   const LA = chain(A, 2);
@@ -245,7 +245,7 @@ test("增量：末尾是完整 JSON 但没有换行，也要收下（导入的�
 
 test("脉络：lineageForget 立刻落盘，重启后不会从旧缓存按旧 off 续读", async () => {
   const home = process.env.CCAPP_HOME;
-  const proj = path.join(home, ".claude", "projects", "-work-forget");
+  const proj = path.join(home, ".gemini", "antigravity-cli", "conversations", "-work-forget");
   fs.mkdirSync(proj, { recursive: true });
   const S = id();
   fs.writeFileSync(path.join(proj, S + ".jsonl"), chain(S, 2).map((l) => JSON.stringify(l)).join("\n") + "\n");

@@ -124,7 +124,7 @@
       const m = tag(err.message || "");
       // 分叉：交给 Claude 合并（它会先说明打算怎么做，冲突时会停下来问）。仓库用发起时的，不读当前面板
       if (a === "pull" && err.body && err.body.code === "diverged") {
-        if (confirm(m + "\n\n" + t("让 Claude 帮你把远端的提交合并进来？"))) {
+        if (confirm(m + "\n\n" + t("让 Antigravity 帮你把远端的提交合并进来？"))) {
           GIT_BUSY.delete(dir);
           if (GIT.dir === dir) closeGit();
           send(t("{root} 的当前分支和远端分叉了。请先 git fetch，说明两边各有哪些提交，然后把远端的提交合并进来（能变基就变基，有冲突先停下来问我），最后告诉我结果，不要推送。", { root: root || dir }));
@@ -170,7 +170,7 @@
         <textarea id="git-msg" placeholder="${esc(t("提交说明：这次改了什么（必填）"))}"></textarea>
         <div id="git-id" class="hidden"></div>
         <div class="row-actions"><button class="btn sm" id="git-do" ${n ? "" : "disabled"}>${t("提交选中的 {n} 个文件", { n })}</button>
-          <button class="btn ghost sm" id="git-ask">${t("让 Claude 写说明并提交")}</button></div>
+          <button class="btn ghost sm" id="git-ask">${t("让 Antigravity 写说明并提交")}</button></div>
       </div>`;
     const msgEl = box.querySelector("#git-msg");
     msgEl.value = GIT.msg || ""; GIT.msgRoot = GIT.dir;
@@ -1496,7 +1496,7 @@
         if (confirm(t("原文件已经不在了（被改名、移动或删除）。\n确定：按原来的名字另存一份\n取消：先不存，修改留在编辑器里"))) return vwSave(true);
         return;
       }
-      if (confirm(t("文件在你打开之后被改过了（可能是 Claude 改的）。\n确定：用你的版本覆盖\n取消：放弃你的修改，重新载入"))) return vwSave(true);
+      if (confirm(t("文件在你打开之后被改过了（可能是 Antigravity 改的）。\n确定：用你的版本覆盖\n取消：放弃你的修改，重新载入"))) return vwSave(true);
       VW.dirty = false;
       draftClear();
       return vwLoadText("edit");

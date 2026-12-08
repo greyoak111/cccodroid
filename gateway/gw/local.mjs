@@ -3,9 +3,9 @@ import path from "node:path";
 import { spawn, execFile } from "node:child_process";
 import { CFG, LIVE, HERE, PREFIX, log, tz } from "./config.mjs";
 import { SETTINGS, saveSettings } from "./settings-store.mjs";
-import { LLAMA_KEY_FILE, LLAMA_PORT } from "./providers.mjs";
+import { LLAMA_KEY, LLAMA_KEY_FILE, LLAMA_PORT } from "./providers.mjs";
 import { expireModelCache } from "./models.mjs";
-import { ensureShell, killTree } from "./claude.mjs";
+import { ensureShell, killTree } from "./agy.mjs";
 import { RUNS } from "./runs.mjs";
 import { NEXT, readBody, sendJson } from "./http.mjs";
 import { termEnv } from "./terminal.mjs";
@@ -559,9 +559,8 @@ function modelRemove(id) {
   expireModelCache();
 }
 
-// 配自定义模式的技能：随包带着，启动时装进 ~/.claude/skills（云端 Claude 读它帮用户配）。
-// 装过的文件里还留着托管标记才覆盖更新；用户删了标记就当是他自己的版本，不动
-const LOCAL_SKILL_FILE = path.join(CFG.home, ".claude", "skills", "local-model-mode", "SKILL.md");
+// 配自定义模式的技能：随包带着，启动时装进 ~/.gemini/skills。
+const LOCAL_SKILL_FILE = path.join(CFG.geminiDir || path.join(CFG.home, ".gemini"), "skills", "local-model-mode", "SKILL.md");
 function installLocalSkill() {
   try {
     const src = fs.readFileSync(path.join(HERE, "web", "skills", "local-model-mode", "SKILL.md"), "utf8");
@@ -579,13 +578,80 @@ if (PREFIX && LIVE) installLocalSkill();
 /** 把应用界面叫回前台。cccodroid 由 App 进程做（Shizuku 或通知）；开发端直接 priv am start */
 export function toFront(text) {
   if (PREFIX) return privCall({ op: "to_front", text }, 8000);
-  const pkg = process.env.CCAPP_PKG || "cc.codroid";
+  const pkg = process.env.CCAPP_PKG || "ag.nyavity";
   return new Promise((ok) => execFile("priv", [`am start --activity-reorder-to-front -n ${pkg}/.MainActivity`],
     { timeout: 8000, env: process.env }, (e) => ok(e ? { message: e.message.slice(0, 120) } : { via: "priv" })));
 }
 
 // ── 路由：/api/local /api/local /api/freeze /api/local/catalog /api/local/model ──
 export async function routeLocal(req, res, u, p) {
+  // ── Gemini v1beta -> llama-server OpenAI /v1/chat/completions adapter (for agy local mode) ──
+  if (req.method === "POST" && p.startsWith("/_local_gemini/v1beta/models/")) {
+    const raw = await readBody(req);
+    let body = {};
+    try { body = JSON.parse(raw || "{}"); } catch {}
+    const stream = p.includes(":streamGenerateContent");
+    const modelName = decodeURIComponent(p.slice("/_local_gemini/v1beta/models/".length).split(":")[0] || "") || LL.id || "local";
+    const msgs = [];
+    const sysText = (body.systemInstruction?.parts || []).map((x) => x.text || "").filter(Boolean).join("\n");
+    if (sysText) msgs.push({ role: "system", content: sysText });
+    for (const c of body.contents || []) {
+      const role = c.role === "model" ? "assistant" : "user";
+      const text = (c.parts || []).map((x) => x.text || "").filter(Boolean).join("\n");
+      if (text) msgs.push({ role, content: text });
+    }
+    try {
+      const up = await fetch(`http://127.0.0.1:${LLAMA_PORT}/v1/chat/completions`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Authorization: `Bearer ${LLAMA_KEY}` },
+        body: JSON.stringify({ model: modelName, messages: msgs, stream, ...(body.generationConfig?.temperature != null ? { temperature: body.generationConfig.temperature } : {}) }),
+      });
+      if (!up.ok) {
+        const errText = await up.text();
+        res.writeHead(up.status, { "Content-Type": "application/json" });
+        return res.end(JSON.stringify({ error: { code: up.status, message: errText } }));
+      }
+      if (!stream) {
+        const j = await up.json();
+        const text = j.choices?.[0]?.message?.content || "";
+        return sendJson(res, 200, {
+          candidates: [{ content: { role: "model", parts: [{ text }] }, finishReason: "STOP" }],
+          usageMetadata: { promptTokenCount: j.usage?.prompt_tokens || 0, candidatesTokenCount: j.usage?.completion_tokens || 0, totalTokenCount: j.usage?.total_tokens || 0 },
+        });
+      }
+      res.writeHead(200, { "Content-Type": "text/event-stream", "Cache-Control": "no-cache" });
+      let buf = "";
+      const reader = up.body.getReader();
+      const dec = new TextDecoder();
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        buf += dec.decode(value, { stream: true });
+        let nl;
+        while ((nl = buf.indexOf("\n")) >= 0) {
+          const line = buf.slice(0, nl).trim();
+          buf = buf.slice(nl + 1);
+          if (!line.startsWith("data:")) continue;
+          const payload = line.slice(5).trim();
+          if (payload === "[DONE]") continue;
+          try {
+            const j = JSON.parse(payload);
+            const ch = j.choices?.[0];
+            const deltaText = ch?.delta?.content || "";
+            const fin = ch?.finish_reason ? "STOP" : undefined;
+            const out = {
+              candidates: [{ content: { role: "model", parts: deltaText ? [{ text: deltaText }] : [] }, ...(fin ? { finishReason: fin } : {}) }],
+              ...(j.usage ? { usageMetadata: { promptTokenCount: j.usage.prompt_tokens || 0, candidatesTokenCount: j.usage.completion_tokens || 0, totalTokenCount: j.usage.total_tokens || 0 } } : {}),
+            };
+            res.write(`data: ${JSON.stringify(out)}\n\n`);
+          } catch {}
+        }
+      }
+      return res.end();
+    } catch (e) {
+      return sendJson(res, 502, { error: { code: 502, message: e.message } });
+    }
+  }
   // ── 端侧小模型：状态 / 切模式 / 停服务 ──
   if (req.method === "GET" && p === "/api/local") return sendJson(res, 200, llamaInfo());
   if (req.method === "POST" && p === "/api/local") {

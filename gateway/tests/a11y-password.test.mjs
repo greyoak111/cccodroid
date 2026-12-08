@@ -3,7 +3,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 
-const SRC = fs.readFileSync(new URL("../../android/java/cc/codroid/A11y.java", import.meta.url), "utf8");
+const SRC = fs.readFileSync(new URL("../../android/java/ag/nyavity/A11y.java", import.meta.url), "utf8");
 const body = (name) => {
   const i = SRC.indexOf(name);
   assert.ok(i >= 0, "找不到 " + name);

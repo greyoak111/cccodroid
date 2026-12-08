@@ -113,7 +113,7 @@ test("③ local.mjs ensureLlama：异模型并发请求在加载期/交接期报
   }
   const src = fs.readFileSync(new URL("../gw/local.mjs", import.meta.url), "utf8");
   assert.ok(!src.includes("li.dsh.claudecli"), "local.mjs 不应再残留 li.dsh.claudecli");
-  assert.ok(src.includes('process.env.CCAPP_PKG || "cc.codroid"'), "toFront 应支持 CCAPP_PKG 并默认 cc.codroid");
+  assert.ok(src.includes('process.env.CCAPP_PKG || "ag.nyavity"'), "toFront 应支持 CCAPP_PKG 并默认 ag.nyavity");
   assert.ok(src.includes("llStartingSig") && src.includes("llLeaseUntil"), "ensureLlama 应包含加载期与交接租约防抢占守卫");
 
   // 模拟已有运行中的 M1 且挂载了活动 run：请求 M2 应直接抛忙错而不杀 LL.child

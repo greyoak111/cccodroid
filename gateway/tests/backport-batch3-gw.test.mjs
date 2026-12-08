@@ -10,12 +10,6 @@ const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", ".
 const readRel = (rel) => fs.readFileSync(path.join(ROOT, rel), "utf8");
 
 test("S1..S5: pre-deletion salvage patches are present in cccodroid-only modules", () => {
-  // S1: ccverified.mjs uses fetchBufCapped with 2 MiB / 16 KiB caps
-  const ccv = readRel("gateway/gw/ccverified.mjs");
-  assert.match(ccv, /fetchBufCapped/);
-  assert.match(ccv, /2 << 20/);
-  assert.match(ccv, /16 << 10/);
-
   // S2: seal.mjs skips symlinks in mdUnder/userPluginFiles/pluginFiles and uses random hex tmp
   const seal = readRel("gateway/gw/seal.mjs");
   assert.match(seal, /lstatSync\(d\)\.isSymbolicLink\(\)/);
@@ -28,11 +22,9 @@ test("S1..S5: pre-deletion salvage patches are present in cccodroid-only modules
   assert.match(custom, /Math\.max\(\(st\.blocks \|\| 0\) \* 512, st\.size \|\| 0\)/);
   assert.match(custom, /treeUsage/);
 
-  // S4a & S4b: backfill.mjs and sessionops.mjs#rewindFiles pass UC_SEALED when sealed()
+  // S4: backfill.mjs passes UC_SEALED when sealed()
   const backfill = readRel("gateway/gw/backfill.mjs");
   assert.match(backfill, /ucPending\(sealed\(\)\s*\?\s*UC_SEALED\s*:\s*null\)/);
-  const sessops = readRel("gateway/gw/sessionops.mjs");
-  assert.match(sessops, /ucPending\(sealed\(\)\s*\?\s*UC_SEALED\s*:\s*null\)/);
 
   // S5: stream.mjs writes rate limits via writeAtomic
   const stream = readRel("gateway/gw/stream.mjs");
@@ -59,16 +51,15 @@ test("S3 behavioral: custom.mjs treeUsage accounts for logical size on sparse fi
   }
 });
 
-test("Group A security invariants: cc-seal, claudeseal, access, gwpin, projtrust, userconf, providers", () => {
+test("Group A security invariants: cc-seal, agyseal, access, gwpin, projtrust, userconf, providers", () => {
   const ccSeal = readRel("gateway/guard/cc-seal.mjs");
   assert.match(ccSeal, /const siblingHome = path\.basename\(HERE\) === "app" \? path\.resolve\(HERE, "\.\.", "home"\) : "";/);
   assert.match(ccSeal, /const home = deployedApp \? siblingHome :/);
   assert.match(ccSeal, /if \(cs\.ok !== true\) cs\.ok = false;/);
-  assert.ok(ccSeal.indexOf("versionOnly") < ccSeal.indexOf("if (cs.ok === false)"));
 
-  const claudeSeal = readRel("gateway/gw/claudeseal.mjs");
-  assert.match(claudeSeal, /if \(!ref\) return !DEPLOYED;/);
-  assert.match(claudeSeal, /if \(ref\.ok === false\) return false;/);
+  const agySeal = readRel("gateway/gw/agyseal.mjs");
+  assert.match(agySeal, /if \(!sealRaw\)/);
+  assert.match(agySeal, /tamperRecord\("agy"/);
 
   const access = readRel("gateway/gw/access.mjs");
   assert.match(access, /o !== `http:\/\/\$\{host\}`/);

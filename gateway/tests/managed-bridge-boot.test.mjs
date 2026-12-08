@@ -5,6 +5,7 @@ import fs from "node:fs";
 import path from "node:path";
 import net from "node:net";
 import { spawn } from "node:child_process";
+import { fileURLToPath } from "node:url";
 
 const delay = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -30,7 +31,7 @@ console.log(JSON.stringify(${JSON.stringify({ schema: 1, id: "openai-bridge", re
     CCAPP_WORKSPACE: path.join(root, "workspace"), CCAPP_LOG: path.join(root, "gateway.log") };
   delete env.CCAPP_TEST;
   delete env.NODE_TEST_CONTEXT;
-  const child = spawn(process.execPath, [new URL("../server.mjs", import.meta.url).pathname, String(port)], { env, stdio: ["ignore", "pipe", "pipe"] });
+  const child = spawn(process.execPath, [fileURLToPath(new URL("../server.mjs", import.meta.url)), String(port)], { env, stdio: ["ignore", "pipe", "pipe"] });
   let out = "";
   child.stdout.on("data", (d) => { out += d; });
   child.stderr.on("data", (d) => { out += d; });

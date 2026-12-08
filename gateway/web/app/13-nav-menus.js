@@ -197,10 +197,12 @@
   // ── 头像与昵称：只存本机。没设昵称时用登录邮箱 @ 前面那段，再没有就叫 cccodroid ──
   const PROF_KEY = "cc.profile";
   const profile = () => { try { return JSON.parse(localStorage.getItem(PROF_KEY)) || {}; } catch { return {}; } };
-  const profName = () => profile().name || (acctEmail ? acctEmail.split("@")[0] : "") || "cccodroid";
+  const profName = () => profile().name || acctDisplayName || (acctEmail ? acctEmail.split("@")[0] : "") || "Nyavity";
+  const validDataImg = (s) => typeof s === "string" && /^data:image\/[a-z+.-]+;base64,[A-Za-z0-9+\/=]+$/.test(s);
   function paintAv(el, p) {
     p = p || profile();
-    const av = typeof p.av === "string" && /^data:image\/[a-z+.-]+;base64,[A-Za-z0-9+\/=]+$/.test(p.av) ? p.av : "";   // 只认本机存的 data: 图片
+    // 自定义头像优先；未设置时回退到 Google 账号头像
+    const av = validDataImg(p.av) ? p.av : (validDataImg(acctAvatar) ? acctAvatar : "");
     el.style.backgroundImage = av ? `url("${av}")` : "";
     el.classList.toggle("img", !!av);
     el.textContent = av ? "" : (profName().trim()[0] || "C").toUpperCase();
@@ -239,13 +241,13 @@
     if (!s) return;
     paintAv($("acct-av"));
     $("acct-name").textContent = profName();
-    $("acct-sub").textContent = provName(s);
+    $("acct-sub").textContent = (s.keyMode === "login" && acctEmail) ? acctEmail : provName(s);
     paintProf();
     if (s.product) $("side-title").textContent = s.product;
     // 登录与否先用 /api/status 的 auth 定（退出登录后菜单马上换回「登录账户」）；
-    // 邮箱和额度再问 /api/login/status。问不出（unknown）时不动上次的判断（0.6.9 审计 195-G.3）
+    // 邮箱、头像、昵称和额度再问 /api/login/status。问不出（unknown）时不动上次的判断（0.6.9 审计 195-G.3）
     if (s.keyMode === "login" && s.auth && !s.auth.unknown) acctLogged = !!s.auth.loggedIn;
-    // 官方账户：名字换成登录邮箱（问一次，之后十分钟内沿用）
+    // 官方账户：名字/头像/邮箱从登录态同步（问一次，之后十分钟内沿用）
     if (s.keyMode === "login" && Date.now() - acctEmailAt > 600000) {
       acctEmailAt = Date.now();
       api("/api/login/status").then((st) => {
@@ -253,11 +255,16 @@
         if (!st) return;
         if (!st.unknown) acctLogged = !!st.loggedIn;   // 问不出时别把上次的「已登录」翻成未登录
         const em = st.loggedIn ? st.email || acctEmail : "";
-        if (em !== acctEmail || wk !== acctWeek) { acctEmail = em; acctWeek = wk; paintAcct(s); }
+        const nm = st.loggedIn ? st.name || acctDisplayName : "";
+        const av = st.loggedIn ? st.avatar || acctAvatar : "";
+        if (em !== acctEmail || nm !== acctDisplayName || av !== acctAvatar || wk !== acctWeek) {
+          acctEmail = em; acctDisplayName = nm; acctAvatar = av; acctWeek = wk;
+          paintAcct(s);
+        }
       }).catch(() => {});
     }
   }
-  var acctEmail = "", acctEmailAt = 0, acctWeek = null, acctLogged = null;
+  var acctEmail = "", acctDisplayName = "", acctAvatar = "", acctEmailAt = 0, acctWeek = null, acctLogged = null;
 
   // ── 弹出菜单（长按会话、账户行）：items 是 { label, icon, small, danger, fn } / "hr" / { head } ──
   function closeMenu() { OV.closeAll("menu"); }
@@ -526,15 +533,15 @@
       { label: t("帮助"), icon: PAGES.help.icon, fn: () => openPage("help") },
       { label: t("更新日志"), icon: PAGES.changelog.icon, fn: () => openPage("changelog") },
       { label: t("到 GitHub 反馈"), icon: SM.chat, fn: () => $("btn-issue").click() },
-      { label: t("交流与反馈"), icon: SM.people, fn: () => { openPage("help"); setTimeout(() => $("help-body").querySelector(".cm-box")?.scrollIntoView({ block: "center", behavior: "smooth" }), 400); } },
+      { label: t("交流与反馈"), icon: SM.people, fn: () => { const msg = t("本应用为 cccodroid 的非官方版本，请不要前往官方渠道反馈任何问题。已拒绝打开官方页面。"); toast(msg, true); alert(msg); } },
     ];
     // 官方账户：按实际登录状态给「退出登录」或「登录」（接口是官方账户 ≠ 已登录）；状态没问到时先不放
     if (st.keyMode === "login" && acctLogged) items.push("hr", { label: t("退出登录"), icon: SM.logout, danger: true, fn: async () => {
-      if (!confirm(t("退出这台设备上的 Claude 账户登录？"))) return;
+      if (!confirm(t("退出这台设备上的 Antigravity / Google 账户登录？"))) return;
       const r = await post("/api/login/logout").catch((e) => ({ ok: false, output: e.message }));
       toast(r.ok ? t("已退出登录") : t("退出失败：{msg}", { msg: r.output || r.message || "" }), !r.ok);
       // 立刻换成「登录账户」并同步清理额度与设置页卡片（0.6.9 审计 195-G.3）
-      if (r.ok) { acctLogged = false; acctEmail = ""; acctWeek = null; }
+      if (r.ok) { acctLogged = false; acctEmail = ""; acctDisplayName = ""; acctAvatar = ""; acctWeek = null; }
       acctEmailAt = 0;
       refreshStatus();
       if (r.ok) {

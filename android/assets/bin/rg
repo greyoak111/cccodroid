@@ -1,20 +1,10 @@
 #!/system/bin/sh
-# ripgrep 兜底：工具包「命令行增强」模块没装时，用 Claude Code 自带的那份（官方二进制里内置了 ripgrep，按 argv0=rg 进入）。
-# 为什么要它：claude 经 glibc 加载器运行，它找自带 ripgrep 用的是 /proc/self/exe —— 那是加载器本身，调起来什么也搜不到，
-# Grep / Glob 不报错、一律返回「没找到」（2.1.311 实测）。所以起 claude 时设了 USE_BUILTIN_RIPGREP=0 让它按 PATH 找 rg：
-# 装了模块用工具包的 rg（PATH 里排在前面），没装就落到这里。启动方式和 bin/claude 一样。
+# ripgrep 入口：优先使用工具包自带的 $PREFIX/bin/rg；缺失时提示安装命令行增强模块。
 if [ -f "$PREFIX/bin/rg" ]; then
   if [ "$CCAPP_EXEC" = "loader" ] && [ -z "$LD_PRELOAD" ] && [ -e /system/bin/linker64 ]; then
     exec /system/bin/linker64 "$PREFIX/bin/rg" "$@"
   fi
   exec "$PREFIX/bin/rg" "$@"
 fi
-CLAUDE_BIN="$HOME/.local/share/cccodroid/claude/current/claude"
-if [ -f "$CLAUDE_BIN" ]; then
-  unset LD_PRELOAD
-  PRE=${CCAPP_GLIBC_PRELOAD:-${CCAPP_CLAUDE_PRELOAD:-${CCAPP_NATIVE_LIB:-/nonexistent}/libccenosys.so}}
-  exec "${CCAPP_LD:-$PREFIX/glibc/lib/ld-linux-aarch64.so.1}" --library-path "$PREFIX/glibc/lib" ${PRE:+--preload "$PRE"} \
-    --argv0 rg "$CLAUDE_BIN" "$@"
-fi
-echo "rg: 未找到 ripgrep：工具包「命令行增强」未安装，且 Claude Code 自带的 rg 路径不存在。请到 扩展 → 工具包模块 安装「命令行增强」。" >&2
+echo "rg: 未找到 ripgrep：请到 扩展 → 工具包模块 安装「命令行增强」。" >&2
 exit 127

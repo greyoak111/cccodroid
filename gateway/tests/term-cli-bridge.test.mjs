@@ -153,9 +153,9 @@ test("四个终端包装脚本位于 assets/pre（PATH 最前，不被 pkg insta
 });
 
 test("Priv.java / DeviceTools.java / MainActivity.java 接线与安全边界守卫", () => {
-  const priv = fs.readFileSync(path.join(ROOT, "android/java/cc/codroid/Priv.java"), "utf8");
-  const dev = fs.readFileSync(path.join(ROOT, "android/java/cc/codroid/DeviceTools.java"), "utf8");
-  const main = fs.readFileSync(path.join(ROOT, "android/java/cc/codroid/MainActivity.java"), "utf8");
+  const priv = fs.readFileSync(path.join(ROOT, "android/java/ag/nyavity/Priv.java"), "utf8");
+  const dev = fs.readFileSync(path.join(ROOT, "android/java/ag/nyavity/DeviceTools.java"), "utf8");
+  const main = fs.readFileSync(path.join(ROOT, "android/java/ag/nyavity/MainActivity.java"), "utf8");
 
   // 三个 op 均强制前台确认（trustable=false），不依赖 AI 设备工具总开关
   assert.ok(priv.includes('case "open_url":'));

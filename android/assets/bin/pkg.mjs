@@ -104,7 +104,7 @@ function writeJson(f, v) {
   const tmp = path.join(dir, `.${path.basename(f)}.tmp-${process.pid}-${crypto.randomBytes(6).toString("hex")}`);
   let fd = null;
   try {
-    fd = fs.openSync(tmp, fs.constants.O_WRONLY | fs.constants.O_CREAT | fs.constants.O_EXCL | fs.constants.O_NOFOLLOW, 0o644);
+    fd = fs.openSync(tmp, fs.constants.O_WRONLY | fs.constants.O_CREAT | fs.constants.O_EXCL | (fs.constants.O_NOFOLLOW || 0), 0o644);
     fs.writeFileSync(fd, JSON.stringify(v, null, 1));
     fs.fsyncSync(fd);
     fs.closeSync(fd);
@@ -625,7 +625,7 @@ function mkdirInPrefix(dir) {
   REAL_PREFIX ||= fs.realpathSync(PREFIX);
   fs.mkdirSync(dir, { recursive: true });
   const real = fs.realpathSync(dir);
-  if (real !== REAL_PREFIX && !real.startsWith(REAL_PREFIX + "/")) throw new Error(`${path.relative(PREFIX, dir)} 经链接指到了前缀外面（${real}），不往里放文件`);
+  if (real !== REAL_PREFIX && !real.startsWith(REAL_PREFIX + path.sep)) throw new Error(`${path.relative(PREFIX, dir)} 经链接指到了前缀外面（${real}），不往里放文件`);
 }
 function placeOne(p, u, { auto, upgrade }, d) {
   const old = d.pkgs[p.name], mineBefore = new Set((old && old.files) || []);

@@ -74,9 +74,9 @@ test("常用指令：正文刚好 64 KB 也能存下、列表里看得见（#133
 
 test("脉络：扫描途中会话被 forget（移到项目等），旧扫描结果不写回（#133）", async () => {
   const fs = (await import("node:fs")).default, path = (await import("node:path")).default, crypto = (await import("node:crypto")).default;
-  const { CFG } = await import("../gw/config.mjs");
+  const { CFG, PATHS } = await import("../gw/config.mjs");
   const { lineageRefresh, lineageForget } = await import("../gw/lineage.mjs");
-  const proj = path.join(CFG.home, ".claude", "projects", "-work-race1104");
+  const proj = path.join(PATHS.projects, "-work-race1104");
   fs.mkdirSync(proj, { recursive: true });
   const S = crypto.randomUUID(), lines = [];
   let parent = null;

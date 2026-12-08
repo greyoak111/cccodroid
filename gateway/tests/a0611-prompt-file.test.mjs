@@ -8,9 +8,10 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import crypto from "node:crypto";
+import { createAcpMock } from "./fixtures/acp-mock.mjs";
 
 process.env.CCAPP_IDLE_CLOSE_MS = "800";
-process.env.ANTHROPIC_API_KEY = "fixture-only-do-not-forward";
+process.env.GEMINI_API_KEY = "fixture-only-do-not-forward";
 const home = process.env.CCAPP_HOME;
 const root = fs.mkdtempSync(path.join(process.env.CCAPP_WORKSPACE, "a0611-pf-"));
 const providerFile = path.join(home, "ccapp-providers.json");
@@ -19,34 +20,14 @@ const hadProviders = fs.existsSync(providerFile) ? fs.readFileSync(providerFile)
 fs.writeFileSync(providerFile, JSON.stringify({ active: PID, providers: {
   [PID]: { label: "Fixture", baseUrl: "https://fixture.example.invalid", apiKey: "fixture-only", authStyle: "bearer", defaultModel: "fixture-model", fallbackModels: [{ id: "fixture-model" }] },
 } }));
-const cli = path.join(root, "fake-cli.sh");
-const sh = fs.existsSync("/system/bin/sh") ? "/system/bin/sh" : "/bin/sh";
-const out = path.join(root, "out");
-const init = (s) => ({ type: "system", subtype: "init", session_id: s, model: "fixture-model", tools: [], permissionMode: "default" });
-const result = { type: "result", subtype: "success", is_error: false, num_turns: 1, result: "done", usage: { input_tokens: 1, output_tokens: 1 }, total_cost_usd: 0 };
-const emitLine = (o) => `printf '%s\\n' ${JSON.stringify(JSON.stringify(o)).replace(/\$/g, "\\$")}`;
-// 假 CLI：把参数逐行记下，两个提示文件趁还在拷一份，权限也记下
-fs.writeFileSync(cli, `#!${sh}
-mkdir -p ${out}
-: > ${out}/argv; prev=""
-for a in "$@"; do
-  printf '%s\\n' "$a" >> ${out}/argv
-  case "$prev" in
-    --append-system-prompt-file) cat "$a" > ${out}/main; ls -l "$a" > ${out}/main.ls; printf '%s' "$a" > ${out}/main.path ;;
-    --append-subagent-system-prompt-file) cat "$a" > ${out}/sub; printf '%s' "$a" > ${out}/sub.path ;;
-  esac
-  prev="$a"
-done
-${emitLine(init(crypto.randomUUID()))}
-${emitLine(result)}
-exit 0
-`, { mode: 0o700 });
-const previousPaths = { claude: PATHS.claude, loader: PATHS.loader, claudeLoader: PATHS.claudeLoader };
-PATHS.claude = process.execPath;
-PATHS.loader = PATHS.claudeLoader = cli;
+const mock = createAcpMock(root);
+mock.setScript({ sessionId: crypto.randomUUID(), turns: [[{ reply: { stopReason: "end_turn" } }]] });
+const previousPaths = { agy: PATHS.agy };
+PATHS.agy = mock.cli;
 const { startRun, promptFiles } = await import("../gw/run.mjs");
 const { onPublish } = await import("../gw/bus.mjs");
 const { sealed, _setSealed } = await import("../gw/edition.mjs");
+const { sealPrepare, sealCleanup } = await import("../gw/seal.mjs");
 const events = [];
 const off = onPublish((ev) => events.push(ev));
 const originalFetch = globalThis.fetch;
@@ -62,30 +43,49 @@ after(() => {
 });
 const endOf = (id) => events.find((e) => e.type === "run_end" && e.runId === id);
 async function until(f, ms = 15000) { const t = Date.now(); while (!f()) { if (Date.now() - t > ms) throw new Error("等不到"); await new Promise((r) => setTimeout(r, 30)); } }
-const rd = (n) => fs.readFileSync(path.join(out, n), "utf8");
 
 for (const seal of [true, false]) {
-  test(`${seal ? "发行版" : "开发版"}：系统提示走文件，命令行里没有规则块；文件 0600，一轮结束删掉`, async () => {
+  test(`${seal ? "发行版" : "开发版"}：系统提示不放命令行，通过 ACP _meta 安全传递；临时提示文件 0600 并在结束后删除`, async () => {
     _setSealed(seal);
-    fs.rmSync(out, { recursive: true, force: true });
+    mock.setScript({ sessionId: crypto.randomUUID(), turns: [[{ reply: { stopReason: "end_turn" } }]] });
     const id = "a0611-pf-" + (seal ? "s" : "d");
-    // 项目说明文件：发行版由封口回填成 ctx-*.md，和网关的提示合成同一个文件
-    fs.writeFileSync(path.join(root, "CLAUDE.md"), "项目说明：fixture-claude-md\n");
+    fs.writeFileSync(path.join(root, "GEMINI.md"), "项目说明：fixture-gemini-md\n");
     await startRun({ id, message: "fixture", cwd: root });
     await until(() => endOf(id));
-    const argv = rd("argv");
+    const rec = mock.readRecord();
+    assert.ok(rec, "ACP mock 应有调用记录");
+    const argv = rec.argv.join("\n");
     assert.doesNotMatch(argv, /反破甲规则块/);
-    assert.ok(!argv.split("\n").includes("--append-system-prompt"), "不该再有 --append-system-prompt");
-    assert.ok(!argv.split("\n").includes("--append-subagent-system-prompt"), "不该再有 --append-subagent-system-prompt");
-    assert.equal(argv.split("\n").filter((a) => a === "--append-system-prompt-file").length, 1, "只能有一个 --append-system-prompt-file");
-    const main = rd("main");
-    assert.match(main, /反破甲规则块/);
-    if (seal) assert.ok(main.indexOf("fixture-claude-md") >= 0 && main.indexOf("fixture-claude-md") < main.indexOf("反破甲规则块"), "说明文件在前、网关提示在后");
-    assert.match(rd("main.ls"), /^-rw-------/);
-    assert.match(rd("sub"), /反破甲规则块/);
-    await until(() => !fs.existsSync(rd("main.path")) && !fs.existsSync(rd("sub.path")), 5000);
+    assert.ok(!rec.argv.includes("--append-system-prompt"), "不该再有 --append-system-prompt");
+    assert.ok(!rec.argv.includes("--append-subagent-system-prompt"), "不该再有 --append-subagent-system-prompt");
+    const sessReq = rec.requests.find((r) => r.method === "session/new");
+    const appended = sessReq?.params?._meta?.antigravity?.systemPrompt?.append || "";
+    assert.match(appended, /反破甲规则块/);
+    if (seal) {
+      assert.ok(appended.indexOf("fixture-gemini-md") >= 0 && appended.indexOf("fixture-gemini-md") < appended.indexOf("反破甲规则块"), "说明文件在前、网关提示在后");
+    }
+    const cacheDir = path.join(home, ".cache");
+    const leftovers = fs.existsSync(cacheDir) ? fs.readdirSync(cacheDir).filter((n) => n.startsWith(`ctx-${id}-`)) : [];
+    assert.deepEqual(leftovers, [], "一轮结束临时提示文件应清理");
   });
 }
+
+test("sealPrepare 生成 0600 提示文件并在 sealCleanup 清理", () => {
+  _setSealed(true);
+  fs.writeFileSync(path.join(root, "GEMINI.md"), "说明A\n");
+  const prep = sealPrepare({ cwd: root, runId: "a0611-unit", outputStyle: "" });
+  const i = prep.args.indexOf("--append-system-prompt-file");
+  if (i >= 0) {
+    const f = prep.args[i + 1];
+    assert.ok(fs.existsSync(f));
+    if (process.platform !== "win32") assert.equal(fs.statSync(f).mode & 0o777, 0o600);
+  }
+  assert.match(prep.appendPrompt, /说明A/);
+  sealCleanup("a0611-unit");
+  const cacheDir = path.join(home, ".cache");
+  const left = fs.existsSync(cacheDir) ? fs.readdirSync(cacheDir).filter((n) => n.startsWith("ctx-a0611-unit-")) : [];
+  assert.deepEqual(left, []);
+});
 
 test("promptFiles：没有现成文件就新加一个；子代理提示单独一个文件；空的不加", () => {
   const a = ["-p"];

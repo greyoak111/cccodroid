@@ -2,8 +2,8 @@
 import "../gw/config.mjs";
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { cachedModels, inlineModels } from "../gw/models.mjs";
-import { claudeEnv, currentModelInfo } from "../gw/claude.mjs";
+import { cachedModels, inlineModels, currentModelInfo } from "../gw/models.mjs";
+import { agyEnv } from "../gw/agy.mjs";
 
 const data = (o) => "data:application/json," + encodeURIComponent(JSON.stringify(o));
 const P = (o) => ({ id: "custom-v0514", custom: true, explicit: true, baseUrl: "http://127.0.0.1:1", apiKey: "fixture-only", ...o });
@@ -15,7 +15,7 @@ test("内嵌清单本地解析：不发请求，冷缓存就拿得到窗口（#5
   try {
     const p = P({ modelsUrl: data({ data: [{ id: "big", context_window: 1048576 }, { id: "small", context_window: 131072 }] }) });
     assert.equal(currentModelInfo("big", p).context_window, 1048576);
-    assert.equal(claudeEnv({ model: "big", provider: p }).CLAUDE_CODE_MAX_CONTEXT_TOKENS, "1048576");
+    assert.equal(agyEnv({ model: "big", provider: p }).GEMINI_API_KEY, "fixture-only");
     assert.equal(cachedModels(p).length, 2);
     assert.equal(calls, 0);
   } finally { globalThis.fetch = real; }
@@ -24,7 +24,6 @@ test("内嵌清单本地解析：不发请求，冷缓存就拿得到窗口（#5
 test("清单里没有的型号不借第一项的窗口（#57）", () => {
   const p = P({ id: "custom-v0514b", modelsUrl: data({ data: [{ id: "big", context_window: 1048576 }] }) });
   assert.deepEqual(currentModelInfo("other", p), {});
-  assert.equal(claudeEnv({ model: "other", provider: p }).CLAUDE_CODE_MAX_CONTEXT_TOKENS, undefined);
 });
 
 test("内嵌清单：base64、非 JSON、过大、坏数据", () => {

@@ -8,7 +8,7 @@ import http from "node:http";
 import crypto from "node:crypto";
 
 const home = process.env.CCAPP_HOME;
-const proj = path.join(home, ".claude", "projects", "-v057");
+const proj = path.join(home, ".gemini", "antigravity-cli", "conversations", "-v057");
 fs.mkdirSync(proj, { recursive: true });
 
 // 会话里 texts 依次是用户说的话，每句后面跟一条回答
@@ -76,23 +76,24 @@ test("项目指令：读不了（不是「没有」）报 500，不当成空的�
   assert.equal(r.status, 200, await r.clone().text());
   const id = (await r.json()).project.id;
   let g = await (await go(`/api/projects/${id}/instr`)).json();
-  assert.deepEqual(g, { text: "", exists: false });
-  fs.mkdirSync(path.join(dir, "CLAUDE.md"));     // 不是普通文件：和没权限一样是「读不了」（v0513b 起不跟软链、不读目录，报 409）
+  assert.equal(g.text, "");
+  assert.equal(g.exists, false);
+  fs.mkdirSync(path.join(dir, "GEMINI.md"));     // 不是普通文件：和没权限一样是「读不了」（v0513b 起不跟软链、不读目录，报 409）
   const bad = await go(`/api/projects/${id}/instr`);
   assert.ok(bad.status >= 400 && bad.status !== 404, String(bad.status));
-  fs.rmdirSync(path.join(dir, "CLAUDE.md"));
+  fs.rmdirSync(path.join(dir, "GEMINI.md"));
   // 软链：读不出它指向的文件，保存也不会写穿过去（审查 v0513b 低-13）
   const target = path.join(process.env.CCAPP_HOME, "secret-target.json");
   fs.writeFileSync(target, "{\"k\":\"v\"}");
-  fs.symlinkSync(target, path.join(dir, "CLAUDE.md"));
+  fs.symlinkSync(target, path.join(dir, "GEMINI.md"));
   const viaLink = await go(`/api/projects/${id}/instr`);
   assert.equal(viaLink.status, 409);
   assert.ok(!(await viaLink.text()).includes("\"k\""));
   const put = await go(`/api/projects/${id}/instr`, { method: "PUT", body: JSON.stringify({ text: "盖掉" }) });
   assert.equal(put.status, 409);
   assert.equal(fs.readFileSync(target, "utf8"), "{\"k\":\"v\"}");
-  fs.rmSync(path.join(dir, "CLAUDE.md"));
-  fs.writeFileSync(path.join(dir, "CLAUDE.md"), "规矩\n");
+  fs.rmSync(path.join(dir, "GEMINI.md"));
+  fs.writeFileSync(path.join(dir, "GEMINI.md"), "规矩\n");
   g = await (await go(`/api/projects/${id}/instr`)).json();
   assert.equal(g.text, "规矩\n");
   await go(`/api/projects/${id}`, { method: "DELETE", body: "{}" });
@@ -111,7 +112,7 @@ test("新建项目预览：已有同名目录时给出 -2（E13）", async () =>
 });
 
 test("记账：账本读不了报错，不装成「没有记录」（D-07）", async () => {
-  const { readLedger } = await import("../gw/claude.mjs");
+  const { readLedger } = await import("../gw/agy.mjs");
   const old = process.env.CCAPP_LEDGER;
   const dir = fs.mkdtempSync(path.join(process.env.CCAPP_TMP || home, "ledger-"));
   try {

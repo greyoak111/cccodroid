@@ -115,7 +115,7 @@ test("链路①：updOnOpen() 处理 checking 补挂轮询、!checkedOnce 突破
 });
 
 test("链路①②③⑤⑥：关键接线与 Java/前端源码契约核验", () => {
-  const updater = readRepo("android/java/cc/codroid/Updater.java");
+  const updater = readRepo("android/java/ag/nyavity/Updater.java");
   assert.match(updater, /private volatile boolean checkedOnce;/);
   assert.doesNotMatch(updater, /if \(!checking && "unknown"\.equals\(app\.state\) && "unknown"\.equals\(claude\.state\)\) checkAsync\(true\);/);
   assert.match(updater, /\.put\("lastAutoCheck",\s*prefs\(\)\.getLong\("lastAutoCheck",\s*0\)\)/);
@@ -130,7 +130,7 @@ test("链路①②③⑤⑥：关键接线与 Java/前端源码契约核验", ()
   assert.match(devside, /lastAutoCheck:\s*0/);
   assert.match(devside, /if \(!manual\) devUpd\.lastAutoCheck = devUpd\.lastCheck;/);
 
-  const envJava = readRepo("android/java/cc/codroid/Env.java");
+  const envJava = readRepo("android/java/ag/nyavity/Env.java");
   assert.match(envJava, /e\.put\("CCAPP_APP_VERSION",\s*appVersion\)/);
 
   const notices = readRepo("gateway/gw/notices.mjs");

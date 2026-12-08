@@ -13,5 +13,6 @@ const EXECPATH_OPT = /^--require=\/[^\s"']+\/lib\/execpath\.cjs$/;
 export function componentEnv(home, prefix, src = process.env) {
   const env = Object.fromEntries(PASS.filter((k) => src[k]).map((k) => [k, src[k]]));
   if (EXECPATH_OPT.test(src.NODE_OPTIONS || "")) env.NODE_OPTIONS = src.NODE_OPTIONS;
-  return { ...env, HOME: home, PREFIX: prefix, PATH: [path.join(prefix, "bin"), "/system/bin", "/system/xbin"].join(":") };
+  const bin = String(prefix).startsWith("/") ? path.posix.join(prefix, "bin") : path.join(prefix, "bin");
+  return { ...env, HOME: home, PREFIX: prefix, PATH: [bin, "/system/bin", "/system/xbin"].join(":") };
 }

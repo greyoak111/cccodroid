@@ -32,7 +32,7 @@ test("新增符号链接：高，退出 1（审查 v0.5.20 10-001）", () => {
   assert.equal(r.code, 1);
 });
 
-test("新增可执行文件、把旧文件改成可执行：中", () => {
+test("新增可执行文件、把旧文件改成可执行：中", { skip: process.platform === "win32" }, () => {
   let r = scan(() => fs.writeFileSync(path.join(repo, "helpers/hello.sh"), "echo hi\n", { mode: 0o755 }));
   assert.match(r.out, /新增可执行文件/);
   assert.equal(r.code, 0);
@@ -40,7 +40,7 @@ test("新增可执行文件、把旧文件改成可执行：中", () => {
   assert.match(r.out, /改成了可执行/);
 });
 
-test("改可执行文件的内容：中；删掉符号链接、可执行文件：不报（复核 0601）", () => {
+test("改可执行文件的内容：中；删掉符号链接、可执行文件：不报（复核 0601）", { skip: process.platform === "win32" }, () => {
   // 先在基线上放一个可执行文件和一个符号链接
   git("checkout", "-q", "-B", "base2", base);
   fs.writeFileSync(path.join(repo, "helpers/run.sh"), "echo 1\n", { mode: 0o755 });

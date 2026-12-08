@@ -8,7 +8,7 @@ import { LAST_LANG, log } from "./config.mjs";
 import { SETTINGS } from "./settings-store.mjs";
 import { PROVIDER } from "./providers.mjs";
 import { cachedModels, isLoginMode } from "./models.mjs";
-import { ensureBridge } from "./claude.mjs";
+import { ensureBridge } from "./agy.mjs";
 import { NAMES, findSessionFile } from "./sessions.mjs";
 import { lineageRecord } from "./lineage.mjs";
 import { archiveDb } from "./archive-store.mjs";

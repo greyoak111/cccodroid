@@ -9,8 +9,8 @@ import { ensureManagedBridge, retireManagedBridge, warmManagedBridge } from "../
 import { guardRegistryFlock, registryFlockFixture } from "./fixtures/registry-flock.mjs";
 
 // 用确定的假值验证环境隔离；不读取或转发调用者的任何真实凭据。
-process.env.ANTHROPIC_API_KEY = "fixture-only-do-not-forward";
-process.env.ANTHROPIC_AUTH_TOKEN = "fixture-only-do-not-forward";
+process.env.GEMINI_API_KEY = "fixture-only-do-not-forward";
+process.env.GOOGLE_API_KEY = "fixture-only-do-not-forward";
 process.env.CCAPP_RUN = "fixture-only-do-not-forward";
 const home = process.env.CCAPP_HOME, prefix = process.env.CCAPP_PREFIX;
 const root = fs.mkdtempSync(path.join(process.env.CCAPP_WORKSPACE, "managed-"));
@@ -36,7 +36,7 @@ async function within(work, ms, message) {
 }
 const fixtureSource = `const fs=require('node:fs'),path=require('node:path'),{spawn}=require('node:child_process');
 const args=process.argv.slice(2),dir=args[args.indexOf('--dir')+1],endpoint=args[args.indexOf('--endpoint')+1],instanceId=args[args.indexOf('--instance')+1];
-fs.appendFileSync(path.join(dir,'calls'),JSON.stringify({command:args[0],apiInEnv:!!process.env.ANTHROPIC_API_KEY||!!process.env.ANTHROPIC_AUTH_TOKEN,ccappRun:!!process.env.CCAPP_RUN})+'\\n');
+fs.appendFileSync(path.join(dir,'calls'),JSON.stringify({command:args[0],apiInEnv:!!process.env.GEMINI_API_KEY||!!process.env.GOOGLE_API_KEY,ccappRun:!!process.env.CCAPP_RUN})+'\\n');
 const mode=fs.readFileSync(path.join(dir,'mode'),'utf8');
 if(args[0]==='ensure'){
   fs.writeFileSync(path.join(dir,'launcher.pid'),String(process.pid));
@@ -287,11 +287,20 @@ for (const [name, corrupt] of [
 ]) test(`fallback ${name}快照读取后被合法新实例替换：只保留新注册、不执行任何目录`, async (t) => {
   const f = fixture(), replacement = replacementFixture(f);
   corrupt(f);
-  const close = fs.closeSync;
+  const close = fs.closeSync, open = fs.openSync;
+  const fds = new Map();
   let replaced = false;
+  const openHook = t.mock.method(fs, "openSync", function (file, ...rest) {
+    const fd = Reflect.apply(open, fs, [file, ...rest]);
+    fds.set(fd, String(file));
+    return fd;
+  });
   const hook = t.mock.method(fs, "closeSync", function (fd) {
-    let target;
-    try { target = fs.readlinkSync(`/proc/self/fd/${fd}`); } catch {}
+    let target = fds.get(fd);
+    fds.delete(fd);
+    if (!target || target.startsWith("/proc/")) {
+      try { target = fs.readlinkSync(`/proc/self/fd/${fd}`); } catch {}
+    }
     const result = Reflect.apply(close, fs, [fd]);
     if (!replaced && target === reg) {
       // 确定发生在原文件 snapshot 读取结束后，不依赖定时或调度竞争。
@@ -302,7 +311,7 @@ for (const [name, corrupt] of [
   });
   let result;
   try { result = await retireManagedBridge("openai-bridge"); }
-  finally { hook.mock.restore(); }
+  finally { hook.mock.restore(); openHook.mock.restore(); }
   assert.equal(replaced, true, "必须实际触发旧注册读取后的替换窗口");
   assert.equal(typeof result, "boolean");
   assert.deepEqual(f.calls(), []);

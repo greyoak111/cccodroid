@@ -85,8 +85,8 @@ test("status 暴露真实登录态字段（195-G.3）", async () => {
   assert.ok("auth" in res.body);
 });
 
-test("claude --version 不走封口（195-M.4）", () => {
+test("agy --version 不走封口（195-M.4）", () => {
   assert.deepEqual(sealArgv(["--version"]), ["--version"]);
-  // 开会话的照旧封口
-  assert.ok(sealArgv(["-p", "hi"]).includes("--setting-sources"));
+  // 开会话时剥离用户注入的 --setting-sources / --settings
+  assert.deepEqual(sealArgv(["-p", "--setting-sources", "user", "hi"]), ["-p", "hi"]);
 });

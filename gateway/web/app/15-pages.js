@@ -271,7 +271,9 @@
       const a = e.target.closest(".cm-links a");
       if (a) {
         e.preventDefault();
-        if (window.CCApp && CCApp.openUrl) CCApp.openUrl(a.href); else window.open(a.href, "_blank", "noopener");
+        const msg = t("本应用为 cccodroid 的非官方版本，请不要前往官方渠道反馈任何问题。已拒绝打开官方页面。");
+        toast(msg, true);
+        alert(msg);
       }
     });
   }

@@ -1,6 +1,6 @@
 // ── 项目 ──────────────────────────────────────────────────────────────
-// 一个项目 = 一个工作目录 + 自己的指令（目录里的 CLAUDE.md）+ 默认型号 / 思考强度 / 权限模式。
-// 项目里开的对话 cwd 就是项目目录（claude 按 cwd 把会话记录放进 ~/.claude/projects/<目录名>/），
+// 一个项目 = 一个工作目录 + 自己的指令（目录里的 GEMINI.md / AGENTS.md / CLAUDE.md）+ 默认型号 / 思考强度 / 权限模式。
+// 项目里开的对话 cwd 就是项目目录，
 // 所以「哪些对话属于这个项目」直接看会话的 cwd，不另记一份映射。
 // 清单存在 home/ccapp-projects.json；目录本身不归我们管，删项目默认只删清单里这一条。
 import fs from "node:fs";
@@ -12,7 +12,7 @@ import { dec, fileKind, NEXT, readJsonObj, sendJson } from "./http.mjs";
 import { PEEK_CACHE, findSessionFile, isSessionRewinding, listSessions, peekSession } from "./sessions.mjs";
 import { trashSession } from "./sessionops.mjs";
 import { termEnv } from "./terminal.mjs";
-import { killTree } from "./claude.mjs";
+import { killTree } from "./agy.mjs";
 import { runOfSession } from "./runs.mjs";
 import { checkSession, resealAfterEdit } from "./integrity.mjs";
 import { rewriteLines } from "./bigfile.mjs";
@@ -53,7 +53,7 @@ export function projectOfDir(dir) {
   let best = null;
   for (const p of PROJECTS) {
     const r = real(p.path);
-    if ((d === r || d.startsWith(r + "/")) && (!best || r.length > real(best.path).length)) best = p;
+    if ((d === r || d.startsWith(r + "/") || d.startsWith(r + "\\")) && (!best || r.length > real(best.path).length)) best = p;
   }
   return best;
 }
@@ -82,7 +82,7 @@ function listProjects() {
   const sess = listSessions(5000);
   return PROJECTS.map((p) => {
     const r = real(p.path);
-    const mine = sess.filter((s) => s.cwd && (real(s.cwd) === r || real(s.cwd).startsWith(r + "/")));
+    const mine = sess.filter((s) => s.cwd && (real(s.cwd) === r || real(s.cwd).startsWith(r + "/") || real(s.cwd).startsWith(r + "\\")));
     return {
       ...p,
       exists: isDir(p.path),
@@ -352,17 +352,17 @@ export async function routeProjects(req, res, u, p) {
     }
     if (PROJECTS.some((x) => real(x.path) === real(dir))) return sendJson(res, 409, { error: tz("这个目录已经是一个项目了") });
     const instr = String(b.instr || "").trim();
-    const claudeMd = path.join(dir, "CLAUDE.md");
-    let claudeMdMissing = false;
-    try { fs.lstatSync(claudeMd); } catch (e) { claudeMdMissing = e.code === "ENOENT"; }
+    const instrFile = path.join(dir, "GEMINI.md");
+    let instrMissing = false;
+    try { fs.lstatSync(instrFile); } catch (e) { instrMissing = e.code === "ENOENT"; }
     // 悬空软链 existsSync 也是 false，但写下去会跟链在项目外创建文件：只认 lstat 真不存在
-    if (instr && claudeMdMissing) fs.writeFileSync(claudeMd, instr + "\n", { flag: "wx" });
+    if (instr && instrMissing) fs.writeFileSync(instrFile, instr + "\n", { flag: "wx" });
     const proj = { id: newId(), name, path: real(dir), color: PROJ_COLORS[PROJECTS.length % PROJ_COLORS.length], model: "", effort: "", perm: "", created: Date.now() };
     PROJECTS.push(proj);
     if (!save()) { PROJECTS = PROJECTS.filter((x) => x !== proj); return sendJson(res, 500, SAVE_FAIL()); }
     log(`📁 新项目「${name}」 ${proj.path}`);
-    // 选了已有目录、里面本来就有 CLAUDE.md：填的指令没写进去，要说一声（0.6.9 审计 195-K.4）
-    return sendJson(res, 200, { ok: true, project: proj, ...(instr && !claudeMdMissing ? { instrSkipped: true } : {}) });
+    // 选了已有目录、里面本来就有 GEMINI.md：填的指令没写进去，要说一声（0.6.9 审计 195-K.4）
+    return sendJson(res, 200, { ok: true, project: proj, ...(instr && !instrMissing ? { instrSkipped: true } : {}) });
   }
 
   const m = p.match(/^\/api\/projects\/([^/]+)(\/[a-z]+)?$/);
@@ -374,7 +374,7 @@ export async function routeProjects(req, res, u, p) {
   if (!sub && req.method === "GET") {
     const one = listProjects().find((x) => x.id === proj.id);
     const r = real(proj.path);
-    const sessions = listSessions(5000).filter((s) => s.cwd && (real(s.cwd) === r || real(s.cwd).startsWith(r + "/")))
+    const sessions = listSessions(5000).filter((s) => s.cwd && (real(s.cwd) === r || real(s.cwd).startsWith(r + "/") || real(s.cwd).startsWith(r + "\\")))
       .map((s) => ({ id: s.id, title: s.title, mtime: s.mtime, pinned: s.pinned }));
     return sendJson(res, 200, { project: one, sessions, files: topFiles(proj), mcp: projectMcp(proj),
       memory: memoryEntries(proj) });
@@ -402,7 +402,7 @@ export async function routeProjects(req, res, u, p) {
         // 应用数据根和它的别名都没进表，能递归删掉 shared_prefs 甚至整个 home（0.6.9 审计 P0-2）
         if (isProtectedRoot(r))
           return sendJson(res, 400, { error: tz("这个目录不能删") });
-        const inDir = (s) => s.cwd && (real(s.cwd) === r || real(s.cwd).startsWith(r + "/"));
+        const inDir = (s) => s.cwd && (real(s.cwd) === r || real(s.cwd).startsWith(r + "/") || real(s.cwd).startsWith(r + "\\"));
         // 有会话正在这个目录里跑或回退：先别删（目录删了它还在往里写，对话也收不进回收站）
         if (listSessions(5000).some((s) => inDir(s) && (runOfSession(s.id) || isSessionRewinding(s.id)))) return sendJson(res, 409, { error: "busy", message: tz("这个项目里有会话正在生成，等它结束再删。") });
         // 删目录前先把对话收进回收站（可恢复）。有一条没收进去就不删目录：以前吞掉错误照删（0.6.9 审计 195 第二批 R2/R5）。
@@ -424,37 +424,40 @@ export async function routeProjects(req, res, u, p) {
       return sendJson(res, 200, { ok: true });
     } finally { DELETING_PROJS.delete(proj.id); }
   }
-  // 指令 = 项目目录里的 CLAUDE.md。读写都不跟软链：克隆来的仓库可以把它做成指向密钥文件 / 设置文件的软链，
-  // 读出来就进了界面，保存就把那个文件盖掉（审查 v0513b 低-13）
+  // 指令 = 项目目录里的 GEMINI.md（读时兼容 AGENTS.md / CLAUDE.md）。读写都不跟软链
   if (sub === "/instr") {
-    const f = path.join(proj.path, "CLAUDE.md");
+    const primary = path.join(proj.path, "GEMINI.md");
     const NOFOLLOW = fs.constants.O_NOFOLLOW || 0;
-    let lst = null; try { lst = fs.lstatSync(f); } catch {}
-    if (lst && !lst.isFile()) return sendJson(res, 409, { message: tz("这个项目的 CLAUDE.md 不是普通文件（可能是软链接），不在这里读写") });
     if (req.method === "GET") {
+      let f = primary, lst = null;
+      for (const name of ["GEMINI.md", "AGENTS.md", "CLAUDE.md"]) {
+        const cand = path.join(proj.path, name);
+        try { lst = fs.lstatSync(cand); f = cand; break; } catch {}
+      }
+      if (lst && !lst.isFile()) return sendJson(res, 409, { message: tz("这个项目的 {file} 不是普通文件（可能是软链接），不在这里读写", { file: path.basename(f) }) });
       // 只有「文件不存在」才算空：没权限、读错了要报出来，前端据此只读，免得一保存把原文盖掉（审查 #52 E06）
-      if (lst && lst.size > 4 << 20) return sendJson(res, 413, { message: tz("CLAUDE.md 太大了（超过 4 MB）") });
+      if (lst && lst.size > 4 << 20) return sendJson(res, 413, { message: tz("{file} 太大了（超过 4 MB）", { file: path.basename(f) }) });
       let fd;
       try {
         fd = fs.openSync(f, fs.constants.O_RDONLY | NOFOLLOW | (fs.constants.O_NONBLOCK || 0));
         const fst = fs.fstatSync(fd);
-        if (!fst.isFile()) return sendJson(res, 409, { message: tz("这个项目的 CLAUDE.md 不是普通文件（可能是软链接），不在这里读写") });
-        if (fst.size > (4 << 20)) return sendJson(res, 413, { message: tz("CLAUDE.md 太大了（超过 4 MB）") });
-        return sendJson(res, 200, { text: fs.readFileSync(fd, "utf8"), exists: true });
+        if (!fst.isFile()) return sendJson(res, 409, { message: tz("这个项目的 {file} 不是普通文件（可能是软链接），不在这里读写", { file: path.basename(f) }) });
+        if (fst.size > (4 << 20)) return sendJson(res, 413, { message: tz("{file} 太大了（超过 4 MB）", { file: path.basename(f) }) });
+        return sendJson(res, 200, { text: fs.readFileSync(fd, "utf8"), exists: true, file: path.basename(f) });
       }
-      catch (e) { return e.code === "ENOENT" ? sendJson(res, 200, { text: "", exists: false }) : sendJson(res, 500, { message: e.code || e.message }); }
+      catch (e) { return e.code === "ENOENT" ? sendJson(res, 200, { text: "", exists: false, file: "GEMINI.md" }) : sendJson(res, 500, { message: e.code || e.message }); }
       finally { if (fd != null) fs.closeSync(fd); }
     }
     if (req.method === "PUT") {
+      let lst = null; try { lst = fs.lstatSync(primary); } catch {}
+      if (lst && !lst.isFile()) return sendJson(res, 409, { message: tz("这个项目的 GEMINI.md 不是普通文件（可能是软链接），不在这里读写") });
       const b = await readJsonObj(req, res);
       if (!b) return;
       const text = String(b.text || "");
       if (!text.trim()) {
-        try { fs.rmSync(f, { force: true }); } catch (e) { return sendJson(res, 500, { message: e.code || e.message }); }
+        try { fs.rmSync(primary, { force: true }); } catch (e) { return sendJson(res, 500, { message: e.code || e.message }); }
       } else {
-        // 先写同目录临时文件、fsync 再换名（files.mjs 的 writeNoFollow，也不跟软链）：以前 O_TRUNC 先把原文截成 0，
-        // 写到一半满盘 / 被杀就只剩空文件或半截（0.6.9 审计 P1-7）
-        try { writeNoFollow(f, text.endsWith("\n") ? text : text + "\n"); }
+        try { writeNoFollow(primary, text.endsWith("\n") ? text : text + "\n"); }
         catch (e) { return sendJson(res, e.code === "ELOOP" ? 409 : 500, { message: e.code || e.message }); }
       }
       return sendJson(res, 200, { ok: true });

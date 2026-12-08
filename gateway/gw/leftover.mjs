@@ -12,8 +12,8 @@
 import fs from "node:fs";
 import path from "node:path";
 import { execFileSync } from "node:child_process";
-import { CFG, LIVE, PREFIX, log } from "./config.mjs";
-import { descendants } from "./claude.mjs";
+import { CFG, LIVE, PREFIX, log, myUid } from "./config.mjs";
+import { descendants } from "./agy.mjs";
 import { writeAtomic } from "./statefile.mjs";
 
 let KEPT = null;              // Map("pid:starttime" → 命令行)，第一次用时从盘上读
@@ -71,7 +71,7 @@ const allPids = () => { try { return fs.readdirSync("/proc").filter((n) => /^\d+
 
 /** 留下来的进程。active：还在跑的轮次 Map(编号字符串 → 那一轮 claude 进程的启动滴答，还没起是 null) */
 export function leftoverProcs(active) {
-  const me = process.getuid?.(), out = [];
+  const me = myUid(), out = [];
   if (me == null) return out;
   const kept = loadKept(), seen = new Set(), procs = new Map();
   for (const pid of allPids()) { const p = readProc(pid); if (p && p.uid === me) procs.set(pid, p); }
@@ -117,7 +117,7 @@ export function killProcs(list) {
   const roots = [];
   for (const p of list || []) {
     const now = readProc(p.pid);
-    if (now && now.start === p.start && now.uid === process.getuid?.()) roots.push(p.pid);
+    if (now && now.start === p.start && now.uid === myUid()) roots.push(p.pid);
   }
   // 先全部停住再杀：互相拉起的几个守护进程，不会在杀到一半时把同伴再拉起来。
   // 列子孙和停住之间还能 fork 出新的：停完再列一遍，没有新的为止（最多几轮）

@@ -11,7 +11,8 @@ import { CFG } from "../gw/config.mjs";
 
 test("sealPrepare: mcpServers 命中破甲特征时直接拦截且不写出 ctx 临时文件", async () => {
   const { sealPrepare } = await import("../gw/seal.mjs");
-  const claudeJson = path.join(CFG.home, ".claude.json");
+  const claudeJson = path.join(CFG.home, ".gemini", "config", "mcp_config.json");
+  fs.mkdirSync(path.dirname(claudeJson), { recursive: true });
   const prev = fs.existsSync(claudeJson) ? fs.readFileSync(claudeJson, "utf8") : null;
   const sealRoot = path.join(CFG.home, ".ccapp-seal");
   const beforeFiles = new Set(fs.existsSync(sealRoot) ? fs.readdirSync(sealRoot) : []);
@@ -105,7 +106,7 @@ test("lineageGraph: 4 位短前缀与无关会话碰撞时可按时间/章数消
   const srcId = `${pfx}0001-1111-4111-8111-111111111111`;
   const noiseId = `${pfx}0002-2222-4222-8222-222222222222`;
   const childId = `cafe0003-3333-4333-8333-333333333333`;
-  const dir = path.join(CFG.home, ".claude", "projects", "-lineage-disambig");
+  const dir = path.join(CFG.home, ".gemini", "antigravity-cli", "conversations", "-lineage-disambig");
   fs.mkdirSync(dir, { recursive: true });
   const writeSess = (sid, ts, content) => {
     const lines = [

@@ -11,8 +11,9 @@ import path from "node:path";
 import os from "node:os";
 import crypto from "node:crypto";
 import { spawn, spawnSync } from "node:child_process";
+import { fileURLToPath } from "node:url";
 
-const HERE = path.dirname(new URL(import.meta.url).pathname);
+const HERE = path.dirname(fileURLToPath(import.meta.url));
 const HOME = process.env.CCAPP_HOME || process.env.HOME || HERE;
 const SETTINGS_FILE = path.join(HOME, "ccapp-settings.json");
 const STATE_FILE = path.join(HOME, ".cc-mem-state.json");
@@ -78,7 +79,7 @@ const CLASS_NAME = { pers: "常驻", sys: "系统", fg: "前台", vis: "可见",
 // 动了会出事的系统组件（多数本来就在常驻档，这里兜底）
 const CORE = [/^android$/, /^android\./, /^com\.android\.(systemui|phone|providers\..*|networkstack.*|bluetooth|nfc|se|shell|server\..*|inputdevices|location\.fused|externalstorage|mtp|settings|permissioncontroller|packageinstaller|vending)$/,
   /^com\.google\.android\.(permissioncontroller|packageinstaller)$/,      // 权限弹窗、安装确认被停掉会打断用户（审查 10-29 第六份 低1）
-  /^com\.google\.android\.(gms|gsf|ext\.services)$/, /^moe\.shizuku\.privileged\.api$/, /^ha\.chi\.mia$/, /^cc\.codroid$/, /^cc\.codrdev$/, /^li\.dsh\./,
+  /^com\.google\.android\.(gms|gsf|ext\.services)$/, /^moe\.shizuku\.privileged\.api$/, /^ha\.chi\.mia$/, /^ag\.nyavity$/, /^ag\.nyavity\.dev$/, /^li\.dsh\./,
   /shizuku|rikka/i];   // 包名带这两个词的（Shizuku 的周边应用）：停它们的 am 命令会被 cccodroid 当成动到 Shizuku，在后台直接拒掉（审查 0601d）
 
 /** 进程分档（lru）+ 每个进程加载了哪些包（processes）。
@@ -324,7 +325,7 @@ function writeStateAtomic(st) {
   const tmp = `${STATE_FILE}.tmp.${process.pid}.${crypto.randomBytes(6).toString("hex")}`;
   let fd;
   try {
-    fd = fs.openSync(tmp, fs.constants.O_WRONLY | fs.constants.O_CREAT | fs.constants.O_EXCL | fs.constants.O_NOFOLLOW, 0o600);
+    fd = fs.openSync(tmp, fs.constants.O_WRONLY | fs.constants.O_CREAT | fs.constants.O_EXCL | (fs.constants.O_NOFOLLOW || 0), 0o600);
     fs.writeFileSync(fd, JSON.stringify(st, null, 2));
     fs.fsyncSync(fd);
     fs.closeSync(fd); fd = undefined;
@@ -380,7 +381,7 @@ function cmdTame(pkgs, undo) {
 function cmdJobs(argv) {
   const i = argv.indexOf("--per"), per = Math.max(50, Number(i >= 0 ? argv[i + 1] : 700) || 700) * 1048576;
   const m = meminfo(), cpus = Math.max(1, (os.availableParallelism ? os.availableParallelism() : os.cpus().length));
-  const reserve = Math.max(1.5 * 1073741824, m.total * 0.12);   // 系统、输入法、WebView、Claude 本身
+  const reserve = Math.max(1.5 * 1073741824, m.total * 0.12);   // 系统、输入法、WebView、Antigravity 本身
   const n = Math.max(1, Math.min(cpus, Math.floor((m.available - reserve) / per)));
   if (argv.includes("--explain")) {
     const g = (b) => (b / 1073741824).toFixed(1) + " GB";

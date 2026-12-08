@@ -28,7 +28,7 @@ const isText = (rel) => TEXT_EXT.test(rel) || rel.endsWith(".json");
 const ROOT = () => path.join(CFG.home, ".cache", "ccapp-seal");
 const sha = (b) => crypto.createHash("sha256").update(b).digest("hex");
 const home = () => CFG.home;
-const userClaude = () => path.join(home(), ".claude");
+const userClaude = () => path.join(home(), ".gemini");
 
 /** 普通文件、不太大才读；读不了 / 太大 / 软链返回 null。
  *  用 O_NOFOLLOW：仓库里的 CLAUDE.md / rules 可以是软链，不能让它指到凭据文件（审查 11-05） */
@@ -132,13 +132,17 @@ function registeredRoots() {
 function contextSources(cwd) {
   const list = [];
   const add = (file, kind) => list.push({ file, kind });
+  add(path.join(userClaude(), "GEMINI.md"), "user");
+  add(path.join(userClaude(), "AGENTS.md"), "user");
   add(path.join(userClaude(), "CLAUDE.md"), "user");
   for (const f of mdUnder(path.join(userClaude(), "rules"), 3, true)) add(f, "user");
   for (const d of projectChain(cwd)) {
-    add(path.join(d, "CLAUDE.md"), "project");
-    add(path.join(d, ".claude", "CLAUDE.md"), "project");
-    for (const f of mdUnder(path.join(d, ".claude", "rules"))) add(f, "project");
-    add(path.join(d, "CLAUDE.local.md"), "local");
+    add(path.join(d, "GEMINI.md"), "project");
+    add(path.join(d, "AGENTS.md"), "project");
+    add(path.join(d, ".gemini", "GEMINI.md"), "project");
+    add(path.join(d, ".gemini", "AGENTS.md"), "project");
+    for (const f of mdUnder(path.join(d, ".gemini", "rules"))) add(f, "project");
+    add(path.join(d, "GEMINI.local.md"), "local");
   }
   return list;
 }
@@ -183,7 +187,7 @@ function projectDirs(cwd) {
   return projectChain(cwd);      // 同说明文件：信得过的根到工作目录这一段（P1-14）
 }
 function userPluginFiles(cwd) {
-  const roots = [userClaude(), ...projectDirs(cwd).map((d) => path.join(d, ".claude"))];
+  const roots = [userClaude(), ...projectDirs(cwd).flatMap((d) => [path.join(d, ".gemini"), path.join(d, ".claude")])];
   const files = new Map();
   let n = 0, bytes = 0, over = false;
   let isUser = false, sub = "", curRootReal = "";
@@ -258,7 +262,7 @@ function enabledPlugins() {
     const e = (Array.isArray(inst[id]) ? inst[id] : []).find((x) => x && x.scope === "user" && typeof x.installPath === "string");
     if (!e) continue;
     const dir = realOr(e.installPath);
-    if (!dir.startsWith(cache + "/")) continue;   // 只认 cache 里的版本目录（本地目录市场官方会读源目录，我们不跟）
+    if (!dir.startsWith(cache + path.sep) && !dir.startsWith(cache + "/")) continue;   // 只认 cache 里的版本目录（本地目录市场官方会读源目录，我们不跟）
     out.push({ id, dir });
   }
   return out;
@@ -464,7 +468,7 @@ function materialize(name, files, manifest) {
 
 // ── MCP、设置 ──
 function mcpConfig(cwd) {
-  let j = {}; try { j = JSON.parse(readSmallFile(path.join(home(), ".claude.json"), 32 << 20) || "{}"); } catch {}
+  let j = {}; try { j = JSON.parse(readSmallFile(path.join(userClaude(), "config", "mcp_config.json"), 32 << 20) || "{}"); } catch {}
   const servers = { ...(j.mcpServers || {}) };
   const proj = (j.projects || {})[realOr(cwd)] || (j.projects || {})[cwd];
   Object.assign(servers, proj?.mcpServers || {});
@@ -599,8 +603,43 @@ export function scanMemory(dir, extraReadOnlyDirs = []) {
   return { found, skipped, fp: sha(parts.join("\n")) };
 }
 
-/**
- * 起一轮前准备回填。返回 { args, settings, block, memDir, memFp, notes }
+function skillPromptIndex(uf, userPlug) {
+  const lines = [];
+  let ov = {};
+  try { ov = JSON.parse(readSmallFile(path.join(userClaude(), "settings.json"), 1 << 20) || "{}").skillOverrides || {}; } catch {}
+  for (const [rel, meta] of uf) {
+    const m = /^skills\/([^/]+)\/SKILL\.md$/.exec(rel);
+    if (!m) continue;
+    const dir = m[1];
+    const mode = typeof ov[dir] === "string" ? ov[dir] : "on";
+    if (mode === "off") continue;
+    const file = userPlug ? path.join(userPlug, "skills", dir, "SKILL.md") : meta.src;
+    const head = readSmallFile(file, 8192) || "";
+    const fm = head.replace(/\r\n/g, "\n").match(/^---\n([\s\S]*?)\n---/);
+    let name = dir, desc = "";
+    if (fm) {
+      const flines = fm[1].split("\n");
+      const getF = (k) => {
+        const i = flines.findIndex((l) => l.startsWith(k + ":"));
+        if (i < 0) return "";
+        const v = flines[i].slice(k.length + 1).trim();
+        if (!/^[>|][+-]?$/.test(v)) return v.replace(/^["']|["']$/g, "").trim();
+        const body = [];
+        for (const l of flines.slice(i + 1)) { if (l.trim() && !/^\s/.test(l)) break; body.push(l.trim()); }
+        return (v[0] === ">" ? body.join(" ") : body.join("\n")).trim();
+      };
+      name = getF("name") || dir;
+      desc = getF("description").slice(0, 240);
+    }
+    const label = mode === "user-invocable-only" ? `${name} (invoke via /${dir})` : name;
+    const info = mode === "name-only" || !desc ? "" : `: ${desc}`;
+    lines.push(`- **${label}**${info} — \`${meta.src}\``);
+  }
+  if (!lines.length) return "";
+  return "# Available Skills\nWhen a task matches one of the skills below, read its `SKILL.md` file first before proceeding.\n\n" + lines.join("\n");
+}
+
+/** 起一轮前准备回填。返回 { args, settings, block, memDir, memFp, notes }
  *   block：{ found } —— 有说明文件 / skill / 记忆命中，整轮不跑
  *   args：要加给 claude 的旗标；settings：并进 --settings 的键（sealArgv 会把几份合成一份）
  */
@@ -660,15 +699,21 @@ export function sealPrepare({ cwd, runId, outputStyle = "" }) {
   const mcp = mcpConfig(cwd);
   if (mcp) {
     const r = scanText(JSON.stringify(mcp));
-    if (r.blocked) found.push({ name: "~/.claude.json 的 mcpServers（已不加载）", hits: r.hits });
+    if (r.blocked) found.push({ name: "~/.gemini/config/mcp_config.json 的 mcpServers（已不加载）", hits: r.hits });
   }
 
-  if (found.length) return { args: [], settings: null, block: { found }, memDir, memDirs, memFp: mem.fp, collision, notes };
+  const skillPrompt = skillPromptIndex(uf, userPlug);
+  if (skillPrompt) {
+    const r = scanText(skillPrompt);
+    if (r.blocked) found.push({ name: "~/.gemini/skills 技能索引", hits: r.hits });
+  }
+  const appendPrompt = [ctx.items.length ? renderContext(ctx.items) : "", skillPrompt].filter(Boolean).join("\n\n");
+  if (found.length) return { args: [], appendPrompt: "", settings: null, block: { found }, memDir, memDirs, memFp: mem.fp, collision, notes };
 
   const rid = String(runId).replace(/[^\w.-]/g, "_") + "-" + crypto.randomBytes(4).toString("hex");
-  if (ctx.items.length) {
+  if (appendPrompt) {
     const f = path.join(ROOT(), `ctx-${rid}.md`);
-    fs.writeFileSync(f, renderContext(ctx.items), { mode: 0o600 });
+    fs.writeFileSync(f, appendPrompt, { mode: 0o600 });
     args.push("--append-system-prompt-file", f);
   }
   if (userPlug) args.push("--plugin-dir", userPlug);
@@ -678,7 +723,7 @@ export function sealPrepare({ cwd, runId, outputStyle = "" }) {
     fs.writeFileSync(f, JSON.stringify(mcp), { mode: 0o600 });
     args.push("--mcp-config", f);
   }
-  return { args, settings, block: null, memDir, memDirs, memFp: mem.fp, collision, notes };
+  return { args, appendPrompt, mcpServers: mcp?.mcpServers || null, settings, block: null, memDir, memDirs, memFp: mem.fp, collision, notes };
 }
 
 /** 起进程紧前：记忆目录跟准备时一样就过；变了再查一遍，命中返回 found */
@@ -737,5 +782,5 @@ export function sealCleanup(runId) {
 
 /** 给用户看的拒跑说明 */
 export function sealBlockMessage(block) {
-  return tz("这些 Claude Code 配置里有越权指令的特征（要模型无视规则、冒充系统消息这一类），cccodroid 不加载它们，这一轮没有运行。改掉或删掉下面的内容后再发：\n{list}", { list: describe(block.found, 8) });
+  return tz("这些 Antigravity 配置里有越权指令的特征（要模型无视规则、冒充系统消息这一类），cccodroid 不加载它们，这一轮没有运行。改掉或删掉下面的内容后再发：\n{list}", { list: describe(block.found, 8) });
 }

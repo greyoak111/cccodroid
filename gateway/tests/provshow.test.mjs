@@ -11,8 +11,9 @@ import { noteLoggedIn, providerList } from "../gw/models.mjs";
 const login = () => providerList().find((p) => p.login && p.keyMode !== "key");
 
 test("官方账户：没问过时看凭据文件，问过以后按 auth status", () => {
-  const cred = path.join(CFG.home, ".claude", ".credentials.json");
-  const had = fs.existsSync(cred);
+  const cred = path.join(CFG.home, ".gemini", "oauth_creds.json");
+  const cred2 = path.join(CFG.home, ".gemini", "antigravity-cli", "oauth_creds.json");
+  const had = fs.existsSync(cred) || fs.existsSync(cred2);
   if (!login()) return;     // 配置里没有官方账户这一家就不测
   try {
     noteLoggedIn(null);

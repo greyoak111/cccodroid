@@ -32,18 +32,18 @@
 
 (function () {
   const LS = "ccapp.theme";
-  const MODES = ["auto", "light", "dark", "qs-auto", "qs-light", "qs-dark", "zy-auto", "zy-light", "zy-dark", "gc-auto", "gc-light", "gc-dark", "ss-auto", "ss-light", "ss-dark"];
-  const PREFIX = { native: "", qiusuo: "qs-", zhuyue: "zy-", goucheng: "gc-", shise: "ss-" };
-  const skinOf = (p) => (p.startsWith("qs-") ? "qiusuo" : p.startsWith("zy-") ? "zhuyue" : p.startsWith("gc-") ? "goucheng" : p.startsWith("ss-") ? "shise" : "native");
-  const modeOf = (p) => p.replace(/^(qs|zy|gc|ss)-/, "");
+  const MODES = ["ny-auto", "ny-light", "ny-dark", "auto", "light", "dark", "qs-auto", "qs-light", "qs-dark", "zy-auto", "zy-light", "zy-dark", "gc-auto", "gc-light", "gc-dark", "ss-auto", "ss-light", "ss-dark"];
+  const PREFIX = { nyavity: "ny-", native: "", qiusuo: "qs-", zhuyue: "zy-", goucheng: "gc-", shise: "ss-" };
+  const skinOf = (p) => (p.startsWith("ny-") ? "nyavity" : p.startsWith("qs-") ? "qiusuo" : p.startsWith("zy-") ? "zhuyue" : p.startsWith("gc-") ? "goucheng" : p.startsWith("ss-") ? "shise" : "native");
+  const modeOf = (p) => p.replace(/^(ny|qs|zy|gc|ss)-/, "");
   // 状态栏 / 导航栏底色要和页面底色一致（壳那边也有一份同样的表：BrowserPane.bg）
-  const BAR = { native: { dark: "#1f1e1d", light: "#faf9f5" }, qiusuo: { dark: "#151517", light: "#ffffff" }, zhuyue: { dark: "#111111", light: "#ffffff" }, goucheng: { dark: "#151412", light: "#f3eee3" }, shise: { dark: "#141218", light: "#fdf7ff" } };   // 拾色的两格由 shisePaint 按种子色改写
+  const BAR = { nyavity: { dark: "#16151c", light: "#f8f5f9" }, native: { dark: "#1f1e1d", light: "#faf9f5" }, qiusuo: { dark: "#151517", light: "#ffffff" }, zhuyue: { dark: "#111111", light: "#ffffff" }, goucheng: { dark: "#151412", light: "#f3eee3" }, shise: { dark: "#141218", light: "#fdf7ff" } };   // 拾色的两格由 shisePaint 按种子色改写
   const mq = window.matchMedia ? matchMedia("(prefers-color-scheme: dark)") : null;
   const app = () => (window.CCApp && typeof window.CCApp.nightMode === "function" ? window.CCApp : null);
 
-  let pref = "auto";
-  try { pref = localStorage.getItem(LS) || "auto"; } catch {}
-  if (!MODES.includes(pref)) pref = "auto";
+  let pref = "ny-auto";
+  try { pref = localStorage.getItem(LS) || "ny-auto"; } catch {}
+  if (!MODES.includes(pref)) pref = "ny-auto";
 
   let sysDark = null;   // 壳推过来的系统状态；null = 没推过
   function systemDark() {
@@ -276,7 +276,7 @@
   }
 
   function set(v) {
-    if (!MODES.includes(v)) v = "auto";
+    if (!MODES.includes(v)) v = "ny-auto";
     pref = v;
     try { localStorage.setItem(LS, v); } catch {}
     window.Theme.pref = v;

@@ -4,7 +4,8 @@ import os from "node:os";
 import path from "node:path";
 import { execFile, spawn } from "node:child_process";
 import { CFG, LIVE, HERE, PATHS, PREFIX, log, tz } from "./config.mjs";
-import { claudeEnv, killTree, readLedger } from "./claude.mjs";
+import { agyEnv as claudeEnv, killTree, readLedger } from "./agy.mjs";
+import { myUid } from "./config.mjs";
 import { NEXT, readJsonObj, sendJson } from "./http.mjs";
 import { devPrivStatus } from "./devside.mjs";
 import { isInjected } from "./integrity.mjs";
@@ -364,7 +365,7 @@ const energyShape = (j) => {
   return e;
 };
 Object.assign(energy, loadState(ENERGY_FILE, { shape: energyShape, fallback: energyDefault, max: 8 << 20 }).data);
-const MY_UID = process.getuid();
+const MY_UID = myUid();
 const CLK_TCK = 100;   // 安卓内核一律 100
 
 /** 本 uid 所有进程：pid → [启动时刻(tick), 自身+已回收子进程的 CPU(tick), ppid] */
@@ -593,7 +594,7 @@ export function privCall(req, timeoutMs = 20000) {
       return resolve({ ok: false, state: "unsupported", message: tz("开发端的 Shizuku 由 Shizuku 应用自己管理（priv 走 rish）") });
     }
     const MAX_RESP = 16 << 20;
-    const s = net.connect({ path: process.env.CCAPP_PRIV_SOCK || "/data/data/cc.codroid/files/.priv.sock" }, () => s.write(JSON.stringify(req) + "\n"));
+    const s = net.connect({ path: process.env.CCAPP_PRIV_SOCK || "/data/data/ag.nyavity/files/.priv.sock" }, () => s.write(JSON.stringify(req) + "\n"));
     const chunks = [];
     let bytes = 0, settled = false;
     const done = (v) => { if (settled) return; settled = true; clearTimeout(t); resolve(v); };

@@ -3,7 +3,7 @@ import path from "node:path";
 import crypto from "node:crypto";
 import { spawn } from "node:child_process";
 import { performance } from "node:perf_hooks";
-import { CFG, PREFIX, log, tz } from "./config.mjs";
+import { CFG, PREFIX, log, myUid, tz } from "./config.mjs";
 import { componentEnv as sharedComponentEnv } from "./component-env.mjs";
 import { sameFile as pathSame } from "./pathguard.mjs";
 
@@ -31,7 +31,10 @@ const hash = (data) => crypto.createHash("sha256").update(data).digest("hex");
 
 function snapshot(file, max) {
   // O_NOFOLLOW/O_NONBLOCK 同时拒绝链接和会阻塞网关的特殊文件；读取量也有硬上限。
-  const fd = fs.openSync(file, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW | fs.constants.O_NONBLOCK);
+  if (process.platform === "win32" && fs.lstatSync(file).isSymbolicLink()) {
+    const e = new Error("ELOOP: symbolic link not allowed"); e.code = "ELOOP"; throw e;
+  }
+  const fd = fs.openSync(file, fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW || 0) | (fs.constants.O_NONBLOCK || 0));
   try {
     const before = fs.fstatSync(fd, { bigint: true });
     if (!before.isFile() || before.size > BigInt(max)) throw fail();
@@ -65,6 +68,17 @@ function registryDirectory() {
 }
 
 function withRegistryFile(fn) {
+  if (process.platform === "win32") {
+    let cur = CFG.home;
+    try {
+      for (const name of [".cccodroid", "services"]) {
+        cur = path.join(cur, name);
+        const st = fs.lstatSync(cur);
+        if (!st.isDirectory() || st.isSymbolicLink()) { const e = new Error("bad dir"); e.code = "ENOTDIR"; throw e; }
+      }
+      return fn(path.join(cur, `${ID}.json`));
+    } catch (e) { throw e; }
+  }
   const fd = registryDirectory();
   try { return fn(`/proc/self/fd/${fd}/${ID}.json`); }
   finally { fs.closeSync(fd); }
@@ -95,21 +109,47 @@ function inspectRegistration(file) {
   return current;
 }
 
-function tryRegistryLock(tool, fd, timeout) {
+function tryRegistryLock(tool, fd, timeout, lockPath = "") {
   return new Promise((resolve) => {
     let child, timer, settled = false;
     const finish = (result) => {
       if (settled) return;
       settled = true; clearTimeout(timer); resolve(result);
     };
+    const env = componentEnv();
+    if (process.platform === "win32" && lockPath) env.CCAPP_FLOCK_TARGET = lockPath;
+    const isShebang = (file) => {
+      try { const b = Buffer.alloc(2); const f = fs.openSync(file, "r"); fs.readSync(f, b, 0, 2, 0); fs.closeSync(f); return b[0] === 0x23 && b[1] === 0x21; }
+      catch { return false; }
+    };
+    const attach = (c, retriedSh) => {
+      child = c;
+      c.once("error", (error) => {
+        if (c !== child) return;
+        const ep = error.path || tool;
+        if (process.platform === "win32" && !retriedSh && (error.code === "ENOENT" || error.code === "ENOEXEC" || error.code === "EINVAL" || error.code === "UNKNOWN") && ep === tool && isShebang(ep)) {
+          const findSh = () => {
+            for (const dir of String(process.env.PATH || "").split(path.delimiter).filter(Boolean)) {
+              for (const nm of ["sh.exe", "sh"]) {
+                const cand = path.join(dir, nm);
+                try { if (fs.statSync(cand).isFile()) return cand; } catch {}
+              }
+            }
+            return "sh";
+          };
+          try { attach(spawn(findSh(), [tool, "-n", "3"], { env, stdio: ["ignore", "ignore", "ignore", fd] }), true); return; }
+          catch (e2) { finish(e2.code === "ENOENT" ? "missing" : "unsupported"); return; }
+        }
+        finish(error.code === "ENOENT" ? "missing" : "unsupported");
+      });
+      c.once("close", (code) => { if (c === child) finish(code === 0 ? "locked" : code === 1 ? "busy" : "unsupported"); });
+    };
     try {
       // util-linux 和 Android toybox 都支持 -n；不能用后者不支持的 -w，也不用 shell。
-      child = spawn(tool, ["-n", "3"], { env: componentEnv(), stdio: ["ignore", "ignore", "ignore", fd] });
+      attach(spawn(tool, ["-n", "3"], { env, stdio: ["ignore", "ignore", "ignore", fd] }), false);
     } catch (error) { finish(error.code === "ENOENT" ? "missing" : "unsupported"); return; }
-    child.once("error", (error) => finish(error.code === "ENOENT" ? "missing" : "unsupported"));
-    child.once("close", (code) => finish(code === 0 ? "locked" : code === 1 ? "busy" : "unsupported"));
     timer = setTimeout(() => {
-      try { child.kill("SIGKILL"); } catch {}
+      try { child?.kill("SIGKILL"); } catch {}
       finish("timeout");
     }, Math.max(1, timeout));
   });
@@ -118,15 +158,30 @@ function tryRegistryLock(tool, fd, timeout) {
 async function withRegistryLock(fn) {
   let dir, fd, acquired = false;
   try {
-    dir = registryDirectory();
-    const file = `/proc/self/fd/${dir}/${ID}.json`, lock = `/proc/self/fd/${dir}/${ID}.lock`;
-    // 和组件共用同一 open-file-description；目录/锁 fd 跨异步重试保持打开。
-    fd = fs.openSync(lock, fs.constants.O_RDWR | fs.constants.O_CREAT | fs.constants.O_NOFOLLOW | fs.constants.O_NONBLOCK, 0o600);
+    let file, lock;
+    if (process.platform === "win32") {
+      let cur = CFG.home;
+      for (const name of [".cccodroid", "services"]) {
+        cur = path.join(cur, name);
+        const stDir = fs.lstatSync(cur);
+        if (!stDir.isDirectory() || stDir.isSymbolicLink()) { const e = new Error("bad dir"); e.code = "ENOTDIR"; throw e; }
+      }
+      file = path.join(cur, `${ID}.json`);
+      lock = path.join(cur, `${ID}.lock`);
+      fd = fs.openSync(lock, fs.constants.O_RDWR | fs.constants.O_CREAT | fs.constants.O_NOFOLLOW, 0o600);
+    } else {
+      dir = registryDirectory();
+      file = `/proc/self/fd/${dir}/${ID}.json`;
+      lock = `/proc/self/fd/${dir}/${ID}.lock`;
+      // 和组件共用同一 open-file-description；目录/锁 fd 跨异步重试保持打开。
+      fd = fs.openSync(lock, fs.constants.O_RDWR | fs.constants.O_CREAT | fs.constants.O_NOFOLLOW | fs.constants.O_NONBLOCK, 0o600);
+    }
     const st = fs.fstatSync(fd, { bigint: true });
     const sameLock = () => {
       const current = fs.lstatSync(lock, { bigint: true }), opened = fs.fstatSync(fd, { bigint: true });
+      const fields = process.platform === "win32" ? ["dev", "ino"] : ["dev", "ino", "mode"];
       return st.isFile() && current.isFile() && opened.isFile() &&
-        ["dev", "ino", "mode"].every((key) => st[key] === current[key] && st[key] === opened[key]);
+        fields.every((key) => st[key] === current[key] && st[key] === opened[key]);
     };
     if (!sameLock()) throw fail("retire-lock");
     const tools = [...new Set([path.join(PREFIX, "bin", "flock"), path.join(path.dirname(process.execPath), "flock"), "/system/bin/flock"])];
@@ -136,7 +191,7 @@ async function withRegistryLock(fn) {
         if (!sameLock()) throw fail("retire-lock");
         // 每次尝试给满剩下的预算：手机内存紧时 exec 一次就可能过 200ms，以前 200ms 一到就杀掉、还把这个候选删了，
         // 唯一能用的 /system/bin/flock 一次没起来就直接报卸载失败
-        const result = await tryRegistryLock(tools[i], fd, deadline - performance.now());
+        const result = await tryRegistryLock(tools[i], fd, deadline - performance.now(), process.platform === "win32" ? lock : "");
         if (!sameLock()) throw fail("retire-lock");
         if (result === "locked") {
           acquired = true;
@@ -416,22 +471,45 @@ export async function ensureManagedBridge(p, { signal } = {}) {
  * 所以启动时把上一周期留下的故障锁改名留证、清掉旧预算，给新周期一次完整机会；本周期里再崩，
  * 看护照常锁停，等下一次网关启动再清。
  */
+function stateSubdirPaths(runtimeDir) {
+  let state, fd;
+  if (process.platform === "win32") {
+    let cur = runtimeDir;
+    const st0 = fs.lstatSync(cur);
+    if (!st0.isDirectory() || st0.isSymbolicLink() || st0.uid !== myUid()) return null;
+    for (const name of ["runtime-home", ".claude-code-router"]) {
+      cur = path.join(cur, name);
+      const st = fs.lstatSync(cur);
+      if (!st.isDirectory() || st.isSymbolicLink() || st.uid !== myUid()) return null;
+    }
+    state = cur;
+  } else {
+    fd = fs.openSync(runtimeDir, fs.constants.O_RDONLY | fs.constants.O_DIRECTORY);
+    try {
+      for (const name of ["runtime-home", ".claude-code-router"]) {
+        const next = fs.openSync(`/proc/self/fd/${fd}/${name}`,
+          fs.constants.O_RDONLY | fs.constants.O_DIRECTORY | fs.constants.O_NOFOLLOW);
+        fs.closeSync(fd);
+        fd = next;
+        if (fs.fstatSync(fd).uid !== myUid()) { fs.closeSync(fd); return null; }
+      }
+      state = `/proc/self/fd/${fd}`;
+    } catch (e) { try { fs.closeSync(fd); } catch {} throw e; }
+  }
+  return { fd, lock: path.join(state, "recovery.failed"), attempts: path.join(state, "recovery.attempts") };
+}
+
 function clearStaleRecoveryLock(runtimeDir) {
   let fd;
   try {
-    fd = fs.openSync(runtimeDir, fs.constants.O_RDONLY | fs.constants.O_DIRECTORY);
-    for (const name of ["runtime-home", ".claude-code-router"]) {
-      const next = fs.openSync(`/proc/self/fd/${fd}/${name}`,
-        fs.constants.O_RDONLY | fs.constants.O_DIRECTORY | fs.constants.O_NOFOLLOW);
-      fs.closeSync(fd);
-      fd = next;
-      if (fs.fstatSync(fd).uid !== process.getuid()) return false;
-    }
-    const state = `/proc/self/fd/${fd}`, lock = state + "/recovery.failed", attempts = state + "/recovery.attempts";
+    const loc = stateSubdirPaths(runtimeDir);
+    if (!loc) return false;
+    fd = loc.fd;
+    const { lock, attempts } = loc;
     const oldFile = (file) => {
       try {
         const st = fs.lstatSync(file);
-        if (!st.isFile() || st.uid !== process.getuid() || st.mtimeMs >= PROCESS_STARTED_AT) throw fail();
+        if (!st.isFile() || st.uid !== myUid() || st.mtimeMs >= PROCESS_STARTED_AT) throw fail();
         return st;
       } catch (error) { if (error.code === "ENOENT") return null; throw error; }
     };
@@ -497,23 +575,18 @@ export function clearComponentRemovedRecoveryLock() {
   } catch { return false; }
   let fd;
   try {
-    fd = fs.openSync(r.runtimeDir, fs.constants.O_RDONLY | fs.constants.O_DIRECTORY);
-    for (const name of ["runtime-home", ".claude-code-router"]) {
-      const next = fs.openSync(`/proc/self/fd/${fd}/${name}`,
-        fs.constants.O_RDONLY | fs.constants.O_DIRECTORY | fs.constants.O_NOFOLLOW);
-      fs.closeSync(fd);
-      fd = next;
-      if (fs.fstatSync(fd).uid !== process.getuid()) return false;
-    }
-    const state = `/proc/self/fd/${fd}`, lock = state + "/recovery.failed", attempts = state + "/recovery.attempts";
+    const loc = stateSubdirPaths(r.runtimeDir);
+    if (!loc) return false;
+    fd = loc.fd;
+    const { lock, attempts } = loc;
     const s = snapshot(lock, 128);
     const st = fs.lstatSync(lock);
-    if (!st.isFile() || st.isSymbolicLink() || st.uid !== process.getuid()) return false;
+    if (!st.isFile() || st.isSymbolicLink() || st.uid !== myUid()) return false;
     if (s.data.toString("utf8") !== "component removed or disabled\n") return false;
     const suffix = ".prev-" + Date.now() + "-" + crypto.randomBytes(4).toString("hex");
     try {
       const ast = fs.lstatSync(attempts);
-      if (ast.isFile() && !ast.isSymbolicLink() && ast.uid === process.getuid()) fs.renameSync(attempts, attempts + suffix);
+      if (ast.isFile() && !ast.isSymbolicLink() && ast.uid === myUid()) fs.renameSync(attempts, attempts + suffix);
     } catch (error) { if (error.code !== "ENOENT") return false; }
     fs.renameSync(lock, lock + suffix);
     ready = null;

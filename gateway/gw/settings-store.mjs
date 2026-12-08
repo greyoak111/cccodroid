@@ -128,15 +128,15 @@ export function settingsDiskCheck() {
   return saveSettings();
 }
 
-/** claude 认的输出风格：内置两种 + ~/.claude/output-styles 里的 .md（名字取 frontmatter 的 name）。
- *  工作区里的 .claude/output-styles 不列：那是谁都能往里放文件的地方，列出来就成了一个看不出来源、选了就进系统提示的条目
+/** Antigravity 认的输出风格：内置两种 + ~/.gemini/output-styles 里的 .md（名字取 frontmatter 的 name）。
+ *  工作区里的 .gemini/output-styles 不列：那是谁都能往里放文件的地方，列出来就成了一个看不出来源、选了就进系统提示的条目
  *  （输出风格目录的安全报告，11-04）。项目自带的风格按项目配置走确认（projtrust.mjs） */
 export function outputStyles() {
   const out = [
     { id: "Explanatory", desc: "边做边解释实现取舍" },
     { id: "Learning", desc: "留 TODO 让你亲手写一部分" },
   ];
-  for (const dir of [path.join(CFG.home, ".claude/output-styles")]) {
+  for (const dir of [path.join(CFG.home, ".gemini/output-styles")]) {
     let files = [];
     try { files = fs.readdirSync(dir).filter((f) => f.endsWith(".md")); } catch { continue; }
     for (const f of files) {

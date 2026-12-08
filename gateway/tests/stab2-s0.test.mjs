@@ -16,17 +16,18 @@ import * as ops from "../gw/sessionops.mjs";
 import { findSessionFile } from "../gw/sessions.mjs";
 
 // ── fs 故障注入：只对选中的路径 / fd 生效，每个用例结束都撤掉 ──
-const orig = { renameSync: fs.renameSync, copyFileSync: fs.copyFileSync, openSync: fs.openSync, writeSync: fs.writeSync };
+const orig = { renameSync: fs.renameSync, copyFileSync: fs.copyFileSync, readFileSync: fs.readFileSync, openSync: fs.openSync, writeSync: fs.writeSync };
 afterEach(() => Object.assign(fs, orig));
 const eacces = (p) => Object.assign(new Error("EACCES: permission denied, " + p), { code: "EACCES" });
 /** 读、换名、复制三样都失败（报告里的触发条件：一时的 EACCES） */
 function blockFile(file) {
   fs.chmodSync(file, 0);
+  fs.readFileSync = (a, ...rest) => { if (typeof a === "string" && path.resolve(a) === path.resolve(file)) throw eacces(a); return orig.readFileSync(a, ...rest); };
   fs.renameSync = (a, b) => { if (path.resolve(a) === path.resolve(file)) throw eacces(a); return orig.renameSync(a, b); };
   fs.copyFileSync = (a, b, m) => { if (path.resolve(a) === path.resolve(file)) throw eacces(a); return orig.copyFileSync(a, b, m); };
 }
 function unblockFile(file) {
-  Object.assign(fs, { renameSync: orig.renameSync, copyFileSync: orig.copyFileSync });
+  Object.assign(fs, { readFileSync: orig.readFileSync, renameSync: orig.renameSync, copyFileSync: orig.copyFileSync });
   fs.chmodSync(file, 0o600);
 }
 const bads = (f) => fs.readdirSync(path.dirname(f)).filter((n) => n.startsWith(path.basename(f) + ".bad-"));

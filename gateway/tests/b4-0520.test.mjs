@@ -74,7 +74,7 @@ test("03-004 / 03-005 目录名相同、cwd 不同（b_c 与 b/c 落在同一个
   const { moveSession } = await import("../gw/projects.mjs");
   const { realWorkspace } = await import("../gw/sessionops.mjs");
   const { projectSlug } = await import("../gw/projects.mjs");
-  const ws = realWorkspace(), twin = ws.replace(/\//g, "_");
+  const ws = realWorkspace(), twin = ws.replace(/[\\/]/g, "_");
   assert.equal(projectSlug(twin), projectSlug(ws));
   const { sid, f } = session(projectSlug(ws), (s) => [line(msg(s, "hi", { cwd: twin })), line(msg(s, "again", { cwd: twin }))]);
   assert.equal(peekSession(f).cwd, twin);

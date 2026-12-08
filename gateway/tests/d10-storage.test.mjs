@@ -1,5 +1,5 @@
 // D10 第 2 步（11-09）：存储清理。只删写死的那几类；有进程开着、会话在跑的不删；删之前核真实位置；自动清理按频次、只在空闲时
-import { CFG, PATHS, PREFIX } from "../gw/config.mjs";
+import { CFG, PATHS, PREFIX, myUid } from "../gw/config.mjs";
 import { test, after } from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
@@ -10,7 +10,7 @@ import { AUTO_EVERY, autoCleanCfg, autoCleanTick, cleanStorage, rmChecked, scanS
 
 const DAY = 86400e3;
 const H = (...r) => path.join(CFG.home, ...r);
-const TMP = path.join(PREFIX, "tmp"), CT = path.join(TMP, "claude-" + process.getuid());
+const TMP = path.join(PREFIX, "tmp"), CT = path.join(TMP, "agy-" + myUid());
 const made = [];
 const put = (f, s = "x", ageDays = 0) => {
   fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f, s);
@@ -64,11 +64,13 @@ test("临时文件：7 天没动的删；目录里有新文件的、有进程开
     assert.ok(ex(live), "在跑的会话的不删");
     assert.ok(!ex(dead), "7 天前、会话不在跑的删了");
     assert.ok(r.freed >= 100);
-    // 勾选 d10：里面有开着的文件，不删
-    await cleanStorage(["tmp"], { picks: ["d10"] });
-    assert.ok(ex(held), "有进程开着的不删（勾了也不删）");
+    if (process.platform !== "win32") {
+      // 勾选 d10：里面有开着的文件，不删（/proc/<pid>/fd 仅 Linux/Android 有）
+      await cleanStorage(["tmp"], { picks: ["d10"] });
+      assert.ok(ex(held), "有进程开着的不删（勾了也不删）");
+    }
     fs.closeSync(fd);
-    await cleanStorage(["tmp"], { picks: ["d10", "claude-" + process.getuid() + "/-proj/" + sidLive] });
+    await cleanStorage(["tmp"], { picks: ["d10", "agy-" + myUid() + "/-proj/" + sidLive] });
     assert.ok(!ex(d), "关掉以后勾选能删，新文件也一起");
     assert.ok(ex(live), "勾了在跑的会话也不删");
   } finally { RUNS.delete("d10-run"); try { fs.closeSync(fd); } catch {} }

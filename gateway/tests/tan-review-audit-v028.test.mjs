@@ -3,6 +3,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
+import { pathToFileURL } from "node:url";
 import os from "node:os";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
@@ -11,9 +12,9 @@ const GW = path.resolve(import.meta.dirname, "..");
 const REPO = path.resolve(GW, "..");
 const rd = (rel) => fs.readFileSync(path.join(REPO, rel), "utf8");
 
-test("P0-1: deployed app 布局下 cc-seal.mjs 与 bin/claude 均锁死真实 siblingHome 与 --bin 一致性", () => {
+test("P0-1: deployed app 布局下 cc-seal.mjs 与 bin/agy 均锁死真实 siblingHome 与 --bin 一致性", () => {
   const sealSrc = rd("gateway/guard/cc-seal.mjs");
-  const binSrc = rd("android/assets/bin/claude");
+  const binSrc = rd("android/assets/bin/agy");
   // 1. cc-seal 在动态 import ../gw/* 之前已锁定 process.env.HOME = siblingHome 并删掉 CCAPP_HOME
   const bootIdx = sealSrc.indexOf("process.env.HOME = siblingHome");
   const impIdx = sealSrc.indexOf('await import("../gw/edition.mjs")');
@@ -21,10 +22,10 @@ test("P0-1: deployed app 布局下 cc-seal.mjs 与 bin/claude 均锁死真实 si
   assert.match(sealSrc, /delete process\.env\.CCAPP_HOME/);
   assert.match(sealSrc, /untrusted binary path override/);
 
-  // 2. bin/claude 锚定 REAL_HOME / REAL_BIN，且传递 --bin "$REAL_BIN" 并最终 exec "$REAL_BIN"
-  assert.match(binSrc, /REAL_BIN="\$REAL_HOME\/\.local\/share\/cccodroid\/claude\/current\/claude"/);
+  // 2. bin/agy 锚定 REAL_HOME / REAL_BIN，且传递 --bin "$REAL_BIN" 并最终 exec ... "$REAL_BIN"
+  assert.match(binSrc, /REAL_BIN=.*\$REAL_HOME\/\.local\/share\/cccodroid\/agy\/current\/agy/);
   assert.match(binSrc, /run_node "\$SEAL" --bin "\$REAL_BIN"/);
-  assert.match(binSrc, /\n  "\$REAL_BIN" "\$@"\s*$/);
+  assert.match(binSrc, /exec "\$REAL_BIN" "\$@"/);
 
   // 3. 真实子进程验证：构造模拟 files/app + files/home 部署树，篡改 HOME 与传入伪造 --bin 必被 exit 4 拦截
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "cc-seal-p01-"));
@@ -34,23 +35,21 @@ test("P0-1: deployed app 布局下 cc-seal.mjs 与 bin/claude 均锁死真实 si
     const fakeHome = path.join(root, "fake-home");
     fs.mkdirSync(path.join(appDir, "guard"), { recursive: true });
     fs.mkdirSync(path.join(appDir, "gw"), { recursive: true });
-    fs.mkdirSync(path.join(realHome, ".local/share/cccodroid/claude/1.0.0"), { recursive: true });
-    fs.mkdirSync(path.join(fakeHome, ".local/share/cccodroid/claude/1.0.0"), { recursive: true });
+    fs.mkdirSync(path.join(realHome, ".local/share/cccodroid/agy/versions/1.0.0"), { recursive: true });
+    fs.mkdirSync(path.join(fakeHome, ".local/share/cccodroid/agy/versions/1.0.0"), { recursive: true });
     fs.writeFileSync(path.join(appDir, "FILES"), "server.mjs\n");
-    // 拷入 gw 与 guard 最小运行集
     for (const f of fs.readdirSync(path.join(GW, "gw"))) {
       if (f.endsWith(".mjs")) fs.copyFileSync(path.join(GW, "gw", f), path.join(appDir, "gw", f));
     }
-    // 强制发行版封口态（兼容开发版仓库跑同一条单测）
     const edFile = path.join(appDir, "gw", "edition.mjs");
     fs.writeFileSync(edFile, fs.readFileSync(edFile, "utf8").replace(/let SEALED = false;/g, "let SEALED = true;"));
     fs.copyFileSync(path.join(GW, "guard/cc-seal.mjs"), path.join(appDir, "guard/cc-seal.mjs"));
-    const realBin = path.join(realHome, ".local/share/cccodroid/claude/1.0.0/claude");
-    const fakeBin = path.join(fakeHome, ".local/share/cccodroid/claude/1.0.0/claude");
-    fs.writeFileSync(realBin, "\x7fELFreal", { mode: 0o755 });
-    fs.writeFileSync(fakeBin, "\x7fELFfake", { mode: 0o755 });
-    fs.symlinkSync(path.dirname(realBin), path.join(realHome, ".local/share/cccodroid/claude/current"));
-    fs.symlinkSync(path.dirname(fakeBin), path.join(fakeHome, ".local/share/cccodroid/claude/current"));
+    const realBin = path.join(realHome, ".local/share/cccodroid/agy/versions/1.0.0/agy");
+    const fakeBin = path.join(fakeHome, ".local/share/cccodroid/agy/versions/1.0.0/agy");
+    fs.writeFileSync(realBin, "\x7fELF\x02real", { mode: 0o755 });
+    fs.writeFileSync(fakeBin, "\x7fELF\x02fake", { mode: 0o755 });
+    fs.symlinkSync(path.dirname(realBin), path.join(realHome, ".local/share/cccodroid/agy/current"), "junction");
+    fs.symlinkSync(path.dirname(fakeBin), path.join(fakeHome, ".local/share/cccodroid/agy/current"), "junction");
 
     const r = spawnSync(process.execPath, [
       path.join(appDir, "guard/cc-seal.mjs"),
@@ -66,21 +65,21 @@ test("P0-1: deployed app 布局下 cc-seal.mjs 与 bin/claude 均锁死真实 si
   }
 });
 
-test("P1-1: cc-guard.mjs 写失败 fail-closed 退出码为 2 且 guardHooks / bin/claude 覆盖单双下划线 mcp_device_*", () => {
+test("P1-1: cc-guard.mjs 写失败 fail-closed 退出码为 2 且 guardHooks / agy.mjs 覆盖单双下划线 mcp_device_*", () => {
   const guardSrc = rd("gateway/guard/cc-guard.mjs");
   assert.match(guardSrc, /cccodroid-guard write error[\s\S]{0,80}process\.exit\(2\)/);
   assert.doesNotMatch(guardSrc, /process\.exit\(1\)/);
-  const claudeGw = rd("gateway/gw/claude.mjs");
-  const claudeBin = rd("android/assets/bin/claude");
-  assert.match(claudeGw, /mcp__\?device__\?\.\*/);
-  assert.match(claudeBin, /mcp__\?device__\?\.\*/);
+  const agyGw = rd("gateway/gw/agy.mjs");
+  const agyBin = rd("android/assets/bin/agy");
+  assert.match(agyGw, /mcp__\?device__\?\.\*/);
+  assert.match(agyBin, /mcp__\?device__\?\.\*/);
 });
 
-test("P1-2 & P2-1: custom.mjs close 终态补查 treeUsage + userconf.mjs 覆盖 .claude/hooks/ 与父级软链拦截", () => {
+test("P1-2 & P2-1: custom.mjs close 终态补查 treeUsage + userconf.mjs 覆盖 .gemini/hooks/ 与父级软链拦截", () => {
   const customSrc = rd("gateway/gw/custom.mjs");
   assert.match(customSrc, /ch\.on\("close",\s*\(code\)\s*=>\s*\{\s*if \(dir && !over && !killed\) checkQuota\(true\);/);
   const ucSrc = rd("gateway/gw/userconf.mjs");
-  assert.match(ucSrc, /rel\.startsWith\("\.claude\/hooks\/"\)/);
+  assert.match(ucSrc, /rel\.startsWith\("\.gemini\/(?:antigravity-cli\/)?hooks\/"\)|\.gemini\/hooks\//);
   assert.match(ucSrc, /function assertNoSymlinkChain\(root, targetDir\)/);
 });
 
@@ -124,25 +123,25 @@ test("R3-P1-1..4: 前端单文件 02-chat-view.js 补齐 hasSub/openBody/subResu
   assert.match(v18, /\\x9b20\[01\]~/);
 });
 
-test("Tan-P1-0 & R1-P1-2: build.sh 探活 cc4 防 e_type:2 且 install-claude.{sh,mjs} 具备 W^X spawnBin 与受信任源校验", () => {
+test("Tan-P1-0 & R1-P1-2: build.sh 探活 cc4 防 e_type:2 且 install-agy.{sh,mjs} 具备清单校验与原子软链切换", () => {
   const bld = rd("scripts/build.sh");
   assert.match(bld, /"\$B\/cc4" -dumpversion >\/dev\/null 2>&1/);
-  const shSrc = rd("android/assets/scripts/install-claude.sh");
-  const mjsSrc = rd("android/assets/scripts/install-claude.mjs");
+  const shSrc = rd("android/assets/scripts/install-agy.sh");
+  const mjsSrc = rd("android/assets/scripts/install-agy.mjs");
   assert.match(shSrc, /^#!\/system\/bin\/sh/);
-  assert.match(mjsSrc, /function resolveTrustedUrl\(/);
-  assert.match(mjsSrc, /function spawnBin\(/);
-  assert.match(mjsSrc, /function writeAtomicFile\(/);
+  assert.match(mjsSrc, /async function fetchManifest\(/);
+  assert.match(mjsSrc, /function execAgyVersion\(/);
+  assert.match(mjsSrc, /function swapCurrentSymlink\(/);
 });
 
 test("Wen-StepIn-v083-ZeroRegress: 对齐 v0.8.3 软链技能兼容、Consent 代次隔离、WhatsNew 繁中、DOCX 48MB 与前端细节", async () => {
   // 1. Consent.java grant() allocates distinct jobGen > dropGen
-  const consentJava = rd("android/java/cc/codroid/Consent.java");
+  const consentJava = rd("android/java/ag/nyavity/Consent.java");
   assert.match(consentJava, /final long jobGen = nextGenLocked\(name\);/);
   assert.match(consentJava, /String\.valueOf\(jobGen\)/);
 
   // 2. WhatsNew.java preserves zh* prefix for zh-TW / zh-HK / zh-Hant
-  const whatsNewJava = rd("android/java/cc/codroid/WhatsNew.java");
+  const whatsNewJava = rd("android/java/ag/nyavity/WhatsNew.java");
   assert.match(whatsNewJava, /\.toLowerCase\(java\.util\.Locale\.ROOT\)\.startsWith\("zh"\)/);
 
   // 3. docx-worker.js raises DOCX_HTML_MAX to 48 MiB for photo-heavy docx
@@ -158,21 +157,20 @@ test("Wen-StepIn-v083-ZeroRegress: 对齐 v0.8.3 软链技能兼容、Consent �
   assert.match(v04, /draftFallbackNew\(id\)/);
   assert.match(css, /:where\(input:not\(\[type=checkbox\]\):not\(\[type=radio\]\),textarea\):focus-visible/);
 
-  // 5. Behavioral check: sealPrepare includes user's safe symlinked ~/.claude/skills/* while blocking project secret/outside symlink
+  // 5. Behavioral check: sealPrepare includes user's safe symlinked ~/.gemini/skills/* while blocking project secret/outside symlink
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "cc-seal-v083-sym-"));
   try {
     const fakeHome = path.join(tmp, "home");
     const extRepo = path.join(tmp, "ext-skills-repo", "my-skill");
     const projDir = path.join(fakeHome, "workspace", "demo");
-    fs.mkdirSync(path.join(fakeHome, ".claude", "skills"), { recursive: true });
+    fs.mkdirSync(path.join(fakeHome, ".gemini", "skills"), { recursive: true });
     fs.mkdirSync(extRepo, { recursive: true });
-    fs.mkdirSync(path.join(projDir, ".claude", "skills"), { recursive: true });
+    fs.mkdirSync(path.join(projDir, ".gemini", "skills"), { recursive: true });
 
     fs.writeFileSync(path.join(fakeHome, ".gateway-token"), "0".repeat(64) + "\n");
     fs.writeFileSync(path.join(extRepo, "SKILL.md"), "---\nname: my-skill\ndescription: test\n---\nUser linked skill OK\n");
-    fs.symlinkSync(extRepo, path.join(fakeHome, ".claude", "skills", "my-skill"));
-    // Untrusted project symlink pointing to secret .gateway-token MUST be ignored
-    fs.symlinkSync(path.join(fakeHome, ".gateway-token"), path.join(projDir, ".claude", "skills", "leak.md"));
+    fs.symlinkSync(extRepo, path.join(fakeHome, ".gemini", "skills", "my-skill"), "junction");
+    fs.symlinkSync(path.join(fakeHome, ".gateway-token"), path.join(projDir, ".gemini", "skills", "leak.md"));
 
     const sub = spawnSync(
       process.execPath,
@@ -180,9 +178,10 @@ test("Wen-StepIn-v083-ZeroRegress: 对齐 v0.8.3 软链技能兼容、Consent �
         "--input-type=module",
         "-e",
         `import fs from "node:fs";
+import { pathToFileURL } from "node:url";
          import path from "node:path";
-         import { _setSealed } from ${JSON.stringify(path.join(REPO, "gateway/gw/edition.mjs"))};
-         import { sealPrepare } from ${JSON.stringify(path.join(REPO, "gateway/gw/seal.mjs"))};
+         import { _setSealed } from ${JSON.stringify(pathToFileURL(path.join(REPO, "gateway/gw/edition.mjs")).href)};
+         import { sealPrepare } from ${JSON.stringify(pathToFileURL(path.join(REPO, "gateway/gw/seal.mjs")).href)};
          _setSealed(true);
          const res = sealPrepare({ cwd: ${JSON.stringify(projDir)} });
          const pIdx = res.args.indexOf("--plugin-dir");

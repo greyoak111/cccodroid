@@ -11,7 +11,7 @@ import { CFG, LAST_LANG, log, tz } from "./config.mjs";
 import { UC_SEALED, ucPending } from "./userconf.mjs";
 import { NEXT, readBody, sendJson } from "./http.mjs";
 import { publish } from "./bus.mjs";
-import { claudeBlocked, claudeCmd, claudeEnv, currentModelInfo, ensureBridge, killTree, settingsArgs } from "./claude.mjs";
+import { agyBlocked, agyCmd, agyEnv, currentModelInfo, ensureBridge, killTree } from "./agy.mjs";
 import { sealed } from "./edition.mjs";
 import { isLoginMode } from "./models.mjs";
 import { SETTINGS } from "./settings-store.mjs";
@@ -165,17 +165,15 @@ export function parseTitles(text) {
 const WORK = path.join(CFG.home, ".cache", "ccapp-backfill");
 /** 问一次。o.provider / o.model：自动起名用对话那家（autotitle.mjs）；不给就是补档，走全局默认、子进程挂在 JOB 上好停 */
 export async function ask(prompt, o = {}) {
-  // 起 claude 就会加载用户级配置：有没确认的改动先别起（发行版亦核 UC_SEALED，与 run.mjs 对齐）
-  if (ucPending(sealed() ? UC_SEALED : null)) return { error: tz("Claude Code 的用户级配置有改动还没确认。先发一条消息，在弹出的卡片里确认后再试。") };
-  const blocked = await claudeBlocked();
+  if (ucPending(sealed() ? UC_SEALED : null)) return { error: tz("Antigravity 的用户级配置有改动还没确认。先发一条消息，在弹出的卡片里确认后再试。") };
+  const blocked = await agyBlocked();
   if (blocked) return { error: blocked };
-  if (!o.provider && JOB.stop) return { error: "stopped" };   // 核验那一下里用户点了停止：别再起（调用方先看 JOB.stop，这条不记错）
+  if (!o.provider && JOB.stop) return { error: "stopped" };
   return new Promise((resolve) => {
     fs.mkdirSync(WORK, { recursive: true });
     const P = o.provider || PROVIDER, own = !o.provider;
-    const [cmd, args] = claudeCmd([...settingsArgs(P), "-p", "--no-session-persistence", "--tools", "", "--strict-mcp-config",
-      "--system-prompt", systemPrompt(), "--output-format", "json", ...(o.model ? ["--model", o.model] : [])]);
-    const child = spawn(cmd, args, { cwd: WORK, env: own ? claudeEnv() : claudeEnv({ model: o.model || "", provider: P }), stdio: ["pipe", "pipe", "pipe"], detached: true });
+    const [cmd, args] = agyCmd(["-p", "--output-format", "json", ...(o.model ? ["--model", o.model] : [])]);
+    const child = spawn(cmd, args, { cwd: WORK, env: own ? agyEnv() : agyEnv({ model: o.model || "", provider: P }), stdio: ["pipe", "pipe", "pipe"], detached: true, windowsHide: true });
     if (own) JOB.child = child;
     let out = "", err = "", done = false;
     const fin = (r) => { if (done) return; done = true; clearTimeout(timer); if (own) JOB.child = null; resolve(r); };
@@ -184,16 +182,19 @@ export async function ask(prompt, o = {}) {
     child.stdout.on("data", (d) => { out += d; });
     child.stderr.on("data", (d) => { err += d; });
     child.on("error", (e) => fin({ error: e.message }));
-    // claude 刚起就退出时，写提示可能撞上 EPIPE：没人接的 error 会被 crashguard 当成「上游管道断了」让整个网关退出（0.6.9 审计 P1-5，v4pro 复核）
     child.stdin.on("error", () => {});
+    child.stdin.end(String(prompt ?? ""));
     child.on("close", () => {
       let j = null; try { j = JSON.parse(out.trim().split("\n").pop()); } catch {}
       if (!j) return fin({ error: (err || out).trim().slice(-300) || "no output" });
-      if (j.is_error) return fin({ error: String(j.result || j.subtype || "error").slice(0, 300) });
-      const u = j.usage || {};
-      fin({ text: j.result || "", tin: (u.input_tokens || 0) + (u.cache_read_input_tokens || 0) + (u.cache_creation_input_tokens || 0), tout: u.output_tokens || 0 });
+      if (j.is_error || j.error) return fin({ error: String(j.error?.message || j.result || j.subtype || "error").slice(0, 300) });
+      const u = j.usage || j.stats || {};
+      fin({
+        text: j.response ?? j.result ?? "",
+        tin: (u.input_tokens || u.inputTokens || 0) + (u.cache_read_input_tokens || u.cachedReadTokens || 0) + (u.cache_creation_input_tokens || 0),
+        tout: u.output_tokens || u.outputTokens || 0,
+      });
     });
-    child.stdin.end(prompt);
   });
 }
 

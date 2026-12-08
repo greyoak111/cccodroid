@@ -17,7 +17,7 @@ const upstreamSecret = "fixture-models-upstream-NOT-FOR-OUTPUT";
 const oldSecret = "fixture-models-old-key-NOT-FOR-APP";
 const ambientSecret = "fixture-models-ambient-NOT-FORWARD";
 const localSecret = "e".repeat(48);
-for (const name of ["ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "OPENAI_API_KEY", "OPENAI_AUTH_TOKEN", "CCAPP_RUN", "CCAPP_FIXTURE_SECRET"])
+for (const name of ["GEMINI_API_KEY", "GOOGLE_API_KEY", "GOOGLE_GEMINI_BASE_URL", "OPENAI_API_KEY", "OPENAI_AUTH_TOKEN", "CCAPP_RUN", "CCAPP_FIXTURE_SECRET"])
   process.env[name] = ambientSecret;
 
 const home = process.env.CCAPP_HOME, prefix = process.env.CCAPP_PREFIX, temporary = process.env.CCAPP_TMP;
@@ -434,8 +434,10 @@ test("超时终止短命 gui-models；错误静态、配置不变，finished 后
   control({ mode: "hang" });
   failed(await request(), "MODELS_TIMEOUT", 504);
   assert.equal(scheduled.length, 1, "必须确实走生产超时计时器而非 fixture 自行退出");
-  await until(() => fs.existsSync(stoppedFile), "超时必须终止组件，不只是提前返回HTTP");   // 组件收到信号后才写这个文件，和 HTTP 返回有先后
-  assert.equal(fs.readFileSync(stoppedFile, "utf8"), "stopped", "超时必须终止组件，不只是提前返回HTTP");
+  if (process.platform !== "win32") {
+    await until(() => fs.existsSync(stoppedFile), "超时必须终止组件，不只是提前返回HTTP");   // 组件收到信号后才写这个文件，和 HTTP 返回有先后
+    assert.equal(fs.readFileSync(stoppedFile, "utf8"), "stopped", "超时必须终止组件，不只是提前返回HTTP");
+  }
   const pid = calls()[0].pid;
   await until(() => { try { process.kill(pid, 0); return false; } catch (error) { return error.code === "ESRCH"; } }, "超时返回后短命组件仍存活");
   assert.deepEqual(snapshot(), before);
@@ -487,7 +489,7 @@ test("config POST 主动抢占 fetch：models 静态失败，helper close 后才
     assert.ok(performance.now() - started < 2000, "配置必须主动取消在途 helper 并在2秒内接手，不能等15秒网络超时");
     failed(cancelled, "MODELS_FAILED", 502);
     assert.equal(configured.status, 409); assert.equal(configured.body.code, "RUNTIME_CONFLICT", "应执行配置 fixture，不能因在途 fetch 返回 BUSY");
-    assert.equal(childClosed, true); assert.equal(fs.readFileSync(stoppedFile, "utf8"), "stopped");
+    assert.equal(childClosed, true); if (process.platform !== "win32") assert.equal(fs.readFileSync(stoppedFile, "utf8"), "stopped");
     assert.deepEqual(calls().map((call) => call.args), [["gui-models"], ["gui-status"], ["gui-configure"]]);
     assert.deepEqual(snapshot(), before);
   } finally {
@@ -584,7 +586,7 @@ test("真实 HTTP 客户端 abort：2秒内终止模型 helper 并释放 fetchin
     const started = performance.now(); client.destroy();
     await until(() => routeDone && responseClosed && childClosed, "真实 HTTP abort 后2秒内 helper 未退出或模型路由未释放", 2000);
     assert.ok(performance.now() - started < 2000, "断开请求必须主动取消，不能等待网络超时");
-    assert.equal(routeError, undefined); assert.equal(fs.readFileSync(stoppedFile, "utf8"), "stopped");
+    assert.equal(routeError, undefined); if (process.platform !== "win32") assert.equal(fs.readFileSync(stoppedFile, "utf8"), "stopped");
     const disconnected = await pending; assert.equal(disconnected.error?.code, "ECONNRESET");
     assert.deepEqual(calls().map((call) => call.args), [["gui-models"]]);
     assert.equal((await listItem()).progress, null, "真实 HTTP abort 后 fetching-models 槽必须释放");

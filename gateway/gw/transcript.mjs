@@ -1,8 +1,132 @@
 import fs from "node:fs";
 import path from "node:path";
-import { LAST_LANG, tr, tz } from "./config.mjs";
-import { promptTokens } from "./stream.mjs";
+import { DatabaseSync } from "node:sqlite";
+import { PATHS, LAST_LANG, tr, tz } from "./config.mjs";
+import { agyCmd, agyEnv } from "./agy.mjs";
+import { createAcpClient } from "./acp.mjs";
+import { normalizeAcpTool, promptTokens } from "./stream.mjs";
 import { isInjected } from "./integrity.mjs";
+
+const AGY_CACHE = new Map();
+
+function dbCwdFromSummaries(sid) {
+  try {
+    if (!PATHS.summariesDb || !fs.existsSync(PATHS.summariesDb)) return "";
+    const db = new DatabaseSync(PATHS.summariesDb, { readOnly: true });
+    try {
+      const row = db.prepare("SELECT workspace_uris FROM conversation_summaries WHERE conversation_id = ?").get(sid);
+      const uris = JSON.parse(row?.workspace_uris || "[]");
+      const first = Array.isArray(uris) ? uris.find((x) => typeof x === "string" && x.startsWith("file://")) : "";
+      if (!first) return "";
+      const m = /^file:\/\/\/([A-Za-z]:\/.*)$/.exec(first);
+      if (m) return decodeURIComponent(m[1]);
+      return decodeURIComponent(first.replace(/^file:\/\//, ""));
+    } finally { db.close(); }
+  } catch { return ""; }
+}
+
+function ftsFallbackItems(sid) {
+  const out = [];
+  try {
+    if (!PATHS.summariesDb || !fs.existsSync(PATHS.summariesDb)) return out;
+    const db = new DatabaseSync(PATHS.summariesDb, { readOnly: true });
+    try {
+      const rows = db.prepare("SELECT chunk_index, user_body, agent_body FROM conversations_fts WHERE conversation_id = ? ORDER BY chunk_index ASC").all(sid);
+      for (const r of rows) {
+        if (r.user_body && String(r.user_body).trim()) out.push({ role: "user", text: String(r.user_body).trim() });
+        if (r.agent_body && String(r.agent_body).trim()) out.push({ role: "assistant", text: String(r.agent_body).trim() });
+      }
+    } finally { db.close(); }
+  } catch {}
+  return out;
+}
+
+async function loadAgyTranscript(file) {
+  let st;
+  try { st = fs.statSync(file); } catch { return { items: [], contextTokens: null }; }
+  const hit = AGY_CACHE.get(file);
+  if (hit && hit.size === st.size && hit.mtimeMs === st.mtimeMs) return hit;
+
+  const sid = path.basename(file, ".db");
+  const cwd = dbCwdFromSummaries(sid) || process.cwd();
+  const items = [];
+  let curRole = "", curText = "", contextTokens = null;
+  const flush = () => {
+    if (!curRole || !curText) { curRole = ""; curText = ""; return; }
+    if (curRole === "assistant" && curText.length > MAX_ASSISTANT_TEXT) {
+      items.push({ role: "assistant", text: curText.slice(0, MAX_ASSISTANT_TEXT) + "\n\n" + tr(LAST_LANG, tz("（正文太长，只显示前 {n} 字）", { n: MAX_ASSISTANT_TEXT })), truncated: true });
+    } else if (curRole === "thinking") {
+      items.push({ role: "thinking", text: curText.slice(0, 60000) });
+    } else {
+      items.push({ role: curRole, text: curText });
+    }
+    curRole = ""; curText = "";
+  };
+
+  let acpOk = false;
+  if (PATHS.agy && fs.existsSync(PATHS.agy)) {
+    const { spawn } = await import("node:child_process");
+    const [cmd0, args0] = agyCmd(["acp", "--stdio", "--disable-telemetry"]);
+    const env = { ...agyEnv(), GEMINI_API_KEY: agyEnv().GEMINI_API_KEY || "offline-transcript" };
+    const child = spawn(cmd0, args0, { cwd, env, stdio: ["pipe", "pipe", "pipe"], windowsHide: true });
+    const acp = createAcpClient(child, {
+      onNotification: (msg) => {
+        if (msg.method !== "session/update") return;
+        const upd = msg.params?.update;
+        if (!upd) return;
+        const k = upd.sessionUpdate;
+        if (k === "user_message_chunk") {
+          const t = upd.content?.text || "";
+          if (!t || isInjected(t)) return;
+          if (curRole !== "user") { flush(); curRole = "user"; }
+          curText += t;
+        } else if (k === "agent_thought_chunk") {
+          const t = upd.content?.text || "";
+          if (!t) return;
+          if (curRole !== "thinking") { flush(); curRole = "thinking"; }
+          curText += t;
+        } else if (k === "agent_message_chunk") {
+          const t = upd.content?.text || "";
+          if (!t) return;
+          if (curRole !== "assistant") { flush(); curRole = "assistant"; }
+          curText += t;
+        } else if (k === "tool_call") {
+          flush();
+          const id = upd.toolCallId || ("tc-" + items.length);
+          const norm = normalizeAcpTool(upd.kind || upd.title || "", upd.rawInput || {}, upd.title || "");
+          items.push({ role: "tool_use", id, name: norm.name, input: clipInput(norm.input) });
+          if (upd.status === "completed" || upd.status === "failed") {
+            const outText = typeof upd.rawOutput === "string" ? upd.rawOutput : (upd.rawOutput ? JSON.stringify(upd.rawOutput) : "");
+            if (outText || upd.status === "failed") items.push({ role: "tool_result", id, ok: upd.status !== "failed", text: String(outText).slice(0, 4000) });
+          }
+        } else if (k === "tool_call_update" && (upd.status === "completed" || upd.status === "failed")) {
+          flush();
+          const outText = typeof upd.rawOutput === "string" ? upd.rawOutput : (upd.rawOutput ? JSON.stringify(upd.rawOutput) : "");
+          items.push({ role: "tool_result", id: upd.toolCallId || "", ok: upd.status !== "failed", text: String(outText).slice(0, 4000) });
+        } else if (k === "usage_update" && upd.used != null) {
+          contextTokens = Number(upd.used) || null;
+        }
+      },
+    });
+    try {
+      await acp.initialize();
+      await acp.authenticate({ geminiApiKey: "offline-transcript" });
+      await acp.openSession({ sessionId: sid, cwd, resume: true });
+      flush();
+      acpOk = true;
+    } catch {}
+    await acp.close(sid);
+    try { child.kill(); } catch {}
+  }
+
+  if (!acpOk && !items.length) {
+    items.push(...ftsFallbackItems(sid));
+  }
+  const rec = { size: st.size, mtimeMs: st.mtimeMs, items, contextTokens };
+  AGY_CACHE.set(file, rec);
+  if (AGY_CACHE.size > 64) AGY_CACHE.delete(AGY_CACHE.keys().next().value);
+  return rec;
+}
 
 // ── 读会话记录：分页翻 transcript、子代理 ─────────────────────────────
 const MAX_ASSISTANT_TEXT = 200000;   // 单条回复最多交给前端这么多字（195-Q.10）
@@ -106,6 +230,10 @@ function contextOf(ev) {
 /** 会话最新的上下文用量：从尾部倒着找第一行定得下的（正向读一页时页里没有，书签 / 上次读到打开要用，#89）。
  *  最多扫 MAX_SCAN，找不到返回 null；与 readSessionPage 同口径用 carry[] 攒块、超 maxLine 直接丢弃该半行，避免 O(N^2) 拷贝 */
 export async function latestContextTokens(file, { maxLine = 16 << 20 } = {}) {
+  if (String(file).endsWith(".db")) {
+    const rec = await loadAgyTranscript(file);
+    return rec.contextTokens;
+  }
   const CH = 256 * 1024, MAX_SCAN = 12 * 1024 * 1024, MAX_LINE = maxLine;
   const fh = await fs.promises.open(file, "r");
   try {
@@ -173,6 +301,13 @@ export async function latestContextTokens(file, { maxLine = 16 << 20 } = {}) {
  *  excludeFrom：正在生成的那一轮由事件总线实时推，这里按时间戳把它剔掉，免得画两遍。
  *  pick(ev)：一行转成哪些条目，默认 transcriptItems（子代理记录全是侧链，要自己转，#71） */
 export async function readSessionPage(file, { before = null, limit = 40, excludeFrom = 0, pick = transcriptItems, maxLine = 64 << 20 } = {}) {
+  if (String(file).endsWith(".db")) {
+    const rec = await loadAgyTranscript(file);
+    const total = rec.items.length;
+    const end = before == null ? total : Math.max(0, Math.min(Number(before) || 0, total));
+    const start = Math.max(0, end - limit);
+    return { items: rec.items.slice(start, end), cursor: start, size: total, contextTokens: rec.contextTokens };
+  }
   const CH = 256 * 1024, MAX_SCAN = 12 * 1024 * 1024, MAX_LINE = maxLine;
   const fh = await fs.promises.open(file, "r");
   try {
@@ -266,6 +401,13 @@ export async function readSessionPage(file, { before = null, limit = 40, exclude
  *  返回 { items, from, next, size }：from 是这一页第一行的偏移（往前翻用 before=from），next 是下一页的起点；next === size 表示到底了。
  *  excludeFrom：时间戳不早于它的行不给（界面里正实时显示的那几轮）。 */
 export async function readSessionForward(file, { after = 0, limit = 40, excludeFrom = 0, maxLine = 64 << 20 } = {}) {
+  if (String(file).endsWith(".db")) {
+    const rec = await loadAgyTranscript(file);
+    const total = rec.items.length;
+    const from = Math.max(0, Math.min(Number(after) || 0, total));
+    const next = Math.min(total, from + limit);
+    return { items: rec.items.slice(from, next), from, next, size: total };
+  }
   const CH = 256 * 1024, MAX_SCAN = 12 * 1024 * 1024, MAX_LINE = maxLine;
   const fh = await fs.promises.open(file, "r");
   try {

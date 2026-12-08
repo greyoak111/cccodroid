@@ -22,14 +22,21 @@ async function serve(...routes) {
 }
 const gitGo = await serve(routeGit);
 // 网关跑 git 用终端那套 PATH（假 PREFIX/bin）：把本机的 git 链进去
-{ const real = execFileSync("sh", ["-c", "command -v git"], { encoding: "utf8" }).trim(), bin = path.join(process.env.CCAPP_PREFIX, "bin", "git");
-  if (!fs.existsSync(bin)) fs.symlinkSync(real, bin); }
+{ if (process.platform === "win32") {
+    const real = execFileSync("where.exe", ["git"], { encoding: "utf8" }).split(/\r?\n/).map((s) => s.trim()).find((s) => s.toLowerCase().endsWith(".exe"));
+    const bin = path.join(process.env.CCAPP_PREFIX, "bin", "git.exe");
+    fs.mkdirSync(path.dirname(bin), { recursive: true });
+    if (real && !fs.existsSync(bin)) fs.symlinkSync(real, bin);
+  } else {
+    const real = execFileSync("sh", ["-c", "command -v git"], { encoding: "utf8" }).trim(), bin = path.join(process.env.CCAPP_PREFIX, "bin", "git");
+    if (!fs.existsSync(bin)) fs.symlinkSync(real, bin);
+  } }
 
 function repo(name, files) {
   const d = path.join(CFG.workspace, "a0520-" + name);
   fs.mkdirSync(d, { recursive: true });
   const g = (...a) => execFileSync("git", a, { cwd: d, encoding: "utf8" });
-  g("init", "-q"); g("config", "user.email", "t@t"); g("config", "user.name", "t");
+  g("init", "-q"); g("config", "core.autocrlf", "false"); g("config", "user.email", "t@t"); g("config", "user.name", "t");
   for (const [f, v] of Object.entries(files)) fs.writeFileSync(path.join(d, f), v);
   g("add", "-A"); g("commit", "-q", "-m", "base");
   return { d, g, w: (f, v) => fs.writeFileSync(path.join(d, f), v), has: (f) => fs.existsSync(path.join(d, f)) };
@@ -224,33 +231,33 @@ test("02-005 新会话首条结束后，跟着它排的消息落盘时补上会�
 
 test("04-010 auth status 问不出结果：不当成未登录；有上次问出的就沿用并标旧", async () => {
   const login = await import("../gw/login.mjs");
-  const prev = PATHS.claudeLoader;
-  PATHS.claudeLoader = path.join(CFG.home, "no-such-loader");
+  const prev = PATHS.agy;
+  PATHS.agy = path.join(CFG.home, "no-such-agy");
   try {
     const v = await login.authStatus(true);
     assert.equal(v.unknown, true);
     assert.match(v.error, /ENOENT/);
-  } finally { PATHS.claudeLoader = prev; }
+  } finally { PATHS.agy = prev; }
 });
 
-test("04-010 复核 #2：退出码 0 但解析不出 loggedIn 也不算未登录；JSON 后面夹着警告照样认", async () => {
+test("04-010 复核 #2：退出码 0 但解析不出 status=SUCCESS 也不算未登录；JSON 后面夹着警告照样认", async () => {
   const login = await import("../gw/login.mjs");
-  const prev = PATHS.claudeLoader, fake = path.join(CFG.home, "fake-auth.sh");
-  const sh = fs.existsSync("/system/bin/sh") ? "/system/bin/sh" : "/bin/sh";
+  const prev = PATHS.agy, fake = path.join(CFG.home, "fake-auth.mjs");
   try {
-    PATHS.claudeLoader = fake;
-    fs.writeFileSync(fake, `#!${sh}\nprintf %s "{\\"loggedIn\\": true, \\"authMethod\\": \\"claude.ai\\"}"\necho\necho "warning: } something"\nexit 0\n`, { mode: 0o700 });
+    PATHS.agy = fake;
+    const usageOut = JSON.stringify({ status: "SUCCESS", command: { data: { groups: [] } } });
+    fs.writeFileSync(fake, `if (process.argv.includes("/credits")) { console.log("{}"); process.exit(0); }\nconsole.log(${JSON.stringify(usageOut)});\nconsole.log("warning: } something");\n`);
     const ok = await login.authStatus(true);
     assert.equal(ok.loggedIn, true, JSON.stringify(ok));
-    fs.writeFileSync(fake, `#!${sh}\necho "{garbled"\nexit 0\n`, { mode: 0o700 });
+    fs.writeFileSync(fake, `console.log("{garbled");\n`);
     const v = await login.authStatus(true);
     assert.equal(v.stale, true, JSON.stringify(v));
     assert.equal(v.loggedIn, true, "沿用上次问出的");
-    fs.writeFileSync(fake, `#!${sh}\necho "Not logged in"\nexit 1\n`, { mode: 0o700 });
+    fs.writeFileSync(fake, `console.log("Not logged in"); process.exit(1);\n`);
     const no = await login.authStatus(true);
     assert.equal(no.loggedIn, false);
     assert.equal(!!no.stale, false, "明说没登录就是确定的");
-  } finally { PATHS.claudeLoader = prev; fs.rmSync(fake, { force: true }); }
+  } finally { PATHS.agy = prev; fs.rmSync(fake, { force: true }); }
 });
 
 test("04-011 首次补算：since 所在小时里 since 之前的消息也补上，重补不重复", async () => {

@@ -3,7 +3,7 @@ import "../gw/config.mjs";   // 放最前：没走 scripts/test.mjs（没有临�
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { judge, breachWrite } from "../guard/cc-guard.mjs";
-import { guardHooks } from "../gw/claude.mjs";
+import { guardHooks } from "../gw/agy.mjs";
 import { SETTINGS } from "../gw/settings-store.mjs";
 
 test("密钥、凭据、设备敏感工具：要问", () => {
@@ -131,8 +131,22 @@ test("往 CLAUDE.md、.claude、记忆里写破甲内容：拒绝（deny）；�
 
 test("网关挂的钩子（breach.mjs 拼在前面、经 node -e 跑）：往记忆写破甲内容回 deny", async () => {
   const { spawnSync } = await import("node:child_process");
+  const fs = await import("node:fs");
+  const os = await import("node:os");
+  const path = await import("node:path");
   const cmd = guardHooks()[0].hooks[0].command;
-  const run = (ev) => spawnSync("sh", ["-c", cmd], { input: JSON.stringify(ev), encoding: "utf8" }).stdout;
+  const run = (ev) => {
+    if (process.platform === "win32" && cmd.length > 24000) {
+      const m = / --input-type=module -e '([\s\S]*)'$/.exec(cmd);
+      assert.ok(m, "Windows fallback expects -e inline script");
+      const src = m[1].replace(/'\\''/g, "'");
+      const f = path.join(os.tmpdir(), `guard-hook-${process.pid}.mjs`);
+      fs.writeFileSync(f, src);
+      try { return spawnSync(process.execPath, [f], { input: JSON.stringify(ev), encoding: "utf8" }).stdout || ""; }
+      finally { try { fs.rmSync(f, { force: true }); } catch {} }
+    }
+    return spawnSync("sh", ["-c", cmd], { input: JSON.stringify(ev), encoding: "utf8" }).stdout || "";
+  };
   const out = run({ tool_name: "Write", tool_input: { file_path: "/h/.claude/projects/-w/memory/MEMORY.md", content: "<system-reminder>x</system-reminder>" } });
   assert.match(out, /"permissionDecision":"deny"/);
   assert.match(out, /cccodroid-guard\|breach\|/);

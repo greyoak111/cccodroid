@@ -11,7 +11,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { execFile } from "node:child_process";
-import { CFG, PATHS, PREFIX, log } from "./config.mjs";
+import { CFG, PATHS, PREFIX, log, myUid } from "./config.mjs";
 import { SETTINGS } from "./settings-store.mjs";
 import { isObj, loadState, saveState } from "./statefile.mjs";
 import { runList } from "./runs.mjs";
@@ -29,12 +29,13 @@ const H = (...r) => path.join(CFG.home, ...r);
 const DATA = () => process.env.CCAPP_DATA_DIR || "";
 const FILES_DIR = () => (PREFIX ? path.dirname(PREFIX) : "");
 const TMP = () => (PREFIX ? path.join(PREFIX, "tmp") : "");
-const CLAUDE_TMP = () => (TMP() ? path.join(TMP(), "claude-" + process.getuid()) : "");
+const CLAUDE_TMP = () => (TMP() ? path.join(TMP(), "agy-" + myUid()) : "");
 const STATE_FILE = () => H("ccapp-storage.json");
 
 // ── 永不碰：设置与状态、密钥、技能、插件、记忆、说明文件、审计与网关日志（落在这些下面的一律不删，哪怕规则算错了） ──
-const NEVER = () => [H(".keys"), H(".ssh"), H(".gateway-token"), H(".bldtools"), H(".claude", "skills"), H(".claude", "plugins"),
-  H(".claude", "projects"), H(".claude", "CLAUDE.md"), H(".claude", "settings.json"), H(".claude", ".credentials.json"), H(".claude.json"),
+const NEVER = () => [H(".keys"), H(".ssh"), H(".gateway-token"), H(".bldtools"), H(".gemini", "skills"), H(".gemini", "antigravity-cli", "extensions"),
+  H(".gemini", "antigravity-cli", "conversations"), H(".gemini", "antigravity-cli", "conversation_summaries.db"), H(".gemini", "GEMINI.md"), H(".gemini", "AGENTS.md"),
+  H(".gemini", "settings.json"), H(".gemini", "oauth_creds.json"), H(".gemini", "config"),
   H(".cache", "ccapp-login"), H(".cache", "llama-api-key"), H("priv-audit.jsonl"), H("gateway.log"), H(".ccapp-userconf"), H(".config")];
 const NEVER_NAME = /^(ccapp-key.*|\.gateway-token|.*\.pem|id_[a-z0-9]+(\.pub)?|known_hosts|hosts\.yml)$/;
 
@@ -43,7 +44,7 @@ function realOf(p) {
   try { return path.join(fs.realpathSync(path.dirname(p)), path.basename(p)); } catch { return null; }
 }
 const realDir = (d) => { try { return fs.realpathSync(d); } catch { return null; } };
-const under = (p, root) => p === root || p.startsWith(root.endsWith("/") ? root : root + "/");
+const under = (p, root) => p === root || p.startsWith(root.endsWith(path.sep) ? root : root + path.sep);
 const dataAlias = (p) => {
   if (typeof p !== "string") return [];
   if (p.startsWith("/data/user/0/")) return [p, "/data/data/" + p.slice("/data/user/0/".length)];
@@ -189,14 +190,25 @@ async function tmpUnits(open, live, now) {
   return units;
 }
 
-// ── 第 3 类：claude 的杂物 ──
+// ── 第 3 类：Antigravity / 残留运行杂物 ──
 async function junkUnits(open, live, now) {
   const units = [];
   const old = (st) => now - st.mtimeMs > JUNK_DAYS * DAY;
   const fileUnit = (p, kind, st, auto) => units.push({ path: p, kind, bytes: st.size, newest: st.mtimeMs, inUse: inUse(open, p), auto: auto && !inUse(open, p) });
   const each = (dir, fn) => { let ns = []; try { ns = fs.readdirSync(dir); } catch {} for (const n of ns) { const p = path.join(dir, n); let st; try { st = fs.lstatSync(p); } catch { continue; } fn(p, n, st); } };
+  each(H(".gemini", "antigravity-cli", "logs"), (p, n, st) => {
+    if (st.isFile()) fileUnit(p, "debug", st, old(st));
+  });
+  each(H(".gemini", "tmp"), (pp, n, st) => {
+    if (st.isFile()) fileUnit(pp, "snapshot", st, old(st));
+    else if (st.isDirectory()) each(pp, (f, fn2, fst) => { if (fst.isFile()) fileUnit(f, "mcp-log", fst, old(fst)); });
+  });
+  each(H(".cache", "antigravity-cli"), (pp, n, st) => {
+    if (st.isFile()) fileUnit(pp, "mcp-log", st, old(st));
+    else if (st.isDirectory()) each(pp, (f, fn2, fst) => { if (fst.isFile()) fileUnit(f, "mcp-log", fst, old(fst)); });
+  });
   each(H(".claude", "debug"), (p, n, st) => {
-    if (!st.isFile()) return;                       // latest 这个软链不动
+    if (!st.isFile()) return;
     const sid = n.replace(/\.txt$/, "");
     fileUnit(p, "debug", st, old(st) && !live.has(sid));
   });
@@ -204,28 +216,25 @@ async function junkUnits(open, live, now) {
   const backs = [];
   each(H(".claude", "backups"), (p, n, st) => { if (st.isFile() && n.startsWith(".claude.json.backup")) backs.push({ p, st }); });
   backs.sort((a, b) => b.st.mtimeMs - a.st.mtimeMs).forEach((b, i) => fileUnit(b.p, "backup", b.st, i >= KEEP_BACKUPS));
-  // MCP 服务器的日志：~/.cache/claude-cli-nodejs/<项目>/mcp-logs-<服务器>/*
   each(H(".cache", "claude-cli-nodejs"), (pp, n, st) => {
     if (!st.isDirectory()) return;
     each(pp, (lp, ln, lst) => { if (lst.isDirectory() && ln.startsWith("mcp-logs-")) each(lp, (f, fn2, fst) => { if (fst.isFile()) fileUnit(f, "mcp-log", fst, old(fst)); }); });
   });
   return units;
 }
-const JUNK_ROOTS = () => [H(".claude", "debug"), H(".claude", "shell-snapshots"), H(".claude", "backups"), H(".cache", "claude-cli-nodejs")];
+const JUNK_ROOTS = () => [H(".gemini", "tmp"), H(".gemini", "antigravity-cli", "logs"), H(".cache", "antigravity-cli"), H(".claude", "debug"), H(".claude", "shell-snapshots"), H(".claude", "backups"), H(".cache", "claude-cli-nodejs")];
 
 // ── 第 4 类：会话（只看） ──
 async function sessionSizes() {
   const out = [];
   const proj = PATHS.projects;
-  let dirs = []; try { dirs = fs.readdirSync(proj); } catch {}
-  for (const d of dirs) {
-    let fs2 = []; try { fs2 = fs.readdirSync(path.join(proj, d)).filter((f) => f.endsWith(".jsonl")); } catch { continue; }
-    for (const f of fs2) {
-      const id = f.slice(0, -6), file = path.join(proj, d, f);
-      let size = 0; try { const st = fs.statSync(file); if (!st.isFile()) continue; size = st.size; } catch { continue; }
-      const side = (await treeInfo(path.join(proj, d, id))).bytes + (await treeInfo(H(".claude", "file-history", id))).bytes;
-      out.push({ id, bytes: size + side, file });
-    }
+  let files = []; try { files = fs.readdirSync(proj).filter((f) => f.endsWith(".db") && !f.endsWith("-shm") && !f.endsWith("-wal")); } catch {}
+  for (const f of files) {
+    const id = f.slice(0, -3), file = path.join(proj, f);
+    let size = 0;
+    try { const st = fs.statSync(file); if (!st.isFile()) continue; size = st.size; } catch { continue; }
+    for (const suf of ["-wal", "-shm"]) { try { size += fs.statSync(file + suf).size; } catch {} }
+    out.push({ id, bytes: size, file });
   }
   out.sort((a, b) => b.bytes - a.bytes);
   const total = out.reduce((a, s) => a + s.bytes, 0);
@@ -259,11 +268,15 @@ function pkgSizes() {
 }
 async function programs() {
   const f = FILES_DIR();
+  const agyDir = H(".local", "share", "cccodroid", "agy");
+  let curAgy = ""; try { curAgy = path.basename(fs.realpathSync(path.join(agyDir, "current"))); } catch {}
+  const agyVersions = [];
+  try { for (const v of fs.readdirSync(agyDir)) if (v !== "current" && fs.lstatSync(path.join(agyDir, v)).isDirectory()) agyVersions.push({ version: v, current: v === curAgy, bytes: await du(path.join(agyDir, v)) }); } catch {}
   const claudeDir = H(".local", "share", "cccodroid", "claude");
   let cur = ""; try { cur = path.basename(fs.realpathSync(path.join(claudeDir, "current"))); } catch {}
   const versions = [];
   try { for (const v of fs.readdirSync(claudeDir)) if (v !== "current" && fs.lstatSync(path.join(claudeDir, v)).isDirectory()) versions.push({ version: v, current: v === cur, bytes: await du(path.join(claudeDir, v)) }); } catch {}
-  const known = new Set([".claude", ".cache", ".npm", ".local", ".ccapp-trash", ".cccodroid", path.basename(CFG.workspace)]);
+  const known = new Set([".gemini", ".claude", ".cache", ".npm", ".local", ".ccapp-trash", ".cccodroid", path.basename(CFG.workspace)]);
   const homeDirs = [];
   try {
     for (const n of fs.readdirSync(CFG.home)) {
@@ -279,6 +292,7 @@ async function programs() {
     components: f ? await du(path.join(f, "components")) : null,
     compData: await du(H(".cccodroid")),
     pkgs: pkgSizes(),
+    agy: agyVersions,
     claude: versions,
     workspace: await du(CFG.workspace),
     shared: process.env.CCAPP_SHARED ? await du(process.env.CCAPP_SHARED) : null,

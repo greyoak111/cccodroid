@@ -111,7 +111,7 @@
   function mkMsg(role, label, parent) {
     const el = document.createElement("div");
     el.className = `msg ${role}`;
-    const name = label || (role === "user" ? t("你") : role === "sys" ? t("命令") : "Claude");
+    const name = label || (role === "user" ? t("你") : role === "sys" ? t("命令") : "Antigravity");
     el.innerHTML = `<div class="who"><span class="dot"></span>${esc(name)}</div><div class="bubble" dir="auto"></div>`;
     (parent || liveEl).appendChild(el);
     return el.querySelector(".bubble");

@@ -73,17 +73,17 @@ test("特权免确认的设置页与续期框使用 Android 宿主提供的固�
   const src = (f) => fs.readFileSync(new URL(f, import.meta.url), "utf8");
   assert.match(src("../gw/devside.mjs"), /Number\.isSafeInteger\(b\.minutes\)/);
   assert.match(src("../web/app/10-settings-device.js"), /st\.noaskDurations\.map/);
-  const java = src("../../android/java/cc/codroid/Priv.java");
+  const java = src("../../android/java/ag/nyavity/Priv.java");
   assert.match(java, /NoAskDuration\.options\(\)/);
   assert.match(java, /NoAskDuration\.supports\(minutes\)/);
   assert.match(java, /NOASK_MAX = 7L \* 24 \* 3600 \* 1000/);
-  const dialog = src("../../android/java/cc/codroid/MainActivity.java");
+  const dialog = src("../../android/java/ag/nyavity/MainActivity.java");
   assert.match(dialog, /NoAskDuration\.options\(\)/);
   assert.match(dialog, /labels\[0\] = Tr\.t\("关闭"\)/);
   assert.match(dialog, /duration\.setSelection\(0\)/);
   assert.match(dialog, /if \(position <= 0\) \{\s*allow\.run\(\);\s*d\.dismiss\(\);\s*return;\s*\}/);
   assert.match(dialog, /Priv\.renewAndAllow\(this, id, durations\[position - 1\]/);
-  assert.doesNotMatch(src("../../android/java/cc/codroid/NoAskDuration.java"), /INCLUDE_TEST_DURATION/);
+  assert.doesNotMatch(src("../../android/java/ag/nyavity/NoAskDuration.java"), /INCLUDE_TEST_DURATION/);
   assert.doesNotMatch(java, /2 分钟（测试）/);
 });
 

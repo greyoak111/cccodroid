@@ -22,8 +22,8 @@ function cmdDir(scope, dir) {
     // 用户级目录本身也不能是软链：指到哪儿就读写哪儿，等于把 commands 功能借给别人用（197-1.4）
     let h = process.env.HOME || CFG.home;
     try { h = fs.realpathSync(h); } catch {}
-    const cd = path.join(h, ".claude", "commands");
-    for (const p of [path.join(h, ".claude"), cd]) {
+    const cd = path.join(h, ".gemini", "commands");
+    for (const p of [path.join(h, ".gemini"), cd]) {
       let rp = null; try { rp = fs.realpathSync(p); } catch {}
       if (rp && rp !== p) throw new Error("user commands dir is a link: " + p);
     }
@@ -36,8 +36,8 @@ function cmdDir(scope, dir) {
   // 项目范围不许落在应用私有目录里（home、运行时；工作区除外）：往 home 里塞一条斜杠命令，等于给用户下套（11-03 审查 L-18，同文件面板的政策）
   if (pathBlocked(real)) throw new Error("project dir is private: " + d);
   // .claude 或 commands 本身是软链、指到私有目录（或别处的 home 里）：校验过了目录、动作却顺着链走（0.6.9 审计 P2 R1）
-  const cd = path.join(real, ".claude", "commands");
-  for (const p of [path.join(real, ".claude"), cd]) {
+  const cd = path.join(real, ".gemini", "commands");
+  for (const p of [path.join(real, ".gemini"), cd]) {
     let rp = null; try { rp = fs.realpathSync(p); } catch {}
     if (rp && (pathBlocked(rp) || rp !== p)) throw new Error("project commands dir is a link or private: " + p);
   }

@@ -1,0 +1,78 @@
+#!/system/bin/sh
+# 终端里直接敲 agy 走这里：核实版本签名与安全配置、按网关所选提供方设置密钥，并经合适加载方式拉起 Android/bionic agy。
+[ -z "$NODE_TEST_CONTEXT" ] && unset CCAPP_TEST
+if [ "${1:-}" = "update" ]; then
+  echo "Nyavity: Antigravity 由应用托管与验签，请到 设置 → 更新 页升级，不要直接执行 agy update。" >&2
+  exit 1
+fi
+
+APP_DIR=$(CDPATH= cd -- "$(dirname -- "$0")/.." 2>/dev/null && pwd)
+REAL_HOME="$HOME"
+if [ "$(basename "$APP_DIR")" = "app" ] && [ -d "$APP_DIR/../home" ] && { [ -e "$APP_DIR/FILES" ] || [ -e "$APP_DIR/EDITION" ]; }; then
+  REAL_HOME=$(CDPATH= cd -- "$APP_DIR/../home" 2>/dev/null && pwd -P)
+fi
+REAL_BIN=$(readlink -f "$REAL_HOME/.local/share/cccodroid/agy/current/agy" 2>/dev/null || printf '%s' "$REAL_HOME/.local/share/cccodroid/agy/current/agy")
+[ -x "$REAL_BIN" ] || REAL_BIN="$REAL_HOME/.local/share/cccodroid/agy/current/agy"
+if [ ! -e "$REAL_BIN" ]; then
+  echo "agy: Antigravity CLI 未安装或已卸载（到 设置 → 更新 安装）" >&2
+  exit 127
+fi
+
+[ -n "$PREFIX" ] && [ -f "$PREFIX/etc/tls/cert.pem" ] && [ -z "$SSL_CERT_FILE" ] && export SSL_CERT_FILE="$PREFIX/etc/tls/cert.pem"
+[ -d /system/etc/security/cacerts ] && [ -z "$SSL_CERT_DIR" ] && export SSL_CERT_DIR="/system/etc/security/cacerts"
+[ -n "$PREFIX" ] && [ -d "$PREFIX/tmp" ] && export TMPDIR="$PREFIX/tmp"
+
+run_node() {
+  if [ "$CCAPP_EXEC" = "loader" ] && [ -n "$CCAPP_LOADER_BIN" ] && [ -e "$CCAPP_LOADER_BIN/node" ]; then
+    "$CCAPP_LOADER_BIN/node" "$@"
+    return $?
+  fi
+  if [ -n "$PREFIX" ] && [ -f "$PREFIX/bin/node" ]; then
+    if [ -x "$APP_DIR/lib/execpath.cjs" ]; then
+      export NODE_OPTIONS="${NODE_OPTIONS:+$NODE_OPTIONS }--require $APP_DIR/lib/execpath.cjs"
+    fi
+    if [ "$CCAPP_EXEC" = "loader" ] && [ -z "$LD_PRELOAD" ] && [ -e /system/bin/linker64 ]; then
+      /system/bin/linker64 "$PREFIX/bin/node" "$@"
+    else
+      "$PREFIX/bin/node" "$@"
+    fi
+    return $?
+  fi
+  _n=$(command -v node 2>/dev/null || true)
+  if [ -n "$_n" ]; then
+    "$_n" "$@"
+    return $?
+  fi
+  return 127
+}
+
+# 敏感操作守卫（mcp__?device__?.* 与敏感路径保护见 guard/cc-guard.mjs）
+SEALED=1
+if [ "$SEALED" = 1 ]; then
+  unset GEMINI_CLI_SYSTEM_SETTINGS_PATH GEMINI_CLI_SYSTEM_DEFAULTS_PATH ANTIGRAVITY_CLI_DIR \
+    CLAUDE_CONFIG_DIR CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE_MD CLAUDE_COWORK_MEMORY_PATH_OVERRIDE \
+    CLAUDE_CODE_DISABLE_AUTO_MEMORY CLAUDE_CODE_USE_COWORK_PLUGINS CLAUDE_CODE_PLUGIN_SEED_DIR CLAUDE_CODE_MANAGED_SETTINGS_PATH
+  SEAL="$APP_DIR/guard/cc-seal.mjs"
+  [ -r "$SEAL" ] || { echo "Nyavity: guard/cc-seal.mjs missing" >&2; exit 2; }
+  OUT=$(run_node "$SEAL" --bin "$REAL_BIN" "$PWD" -- -- "$@") || exit $?
+  eval "set -- $OUT"
+fi
+
+if [ -n "$CCAPP_KEY_FILE" ] && [ -r "$CCAPP_KEY_FILE" ]; then
+  KEY_VAL=$(cat "$CCAPP_KEY_FILE" 2>/dev/null)
+  if [ -n "$KEY_VAL" ]; then
+    export GEMINI_API_KEY="$KEY_VAL"
+    export GOOGLE_API_KEY="$KEY_VAL"
+  fi
+fi
+if [ -n "$CCAPP_GEMINI_BASE_URL" ]; then
+  export GOOGLE_GEMINI_BASE_URL="$CCAPP_GEMINI_BASE_URL"
+fi
+
+if [ "$CCAPP_EXEC" = "loader" ] && [ -z "$LD_PRELOAD" ] && [ -e /system/bin/linker64 ]; then
+  if [ -n "$CCAPP_BIONIC_PRELOAD" ]; then
+    export LD_PRELOAD="$CCAPP_BIONIC_PRELOAD"
+  fi
+  exec /system/bin/linker64 "$REAL_BIN" "$@"
+fi
+exec "$REAL_BIN" "$@"

@@ -7,7 +7,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 
 const GW = path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "gw");
 const ROOT = fs.mkdtempSync(path.join(process.env.CCAPP_WORKSPACE, "stab-a-f050-"));
@@ -18,7 +18,7 @@ function scenario(files, code) {
   const home = path.join(ROOT, "h" + ++seq);
   fs.mkdirSync(home, { recursive: true });
   for (const [f, v] of Object.entries(files)) fs.writeFileSync(path.join(home, f), typeof v === "string" ? v : JSON.stringify(v));
-  const src = `const P = await import(${JSON.stringify(path.join(GW, "providers.mjs"))}); ${code}; process.exit(0);`;
+  const src = `const P = await import(${JSON.stringify(pathToFileURL(path.join(GW, "providers.mjs")).href)}); ${code}; process.exit(0);`;
   const r = spawnSync(process.execPath, ["--input-type=module", "-e", src], {
     env: { ...process.env, CCAPP_HOME: home, HOME: home, CCAPP_WORKSPACE: path.join(home, "ws"), CCAPP_PREFIX: "" }, encoding: "utf8", timeout: 30000 });
   return { rc: r.status, out: r.stdout.trim().split("\n").pop(), err: r.stderr, home };

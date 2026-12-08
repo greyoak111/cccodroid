@@ -96,7 +96,7 @@
     c.fillStyle = glow; c.fillRect(0, 0, W, H);
     c.textBaseline = "alphabetic";
     let y = P + 34;
-    text("cccodroid · " + t("使用月报"), P, y, font(500, 30), FG2);
+    text("Nyavity · " + t("使用月报"), P, y, font(500, 30), FG2);
     // 导出才有：右上角 头像 + 昵称（和标题同一行）
     if (who) {
       const R0 = 34, cx = W - P - R0, cy = y - 11;
@@ -125,7 +125,7 @@
       [t("最长连续"), t("{n} 天", { n: st.best })],
       [st.top ? t("最忙的一天 · {n} 次", { n: usNum(st.top.n) }) : t("最忙的一天"), st.top ? st.top.date.toLocaleDateString(I18N.lang, { month: "short", day: "numeric" }) : "—"],
       [t("工具调用"), t("{n} 次", { n: usCompact(st.tot.tl) })],
-      [t("Claude 写了"), usCompact(st.tot.o) + " token"],
+      [t("Antigravity 写了"), usCompact(st.tot.o) + " token"],
     ];
     const tw = (W - 2 * P - 2 * 24) / 3;
     tiles.forEach(([k, v], i) => {
@@ -303,7 +303,7 @@
     const k = (v, l) => `<div><span class="num">${v}</span><small>${esc(l)}</small></div>`;
     $("en-kpis").innerHTML = e ? (e.native ? k(b && b.d != null ? (Math.round(b.d * 10) / 10) + "%" : "—", t("电量")) + k(b && b.s ? fmtDur(b.s * 1000) : "—", t("亮屏")) : "")
       + k(b && b.c ? fmtDur(b.c * 1000) : "—", t("本应用 CPU")) : "";
-    $("en-kpi-note").textContent = e ? (e.native ? t("电量是整机今天掉了多少；CPU 是本应用（含 Claude 和它跑的命令）实际干活的时间。") : t("这个版本没有原生层，只记 CPU 时间（电量、亮屏要 cccodroid）。")) : "";
+    $("en-kpi-note").textContent = e ? (e.native ? t("电量是整机今天掉了多少；CPU 是本应用（含 Antigravity 和它跑的命令）实际干活的时间。") : t("这个版本没有原生层，只记 CPU 时间（电量、亮屏要 cccodroid）。")) : "";
   }
   $("us-view").addEventListener("click", (e) => {
     const b = e.target.closest("[data-v]"); if (!b) return;
@@ -526,12 +526,12 @@
     const v = p || { label: "", baseUrl: "", authStyle: "bearer", modelsUrl: "", defaultModel: "", fastModel: "" };
     box.innerHTML = `<div class="sub">${p ? esc(pLabel(p)) : t("新增自定义接口")}</div>
       <input id="cc-label" placeholder="${t("名字（比如：公司网关）")}" value="${esc(v.label)}">
-      <input id="cc-base" placeholder="${t("端点地址，如")} https://example.com/anthropic" value="${esc(v.baseUrl)}">
+      <input id="cc-base" placeholder="${t("端点地址，如")} https://generativelanguage.googleapis.com" value="${esc(v.baseUrl)}">
       <select id="cc-auth">
-        <option value="bearer" ${v.authStyle !== "x-api-key" ? "selected" : ""}>${t("认证：Authorization: Bearer（多数第三方）")}</option>
-        <option value="x-api-key" ${v.authStyle === "x-api-key" ? "selected" : ""}>${t("认证：x-api-key（Anthropic 风格）")}</option>
+        <option value="bearer" ${v.authStyle !== "x-api-key" ? "selected" : ""}>${t("认证：Authorization: Bearer")}</option>
+        <option value="x-api-key" ${v.authStyle === "x-api-key" ? "selected" : ""}>${t("认证：x-goog-api-key / Gemini 密钥")}</option>
       </select>
-      <input id="cc-model" placeholder="${t("默认模型名（必填，claude 不认识第三方模型）")}" value="${esc(v.defaultModel || "")}">
+      <input id="cc-model" placeholder="${t("默认模型名（如 gemini-3.1-pro / gemini-2.5-flash）")}" value="${esc(v.defaultModel || "")}">
       <input id="cc-fast" placeholder="${t("快模型名（选填，子代理用；留空同上）")}" value="${esc(v.fastModel || "")}">
       <input id="cc-models" placeholder="${t("模型清单地址（选填；不填会按接口地址自动查找 /models）")}" value="${esc(v.modelsUrl || "")}">
       <input id="cc-ctx" inputmode="numeric" placeholder="${t("上下文窗口（选填，token 数，1k=1024；不填按 200k 算）")}" value="${v.contextWindow ? esc(String(v.contextWindow)) : ""}">
@@ -548,11 +548,10 @@
       </div>
 ${p && p.plainHttp ? `<div class="tiny warn">${esc(t("这个地址是明文 http，密钥和对话内容会不加密地发到对方机器上；能用 https 就换成 https。"))}</div>` : ""}
       <div class="prov-state" id="pc-result"></div>
-            <div class="tiny">${t("要求对端讲 <b>Anthropic Messages</b> 协议（各家文档里写“Claude Code 接入”的那个地址）。")}
-        ${t("地址末尾不要带 <code>/v1</code>，claude 会自己补 <code>/v1/messages</code>。")}
+            <div class="tiny">${t("支持 <b>Gemini Developer API</b> 兼容端点（设置 <code>GOOGLE_GEMINI_BASE_URL</code>），或配合本地 OpenAI 协议桥接入兼容服务。")}
         <br>${t("建议在服务商后台设置额度上限；若怀疑泄漏请及时轮换 Key。")}</div>
       <details class="cc-tpl"><summary>${t("示例模板（请替换为实际服务地址）")}</summary>
-        <pre style="white-space:pre-wrap;word-break:break-all;margin:6px 0;font-size:12px;line-height:1.5">Base URL: https://api.example.com/anthropic
+        <pre style="white-space:pre-wrap;word-break:break-all;margin:6px 0;font-size:12px;line-height:1.5">Base URL: https://generativelanguage.googleapis.com
 Auth: Authorization: Bearer
 Default model: your-model-id
 Fast model: your-fast-model-id (optional)

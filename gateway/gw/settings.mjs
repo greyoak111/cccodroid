@@ -2,7 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { CFG, PATHS, PERM_MODES, log, tz } from "./config.mjs";
 import { API_KEY, BUILTIN_PROVIDER, PROVIDER, PROVIDERS_CFG, applyProvider } from "./providers.mjs";
-import { beginBridgeSwitch, bridgeSwitching, setBridgeUpstream } from "./claude.mjs";
+import { beginBridgeSwitch, bridgeSwitching, setBridgeUpstream } from "./agy.mjs";
 import { MAX_PARALLEL_CAP, RUNS, maxParallel } from "./runs.mjs";
 import { NEXT, readJsonObj, sendJson } from "./http.mjs";
 import { writeAtomic } from "./statefile.mjs";

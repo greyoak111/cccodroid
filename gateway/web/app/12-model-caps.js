@@ -234,7 +234,7 @@
       const all = ML.filter((md) => !kw || md.id.toLowerCase().includes(kw) || String(md.name || "").toLowerCase().includes(kw));
       let html = "";
       if (!kw) {
-        if (info.nativeModels) html += row("", info.defaultModel ? t("（默认：{model}）", { model: info.defaultModel }) : t("（默认，由 claude 决定）"));
+        if (info.nativeModels) html += row("", info.defaultModel ? t("（默认：{model}）", { model: info.defaultModel }) : t("（默认，由 Antigravity 决定）"));
         // 当前在用的那个总排在「最近用过」头一个：不然清单一长，打开弹层根本看不到现在用的是哪个
         const rec = [...new Set([cur(), ...recentIds()])].filter((id) => id && ML.some((md) => md.id === id));
         if (rec.length) html += `<div class="mp-sec">${t("最近用过")}</div>` + rec.map((id) => row(id, meta(ML.find((md) => md.id === id)))).join("") + `<div class="mp-sec">${t("全部 {n} 个", { n: ML.length })}</div>`;
@@ -296,7 +296,7 @@
       // 让人以为正在用的就是它，其实 claude 用的是自己挑的那个。
       const dfltOpt = r.nativeModels
         ? (r.defaultModel ? `<option value="">${t("（默认：{model}）", { model: esc(r.defaultModel) })}</option>`
-                           : `<option value="">${t("（默认，由 claude 决定）")}</option>`)
+                           : `<option value="">${t("（默认，由 Antigravity 决定）")}</option>`)
         : "";
       sel.innerHTML = (dfltOpt + (MODELS.length
         ? MODELS.map((m) => {
@@ -354,11 +354,11 @@
           t("｜这是默认值；单个会话在输入栏下面的模型标签里另选");
       } else if (r.nativeModels) {
         $("model-info").innerHTML =
-                    t("没指定模型 → <b>由 claude 自己决定</b>（官方账户当前默认 <code>{model}</code>）。", { model: esc(r.defaultModel || t("claude 内置默认")) }) +
+                    t("没指定模型 → <b>由 Antigravity 自己决定</b>（官方账户当前默认 <code>{model}</code>）。", { model: esc(r.defaultModel || t("Antigravity 内置默认")) }) +
           t("<br>上面的清单就是账户里能用的全部型号，挑一个即锁定。");
       } else if (!MODELS.length) {
         $("model-info").innerHTML =
-                    t("该厂商由 claude 自己决定模型，没有可切换的清单。要指定就改 <code>ccapp-providers.json</code> 的 <code>defaultModel</code>。");
+                    t("该厂商由 Antigravity 自己决定模型，没有可切换的清单。要指定就改 <code>ccapp-providers.json</code> 的 <code>defaultModel</code>。");
       } else $("model-info").textContent = "";    // 上一家的能力说明别留着（审查 #52 D-03）
       // 设置页是全局默认：只按全局型号的窗口画，不借顶栏当前会话的 state.ctxTotal（#76）
       acPaint(Number(r.contextWindow) || 0, r.autoCompactWindow, r.compactDefault);
@@ -414,7 +414,7 @@
     // 留一个"不指定"：没设过档位时 claude 按模型自己的默认走。
     // 以前没这一项，下拉框会显示第一档 low，让人以为正在用 low，而且一旦选过就再也撤不回默认
     sel.innerHTML = (dflt ? `<option value="">${t("（默认：{model}）", { model: esc(dflt) })}</option>`
-                            : `<option value="">${t("（默认，由 claude 按模型决定）")}</option>`) +
+                            : `<option value="">${t("（默认，由 Antigravity 按模型决定）")}</option>`) +
       levels.map((l) => `<option value="${esc(l)}">${esc(l)}</option>`).join("");
     sel.value = current && levels.includes(current) ? current : "";
     $("effort-info").innerHTML =
@@ -687,7 +687,7 @@
     $("ac-range").parentNode.classList.toggle("auto", !v);
     $("ac-val").textContent = v ? t("{line} · 窗口的 {pct}%", { line: fmtTok(v), pct: Math.round(v / acWin * 100) })
       : acDef ? t("没设：默认 {line} · 窗口的 {pct}%", { line: fmtTok(acDef), pct: Math.round(acDef / acWin * 100) })
-      : t("没设，交给 claude 按窗口决定");
+      : t("没设，交给 Antigravity 按窗口决定");
     $("ac-auto").classList.toggle("hidden", !v);
   }
   function acPaint(win, set, def) {
@@ -752,7 +752,7 @@
   $("btn-cli-doctor").addEventListener("click", async () => {
     const box = $("cli-out");
     box.classList.remove("hidden");
-    box.textContent = t("正在运行 claude doctor…");
+    box.textContent = t("正在运行 agy / 环境检查…");
     try {
       const r = await api("/api/cli?cmd=" + encodeURIComponent("doctor"));
       box.textContent = (r.out || "") + (r.err ? "\n" + r.err : "") || t("(无输出)");
@@ -824,7 +824,7 @@
       return;
     }
     const c = state.caps || {};
-    setPageSub("caps", c.version ? t("Claude Code {ver} · 这一轮能用的", { ver: c.version }) : t("这一轮 Claude 能用的"));
+    setPageSub("caps", c.version ? t("Antigravity {ver} · 这一轮能用的", { ver: c.version }) : t("这一轮 Antigravity 能用的"));
     const cmds = c.slashCommands || [];
     const mcp = (c.mcpServers || []).map((m) => typeof m === "string" ? { name: m } : m);
     const mcpOk = mcp.filter((m) => /^connected$/i.test(m.status || "")).length;

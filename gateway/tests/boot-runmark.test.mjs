@@ -7,14 +7,16 @@ import fs from "node:fs";
 import path from "node:path";
 import { spawn } from "node:child_process";
 
-const SERVER = new URL("../server.mjs", import.meta.url).pathname;
+import { fileURLToPath } from "node:url";
+
+const SERVER = fileURLToPath(new URL("../server.mjs", import.meta.url));
 const home = fs.mkdtempSync(path.join(process.env.CCAPP_TMP, "boot-"));
 after(() => fs.rmSync(home, { recursive: true, force: true }));
 const sid = "0b0e0000-0000-4000-8000-000000000001";
 
 test("上一任排着一条带会话的消息：网关照常起来，消息放回队列", async () => {
-  fs.mkdirSync(path.join(home, ".claude/projects/p"), { recursive: true });
-  fs.writeFileSync(path.join(home, ".claude/projects/p", sid + ".jsonl"), "");
+  fs.mkdirSync(path.join(home, ".gemini/antigravity-cli/conversations/p"), { recursive: true });
+  fs.writeFileSync(path.join(home, ".gemini/antigravity-cli/conversations/p", sid + ".jsonl"), "");
   fs.writeFileSync(path.join(home, "ccapp-run-mark.json"), JSON.stringify({
     runs: [{ id: "r1", sessionId: sid, text: "一", startedAt: 1 }],
     queue: [{ id: "q1", sessionId: sid, message: "来" }],

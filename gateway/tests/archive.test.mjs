@@ -60,7 +60,7 @@ test("章节一览：起止、锚点、字节位置、档号；「同一件事�
 
 // ── 网关一侧：假 home 里放会话，交档、提醒、会话列表、命令行 ──
 const home = process.env.CCAPP_HOME;
-const proj = path.join(home, ".claude", "projects", "-arch");
+const proj = path.join(home, ".gemini", "antigravity-cli", "conversations", "-arch");
 fs.mkdirSync(proj, { recursive: true });
 function session(turns, compacts) {
   const sid = crypto.randomUUID(), L = [];
@@ -124,38 +124,42 @@ test("命令行 cc-archive：带本轮编号交档，网关认出会话；不合
     routeArchive(req, res, u, u.pathname);
   });
   await new Promise((r) => srv.listen(0, "127.0.0.1", r));
-  const port = srv.address().port;
-  const cli = path.join(HERE, "..", "archive", "cc-archive.mjs");
-  const env = { ...process.env, CCAPP_RUN_ID: "run-arch-1", CCAPP_GW_PORT: String(port) };
-  // 服务器和命令行在同一个测试进程里答，子进程必须异步起（spawnSync 会卡住事件循环）
-  const run = (...a) => new Promise((r) => { const c = spawn(process.execPath, [cli, ...a], { env }); let o = ""; c.stdout.on("data", (d) => (o += d)); c.stderr.on("data", (d) => (o += d)); c.on("close", (code) => r({ code, o })); });
-  const r1 = await run("--title", "修了一些 bug。");
-  assert.equal(r1.code, 1);
-  assert.match(r1.o, /标点/);
-  const r2 = await run("--title", "审 GPU 驱动组件");
-  assert.equal(r2.code, 0, r2.o);
-  assert.match(r2.o, /filed .*·1: 审 GPU 驱动组件/);
-  assert.equal(sawToken, false, "交档请求带了令牌原文");
-  srv.close();
-  RUNS.delete("run-arch-1");
+  try {
+    const port = srv.address().port;
+    const cli = path.join(HERE, "..", "archive", "cc-archive.mjs");
+    const env = { ...process.env, CCAPP_RUN_ID: "run-arch-1", CCAPP_GW_PORT: String(port) };
+    // 服务器和命令行在同一个测试进程里答，子进程必须异步起（spawnSync 会卡住事件循环）
+    const run = (...a) => new Promise((r) => { const c = spawn(process.execPath, [cli, ...a], { env }); let o = ""; c.stdout.on("data", (d) => (o += d)); c.stderr.on("data", (d) => (o += d)); c.on("close", (code) => r({ code, o })); });
+    const r1 = await run("--title", "修了一些 bug。");
+    assert.equal(r1.code, 1);
+    assert.match(r1.o, /标点/);
+    const r2 = await run("--title", "审 GPU 驱动组件");
+    assert.equal(r2.code, 0, r2.o);
+    assert.match(r2.o, /filed .*·1: 审 GPU 驱动组件/);
+    assert.equal(sawToken, false, "交档请求带了令牌原文");
+  } finally { srv.closeAllConnections(); srv.close(); RUNS.delete("run-arch-1"); }
   // 冒牌的（端口上是别的监听者）：答不出 /__proof，令牌一个字节都不给它
   let leaked = false;
   const fake = http.createServer((req, res) => { if (req.headers["x-cc-token"]) leaked = true; res.writeHead(200); res.end("x y"); });
   await new Promise((r) => fake.listen(0, "127.0.0.1", r));
-  const r3 = await new Promise((r) => { const c = spawn(process.execPath, [cli, "--title", "审 GPU 驱动组件"], { env: { ...env, CCAPP_GW_PORT: String(fake.address().port) } }); let o = ""; c.stderr.on("data", (d) => (o += d)); c.on("close", (code) => r({ code, o })); });
-  fake.close();
-  assert.equal(r3.code, 2, r3.o);
-  assert.equal(leaked, false, "令牌发给了冒牌网关");
+  const cli = path.join(HERE, "..", "archive", "cc-archive.mjs");
+  const env = { ...process.env, CCAPP_RUN_ID: "run-arch-1", CCAPP_GW_PORT: String(fake.address().port) };
+  try {
+    const r3 = await new Promise((r) => { const c = spawn(process.execPath, [cli, "--title", "审 GPU 驱动组件"], { env }); let o = ""; c.stderr.on("data", (d) => (o += d)); c.on("close", (code) => r({ code, o })); });
+    assert.equal(r3.code, 2, r3.o);
+    assert.equal(leaked, false, "令牌发给了冒牌网关");
+  } finally { fake.closeAllConnections(); fake.close(); }
   // 冒牌的不回话 / 回一大串不收尾：命令要判失败退出，不能一直挂着（DeepSeek 复核 11-03）
   for (const mode of ["silent", "flood"]) {
     const bad = http.createServer((req, res) => { if (req.headers["x-cc-token"]) leaked = true; if (mode === "flood") { res.writeHead(200); res.write("x".repeat(8192)); } });
     await new Promise((r) => bad.listen(0, "127.0.0.1", r));
-    const t0 = Date.now();
-    const r4 = await new Promise((r) => { const c = spawn(process.execPath, [cli, "--title", "审 GPU 驱动组件"], { env: { ...env, CCAPP_GW_PORT: String(bad.address().port) } }); let o = ""; c.stderr.on("data", (d) => (o += d)); c.on("close", (code) => r({ code, o })); });
-    bad.closeAllConnections(); bad.close();
-    assert.equal(r4.code, 2, mode + " " + r4.o);
-    assert.ok(Date.now() - t0 < 20000, mode + " 等太久");
-    assert.equal(leaked, false, mode + " 令牌发给了冒牌网关");
+    try {
+      const t0 = Date.now();
+      const r4 = await new Promise((r) => { const c = spawn(process.execPath, [cli, "--title", "审 GPU 驱动组件"], { env: { ...env, CCAPP_GW_PORT: String(bad.address().port) } }); let o = ""; c.stderr.on("data", (d) => (o += d)); c.on("close", (code) => r({ code, o })); });
+      assert.equal(r4.code, 2, mode + " " + r4.o);
+      assert.ok(Date.now() - t0 < 20000, mode + " 等太久");
+      assert.equal(leaked, false, mode + " 令牌发给了冒牌网关");
+    } finally { bad.closeAllConnections(); bad.close(); }
   }
 });
 

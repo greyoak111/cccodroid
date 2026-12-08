@@ -1,6 +1,6 @@
 #!/bin/sh
 # ─────────────────────────────────────────────────────────────────────
-#  build.sh —— 构建 cccodroid APK：原生小库 → javac → d8 → aapt2 → 签名
+#  build.sh —— 构建 Nyavity APK：原生小库 → javac → d8 → aapt2 → 签名
 #
 #  在哪都能跑：默认用作者平板上的一套工具；别的机器（含 GitHub Actions，见 .github/workflows/apk.yml）
 #  用环境变量换掉 ——
@@ -14,6 +14,8 @@
 # ─────────────────────────────────────────────────────────────────────
 set -e
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
+PSEP=:
+case "$(uname -s)" in MINGW*|MSYS*|CYGWIN*) ROOT=$(cd "$ROOT" && pwd -W); PSEP=";";; esac   # Windows（Git Bash）：用 G:/… 形式，原生工具和 sh 都认
 SRC=${SRC:-$ROOT/gateway}
 F=/data/user/0/li.dsh.claudecli/files
 P=$F/toolchain/dshtc/prefix
@@ -69,6 +71,17 @@ mkdir -p "$A/assets/app/licenses"; cp "$ROOT/NOTICE" "$ROOT/LICENSE" "$A/assets/
 cp "$ROOT/third_party/glibc/COPYING.LIB" "$A/assets/app/licenses/glibc-COPYING.LIB"; cp "$ROOT/third_party/glibc/README.md" "$A/assets/app/licenses/glibc-README.md"
 # 7-Zip 以 libcc7zz.so 进了 lib/：LGPL 与 unRAR 许可原文、取源码的途径随包带上
 for f in License.txt copying.txt unRarLicense.txt README.md; do cp "$ROOT/third_party/7zip/$f" "$A/assets/app/licenses/7zip-$f"; done
+# 随包脚本的行尾：Windows 上 core.autocrlf=true 的检出会把它们写成 CRLF，shebang 变成 "#!/system/bin/sh\r"，
+# Android 里 exec 时内核找解释器返回 ENOENT（报 No such file or directory）。后果是 agy 起不了浏览器 →
+# 谷歌账号登录不了（只回一句「Gemini API Key 无效」），pkg / apt / 7z / priv / enosys-run / xdg-open 也全废。
+# 按 shebang 逐个把 CRLF 改成 LF：任何检出都能出对的包；Linux 上本来就是 LF，这步不动任何文件
+node -e 'const fs=require("fs"),p=require("path"),R=process.argv[1];let n=0;
+  const w=(d)=>{for(const e of fs.readdirSync(d,{withFileTypes:true})){const f=p.join(d,e.name);
+    if(e.isDirectory()){w(f);continue}
+    const b=fs.readFileSync(f);
+    if(b.length<2||b[0]!==0x23||b[1]!==0x21||b.indexOf(0x0d)<0)continue;
+    fs.writeFileSync(f,b.toString("utf8").replace(/\r\n/g,"\n"));n++;}};
+  w(R);if(n)console.log("  脚本行尾 CRLF → LF："+n+" 个");' "$A/assets/app" || exit 1
 # 工具包下载地址（Release 目录，按序尝试）。测试时可用 DEVKIT_BASES="http://… https://…" 覆盖
 if [ -n "$DEVKIT_BASES" ]; then echo "$DEVKIT_BASES" | tr " " "\n" > "$A/assets/devkit-sources.txt"
 else cp "$ROOT/devkit-sources.txt" "$A/assets/devkit-sources.txt"; fi
@@ -149,21 +162,29 @@ node -e 'const fs=require("fs"),p=require("path"),c=require("crypto"),R=process.
 echo "  清单 $(wc -l < "$A/assets/app/FILES") 个文件"
 
 # 第三方库：Shizuku-API 13.1.5（MIT，Maven Central 原样，sha1 已核）
-LIBS=$(ls "$ROOT"/third_party/shizuku/*.jar | tr '\n' ':')
+LIBS=$(ls "$ROOT"/third_party/shizuku/*.jar | tr '\n' "$PSEP")
 echo "▸ javac"
 rm -rf "$A/build"; mkdir -p "$A/build/classes"
 $JAVAC -encoding UTF-8 --release 8 -nowarn \
-  -cp "$AJAR:$LIBS" -d "$A/build/classes" $(find "$A/java" -name '*.java')
+  -cp "$AJAR$PSEP$LIBS" -d "$A/build/classes" $(find "$A/java" -name '*.java')
 
 echo "▸ d8"
+if [ "$PSEP" = ";" ]; then
+  # Windows 命令行长度有限（d8.bat）：.class 先打成一个 jar 再交给 d8
+  ( cd "$A/build/classes" && jar cf ../classes.jar . )
+  $D8 --release --min-api 26 \
+    --lib "$AJAR" --output "$A/build" "$A/build/classes.jar" "$ROOT"/third_party/shizuku/*.jar
+else
 $D8 --release --min-api 26 \
   --lib "$AJAR" --output "$A/build" $(find "$A/build/classes" -name '*.class') "$ROOT"/third_party/shizuku/*.jar
+fi
 
 # 「经加载器」要的 glibc ld.so：targetSdk 36 只能 exec APK 原生库目录里的文件，ld.so 就以 libldlinux.so 进 lib/。
 # 取钉住那一版工具包锁文件里的同一个 glibc 包（核 sha256）—— ld.so 与工具包里的 libc.so.6 必须出自同一次构建。
 # 仓库里 android/prebuilt/glibc 存了一份，和锁文件对得上就不联网
 PIN_BASE=$(node -p 'require(process.argv[1]).base' "$A/assets/devkit-pin.json")
 PIN_TARGET=$(node -p 'require(process.argv[1]).target' "$A/assets/devkit-pin.json")
+APP_PKG=$(node -p 'require("fs").readFileSync(process.argv[1],"utf8").match(/package="([^"]+)"/)[1]' "$A/AndroidManifest.xml")
 LOCK="$ROOT/devkit/cache/lock-$(node -p 'require(process.argv[1]).tag' "$A/assets/devkit-pin.json").json"
 mkdir -p "$ROOT/devkit/cache" "$A/build/lib/arm64-v8a"
 [ -s "$LOCK" ] || curl -fsSL --retry 3 -o "$LOCK" "${PIN_BASE}devkit.lock.json"
@@ -175,8 +196,8 @@ if(h!==p.lock.sha256){fs.rmSync(process.argv[2],{force:true});console.error("✗
 cp "$NL/"libcc*.so "$A/build/lib/arm64-v8a/"
 # 网关和 claude 执行链上来自工具包的文件该有的 sha256（安全 4 第 2 层，见 devkit.mjs gwpin、GwRuntime.java）。
 # 算一次要下基础模块包（约 130 MB），结果按包名存在 android/prebuilt/，钉的工具包没变就直接用
-node "$ROOT/devkit/devkit.mjs" gwpin --pin "$A/assets/devkit-pin.json" --target "$PIN_TARGET" --vendored "$A/prebuilt" --out "$A/assets/gwpin.json" || exit 1
-node "$ROOT/devkit/devkit.mjs" ldso --lock "$LOCK" --target "$PIN_TARGET" --release "$PIN_BASE" --vendored "$A/prebuilt/glibc" --out "$A/build/lib/arm64-v8a/libldlinux.so"
+node "$ROOT/devkit/devkit.mjs" gwpin --pin "$A/assets/devkit-pin.json" --target "$APP_PKG" --vendored "$A/prebuilt" --out "$A/assets/gwpin.json" || exit 1
+node "$ROOT/devkit/devkit.mjs" ldso --lock "$LOCK" --target "$APP_PKG" --release "$PIN_BASE" --vendored "$A/prebuilt/glibc" --out "$A/build/lib/arm64-v8a/libldlinux.so" || exit 1
 
 echo "▸ aapt2 + 签名"
 mkdir -p "$OUT"
@@ -191,6 +212,26 @@ if [ -n "$TARGET_SDK" ]; then
 fi
 $AAPT2 link -o "$A/build/unsigned.apk" -I "$AJAR" \
   --manifest "$MANIFEST" -A "$A/assets" "$A/build/res.zip"
+# aapt2 的 Windows 构建（Git Bash / cmd 下调 build-tools 里的 aapt2.exe）把 -A 目录里第二层起的条目名
+# 拼成反斜杠：assets/app\TAG。这样的名字在 Android 上 getAssets().open("app/TAG") 找不到（AppFiles 铺不出
+# 网关，App 一起就废），FILES 核对也会全判「没进包」。反斜杠和 / 都是单字节，就地按中央目录 + 本地头改回来
+node -e 'const fs=require("fs"),F=process.argv[1],b=fs.readFileSync(F);
+  let e=b.length-22;while(e>=0&&b.readUInt32LE(e)!==0x06054b50)e--;
+  if(e<0){console.error("✗ 读不出 "+F+" 的中央目录（不是 zip）");process.exit(1)}
+  const BSL=0x5c,FSL=0x2f,n=b.readUInt16LE(e+10);let p=b.readUInt32LE(e+16),fix=0;
+  const patch=(at)=>{for(let k=0;k<at.length;k++){if(at[k]===BSL){at[k]=FSL;fix++}}};
+  for(let i=0;i<n;i++){
+    if(b.readUInt32LE(p)!==0x02014b50){console.error("✗ 中央目录第 "+i+" 条坏了");process.exit(1)}
+    const l=b.readUInt16LE(p+28),x=b.readUInt16LE(p+30),cm=b.readUInt16LE(p+32),lo=b.readUInt32LE(p+42);
+    if(b.toString("utf8",p+46,p+46+l).includes("\\")){
+      if(b.readUInt32LE(lo)!==0x04034b50){console.error("✗ 条目 "+i+" 的本地头对不上");process.exit(1)}
+      const ln=b.readUInt16LE(lo+26);
+      if(ln!==l){console.error("✗ 条目 "+i+" 的本地头/中央目录名字长度不一致");process.exit(1)}
+      patch(b.subarray(p+46,p+46+l));patch(b.subarray(lo+30,lo+30+ln));
+    }
+    p+=46+l+x+cm;
+  }
+  if(fix){fs.writeFileSync(F,b);console.log("  条目名的反斜杠改回 /："+fix+" 处")}' "$A/build/unsigned.apk" || exit 1
 # FILES 里的每个文件都得真进了包（aapt2 会丢点开头的、_ 开头目录这类）：少一个，装好后 AppFiles 每次启动都判「被改过」、整个重铺
 node -e 'const fs=require("fs"),b=fs.readFileSync(process.argv[1]);let e=b.length-22;while(e>=0&&b.readUInt32LE(e)!==0x06054b50)e--;
   const n=b.readUInt16LE(e+10),names=new Set();for(let i=0,p=b.readUInt32LE(e+16);i<n;i++){const l=b.readUInt16LE(p+28);names.add(b.toString("utf8",p+46,p+46+l));p+=46+l+b.readUInt16LE(p+30)+b.readUInt16LE(p+32)}
@@ -198,30 +239,47 @@ node -e 'const fs=require("fs"),b=fs.readFileSync(process.argv[1]);let e=b.lengt
   if(miss.length){console.error("✗ FILES 里有 "+miss.length+" 个文件没进 APK：",miss.slice(0,5).join(" "));process.exit(1)}' "$A/build/unsigned.apk" "$A/assets/app/FILES" || exit 1
 if [ "$SIGN" = apksigner ]; then
   # SDK 的 apksigner：先把 classes.dex 塞进包、对齐，再签（最低 API 26，它自己决定出 v2 / v3）
-  ( cd "$A/build" && zip -q unsigned.apk classes.dex && zip -q -0 unsigned.apk lib/arm64-v8a/libldlinux.so lib/arm64-v8a/libcc*.so )
+  if command -v zip >/dev/null 2>&1; then
+    ( cd "$A/build" && zip -q unsigned.apk classes.dex && zip -q -0 unsigned.apk lib/arm64-v8a/libldlinux.so lib/arm64-v8a/libcc*.so )
+  else
+    node --input-type=module -e '
+import fs from "node:fs"; import { pathToFileURL } from "node:url";
+const [root, a, nl] = process.argv.slice(1);
+const { readZip, writeZip } = await import(pathToFileURL(root + "/scripts/apklib.mjs").href);
+const map = new Map();
+for (const e of readZip(fs.readFileSync(a + "/build/unsigned.apk"))) map.set(e.name, e);
+map.set("classes.dex", { name: "classes.dex", data: fs.readFileSync(a + "/build/classes.dex"), method: 8 });
+for (const n of ["libldlinux.so", ...fs.readdirSync(nl).filter((x) => /^libcc.*\.so$/.test(x)).sort()]) {
+  map.set("lib/arm64-v8a/" + n, { name: "lib/arm64-v8a/" + n, data: fs.readFileSync(a + "/build/lib/arm64-v8a/" + n), method: 0 });
+}
+fs.writeFileSync(a + "/build/unsigned.apk", writeZip([...map.values()].map((e) => ({
+  ...e, align: e.name === "resources.arsc" ? 4 : e.name.endsWith(".so") ? 4096 : 0,
+}))));
+' -- "$ROOT" "$A" "$NL"
+  fi
   ${ZIPALIGN:-zipalign} -p -f 4 "$A/build/unsigned.apk" "$A/build/aligned.apk"
   if [ -n "$KS" ]; then
-    ${APKSIGNER:-apksigner} sign --ks "$KS" --ks-pass "pass:${KS_PASS:-android}" --out "$OUT/cccodroid.apk" "$A/build/aligned.apk"
+    ${APKSIGNER:-apksigner} sign --ks "$KS" --ks-pass "pass:${KS_PASS:-android}" --out "$OUT/nyavity.apk" "$A/build/aligned.apk"
   else
     # 钥匙 JSON → PKCS#8 DER + 证书，只在构建目录里待一下，签完就删
     trap 'rm -f "$A/build/key.pk8" "$A/build/cert.pem"' EXIT
     node -e 'const fs=require("fs"),c=require("crypto"),j=JSON.parse(fs.readFileSync(process.argv[1],"utf8"));
       fs.writeFileSync(process.argv[2],c.createPrivateKey(j.key).export({type:"pkcs8",format:"der"}),{mode:0o600});
       fs.writeFileSync(process.argv[3],j.cert)' "$KEY" "$A/build/key.pk8" "$A/build/cert.pem"
-    ${APKSIGNER:-apksigner} sign --key "$A/build/key.pk8" --cert "$A/build/cert.pem" --out "$OUT/cccodroid.apk" "$A/build/aligned.apk"
+    ${APKSIGNER:-apksigner} sign --key "$A/build/key.pk8" --cert "$A/build/cert.pem" --out "$OUT/nyavity.apk" "$A/build/aligned.apk"
   fi
-  rm -f "$OUT/cccodroid.apk.idsig"
-  echo "  $(du -h "$OUT/cccodroid.apk" | cut -f1)"
+  rm -f "$OUT/nyavity.apk.idsig"
+  echo "  $(du -h "$OUT/nyavity.apk" | cut -f1)"
 else
 node --input-type=module -e '
 import fs from "node:fs"; import { pathToFileURL } from "node:url";
 const [root, a, out, nl, key] = process.argv.slice(1);
 const { signApk } = await import(pathToFileURL(root + "/scripts/apklib.mjs").href);
-const r = signApk(a + "/build/unsigned.apk", out + "/cccodroid.apk",
+const r = signApk(a + "/build/unsigned.apk", out + "/nyavity.apk",
   [{ name: "classes.dex", data: fs.readFileSync(a + "/build/classes.dex"), method: 8 },
    ...["libldlinux.so", ...fs.readdirSync(nl).filter((n) => /^libcc.*\.so$/.test(n)).sort()]
      .map((n) => ({ name: "lib/arm64-v8a/" + n, data: fs.readFileSync(a + "/build/lib/arm64-v8a/" + n), method: 0 }))], key);
 console.log("  " + r.entries + " 个条目 · " + (r.size / 1048576).toFixed(2) + " MB");
 ' -- "$ROOT" "$A" "$OUT" "$NL" "$KEY"
 fi
-echo "✓ $OUT/cccodroid.apk"
+echo "✓ $OUT/nyavity.apk"

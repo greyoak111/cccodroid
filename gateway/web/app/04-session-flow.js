@@ -635,11 +635,11 @@
     if (box.childElementCount) { box.classList.remove("hidden"); setupMode(true); return; }   // 接回去的首屏：卡片已经画过、监听也挂过
     box.innerHTML = `<p><strong>${esc(t("开始之前，先接上模型（两条路选一条）："))}</strong></p>
       <div class="setup-paths">
-        <div class="setup-path"><b>${esc(t("用 Claude 账户登录"))}</b>
-          <div class="tiny">${esc(t("有 Claude Pro / Max 订阅，或 Anthropic Console 账户：在浏览器里授权一次就好，不用填 Key。"))}</div>
+        <div class="setup-path"><b>${esc(t("用 Google Antigravity 账户登录"))}</b>
+          <div class="tiny">${esc(t("有 Google AI / Antigravity 或 Gemini Enterprise 账户：在浏览器授权一次即可使用。"))}</div>
           <button class="btn sm" data-p="login">${esc(t("去登录"))}</button></div>
         <div class="setup-path"><b>${esc(t("填 API Key"))}</b>
-          <div class="tiny">${esc(t("用 Anthropic 的 Key，或 DeepSeek、智谱 GLM、通义千问、Kimi 等兼容接口的 Key，按用量付费。"))}</div>
+          <div class="tiny">${esc(t("使用 Gemini Developer API Key 或兼容端点，按用量计费。"))}</div>
           <button class="btn sm" data-p="key">${esc(t("去选接口、填 Key"))}</button></div>
       </div>
       <div class="tiny">${esc(t("两条路都在 ☰ → 设置 → 接口，以后随时能换。"))}</div>`;
@@ -652,8 +652,8 @@
       Promise.resolve(typeof loadProviders === "function" ? loadProviders() : null).then(() => {
         const sel = $("set-provider");
         if (!sel) return;
-        if (p === "login" && [...sel.options].some((o) => o.value === "anthropic")) {
-          sel.value = "anthropic";
+        if (p === "login" && [...sel.options].some((o) => o.value === "antigravity")) {
+          sel.value = "antigravity";
           sel.dispatchEvent(new Event("change"));
         }
         setTimeout(() => sel.scrollIntoView({ block: "center" }), 50);
@@ -752,7 +752,7 @@
   function setConn(ok) {
     srv.connected = ok;
     // 浏览器从 127.0.0.1 / localhost 打开：网关在线，只是来源不对，别说「断开」盖掉「请在应用里打开」（195-G.6 真机）
-    if (!ok) setStatus(srv.foreign ? t("请在 cccodroid 应用里打开") : t("连接中断，重连中…（后台继续生成）"), "warn");
+    if (!ok) setStatus(srv.foreign ? t("请在 Nyavity 应用里打开") : t("连接中断，重连中…（后台继续生成）"), "warn");
     // 刚问过、网关确实不在：每次重拨失败不要把「网关离线」又盖回「生成不受影响」。
     // 45 秒盖住最长的 30 秒退避；连上（onopen）就清零，重新按原文案说（FIND-018）
     if (!ok && !srv.foreign && Date.now() - gwDeadAt < 45000) setStatus(t("网关离线"), "err");
@@ -1374,7 +1374,7 @@
       const files = e.files || [];
       const preview = (items) => items.slice(0, 3).join(", ") + (items.length > 3 ? " …" : "");
       let action;
-      if (e.src === "claude") action = t("Claude Code 程序被改过，已拒绝启动；") + preview(files);
+      if (e.src === "agy" || e.src === "claude") action = t("Antigravity 程序被改过，已拒绝启动；") + preview(files);
       else if (e.src === "app") action = t("应用文件被改过，已按安装包还原：") + preview(files);
       else {
         // runtime 也包含程序快照写回、等待空闲重启等；同一事件可能合并两类文件。
@@ -1498,9 +1498,9 @@
         : it.cause === "stop" ? t("这一轮没跑完：网关被关闭或重启了（{when} 开始的）。", { when })
         : t("这一轮没跑完：App 在后台被系统结束了（{when} 开始的）。", { when }))}</p>
       <blockquote>${esc(String(it.text || "").slice(0, 300))}</blockquote>
-      <p class="perm-sub">${esc(card || unstarted ? t("Claude 没收到这条消息。点「重发」把它放回输入框。")
+      <p class="perm-sub">${esc(card || unstarted ? t("Antigravity 没收到这条消息。点「重发」把它放回输入框。")
         : it.sessionId ? t("已完成进度已保留，点「继续」从断点接着执行。")
-        : t("会话还没来得及建立，Claude 没收到这条消息。点「重发」把它放回输入框。"))}</p>
+        : t("会话还没来得及建立，Antigravity 没收到这条消息。点「重发」把它放回输入框。"))}</p>
       ${sideNote ? `<p class="perm-sub intr-side">${esc(sideNote)}</p>` : ""}
       ${others ? `<p class="perm-sub">${esc(t("另有 {n} 个会话同时被中断，在会话列表里标着「已中断」。", { n: others }))}</p>` : ""}
       ${drafts ? `<p class="perm-sub">${esc(t("还有 {n} 条没建会话的消息也停下了，处理完这条接着显示下一条。", { n: drafts }))}</p>` : ""}

@@ -1,5 +1,5 @@
 import { PATHS } from "../gw/config.mjs"; // scripts/test.mjs 先隔离 HOME / fake PREFIX。
-import "./fixtures/uc-baseline.mjs";   // 共用 home 里前面测试留下的 ~/.claude 改动先认下，免得真起一轮时卡在确认卡片
+import "./fixtures/uc-baseline.mjs";   // 共用 home 里前面测试留下的 ~/.gemini 改动先认下，免得真起一轮时卡在确认卡片
 import { test, after } from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
@@ -9,15 +9,15 @@ import http from "node:http";
 import { performance } from "node:perf_hooks";
 
 // 即使意外走到 CLI，也只会得到可丢弃的假凭据和假入口。
-process.env.ANTHROPIC_API_KEY = "fixture-only-do-not-forward";
-process.env.ANTHROPIC_AUTH_TOKEN = "fixture-only-do-not-forward";
+process.env.GEMINI_API_KEY = "fixture-only-do-not-forward";
+process.env.GOOGLE_API_KEY = "fixture-only-do-not-forward";
 const home = process.env.CCAPP_HOME, prefix = process.env.CCAPP_PREFIX;
 const root = fs.mkdtempSync(path.join(process.env.CCAPP_WORKSPACE, "managed-run-"));
 const reg = path.join(home, ".cccodroid/services/openai-bridge.json");
 const record = path.join(path.dirname(prefix), "components/openai-bridge.json");
 const component = path.join(prefix, "lib/openai-bridge/component.cjs");
 const providerFile = path.join(home, "ccapp-providers.json");
-const cli = path.join(root, "fake-loader.cjs"), cliMarker = path.join(root, "cli-called");
+const cli = path.join(root, "fake-agy.mjs"), cliMarker = path.join(root, "cli-called");
 fs.mkdirSync(path.dirname(component), { recursive: true });
 fs.mkdirSync(path.dirname(reg), { recursive: true });
 fs.mkdirSync(path.dirname(record), { recursive: true });
@@ -27,18 +27,15 @@ fs.appendFileSync(path.join(dir,'calls'),args[0]+'\\n');
 fs.writeFileSync(path.join(dir,'launcher.pid'),String(process.pid));
 setTimeout(()=>{process.exitCode=1;},300);
 `);
-// 假 loader 用 sh：claude 的环境变量清掉了 LD_LIBRARY_PATH，有的机器上 node 离了它起不来（缺 libz），假 CLI 根本跑不到
-const sh = fs.existsSync("/system/bin/sh") ? "/system/bin/sh" : "/bin/sh";
-fs.writeFileSync(cli, `#!${sh}\necho called > ${JSON.stringify(cliMarker)}\nexit 97\n`, { mode: 0o700 });
+fs.writeFileSync(cli, `import fs from "node:fs";\nfs.writeFileSync(${JSON.stringify(cliMarker)}, "called\\n");\nprocess.exit(97);\n`);
 const endpoint = "http://127.0.0.1:34592";
 // 只使用自身临时配置；KEY 检查需要非空假值，不导入活 App 的 providers。
 fs.writeFileSync(providerFile, JSON.stringify({ active: "custom-managed-test", providers: {
   "custom-managed-test": { label: "Fake bridge", baseUrl: endpoint, apiKey: "fixture-only", authStyle: "bearer", defaultModel: "fixture-model", fallbackModels: [{ id: "fixture-model" }] },
   "custom-managed-other": { label: "Other fixture provider", baseUrl: "https://other-fixture.example.invalid", apiKey: "fixture-other-only", authStyle: "bearer", defaultModel: "fixture-model", fallbackModels: [{ id: "fixture-model" }] },
 } }));
-const previousPaths = { claude: PATHS.claude, loader: PATHS.loader, claudeLoader: PATHS.claudeLoader };
-PATHS.claude = process.execPath;
-PATHS.loader = PATHS.claudeLoader = cli;
+const previousPaths = { agy: PATHS.agy };
+PATHS.agy = cli;
 const { startRun } = await import("../gw/run.mjs");
 const { abortRun } = await import("../gw/queue.mjs");
 const { RUNS } = await import("../gw/runs.mjs");

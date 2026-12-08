@@ -6,7 +6,7 @@ import { pipeline } from "node:stream/promises";
 import { CFG, PREFIX } from "./config.mjs";
 import { NEXT, readJsonObj, sendJson } from "./http.mjs";
 import { safeFilePath, safeWritePath } from "./files.mjs";
-import { ensureShell, killTree } from "./claude.mjs";
+import { ensureShell, killTree } from "./agy.mjs";
 import { markChild, unmarkChild } from "./components.mjs";
 import { onShutdown } from "./crashguard.mjs";
 

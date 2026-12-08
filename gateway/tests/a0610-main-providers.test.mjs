@@ -6,9 +6,10 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 
 const GW = path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "gw");
+const ugw = (m) => pathToFileURL(path.join(GW, m)).href;
 const ROOT = fs.mkdtempSync(path.join(process.env.CCAPP_WORKSPACE, "a0610-prov-"));
 let seq = 0;
 
@@ -17,7 +18,7 @@ function scenario(files, code) {
   const home = path.join(ROOT, "h" + ++seq);
   fs.mkdirSync(home, { recursive: true });
   for (const [f, v] of Object.entries(files)) fs.writeFileSync(path.join(home, f), typeof v === "string" ? v : JSON.stringify(v));
-  const src = `const P = await import(${JSON.stringify(path.join(GW, "providers.mjs"))}); ${code}; process.exit(0);`;
+  const src = `const P = await import(${JSON.stringify(ugw("providers.mjs"))}); ${code}; process.exit(0);`;
   const r = spawnSync(process.execPath, ["--input-type=module", "-e", src], {
     env: { ...process.env, CCAPP_HOME: home, HOME: home, CCAPP_WORKSPACE: path.join(home, "ws"), CCAPP_PREFIX: "" }, encoding: "utf8", timeout: 30000 });
   return { rc: r.status, out: r.stdout.trim().split("\n").pop(), err: r.stderr, home };
@@ -120,7 +121,7 @@ test("195-Z.5：账本语法坏了 → 留底，不当空账本整份写回", ()
 
 test("195-Z.1：设置文件坏了 → 留底；之后保存写的是新文件，坏的那份还在", () => {
   const bad = '{"model":"keep-me","addDirs":["/x"]';
-  const r = scenario({ "ccapp-settings.json": bad }, `const S = await import(${JSON.stringify(path.join(GW, "settings-store.mjs"))}); console.log(JSON.stringify({ saved: S.saveSettings(), model: S.SETTINGS.model ?? null }));`);
+  const r = scenario({ "ccapp-settings.json": bad }, `const S = await import(${JSON.stringify(ugw("settings-store.mjs"))}); console.log(JSON.stringify({ saved: S.saveSettings(), model: S.SETTINGS.model ?? null }));`);
   assert.equal(r.rc, 0, r.err);
   assert.deepEqual(JSON.parse(r.out), { saved: true, model: null });
   const bads = fs.readdirSync(r.home).filter((f) => f.startsWith("ccapp-settings.json.bad-"));
@@ -175,7 +176,7 @@ test("U.7：清单分页（has_more / last_id）顺着 after_id 拉完", () => {
   const page = (ids, more) => JSON.stringify({ data: ids.map((id) => ({ id, type: "model" })), has_more: more, last_id: ids[ids.length - 1] });
   const r = scenario(custom({ modelsUrl: "/v1/models" }), `${fakeVendor({ "/v1/models?after_id=m2": [200, page(["m3", "m4"], true)], "/v1/models?after_id=m4": [200, page(["m5"], false)], "/v1/models": [200, page(["m1", "m2"], true)] })}
     const v = P.PROVIDERS_CFG.providers["custom-1"]; v.baseUrl = base; v.modelsUrl = base + v.modelsUrl;
-    const M = await import(${JSON.stringify(path.join(GW, "models.mjs"))});
+    const M = await import(${JSON.stringify(ugw("models.mjs"))});
     const list = await M.fetchModels(true, v); console.log(JSON.stringify({ ids: list.map((m) => m.id), seen }));`);
   assert.equal(r.rc, 0, r.err);
   const j = JSON.parse(r.out);

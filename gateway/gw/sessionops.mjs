@@ -4,12 +4,13 @@ import zlib from "node:zlib";
 import { spawn } from "node:child_process";
 import crypto from "node:crypto";
 import { Worker } from "node:worker_threads";
+import { DatabaseSync } from "node:sqlite";
 import { zipReadCore } from "./zipcore.mjs";
-import { CFG, LAST_LANG, PATHS, PREFIX, SID_RE, log, tr, tz } from "./config.mjs";
+import { CFG, LAST_LANG, PATHS, PREFIX, SID_RE, log, myUid, tr, tz } from "./config.mjs";
 export { SID_RE } from "./config.mjs";
 import { NAMES, PEEK_CACHE, PINS, findSessionFile, peekSession, saveNames, savePins } from "./sessions.mjs";
 import { agentsDir } from "./agents.mjs";
-import { claudeBlocked, claudeCmd, claudeEnv, killTree } from "./claude.mjs";
+import { agyBlocked as claudeBlocked, agyCmd as claudeCmd, agyEnv as claudeEnv, killTree } from "./agy.mjs";
 import { sealed } from "./edition.mjs";
 import { sessionRetention } from "./retention.mjs";
 import { LAST_SESSION, TRASH_HOOKS, forgetSession, runOfSession } from "./runs.mjs";
@@ -94,7 +95,92 @@ export function locateUserTurn(id, userText, after, uuid = "", latest = false) {
   return { ok: true, found, count, users, best };
 }
 
+function readSummaryRow(id) {
+  try {
+    if (!PATHS.summariesDb || !fs.existsSync(PATHS.summariesDb)) return null;
+    const db = new DatabaseSync(PATHS.summariesDb, { readOnly: true });
+    try {
+      return db.prepare("SELECT conversation_id, title, preview, step_count, last_modified_time, workspace_uris, last_user_input_time FROM conversation_summaries WHERE conversation_id = ?").get(id) || null;
+    } finally { db.close(); }
+  } catch { return null; }
+}
+
+function upsertSummaryRow(row) {
+  try {
+    if (!row || !row.conversation_id || !PATHS.summariesDb || !fs.existsSync(PATHS.summariesDb)) return false;
+    const db = new DatabaseSync(PATHS.summariesDb);
+    try {
+      db.prepare(`INSERT INTO conversation_summaries
+        (conversation_id, title, preview, step_count, last_modified_time, workspace_uris, last_user_input_time)
+        VALUES (?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT(conversation_id) DO UPDATE SET
+          title = excluded.title,
+          preview = excluded.preview,
+          step_count = excluded.step_count,
+          last_modified_time = excluded.last_modified_time,
+          workspace_uris = excluded.workspace_uris,
+          last_user_input_time = excluded.last_user_input_time`).run(
+        row.conversation_id,
+        row.title ?? "",
+        row.preview ?? "",
+        Number(row.step_count) || 0,
+        row.last_modified_time ?? new Date().toISOString(),
+        row.workspace_uris ?? "[]",
+        row.last_user_input_time ?? row.last_modified_time ?? new Date().toISOString()
+      );
+      return true;
+    } finally { db.close(); }
+  } catch { return false; }
+}
+
+function cloneDbFile(srcDb, dstPart) {
+  try {
+    const db = new DatabaseSync(srcDb, { readOnly: true });
+    try {
+      const escaped = dstPart.replace(/'/g, "''");
+      db.exec(`VACUUM INTO '${escaped}'`);
+      return;
+    } finally { db.close(); }
+  } catch {}
+  fs.copyFileSync(srcDb, dstPart);
+}
+
 export function forkSession(id, userText, after, { before = false, uuid = "", latest = false } = {}) {
+  const found0 = findSessionFile(id);
+  if (found0 && found0.file.endsWith(".db")) {
+    if (runOfSession(id)) return { ok: false, status: 409, message: tz("这一轮还在生成，等它答完再分叉。") };
+    if (before) return { ok: false, status: 409, message: tz("Antigravity 二进制会话暂不支持按消息回退，请从脉络卡片分叉完整会话。") };
+    const nid = crypto.randomUUID();
+    const dir = path.dirname(found0.file);
+    const dirty = checkSession(id, found0.file);
+    const finalFile = path.join(dir, nid + ".db"), tmpFile = path.join(dir, nid + ".db.part-" + process.pid);
+    try {
+      cloneDbFile(found0.file, tmpFile);
+    } catch (e) {
+      try { fs.rmSync(tmpFile, { force: true }); } catch {}
+      return { ok: false, status: 500, message: tz("分叉的会话没能落盘：{err}", { err: e.code || e.message }) };
+    }
+    const side = found0.side || path.join(dir, "__side_" + id), newSide = path.join(dir, "__side_" + nid);
+    let sideDir = false; try { sideDir = fs.statSync(side).isDirectory(); } catch {}
+    if (sideDir) try { fs.cpSync(side, newSide, { recursive: true }); }
+    catch (e) {
+      fs.rmSync(newSide, { recursive: true, force: true });
+      fs.rmSync(tmpFile, { force: true });
+      return { ok: false, status: 500, message: tz("会话附带的文件没抄过去，没有分叉：{err}", { err: e.code || e.message }) };
+    }
+    try { fs.renameSync(tmpFile, finalFile); }
+    catch (e) { fs.rmSync(newSide, { recursive: true, force: true }); fs.rmSync(tmpFile, { force: true }); return { ok: false, status: 500, message: tz("分叉的会话没能落盘：{err}", { err: e.code || e.message }) }; }
+    sealSession(nid, finalFile, { flag: dirty || undefined });
+    noteManaged(nid);
+    const sum = readSummaryRow(id);
+    const baseTitle = (NAMES[id] || sum?.title || peekSession(found0.file).title || "").slice(0, 100);
+    const forkedTitle = baseTitle + " · " + tr(LAST_LANG, tz("分叉"));
+    NAMES[nid] = forkedTitle; saveNames();
+    if (sum) upsertSummaryRow({ ...sum, conversation_id: nid, title: forkedTitle, last_modified_time: new Date().toISOString() });
+    recordPrimary(nid, id, null, "fork");
+    log(`会话分叉 (.db) ${id.slice(0, 8)} → ${nid.slice(0, 8)}`);
+    return { ok: true, id: nid, title: NAMES[nid], kept: sum?.step_count || 1, total: sum?.step_count || 1 };
+  }
   const loc = locateUserTurn(id, userText, after, uuid, latest && !before);
   if (!loc.ok) return loc;
   const { found, count, users } = loc;
@@ -310,63 +396,8 @@ export function undoDelete(id, backup) {
 
 /** 把 Claude 改过的文件退回到某条用户消息之前（claude 的文件检查点，只覆盖 Edit / Write / NotebookEdit，命令改的不算）。
  *  每轮一个进程也没关系：检查点记在会话记录里，--resume 起来就能用（2026-10-19 实测）。dryRun 只算会动哪些文件。 */
-export async function rewindFiles(sid, userUuid, dryRun) {
-  // 这里也 --resume 起了 claude：它要是往记录里写了什么，是我们起的，不算外部改动（见 integrity.mjs）
-  const sf = findSessionFile(sid)?.file, dirty = checkSession(sid, sf);
-  // 起 claude 就会加载用户级配置：有没确认的改动先别起（发行版亦核 UC_SEALED，与 run.mjs 对齐）
-  if (ucPending(sealed() ? UC_SEALED : null)) return { ok: false, error: tz("Claude Code 的用户级配置有改动还没确认。先发一条消息，在弹出的卡片里确认后再试。") };
-  const blocked = await claudeBlocked();
-  if (blocked) return { ok: false, error: blocked };
-  // --resume 只在会话原本所在的项目目录里找得到（同 run.mjs）：不能写死 CFG.workspace，否则项目会话回退必败
-  const sessCwd = sf ? peekSession(sf)?.cwd : "";
-  const cwd = sessCwd && fs.existsSync(sessCwd) ? sessCwd : (fs.existsSync(CFG.workspace) ? CFG.workspace : CFG.home);
-  return new Promise((resolve) => {
-    // 试算也会 --resume，和普通对话一样不能让默认或项目保留期清扫会话。
-    const [cmd0, args0] = claudeCmd(["-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose", "--resume", sid,
-      "--settings", JSON.stringify({ cleanupPeriodDays: sessionRetention().days })]);
-    const child = spawn(cmd0, args0, { cwd, env: claudeEnv(), stdio: ["pipe", "pipe", "pipe"], detached: true });
-    let buf = "", done = false, err = "", exited = false, pendingRes = null, killTimer = null;
-    const settle = (r) => {
-      if (done) return;
-      done = true;
-      clearTimeout(t);
-      if (killTimer) clearTimeout(killTimer);
-      resolve(r);
-    };
-    // 收到 control_response 后先结束 stdin 等进程退出并 resealAfterEdit 再返回，避免紧随其后的续聊撞上旧封条；
-    // 最多等 3 秒强杀，防止子进程挂死拖住请求
-    const finish = (r) => {
-      if (done || pendingRes) return;
-      pendingRes = r;
-      clearTimeout(t);
-      try { child.stdin.end(); } catch {}
-      if (exited) { if (sf) resealAfterEdit(sid, sf, dirty); settle(r); return; }
-      killTimer = setTimeout(() => { if (!exited) killTree(child); }, 3000);
-    };
-    const t = setTimeout(() => finish({ ok: false, error: tz("回退超时") }), 60000);
-    child.stdout.setEncoding("utf8"); child.stderr.setEncoding("utf8");   // 按流解码：多字节字符跨块不会被拆坏
-    child.stdout.on("data", (d) => {
-      buf += d; let i;
-      while ((i = buf.indexOf("\n")) >= 0) {
-        const l = buf.slice(0, i); buf = buf.slice(i + 1);
-        let ev; try { ev = JSON.parse(l); } catch { continue; }
-        if (ev.type !== "control_response") continue;
-        const r = ev.response || {};
-        if (r.subtype === "error") finish({ ok: false, error: String(r.error || "rewind failed") });
-        else finish({ ok: true, ...(r.response || {}) });
-      }
-    });
-    child.stderr.on("data", (d) => { err += d; });
-    // spawn 失败（loader 缺失/EACCES/ENOMEM）只发 error：不接就是未捕获异常，整个网关退出
-    child.on("error", (e) => { exited = true; settle({ ok: false, error: e.code || e.message }); });
-    child.stdin.on("error", () => {});
-    child.on("close", () => {
-      exited = true;
-      if (sf) resealAfterEdit(sid, sf, dirty);
-      settle(pendingRes || { ok: false, error: err.trim().slice(-300) || "claude exited" });
-    });
-    child.stdin.write(JSON.stringify({ type: "control_request", request_id: "rw-" + Date.now(), request: { subtype: "rewind_files", user_message_id: userUuid, dry_run: !!dryRun } }) + "\n");
-  });
+export async function rewindFiles() {
+  return { ok: false, error: tz("Antigravity 暂不支持单条检查点文件回退。") };
 }
 
 /** claude 自己的回退跨文件系统时会悄悄失败：备份在应用私有目录，工作区在 /sdcard（FUSE），
@@ -514,10 +545,15 @@ const absent = (f) => { try { return fs.lstatSync(f, { bigint: true }); } catch 
 const fileId = (st) => st ? `${st.dev}:${st.ino}` : null;
 const validFileId = (s) => typeof s === "string" && /^\d+:\d+$/.test(s);
 const slotOf = (id) => path.join(TRASH_DIR, id);
-const mainIn = (slot, id) => path.join(slot, id + ".jsonl");
+const mainIn = (slot, id, ext) => {
+  if (ext) return path.join(slot, id + ext);
+  const db = path.join(slot, id + ".db");
+  return absent(db) ? db : path.join(slot, id + ".jsonl");
+};
 const sideIn = (slot) => path.join(slot, "dir");
 const metaIn = (slot) => path.join(slot, "meta.json");
 function syncDir(dir) {
+  if (process.platform === "win32") return;
   const fd = fs.openSync(dir, fs.constants.O_RDONLY | fs.constants.O_DIRECTORY);
   try { fs.fsyncSync(fd); } finally { fs.closeSync(fd); }
 }
@@ -572,6 +608,9 @@ function moveTrashEntry(src, dst, want) {
 }
 function syncMove(slot, dir) { syncDir(dir); syncDir(slot); }
 function projectParts(project, id) {
+  if (project === "__agy__") {
+    return { dir: PATHS.projects, file: path.join(PATHS.projects, id + ".db"), side: path.join(PATHS.projects, "__side_" + id) };
+  }
   const dir = path.join(PATHS.projects, project);
   return { dir, file: path.join(dir, id + ".jsonl"), side: path.join(dir, id) };
 }
@@ -581,6 +620,7 @@ function trashIds() {
 }
 // existsSync / findSessionFile 把 I/O 失败也当成没有：删按 SID 共用的状态之前不能这样判断。
 function hasLiveCopy(id, except) {
+  if (except !== "__agy__" && absent(path.join(PATHS.projects, id + ".db"))) return true;
   let dirs;
   try { dirs = fs.readdirSync(PATHS.projects, { withFileTypes: true }); }
   catch (e) { if (e.code === "ENOENT") return false; throw e; }
@@ -679,8 +719,11 @@ export function trashSession(id) {
     throw e;
   }
   try {
-    moveTrashEntry(file, mainIn(slot, id), meta.tx.file);
+    moveTrashEntry(file, mainIn(slot, id, project === "__agy__" ? ".db" : ".jsonl"), meta.tx.file);
     if (sideSt) moveTrashEntry(side, sideIn(slot), meta.tx.side);
+    if (project === "__agy__") {
+      for (const suf of ["-wal", "-shm"]) try { fs.rmSync(file + suf, { force: true }); } catch {}
+    }
   } catch (e) {
     try { settleTrashMove(slot, meta); } catch (err) { throw new Error(`回收失败，等待恢复 ${id}: ${e.message}; ${err.message}`, { cause: e }); }
     throw e;
@@ -881,13 +924,13 @@ export function restoreSession(id) {
 }
 
 /** claude 放后台命令输出的地方：它的 TMPDIR（claudeEnv 给的 $PREFIX/tmp）下的 claude-<uid> */
-export const claudeTmpRoot = () => path.join(PREFIX ? path.join(PREFIX, "tmp") : CFG.home, "claude-" + process.getuid());
+export const claudeTmpRoot = () => path.join(PREFIX ? path.join(PREFIX, "tmp") : CFG.home, "agy-" + myUid());
 function readDirIfPresent(dir) {
   try { return fs.readdirSync(dir, { withFileTypes: true }); }
   catch (e) { if (e.code === "ENOENT") return []; throw e; }
 }
 function exactCleanupPaths({ id, cwd }) {
-  const c = (...parts) => path.join(CFG.home, ".claude", ...parts);
+  const c = (...parts) => path.join(CFG.geminiDir || path.join(CFG.home, ".gemini"), ...parts);
   const files = [c("file-history", id), c("session-env", id), c("tasks", id), c("debug", id + ".txt")];
   // 联络簿只用 SID 前八位；保留存在同前缀会话时有歧义的目录。
   if (typeof cwd === "string" && path.isAbsolute(cwd) && validName(id.slice(0, 8))) {
@@ -1103,13 +1146,24 @@ export async function exportSessions(ids) {
   for (const id of ids) {
     const found = findSessionFile(id);
     if (!found) continue;
+    const isDb = found.file.endsWith(".db");
     const meta = peekSession(found.file);
-    entries.push({ name: `sessions/${id}.jsonl`, file: found.file });
-    const side = path.join(PATHS.projects, found.project, id);
+    entries.push({ name: `sessions/${id}${isDb ? ".db" : ".jsonl"}`, file: found.file });
+    const side = found.side || path.join(PATHS.projects, found.project, id);
     if (fs.existsSync(side)) walk(side, `sessions/${id}`);
-    // 建档（章节题名、状态、卷关系）也带上：只带 jsonl 的话，换台机器导回来整理过的章节全没了（#98 03-001）
+    // 建档（章节题名、状态、卷关系）也带上：只带 jsonl/.db 的话，换台机器导回来整理过的章节全没了（#98 03-001）
     const arch = archiveDb().sessions[id];
-    list.push({ id, title: NAMES[id] || meta.title, renamed: !!NAMES[id], cwd: meta.cwd, mtime: fs.statSync(found.file).mtimeMs, ...(arch ? { archive: arch } : {}) });
+    const sum = isDb ? readSummaryRow(id) : null;
+    list.push({
+      id,
+      ...(isDb ? { format: "agy-db" } : {}),
+      title: NAMES[id] || meta.title,
+      renamed: !!NAMES[id],
+      cwd: meta.cwd,
+      mtime: fs.statSync(found.file).mtimeMs,
+      ...(sum ? { summary: sum } : {}),
+      ...(arch ? { archive: arch } : {}),
+    });
   }
   if (!list.length) throw new Error(tz("没有可导出的会话"));
   entries.unshift({ name: "manifest.json", data: JSON.stringify({ format: "cccodroid-sessions", version: 1, exportedAt: Date.now(), sessions: list }, null, 1) });
@@ -1189,7 +1243,9 @@ export async function importSessions(file) {
   try { for (const s of manifest.sessions || []) {
     const id = String(s.id || "");
     if (!validTrashId(id)) continue;
-    const main = byName.get(`sessions/${id}.jsonl`);
+    const dbEnt = byName.get(`sessions/${id}.db`), jsonlEnt = byName.get(`sessions/${id}.jsonl`);
+    const isDb = !!dbEnt && !jsonlEnt;
+    const main = isDb ? dbEnt : jsonlEnt;
     if (!main) continue;
     // 彻底删除、恢复和两个同号导入不能在解包期间交错。失败的删除在发布新会话前先收口，
     // 否则旧档案/封签/文件检查点仍按 SID 共用，后续重试就分不清新旧。
@@ -1205,10 +1261,13 @@ export async function importSessions(file) {
         }
       }
       if (hasLiveCopy(id)) { absorbMeta(s, id); res.skipped.push(id); continue; }
-      const dst = path.join(dir, id + ".jsonl"), side = path.join(dir, id), hadSide = fs.existsSync(side);
+      const dst = isDb ? path.join(PATHS.projects, id + ".db") : path.join(dir, id + ".jsonl");
+      const side = isDb ? path.join(PATHS.projects, "__side_" + id) : path.join(dir, id);
+      const hadSide = fs.existsSync(side);
+      if (isDb) fs.mkdirSync(PATHS.projects, { recursive: true });
       try {
         // 先解到临时名，整条会话（含子代理记录）都解完再改名：中途失败不留半截会话
-        await zipExtract(file, main, dst + ".part", budget, fixCwd);
+        await zipExtract(file, main, dst + ".part", budget, isDb ? undefined : fixCwd);
         const pre = `sessions/${id}/`;
         for (const e of bySide.get(id) || []) {
           if (!e.name.startsWith(pre)) continue;
@@ -1224,6 +1283,18 @@ export async function importSessions(file) {
         fs.rmSync(dst + ".part", { force: true });
         if (!hadSide && !hasLiveCopy(id)) fs.rmSync(side, { recursive: true, force: true });
         throw err;
+      }
+      if (isDb) {
+        const sum = s.summary && typeof s.summary === "object" ? { ...s.summary } : {
+          conversation_id: id,
+          title: String(s.title || "(导入会话)"),
+          preview: "",
+          step_count: 1,
+          last_modified_time: new Date().toISOString(),
+          workspace_uris: JSON.stringify([`file://${ws}`]),
+        };
+        sum.conversation_id = id;
+        upsertSummaryRow(sum);
       }
       // 导入的会话按 mtime 排：沿用包里的旧时间会被排到最近 150 条之外、折进旧月份，用户看不到（196-会话.5）。
       // 改成「现在导入的」，列表里立刻能看到

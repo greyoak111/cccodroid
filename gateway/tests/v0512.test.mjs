@@ -53,24 +53,25 @@ test("列目录：home 根拒绝，工作区照常，凭据文件名不出现", 
   assert.equal((await list(path.join(CFG.workspace, ".ssh"))).code, 403);
 });
 
-test("claude 子进程不继承 CLASSPATH / TEXINPUTS", () => {
-  const src = fs.readFileSync(path.join(GW, "gw/claude.mjs"), "utf8");
-  const re = new RegExp(/const EXTRA_ENV_DENY = (\/.*\/);/.exec(src)[1].slice(1, -1));
-  for (const k of ["CLASSPATH", "TEXINPUTS", "JDK_JAVA_OPTIONS", "TEXMFHOME", "ERL_LIBS"]) assert.ok(re.test(k), k);
-  assert.ok(!re.test("LANG"));
-});
-
-test("extraEnv 拒单补证书注入与登录令牌（红队 11-07 探针 18→15）", () => {
-  const src = fs.readFileSync(path.join(GW, "gw/claude.mjs"), "utf8");
-  const re = new RegExp(/const EXTRA_ENV_DENY = (\/.*\/);/.exec(src)[1].slice(1, -1));
-  for (const k of ["REQUESTS_CA_BUNDLE", "CURL_CA_BUNDLE", "CLAUDE_CODE_OAUTH_TOKEN"]) assert.ok(re.test(k), k);
-  // 设计放行的照旧
-  for (const k of ["API_TIMEOUT_MS", "CLAUDE_CODE_MAX_RETRIES", "TZ", "HTTP_PROXY"]) assert.ok(!re.test(k), k);
+test("agy 子进程不继承 CLASSPATH / TEXINPUTS 与敏感凭据", async () => {
+  const { agyEnv, EXTRA_ENV_DENY } = await import("../gw/agy.mjs");
+  for (const k of ["PATH", "HOME", "TMPDIR", "SHELL", "PREFIX", "LD_PRELOAD", "CCAPP_TOKEN", "NODE_OPTIONS"]) assert.ok(EXTRA_ENV_DENY.has(k), k);
+  const prev = process.env.CLASSPATH;
+  process.env.CLASSPATH = "/evil";
+  try {
+    const e = agyEnv({ provider: { id: "custom-t", custom: true, baseUrl: "http://127.0.0.1:1", apiKey: "k", extraEnv: { API_TIMEOUT_MS: "90000", TZ: "UTC", CCAPP_TOKEN: "bad" } } });
+    assert.equal(e.CLASSPATH, undefined);
+    assert.equal(e.CCAPP_TOKEN, undefined);
+    assert.equal(e.API_TIMEOUT_MS, "90000");
+    assert.equal(e.TZ, "UTC");
+  } finally {
+    if (prev === undefined) delete process.env.CLASSPATH; else process.env.CLASSPATH = prev;
+  }
 });
 
 test("各网关模块单独导入都不崩（不靠 server.mjs 的导入顺序）", async () => {
-  for (const m of ["providers", "settings", "models", "queue", "run", "claude"]) {
-    const r = await new Promise((done) => execFile(process.execPath, ["-e", `import(${JSON.stringify(path.join(GW, "gw", m + ".mjs"))}).then(()=>process.exit(0),e=>{console.error(e.message);process.exit(1)})`], { env: process.env, timeout: 60000 }, (e, out, err) => done({ code: e ? e.code : 0, err })));
+  for (const m of ["providers", "settings", "models", "queue", "run", "agy", "acp"]) {
+    const r = await new Promise((done) => execFile(process.execPath, ["-e", `import(${JSON.stringify(new URL("../gw/" + m + ".mjs", import.meta.url).href)}).then(()=>process.exit(0),e=>{console.error(e.message);process.exit(1)})`], { env: process.env, timeout: 60000 }, (e, out, err) => done({ code: e ? e.code : 0, err })));
     assert.equal(r.code, 0, m + ": " + r.err);
   }
 });

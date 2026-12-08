@@ -17,31 +17,31 @@ const REPO = path.resolve(HERE, "../..");
 const readRepo = (rel) => fs.readFileSync(path.join(REPO, rel), "utf8");
 
 test("A-06 & A-09: Java 宿主剥离 CCAPP_TOKEN_FILE、.gateway.pid 收割、AppFiles.ensureSynced、Env.proc 与 bin/claude 延迟 unset", () => {
-  const share = readRepo("android/java/cc/codroid/Share.java");
+  const share = readRepo("android/java/ag/nyavity/Share.java");
   assert.ok(share.includes('pb.environment().remove("CCAPP_TOKEN_FILE")'));
   assert.ok(share.includes("env.proc("));
 
-  const ins = readRepo("android/java/cc/codroid/Installer.java");
+  const ins = readRepo("android/java/ag/nyavity/Installer.java");
   assert.ok(ins.includes('pb.environment().remove("CCAPP_TOKEN_FILE")'));
   assert.ok(ins.includes("env.proc(cmd)"));
 
-  const shz = readRepo("android/java/cc/codroid/ShizukuSetup.java");
+  const shz = readRepo("android/java/ag/nyavity/ShizukuSetup.java");
   assert.ok(shz.includes('pb.environment().remove("CCAPP_TOKEN_FILE")'));
   assert.ok(shz.includes("env.proc("));
 
-  const gw = readRepo("android/java/cc/codroid/GatewayService.java");
+  const gw = readRepo("android/java/ag/nyavity/GatewayService.java");
   assert.ok(gw.includes('GW_PID_FILE = ".gateway.pid"'));
   assert.ok(gw.includes("writeGatewayPid(env.files, gpid, gst)"));
   assert.ok(gw.includes("readGatewayPid(env.files)"));
   assert.ok(gw.includes("AppFiles.ensureSynced("));
 
-  const appf = readRepo("android/java/cc/codroid/AppFiles.java");
+  const appf = readRepo("android/java/ag/nyavity/AppFiles.java");
   assert.ok(appf.includes("static synchronized SyncResult ensureSynced("));
 
-  const main = readRepo("android/java/cc/codroid/MainActivity.java");
+  const main = readRepo("android/java/ag/nyavity/MainActivity.java");
   assert.ok(main.includes("AppFiles.ensureSynced("));
 
-  const envJava = readRepo("android/java/cc/codroid/Env.java");
+  const envJava = readRepo("android/java/ag/nyavity/Env.java");
   assert.ok(envJava.includes("ProcessBuilder proc(String... argv)"));
   assert.ok(envJava.includes('e.put("TERMUX_EXEC__PROC_SELF_EXE", cmd.get(1))'));
 

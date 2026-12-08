@@ -2,7 +2,7 @@ import fs from "node:fs";
 import { holdsPrivate, isPrivate } from "./pathguard.mjs";
 import crypto from "node:crypto";
 import path from "node:path";
-import { execFile, spawn } from "node:child_process";
+import { execFile, spawn, spawnSync } from "node:child_process";
 import { CFG, log, tz } from "./config.mjs";
 import { NEXT, readJsonObj, sendJson } from "./http.mjs";
 import { termEnv } from "./terminal.mjs";
@@ -159,7 +159,12 @@ function gitRun(cwd, args, { input, timeout = 30000, max = GIT_MAX } = {}, extra
     let timedOut = false, spawnErr = null, over = false;
     const out = [], errs = []; let outLen = 0, errLen = 0;
     const c = spawn("git", gitArgs(args, tree), { cwd, env: { ...termEnv(), GIT_TERMINAL_PROMPT: "0", GIT_OPTIONAL_LOCKS: "0", GIT_LITERAL_PATHSPECS: "1", LC_ALL: "C.UTF-8", ...extraEnv }, detached: true, stdio: ["pipe", "pipe", "pipe"] });
-    const killGroup = () => { try { process.kill(-c.pid, "SIGKILL"); } catch { try { c.kill("SIGKILL"); } catch {} } };
+    const killGroup = () => {
+      if (process.platform === "win32" && c.pid) {
+        try { spawnSync("taskkill", ["/PID", String(c.pid), "/T", "/F"], { stdio: "ignore", windowsHide: true }); } catch {}
+      }
+      try { process.kill(-c.pid, "SIGKILL"); } catch { try { c.kill("SIGKILL"); } catch {} }
+    };
     const timer = setTimeout(() => { timedOut = true; killGroup(); }, timeout);
     c.stdout.on("data", (d) => { outLen += d.length; if (outLen > max * 2) { over = true; killGroup(); } else out.push(d); });
     c.stderr.on("data", (d) => { errLen += d.length; if (errLen <= max * 2) errs.push(d); });
@@ -190,7 +195,12 @@ async function gitNet(root, args, { timeout = 180000 } = {}) {
     const out = [], errs = []; let outLen = 0, errLen = 0;
     const child = spawn("git", [...GIT_PRE, ...args],
       { cwd: root, env: { ...termEnv(), GIT_TERMINAL_PROMPT: "0", LC_ALL: "C.UTF-8", ...env }, detached: true, stdio: ["ignore", "pipe", "pipe"] });
-    const killGroup = () => { try { process.kill(-child.pid, "SIGKILL"); } catch { try { child.kill("SIGKILL"); } catch {} } };
+    const killGroup = () => {
+      if (process.platform === "win32" && child.pid) {
+        try { spawnSync("taskkill", ["/PID", String(child.pid), "/T", "/F"], { stdio: "ignore", windowsHide: true }); } catch {}
+      }
+      try { process.kill(-child.pid, "SIGKILL"); } catch { try { child.kill("SIGKILL"); } catch {} }
+    };
     const timer = setTimeout(() => { timedOut = true; killGroup(); }, timeout);
     child.stdout.on("data", (d) => { outLen += d.length; if (outLen > max) { over = true; killGroup(); } else out.push(d); });
     child.stderr.on("data", (d) => { errLen += d.length; if (errLen <= max) errs.push(d); });

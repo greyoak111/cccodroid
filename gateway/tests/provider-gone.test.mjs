@@ -20,7 +20,7 @@ await new Promise((ok) => srv.listen(0, "127.0.0.1", ok));
 after(() => srv.close());
 const chat = async (b) => { const r = await fetch(`http://127.0.0.1:${srv.address().port}/api/chat`, { method: "POST", body: JSON.stringify(b) }); return { status: r.status, j: await r.json() }; };
 
-const proj = path.join(CFG.home, ".claude", "projects", "-pgone");
+const proj = path.join(CFG.home, ".gemini", "antigravity-cli", "conversations", "-pgone");
 fs.mkdirSync(proj, { recursive: true });
 const session = () => {
   const sid = crypto.randomUUID();

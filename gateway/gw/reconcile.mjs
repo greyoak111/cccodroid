@@ -13,7 +13,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { CFG, LIVE, PATHS, PREFIX, log, reqLang, tr, tz } from "./config.mjs";
-import { ledger } from "./claude.mjs";
+import { ledger } from "./agy.mjs";
 import { COMP_DIR, breathe, compRecord, compRepair, devkitIdentity } from "./components.mjs";
 import { modInstalled, modRepair, modulesInfo } from "./modules.mjs";
 import { NEXT, readJsonObj, sendJson } from "./http.mjs";
@@ -104,9 +104,8 @@ export async function reconcileNow() {
     const add = (key, level, k, v, fix, samples, act) => F.push({ key, level, k, v: v || null, fix: fix || "", ...(samples && samples.length ? { samples: samples.slice(0, 8) } : {}), act: act && actOk(act) ? act : null });
     const dk = devkitIdentity();
     if (!dk) add("devkit", "error", tz("找不到工具包的安装标记（.devkit-ok），工具包可能没装完"), null, tz("设置 → 更新：修复工具包"), null, DEVKIT);
-    // 用户主动卸载 Claude Code 会留 files/.claude-uninstalled：这是正常状态，别再报红教人重装（0.6.9 审计 195-M.7）
-    const claudeUninstalled = PREFIX && exists(path.join(path.dirname(PREFIX), ".claude-uninstalled"));
-    if (PATHS.claude && !fs.existsSync(PATHS.claude) && !claudeUninstalled) add("claude", "error", tz("找不到 Claude Code 程序"), null, tz("设置 → 更新：重装 Claude Code"), [PATHS.claude], CLAUDE);
+    const agyUninstalled = PREFIX && (exists(path.join(path.dirname(PREFIX), ".agy-uninstalled")) || exists(path.join(path.dirname(PREFIX), ".claude-uninstalled")));
+    if (PATHS.agy && !fs.existsSync(PATHS.agy) && !agyUninstalled) add("agy", "error", tz("找不到 Antigravity 程序"), null, tz("设置 → 更新：重装 Antigravity"), [PATHS.agy], CLAUDE);
 
     // ── 第一阶段：单遍读取三类清单并同步建 OWNED（避免 .list / FILES / 组件 JSON 重复读两遍，P1-09） ──
     const info = PREFIX ? path.join(PREFIX, "var/lib/dpkg/info") : "";

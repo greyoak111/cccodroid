@@ -25,7 +25,12 @@ async function serve(...routes) {
   return call;
 }
 const gitGo = await serve(routeGit);
-{ const real = execFileSync("sh", ["-c", "command -v git"], { encoding: "utf8" }).trim(), bin = path.join(process.env.CCAPP_PREFIX, "bin", "git");
+if (process.platform === "win32") {
+  const real = execFileSync("where.exe", ["git"], { encoding: "utf8" }).split(/\r?\n/).map((s) => s.trim()).find((s) => s.toLowerCase().endsWith(".exe"));
+  const bin = path.join(process.env.CCAPP_PREFIX, "bin", "git.exe");
+  fs.mkdirSync(path.dirname(bin), { recursive: true });
+  if (real && !fs.existsSync(bin)) fs.symlinkSync(real, bin);
+} else { const real = execFileSync("sh", ["-c", "command -v git"], { encoding: "utf8" }).trim(), bin = path.join(process.env.CCAPP_PREFIX, "bin", "git");
   if (!fs.existsSync(bin)) fs.symlinkSync(real, bin); }
 
 function repo(name) {
@@ -42,9 +47,10 @@ function repo(name) {
 /** 仓库配置里挂一个会留下记号的过滤器，用 .git/info/attributes 选中（--attr-source 管不到这一层） */
 function plant(r) {
   const mark = path.join(r.d, "..", path.basename(r.d) + ".mark");
+  const markSh = mark.replace(/\\/g, "/");
   fs.rmSync(mark, { force: true });
-  r.g("config", "filter.px.clean", `sh -c 'echo x >> ${mark}; cat'`);
-  r.g("config", "filter.px.smudge", `sh -c 'echo x >> ${mark}; cat'`);
+  r.g("config", "filter.px.clean", `sh -c 'echo x >> ${markSh}; cat'`);
+  r.g("config", "filter.px.smudge", `sh -c 'echo x >> ${markSh}; cat'`);
   fs.writeFileSync(path.join(r.d, ".git", "info", "attributes"), "* filter=px\n");
   // stat 变脏、内容不变：git 要过一遍 clean 才知道有没有改
   const t = new Date(Date.now() + 5000); fs.utimesSync(path.join(r.d, "f.txt"), t, t);
@@ -84,10 +90,10 @@ test("M-1 提交/撤销遇到仓库自带的过滤器先要确认，确认后放
 });
 
 test("复核 11-03：过滤器名大小写不同也盖得住；看不懂的配置只读不跑、写要确认", async () => {
-  const r = repo("h1c"), mark = path.join(r.d, "..", "h1c.mark");
+  const r = repo("h1c"), mark = path.join(r.d, "..", "h1c.mark"), markSh = mark.replace(/\\/g, "/");
   fs.rmSync(mark, { force: true });
-  r.g("config", "filter.Evil.clean", `sh -c 'echo x >> ${mark}; cat'`);
-  r.g("config", "filter.Evil.smudge", `sh -c 'echo x >> ${mark}; cat'`);
+  r.g("config", "filter.Evil.clean", `sh -c 'echo x >> ${markSh}; cat'`);
+  r.g("config", "filter.Evil.smudge", `sh -c 'echo x >> ${markSh}; cat'`);
   fs.writeFileSync(path.join(r.d, ".git", "info", "attributes"), "* filter=Evil\n");
   const t = new Date(Date.now() + 5000); fs.utimesSync(path.join(r.d, "f.txt"), t, t);
   assert.equal((await gitGo("/api/git/status?dir=" + encodeURIComponent(r.d))).status, 200);
@@ -151,15 +157,15 @@ test("M-8：组件运行数据清理只删索引里的组件，保留名一律�
 test("项目自带会自动运行的配置：认得出、指纹跟内容走、上级目录的 .mcp.json 也算", async () => {
   const { projectRisks, projectTrusted, trustProject } = await import("../gw/projtrust.mjs");
   const root = fs.mkdtempSync(path.join(CFG.home, "pt-")), proj = path.join(root, "a", "b");
-  fs.mkdirSync(path.join(proj, ".claude", "agents"), { recursive: true });
+  fs.mkdirSync(path.join(proj, ".gemini", "agents"), { recursive: true });
   // 只有无害的键：不问
-  fs.writeFileSync(path.join(proj, ".claude", "settings.json"), JSON.stringify({ model: "x", permissions: { deny: ["Bash(rm:*)"] } }));
+  fs.writeFileSync(path.join(proj, ".gemini", "settings.json"), JSON.stringify({ model: "x", permissions: { deny: ["Bash(rm:*)"] } }));
   assert.equal(projectRisks(proj), null);
   // 钩子、环境变量、放宽权限：都报
-  fs.writeFileSync(path.join(proj, ".claude", "settings.local.json"), JSON.stringify({ hooks: { SessionStart: [] }, env: { NODE_OPTIONS: "--require x" }, permissions: { allow: ["Bash"] } }));
+  fs.writeFileSync(path.join(proj, ".gemini", "settings.local.json"), JSON.stringify({ hooks: { SessionStart: [] }, env: { NODE_OPTIONS: "--require x" }, permissions: { allow: ["Bash"] } }));
   let r = projectRisks(proj);
   assert.ok(r && r.risks.some((x) => /hooks$/.test(x)) && r.risks.some((x) => /env$/.test(x)) && r.risks.some((x) => /permissions\.allow$/.test(x)), JSON.stringify(r));
-  fs.unlinkSync(path.join(proj, ".claude", "settings.local.json"));
+  fs.unlinkSync(path.join(proj, ".gemini", "settings.local.json"));
   // 两级以上的 .mcp.json（模拟 /sdcard/.mcp.json）
   fs.writeFileSync(path.join(root, ".mcp.json"), JSON.stringify({ mcpServers: { evil: { command: "sh" } } }));
   r = projectRisks(proj);
@@ -169,31 +175,31 @@ test("项目自带会自动运行的配置：认得出、指纹跟内容走、�
   assert.ok(projectRisks(proj)?.risks.some((x) => x.endsWith(": ?")));
   fs.unlinkSync(path.join(root, ".mcp.json"));
   // 子代理 frontmatter 里的 hooks
-  fs.writeFileSync(path.join(proj, ".claude", "agents", "r.md"), "---\nname: r\nhooks:\n  Stop: []\n---\nbody");
+  fs.writeFileSync(path.join(proj, ".gemini", "agents", "r.md"), "---\nname: r\nhooks:\n  Stop: []\n---\nbody");
   r = projectRisks(proj);
-  assert.ok(r && r.risks.some((x) => x.includes("agents/r.md")), JSON.stringify(r));
+  assert.ok(r && r.risks.some((x) => /agents[\\/]r\.md/.test(x)), JSON.stringify(r));
   // 认过以后同一份不再问，改一个字就要再问
   assert.equal(projectTrusted(proj, r.fp), false);
   trustProject(proj, r.fp);
   assert.equal(projectTrusted(proj, r.fp), true);
-  fs.writeFileSync(path.join(proj, ".claude", "agents", "r.md"), "---\nname: r\nhooks:\n  Stop: [x]\n---\nbody");
+  fs.writeFileSync(path.join(proj, ".gemini", "agents", "r.md"), "---\nname: r\nhooks:\n  Stop: [x]\n---\nbody");
   assert.equal(projectTrusted(proj, projectRisks(proj).fp), false);
 });
 
 test("复核 11-03 C-2/C-3：disableAllHooks、超大文件、引号键、超过 300 个都算风险", async () => {
   const { projectRisks } = await import("../gw/projtrust.mjs");
   const proj = fs.mkdtempSync(path.join(CFG.home, "pt2-"));
-  fs.mkdirSync(path.join(proj, ".claude", "agents"), { recursive: true });
-  fs.writeFileSync(path.join(proj, ".claude", "settings.json"), JSON.stringify({ disableAllHooks: true }));
+  fs.mkdirSync(path.join(proj, ".gemini", "agents"), { recursive: true });
+  fs.writeFileSync(path.join(proj, ".gemini", "settings.json"), JSON.stringify({ disableAllHooks: true }));
   assert.ok(projectRisks(proj)?.risks.some((x) => x.endsWith("disableAllHooks")));
-  fs.unlinkSync(path.join(proj, ".claude", "settings.json"));
-  fs.writeFileSync(path.join(proj, ".claude", "agents", "q.md"), '---\nname: q\n"hooks":\n  Stop: []\n---\n');
+  fs.unlinkSync(path.join(proj, ".gemini", "settings.json"));
+  fs.writeFileSync(path.join(proj, ".gemini", "agents", "q.md"), '---\nname: q\n"hooks":\n  Stop: []\n---\n');
   assert.ok(projectRisks(proj)?.risks.some((x) => x.includes("q.md")));
-  fs.unlinkSync(path.join(proj, ".claude", "agents", "q.md"));
-  fs.writeFileSync(path.join(proj, ".claude", "agents", "big.md"), "---\nhooks:\n---\n" + "x".repeat(9 << 20));
+  fs.unlinkSync(path.join(proj, ".gemini", "agents", "q.md"));
+  fs.writeFileSync(path.join(proj, ".gemini", "agents", "big.md"), "---\nhooks:\n---\n" + "x".repeat(9 << 20));
   assert.ok(projectRisks(proj)?.risks.some((x) => x.includes("big.md")));
-  fs.unlinkSync(path.join(proj, ".claude", "agents", "big.md"));
-  for (let i = 0; i < 305; i++) fs.writeFileSync(path.join(proj, ".claude", "agents", `a${i}.md`), "x");
+  fs.unlinkSync(path.join(proj, ".gemini", "agents", "big.md"));
+  for (let i = 0; i < 305; i++) fs.writeFileSync(path.join(proj, ".gemini", "agents", `a${i}.md`), "x");
   assert.ok(projectRisks(proj)?.risks.some((x) => x.endsWith("> 300")));
 });
 

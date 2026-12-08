@@ -110,7 +110,7 @@ const SPAWN = (() => {
     // stdin 是 socketpair。它要么数据已经到了、要么父进程写完就关，退回阻塞读不会像应用那样一直挂着；
     // 别的类型（重开失败的真管道）照旧不读，宁可认不出也不挂死。
     let sock = false;
-    try { sock = (fs.fstatSync(0).mode & fs.constants.S_IFMT) === fs.constants.S_IFSOCK; } catch {}
+    try { const m = fs.fstatSync(0).mode & fs.constants.S_IFMT; sock = m === fs.constants.S_IFSOCK || (process.platform === "win32" && m === fs.constants.S_IFIFO); } catch {}
     if (sock) pump(0, false);
   }
   const k = got.split("\n")[0].trim();

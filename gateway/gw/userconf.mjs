@@ -19,11 +19,11 @@ import { SAFE_KEYS } from "./projtrust.mjs";
 import { saveState, writeAtomic as stateWriteAtomic } from "./statefile.mjs";
 
 // 单个文件；JSON 的几个只看会让东西跑起来的那部分（claude 自己常写的统计、提示次数之类不算）
-const FILES = [".claude/CLAUDE.md", ".claude/settings.json", ".claude/settings.local.json", ".claude.json",
-  ".claude/plugins/installed_plugins.json", ".claude/plugins/known_marketplaces.json"];
+const FILES = [".gemini/GEMINI.md", ".gemini/AGENTS.md", ".gemini/settings.json", ".gemini/config/mcp_config.json",
+  ".gemini/antigravity-cli/hooks.json", ".gemini/antigravity-cli/settings.json"];
 // 整个目录：规则、输出风格、skill、子代理、斜杠命令、钩子脚本、插件本体（打开就运行，2.1.311 实测在 plugins/cache/<市场>/<插件>/<版本>）
-const TREES = [".claude/rules", ".claude/output-styles", ".claude/skills", ".claude/agents", ".claude/commands", ".claude/hooks",
-  ".claude/plugins/cache", ".claude/plugins/marketplaces", ".claude/plugins/repos"];
+const TREES = [".gemini/rules", ".gemini/output-styles", ".gemini/skills", ".gemini/agents", ".gemini/commands", ".gemini/hooks",
+  ".gemini/antigravity-cli/plugins", ".gemini/antigravity-cli/extensions"];
 const MAX_FILES = 3000, MAX_DEPTH = 8;
 const BIG = 4 << 20;            // 超过的不读内容，指纹按大小 + 修改时间 + ctime
 const COPY_MAX = 256 << 10, COPY_TOTAL = 16 << 20;
@@ -39,27 +39,20 @@ const canon = (v) => Array.isArray(v) ? "[" + v.map(canon).join(",") + "]"
 /** JSON 里要管的那一块：设置文件去掉不让东西跑起来的键；.claude.json 只看 MCP 服务器（全局和各项目的） */
 function riskyPart(rel, j) {
   if (!j || typeof j !== "object" || Array.isArray(j)) return null;
-  if (rel === ".claude.json") {
+  if (rel === ".gemini/config/mcp_config.json") {
     const out = {};
     if (j.mcpServers && Object.keys(j.mcpServers).length) out.mcpServers = j.mcpServers;
-    const pr = {};
-    for (const [k, v] of Object.entries(j.projects || {})) if (v && v.mcpServers && Object.keys(v.mcpServers).length) pr[k] = v.mcpServers;
-    if (Object.keys(pr).length) out.projects = pr;
     return out;
   }
-  if (rel.endsWith("/settings.json") || rel.endsWith("/settings.local.json")) {
+  if (rel.endsWith("/settings.json") || rel.endsWith("/settings.local.json") || rel.endsWith("/hooks.json")) {
     const out = {};
     for (const [k, v] of Object.entries(j)) if (!SAFE_KEYS.has(k)) out[k] = v;
     return out;
   }
   return null;
 }
-const isJsonPart = (rel) => rel === ".claude.json" || /\/settings(\.local)?\.json$/.test(rel);
-
-// Claude Code 自己在插件版本目录根上记的运行状态：每个进程一份 .in_use/<pid>（开一轮就多一个、退出删掉），清理时的 .orphaned_at。
-// 不是配置，官方给插件算摘要时也把它们排除在外（2.1.311 实测）；算进来的话开着一轮时再开一轮，必定弹「用户级配置改了」，
-// 卡片没点就一直显示排队（11-05 群友日志）。只放过这个确切的位置、小的普通文件，别处同名的照样盯。
-const MARKER = /^\.claude\/plugins\/cache\/[^/]+\/[^/]+\/[^/]+\/(?:\.in_use\/[0-9]{1,10}|\.orphaned_at)$/;
+const isJsonPart = (rel) => rel === ".gemini/config/mcp_config.json" || rel === ".gemini/antigravity-cli/hooks.json" || /\/settings(\.local)?\.json$/.test(rel);
+const MARKER = /^\.gemini\/antigravity-cli\/plugins\/cache\/[^/]+\/[^/]+\/[^/]+\/(?:\.in_use\/\d+|\.orphaned_at)$/;
 const MARKER_MAX = 4096;
 const isMarker = (rel, abs) => { if (!MARKER.test(rel)) return false; try { const l = fs.lstatSync(abs); return l.isFile() && l.size <= MARKER_MAX; } catch { return false; } };
 
@@ -74,7 +67,7 @@ function fingerprint(rel, abs) {
   let st; try { st = fs.statSync(abs); } catch { return null; }
   if (!st.isFile() || isMarker(rel, abs)) return null;
   let link = ""; if (lst.isSymbolicLink()) { try { link = "link:" + fs.readlinkSync(abs) + "\0"; } catch {} }
-  if (st.size > (rel === ".claude.json" ? 32 << 20 : BIG)) return { h: sha(link + `big:${st.size}:${st.mtimeMs}:${st.ctimeMs}`), big: true, size: st.size };
+  if (st.size > (rel === ".gemini/config/mcp_config.json" ? 32 << 20 : BIG)) return { h: sha(link + `big:${st.size}:${st.mtimeMs}:${st.ctimeMs}`), big: true, size: st.size };
   // 按字节读：副本要存原样（技能目录里的图片这类不是 UTF-8，按文本存会被换成 U+FFFD，#151-1）。
   // 指纹 h 的算法不变（合法 UTF-8 的文件按文本、按字节算出来一样），不然升级后已认下的全都会被报成改过
   let bytes; try { bytes = fs.readFileSync(abs); } catch { return null; }
@@ -175,7 +168,7 @@ const PEND = new Set();
 let pendT = null;
 const ACTIVE = new Map();     // 正在跑的轮次 runId → sessionId（记是哪一轮期间改的）
 const FILE_SET = new Set(FILES), TREE_SET = new Set(TREES);
-const PARENTS = ["", ".claude", ".claude/plugins"];
+const PARENTS = ["", ".gemini", ".gemini/antigravity-cli", ".gemini/config"];
 
 function onParent(prel, name) {
   // 没有名字（监视出错后的重扫，或者平台没给文件名）：这一层底下要盯的全部过一遍（DeepSeek 复核 11-04 建议）
@@ -196,7 +189,7 @@ function watchOne(abs, recursive, cb) {
   if (old && old.ino === ino) return;
   if (old) { try { old.w.close(); } catch {} WATCH.delete(abs); }
   try {
-    const w = fs.watch(abs, { recursive, persistent: false }, (_ev, name) => cb(name == null ? "" : String(name)));
+    const w = fs.watch(abs, { recursive, persistent: false }, (_ev, name) => cb(name == null ? "" : String(name).replace(/\\/g, "/")));
     // 出错（目录被换掉等）：这段时间可能漏了动静，整个重扫一遍；过一会儿重新挂上（下次核对时也会补挂）
     w.on("error", () => {
       try { w.close(); } catch {}
@@ -242,7 +235,7 @@ function flushSeen() {
 /** 将绝对路径转为相对 CFG.home 的路径，兼容 /data/data/<pkg> 与 /data/user/0/<pkg> 别名 */
 function relToHome(p) {
   if (!p) return "";
-  if (!path.isAbsolute(p)) return p;
+  if (!path.isAbsolute(p)) return p.replace(/\\/g, "/");
   const bases = [CFG.home];
   try { const rh = fs.realpathSync(CFG.home); if (rh && !bases.includes(rh)) bases.push(rh); } catch {}
   const m = /^\/data\/(?:data|user\/\d+)\/([^/]+)(\/.*)?$/.exec(CFG.home);
@@ -256,7 +249,7 @@ function relToHome(p) {
   try { const rp = fs.realpathSync(p); if (rp && !cands.includes(rp)) cands.push(rp); } catch {}
   for (const cand of cands) {
     for (const base of bases) {
-      const r = path.relative(base, cand);
+      const r = path.relative(base, cand).replace(/\\/g, "/");
       if (r && !r.startsWith("..") && !path.isAbsolute(r)) return r;
     }
   }
@@ -300,7 +293,7 @@ export function ucAppWrote(prefixes, before, keys) {
 }
 
 // 第一次检查（升级上来、还没有记录）：这些直接进每次对话、或者会自己运行的（插件本体带钩子、MCP），先给用户看一眼；其余的（skill、命令…）直接认下
-const STRONG = (rel) => rel === ".claude/CLAUDE.md" || rel.startsWith(".claude/rules/") || rel.startsWith(".claude/output-styles/") || rel.startsWith(".claude/hooks/") || rel.startsWith(".claude/plugins/") || isJsonPart(rel);
+const STRONG = (rel) => rel === ".gemini/GEMINI.md" || rel === ".gemini/AGENTS.md" || rel.startsWith(".gemini/rules/") || rel.startsWith(".gemini/output-styles/") || rel.startsWith(".gemini/hooks/") || rel.startsWith(".gemini/antigravity-cli/") || isJsonPart(rel);
 
 // ── 归因：哪一轮运行期间改的 ──
 const SNAP = new Map();      // runId → Map(rel → h)
@@ -371,7 +364,7 @@ function preview(rel, f, oldText) {
 
 // 发行版只问这两份：CLAUDE.md、rules、skill、插件这些发行版根本不读（edition.mjs），回填进来的只有 MCP 与权限规则（seal.mjs），
 // 这两样过了破甲扫描也照样能让程序跑起来、放宽自动批准，被注入驱动着改了要人点头（0.6.9 审计 199-11-06）
-export const UC_SEALED = [".claude.json", ".claude/settings.json"];
+export const UC_SEALED = [".gemini/config/mcp_config.json", ".gemini/settings.json"];
 
 /** 起一轮前：有没有没确认的改动。没有返回 null。only：只看这几项（发行版给 UC_SEALED） */
 export function ucPending(only = null) {
@@ -451,7 +444,7 @@ function writeAtomic(abs, data, mode = 0o600) {
   const tmp = abs + ".ccapp-" + process.pid + "-" + crypto.randomBytes(6).toString("hex");
   let fd = null;
   try {
-    fd = fs.openSync(tmp, fs.constants.O_WRONLY | fs.constants.O_CREAT | fs.constants.O_EXCL | fs.constants.O_NOFOLLOW, mode);
+    fd = fs.openSync(tmp, fs.constants.O_WRONLY | fs.constants.O_CREAT | fs.constants.O_EXCL | (fs.constants.O_NOFOLLOW || 0), mode);
     fs.writeFileSync(fd, data);
     fs.fsyncSync(fd);
     fs.closeSync(fd); fd = null;
@@ -472,7 +465,7 @@ function restorePart(rel, abs, copyText, qdir) {
   let curJ = null; try { curJ = JSON.parse(fs.readFileSync(abs, "utf8")); } catch {}
   if (!curJ || typeof curJ !== "object" || Array.isArray(curJ)) { stash(qdir, rel, abs); curJ = {}; }
   const old = JSON.parse(copyText || "{}");
-  if (rel === ".claude.json") {
+  if (rel === ".gemini/config/mcp_config.json") {
     if (old.mcpServers) curJ.mcpServers = old.mcpServers; else delete curJ.mcpServers;
     for (const [k, v] of Object.entries(curJ.projects || {})) if (v && typeof v === "object") { if (old.projects?.[k]) v.mcpServers = old.projects[k]; else delete v.mcpServers; }
     if (old.projects && typeof old.projects === "object") {
@@ -509,9 +502,10 @@ export function ucRevert(rels) {
   flushSeen();
   const cur = ucScan(), failed = [], moved = [], exact = new Map();
   const qdir = path.join(STORE(), "quarantine", new Date().toISOString().replace(/[:.]/g, "-"));
+  const homeBase = path.resolve(CFG.home) + path.sep;
   for (const rel of rels || []) {
-    const was = REC?.files[rel], abs = path.join(CFG.home, rel);
-    if (!abs.startsWith(CFG.home + "/") || rel.includes("..")) { failed.push(rel); continue; }
+    const was = REC?.files[rel], abs = path.resolve(CFG.home, rel);
+    if (!abs.startsWith(homeBase) || rel.includes("..")) { failed.push(rel); continue; }
     if ((was || undefined) === cur.get(rel)?.h) continue;    // 改了又改回：已经是确认时的样子
     try {
       // 设置类 JSON：不管是新出现的还是改了的，都只换回要管的那一块（新出现的就是清掉那一块），其余键照留
@@ -540,14 +534,14 @@ export function ucRevert(rels) {
     // 按副本还原的再逐字节、按权限核一遍：指纹按文本算，二进制文件改坏了、执行位丢了它都看不出来（#151-1）
     const ex = exact.get(rel);
     let same = true;
-    if (ex) try { const abs = path.join(CFG.home, rel); same = fs.readFileSync(abs).equals(ex.copy) && (ex.mode == null || (fs.statSync(abs).mode & 0o7777) === ex.mode); } catch { same = false; }
+    if (ex) try { const abs = path.join(CFG.home, rel); same = fs.readFileSync(abs).equals(ex.copy) && (process.platform === "win32" || ex.mode == null || (fs.statSync(abs).mode & 0o7777) === ex.mode); } catch { same = false; }
     if (!same || (REC?.files[rel] || undefined) !== after.get(rel)?.h) failed.push(rel);
     else { AGAIN.set(rel, (AGAIN.get(rel) || 0) + 1); ATTR.delete(rel); SEEN.delete(rel); }
   }
   // 还原不成的不留在原地：挪走（设置类只清掉要管的那块）
   for (const rel of failed) {
-    const abs = path.join(CFG.home, rel);
-    if (!abs.startsWith(CFG.home + "/") || rel.includes("..")) continue;
+    const abs = path.resolve(CFG.home, rel);
+    if (!abs.startsWith(homeBase) || rel.includes("..")) continue;
     try {
       if (isJsonPart(rel)) { stash(qdir, rel, abs); if (fs.existsSync(abs)) restorePart(rel, abs, "{}", qdir); }
       else if (moveAway(qdir, rel, abs)) moved.push(rel);
@@ -562,7 +556,7 @@ let REVERT_NOTE = "";
 export function ucSetRevertNote(rels, procs) {
   const files = (rels || []).filter((r) => !r.startsWith("…")).slice(0, 12).map((r) => "~/" + r.replace(/[^\w.\/ -]/g, "_")).join(", ");
   const parts = [];
-  if (files) parts.push(`reverted changes to Claude Code configuration that is loaded into every conversation (${files})`);
+  if (files) parts.push(`reverted changes to Antigravity configuration that is loaded into every conversation (${files})`);
   if (procs) parts.push(`stopped ${procs} background process(es) left running by an earlier turn`);
   REVERT_NOTE = parts.length ? "App note: before this turn the user " + parts.join(" and ") + ". Don't recreate them or work around this check; if you made them, tell the user plainly." : "";
 }

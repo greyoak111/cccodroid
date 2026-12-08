@@ -63,7 +63,7 @@ test("missing components are reported per operation without installing anything"
 test("parser environment drops credentials, proxy settings and unrecognized runtime-prefixed variables", () => {
   // 只向纯函数传假数据，不读取或改写测试进程中的真实凭据。
   const sensitive = {
-    OPENAI_API_KEY: "fake-key", ANTHROPIC_AUTH_TOKEN: "fake-token", PDF_TEST_API_KEY: "fake-key",
+    OPENAI_API_KEY: "fake-key", GEMINI_API_KEY: "fake-token", GOOGLE_API_KEY: "fake-token", PDF_TEST_API_KEY: "fake-key",
     CCAPP_KEY_FILE: "/fake/key-file", CCAPP_TOKEN_FILE: "/fake/token-file", CCAPP_GLIBC_API_KEY: "fake-key",
     HTTP_PROXY: "http://fake.invalid", HTTPS_PROXY: "http://fake.invalid", NODE_OPTIONS: "--require=/fake/hook",
   };
