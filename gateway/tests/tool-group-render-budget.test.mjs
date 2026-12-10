@@ -360,6 +360,7 @@ test("parked child ordinary success stays parked and explicit folding still hide
   child.result(false, "Late child failure"); assert.ok(child.el.isConnected && child.el.getClientRects().length);
   group.el.querySelector(".tg-head").click(); child.result(false, "Failure after explicit fold");
   assert.ok(group.el.classList.contains("shut")); assert.equal(child.el.getClientRects().length, 0);
+  assert.equal(rows(group), 0); assert.equal(child.el.isConnected, false, "explicit fold stashes late failures instead of retaining hidden DOM");
 });
 
 test("400 completed reveals remain bounded; pending permission stays visible then unpins", t => {
@@ -435,6 +436,7 @@ test("live run keeps an already shown failure open after the automatic fold", t 
   group.finish();
   const failed = f.cards.get("t1");
   assert.equal(group.el.classList.contains("open"), false);
+  assert.equal(group.el.classList.contains("shut"), false, "automatic folding must not masquerade as an explicit user fold");
   assert.ok(failed.el.isConnected && failed.el.getClientRects().length, "settleLive must not stash the visible failure");
   assert.ok(failed.el.querySelector(".tool-body").textContent.includes("Synthetic live failure"));
   assert.equal(rows(group), 1, "only the failed entry remains outside the folded summary");
@@ -458,10 +460,12 @@ for (const clicked of [false, true]) test("permission auto-reveal restores an ex
   const card = f.cards.get("t1").reveal(false), perm = f.document.createElement("div");
   perm.className = "perm"; card.el.after(perm); perm.classList.add("done");
   assert.ok(group.el.classList.contains("open"), "permission remains actionable even in a folded group");
-  for (let i = 0; i < 4; i++) f.cards.get("t" + i).result(true, "Done");
+  for (let i = 0; i < 4; i++) f.cards.get("t" + i).result(false, "Late failure " + i);
   group.finish();
   assert.equal(group.el.classList.contains("open"), false);
-  assert.equal(rows(group), 0, "temporary permission reveal must not erase the user's explicit fold");
+  assert.ok(group.el.classList.contains("shut"), "the explicit fold marker must survive permission auto-reveal");
+  assert.equal(rows(group), 0, "late failures must not leave invisible mounted cards");
+  for (let i = 0; i < 4; i++) assert.equal(f.cards.get("t" + i).el.isConnected, false);
 });
 
 test("a live group the user folded stays folded for the rest of the turn", t => {

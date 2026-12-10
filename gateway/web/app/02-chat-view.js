@@ -1072,7 +1072,13 @@
       autoOpen = false;
       el.classList.remove("live");
       let folded = false;
-      if (autoOpened && !el.classList.contains("shut") && foldGet(key) !== true) { el.classList.remove("open"); folded = true; }
+      const preference = foldGet(key);
+      if (autoOpened && preference !== true) {
+        el.classList.remove("open");
+        // 权限定位可能临时撤掉 shut；显式折叠的偏好在收尾时恢复，后续失败也不能再展开。
+        el.classList.toggle("shut", preference === false);
+        folded = true;
+      }
       autoOpened = false;
       if (folded) draw();
     }
@@ -1120,7 +1126,9 @@
       const end = Math.min(entries.length, start + TOOL_GROUP_PAGE), visible = showing();
       for (const e of [...pinned]) {
         const box = e.box;
-        if (!box?.querySelector(".perm:not(.done), .tool-peek, .tool.open")) pinned.delete(e);
+        // 自动收尾仍让失败正文可读；用户显式折叠则连 DOM 也收回暂存，不挂隐形卡。
+        const openAttention = !el.classList.contains("shut") && box?.querySelector(".tool.open");
+        if (!box?.querySelector(".perm:not(.done), .tool-peek") && !openAttention) pinned.delete(e);
       }
       for (const e of shown) if (e.box?.querySelector(".perm:not(.done), .tool-peek")) pinned.add(e);
       const wanted = new Set(pinned);
