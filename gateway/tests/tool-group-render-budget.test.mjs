@@ -132,11 +132,12 @@ class Node {
   }
 }
 
-function fixture({ images = true, fold, replay = true } = {}) {
+function fixture({ images = true, fold, replay = true, defer = false } = {}) {
   const document = { createElement: tag => new Node(tag), createDocumentFragment: () => new Node("#fragment", 11) };
   const root = document.createElement("main"); root.connectedRoot = true;
   const cards = new Map(), results = new Map(), blocks = new WeakMap(), view = { gen: 1 };
   const groups = [], created = [], folds = new Map(); let embeds = 0;
+  const rafs = new Map(); let rafId = 0;
   const context = {
     document, view, TOOL_CARDS: cards, TOOL_RESULTS: results, CHAT_BLOCKS: blocks,
     AG: { byTool: new Map() }, busReplay: replay, MO: { play() {} }, clearTimeout,
@@ -152,6 +153,10 @@ function fixture({ images = true, fold, replay = true } = {}) {
       box.className = "inline-img"; img.dataset.synthetic = "1"; box.appendChild(img); el.appendChild(box);
     },
   };
+  if (defer) Object.assign(context, {
+    requestAnimationFrame(fn) { const id = ++rafId; rafs.set(id, fn); return id; },
+    cancelAnimationFrame(id) { rafs.delete(id); },
+  });
   const api = new Function(...Object.keys(context), components + "\nreturn {ToolGroup, ToolBlock, LazyCard, realize, toolResult};")(...Object.values(context));
   return {
     ...api, root, view, cards, results, created, document, get embeds() { return embeds; },
@@ -440,6 +445,20 @@ test("live run keeps an already shown failure open after the automatic fold", t 
   assert.ok(failed.el.isConnected && failed.el.getClientRects().length, "settleLive must not stash the visible failure");
   assert.ok(failed.el.querySelector(".tool-body").textContent.includes("Synthetic live failure"));
   assert.equal(rows(group), 1, "only the failed entry remains outside the folded summary");
+});
+
+test("queued failure attention is flushed before automatic settle", t => {
+  // 生产 rAF 尚未 flush 就结束轮次：先把失败 pin 住，再收回自动展开；顺序反了会重新 open。
+  const f = setup(t, { replay: false, defer: true }), group = f.group(6, true);
+  f.cards.get("t1").result(false, "Queued live failure");
+  for (let i = 0; i < 6; i++) if (i !== 1) f.cards.get("t" + i).result(true, "Done");
+  group.finish();
+  const failed = f.cards.get("t1");
+  assert.equal(group.el.classList.contains("open"), false);
+  assert.equal(group.el.classList.contains("shut"), false);
+  assert.equal(rows(group), 1);
+  assert.ok(failed.el.isConnected && failed.el.getClientRects().length);
+  assert.ok(failed.el.querySelector(".tool-body").textContent.includes("Queued live failure"));
 });
 
 test("permission auto-reveal does not become a user fold preference", t => {

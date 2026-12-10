@@ -1275,9 +1275,9 @@
         const e = { block: b, box: null, at: entries.length }; entries.push(e);
         if (showing()) paint(TG_DRAW); else { mount(e); stash.appendChild(e.box); }
       },
-      finish() { if (disposed) return; batching = true; for (const e of entries) e.block.finish?.(); batching = false; settleLive(); flushAttention(); summary(); },
-      stop() { if (disposed) return; batching = true; for (const e of entries) if (e.block.kind === "think") e.block.finish(); for (const e of members) e.block.stop(); batching = false; settleLive(); flushAttention(); summary(); },
-      fail() { if (disposed) return; batching = true; for (const e of entries) if (e.block.kind === "think") e.block.finish(); for (const e of members) e.block.fail ? e.block.fail() : e.block.stop(); batching = false; settleLive(); flushAttention(); summary(); },
+      finish() { if (disposed) return; batching = true; for (const e of entries) e.block.finish?.(); batching = false; flushAttention(); settleLive(); summary(); },
+      stop() { if (disposed) return; batching = true; for (const e of entries) if (e.block.kind === "think") e.block.finish(); for (const e of members) e.block.stop(); batching = false; flushAttention(); settleLive(); summary(); },
+      fail() { if (disposed) return; batching = true; for (const e of entries) if (e.block.kind === "think") e.block.finish(); for (const e of members) e.block.fail ? e.block.fail() : e.block.stop(); batching = false; flushAttention(); settleLive(); summary(); },
       dispose,
       remove() { dispose(); el.remove(); },
     });
