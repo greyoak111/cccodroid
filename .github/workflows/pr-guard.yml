@@ -1,50 +1,87 @@
 # PR 安全初筛：把 PR 里最容易被投毒的地方指出来（CI / 发版脚本、依赖、第三方代码、二进制、看不见的字符、长编码串、
 # 下载即执行、读密钥……），在 PR 下面留一条报告；有「高」项时这个检查标红，提醒合并前逐行看。
 #
-# 为什么用 pull_request_target：它跑的是目标分支（main）上的这份工作流和 scripts/pr-guard.mjs，
-# PR 改不了扫它的规则。代价是它带着能写评论的令牌，所以这里**绝不执行 PR 里的任何代码**：
-# PR 的提交只用 git fetch 拿下来当数据 diff，不 checkout、不 npm install、不跑它的脚本。
-# 这个工作流也不碰任何仓库 secret。
+# GitHub 已默认禁止公开仓库直接由 pull_request_target 启动。改为在 apk 的 PR 运行结束后由 workflow_run 启动：
+# 这份工作流和 scripts/pr-guard.mjs 都取默认分支 / PR 基线，PR 改不了扫描规则。写评论的令牌只给这条后续工作流；
+# 这里**绝不执行 PR 里的任何代码**：提交只用 git fetch 拿下来当数据 diff，不 checkout、不 npm install、不跑它的脚本，
+# 也不下载或解包前一条工作流的 artifact。这个工作流不碰任何仓库 secret。
 name: pr-guard
 
 on:
-  pull_request_target:
-    types: [opened, synchronize, reopened]
+  workflow_run:
+    workflows: [apk]
+    types: [completed]
 
 permissions:
   contents: read
   pull-requests: write
 
 concurrency:
-  group: pr-guard-${{ github.event.pull_request.number }}
+  # workflow_run 的 pull_requests 在 fork 上可能是空数组；fork 全名 + 分支足够把同一 PR 的新旧运行串起来。
+  group: pr-guard-${{ github.event.workflow_run.head_repository.full_name }}-${{ github.event.workflow_run.head_branch }}
   cancel-in-progress: true
 
 jobs:
   scan:
+    if: github.event.workflow_run.event == 'pull_request'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
-      # 目标分支的代码（含扫描脚本本身）
+      # 不靠 artifact 或网页正文找 PR：按 fork owner / 分支查开放的 PR，再要求 head 与本次运行完全相同。
+      - name: 核对这次运行对应的 PR
+        id: pr
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          OWNER: ${{ github.event.workflow_run.head_repository.owner.login }}
+          BRANCH: ${{ github.event.workflow_run.head_branch }}
+          RUN_SHA: ${{ github.event.workflow_run.head_sha }}
+        run: |
+          set -eu
+          if ! [[ "$RUN_SHA" =~ ^[0-9a-f]{40}$ ]]; then echo "运行 head SHA 不合法"; exit 1; fi
+          row=$(gh api -X GET "repos/$REPO/pulls" -f head="$OWNER:$BRANCH" -f state=open \
+            --jq '[.[] | select(.head.sha == env.RUN_SHA)][0] | if . == null then "" else ([.number, .base.sha, .head.sha] | @tsv) end')
+          if [ -z "$row" ]; then
+            echo "PR 已关闭或已有新提交，跳过这次旧运行的初筛"
+            echo "found=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          read -r number base head <<< "$row"
+          if ! [[ "$number" =~ ^[0-9]+$ ]] || ! [[ "$base" =~ ^[0-9a-f]{40}$ ]] || [ "$head" != "$RUN_SHA" ]; then
+            echo "PR API 回执与本次运行不符"
+            exit 1
+          fi
+          {
+            echo "found=true"
+            echo "number=$number"
+            echo "base=$base"
+          } >> "$GITHUB_OUTPUT"
+
+      # PR 基线的代码（含扫描脚本本身），不是 PR head。
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262   # v4.4.0
+        if: steps.pr.outputs.found == 'true'
         with:
-          ref: ${{ github.event.pull_request.base.sha }}
+          ref: ${{ steps.pr.outputs.base }}
           fetch-depth: 0
           persist-credentials: false
 
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020   # v4.4.0
+        if: steps.pr.outputs.found == 'true'
         with:
           node-version: "22"
 
       - name: 取 PR 的提交（只当数据）
+        if: steps.pr.outputs.found == 'true'
         env:
-          PR: ${{ github.event.pull_request.number }}
+          PR: ${{ steps.pr.outputs.number }}
           REPO: ${{ github.repository }}
         run: git fetch --no-tags "https://github.com/$REPO" "+refs/pull/$PR/head:refs/pr-head"
 
       - name: 扫描
         id: scan
+        if: steps.pr.outputs.found == 'true'
         env:
-          BASE: ${{ github.event.pull_request.base.sha }}
+          BASE: ${{ steps.pr.outputs.base }}
         run: |
           set +e
           node scripts/pr-guard.mjs "$BASE" refs/pr-head --md "$RUNNER_TEMP/report.md" > /dev/null
@@ -53,9 +90,10 @@ jobs:
 
       # 报告贴到 PR 下面；同一个 PR 只留一条，后续推送时原地更新
       - name: 留报告
+        if: steps.pr.outputs.found == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
-          PR: ${{ github.event.pull_request.number }}
+          PR: ${{ steps.pr.outputs.number }}
           REPO: ${{ github.repository }}
         run: |
           id=$(gh api "repos/$REPO/issues/$PR/comments" --paginate \
@@ -64,7 +102,7 @@ jobs:
           else gh api "repos/$REPO/issues/$PR/comments" -F body=@"$RUNNER_TEMP/report.md" > /dev/null; fi
 
       - name: 有「高」项要逐行审
-        if: steps.scan.outputs.code != '0'
+        if: steps.pr.outputs.found == 'true' && steps.scan.outputs.code != '0'
         run: |
           echo "::error::这个 PR 动到了高风险位置（见 PR 下的报告），合并前请维护者逐行看过"
           exit 1
