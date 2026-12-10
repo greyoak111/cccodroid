@@ -2,6 +2,7 @@
   "_doc": "devkit 基础快照 ABI 漂移判定策略（供 devkit/abi-check.mjs 与市场组件库验证继承共用）。",
   "soProviders": {
     "libicu": { "scheme": "major", "note": "C++ 符号带主版本号（如 u_strToLower_79），libicui18n.so.<N>" },
+    "libcap-ng": { "scheme": "major", "note": "libcap-ng.so / libdrop_ambient.so；主版本变化须结合 ELF SONAME 实测" },
     "openssl": { "scheme": "major", "note": "libssl.so.<N> / libcrypto.so.<N>" },
     "libc++": { "scheme": "major", "note": "C++ 运行时 ABI" },
     "libllvm": { "scheme": "major", "note": "libLLVM.so.<N>" },

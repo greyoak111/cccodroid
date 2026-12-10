@@ -94,6 +94,23 @@ test("elfSoname 与 SONAME 实测覆盖：消除主版本误报、捕获隐蔽 S
   assert.deepEqual(compareSonames(["libxml2.so.2"], ["libxml2.so.16"]).removed, ["libxml2.so.2"]);
 });
 
+test("libcap-ng 主版本升级按实测 SONAME 分类（#273）", () => {
+  const sonames = ["libcap-ng.so", "libdrop_ambient.so"];
+  const compat = classifyDrift("libcap-ng", "2:0.9.6", "2:1.0", undefined, {
+    oldSonames: sonames,
+    newSonames: sonames,
+  });
+  assert.equal(compat.level, "MINOR");
+  assert.match(compat.reason, /SONAME 未变/);
+
+  const broken = classifyDrift("libcap-ng", "2:0.9.6", "2:1.0", undefined, {
+    oldSonames: sonames,
+    newSonames: ["libcap-ng.so"],
+  });
+  assert.equal(broken.level, "ABI-MAJOR");
+  assert.deepEqual(broken.sonameDiff.removed, ["libdrop_ambient.so"]);
+});
+
 test("analyzeDrift 与 formatMarkdown：devkit-2026.10.28 场景端到端汇总", () => {
   const lock = {
     release: "devkit-2026.10.28",
