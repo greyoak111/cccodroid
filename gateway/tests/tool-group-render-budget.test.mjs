@@ -451,6 +451,19 @@ test("permission auto-reveal does not become a user fold preference", t => {
   assert.equal(rows(group), 0);
 });
 
+for (const clicked of [false, true]) test("permission auto-reveal restores an explicit fold (" + (clicked ? "clicked live" : "saved") + ")", t => {
+  const f = setup(t, { replay: false, fold: clicked ? undefined : false }), group = f.group(4, true);
+  if (clicked) group.el.querySelector(".tg-head").click();
+  assert.ok(group.el.classList.contains("shut"));
+  const card = f.cards.get("t1").reveal(false), perm = f.document.createElement("div");
+  perm.className = "perm"; card.el.after(perm); perm.classList.add("done");
+  assert.ok(group.el.classList.contains("open"), "permission remains actionable even in a folded group");
+  for (let i = 0; i < 4; i++) f.cards.get("t" + i).result(true, "Done");
+  group.finish();
+  assert.equal(group.el.classList.contains("open"), false);
+  assert.equal(rows(group), 0, "temporary permission reveal must not erase the user's explicit fold");
+});
+
 test("a live group the user folded stays folded for the rest of the turn", t => {
   const f = setup(t, { replay: false }), group = f.group(4, true);
   group.el.querySelector(".tg-head").click();

@@ -1065,14 +1065,14 @@
       if (!autoOpen || el.classList.contains("shut")) return;
       if (!el.classList.contains("open")) { el.classList.add("open"); autoOpened = true; }
     };
-    // 这一轮跑完：收回自己加的那次展开。用户手动展开过（foldGet 有记录）或亲手收起的，按用户的来。
+    // 这一轮跑完：收回自己加的那次展开。用户手动展开过（foldGet 为 true）就保持，否则按原折叠状态收回。
     // 收回要把页里的卡退回暂存，不然 40 张卡留在 DOM 里只靠 CSS 藏着
     function settleLive() {
       if (!autoOpen) return;
       autoOpen = false;
       el.classList.remove("live");
       let folded = false;
-      if (autoOpened && !el.classList.contains("shut") && foldGet(key) === undefined) { el.classList.remove("open"); folded = true; }
+      if (autoOpened && !el.classList.contains("shut") && foldGet(key) !== true) { el.classList.remove("open"); folded = true; }
       autoOpened = false;
       if (folded) draw();
     }
@@ -1180,7 +1180,10 @@
     function reveal(e, remember = true) {
       if (disposed) return null;
       follow = false; start = Math.max(0, e.at - TOOL_GROUP_PAGE + 1);
+      const wasOpen = el.classList.contains("open");
       el.classList.add("open"); el.classList.remove("shut");
+      // 权限定位也可能临时打开一个已折叠的实时组；收尾要按原有偏好收回。
+      if (!remember && autoOpen && !wasOpen) autoOpened = true;
       if (key && remember) foldSet(key, true);   // 用户导航才记偏好；权限卡自动定位传 false
       draw();
       return e.block;
