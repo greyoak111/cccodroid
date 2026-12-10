@@ -16,6 +16,17 @@ import { writeAtomic } from "./statefile.mjs";
 // 第三方模型的清单提醒（见 providerEnv 里的 CLAUDE_CODE_ENABLE_TODO_TOOLS）；Claude 型号自己会用，不用提醒
 // 查看器能直接预览 HTML：告诉 Claude 静态网页写好给路径就行，别动不动起 http.server（还得用户自己找端口）
 export const TASKS_HINT = "When a request has 3 or more distinct steps, track them with the TaskCreate and TaskUpdate tools: create the tasks first, mark each in_progress when you start it and completed when it is done. The user sees this list as a live progress panel.";
+// 边干边说：界面上工具卡片只是「做了什么」，用户要知道「你在干什么、发现了什么、做完了什么」。
+// 不写这条，模型会连续调十几个工具、一句话都不说，屏幕上只剩一排命令（用户原话：「埋头苦干」）。
+// 只在聊天（非斜杠命令、非端侧小模型）时加；说清「不要复述命令、不要报流水账」，否则会变成另一种噪音
+export const NARRATE_HINT = [
+  "IMPORTANT: every tool call must be preceded by one short line of plain text saying what you are doing and why. Never call a tool with no text before it.",
+  "Narrate as you work. The chat UI shows your tool calls as rows; those rows alone tell the user nothing about why you are doing them.",
+  "Before a group of tool calls, write one short line in the user's language saying what you are about to do and why.",
+  "When a tool result changes your plan or turns up something surprising, say so in one line before the next call.",
+  "When a stage is finished (a file is written, a build passes, a bug is located), report what was done and what it means in one or two lines.",
+  "Write in the user's language, keep each note to a single short sentence or two, and do not restate the command or its output — the user can already see those rows.",
+].join(" ");
 /** 报一次「正在写工具参数」的字数（节流用） */
 function toolEmit(flags, sse) {
   flags.toolTimer = null; flags.toolAt = Date.now();

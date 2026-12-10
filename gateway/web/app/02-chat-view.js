@@ -477,8 +477,11 @@
 
   // 匀速吐字：厂商常常一口吐一大段（几十上百字），原样贴上去就是一顿一顿地跳。
   // 收到的先进缓冲，每 STREAM_TICK 吐一截；积压越多吐得越快（约 STREAM_STEPS 步追平），不会越落越远。
-  // 只管显示，text 永远是收全了的；回复结束 / 切到后台时一次补齐
-  const STREAM_TICK = 33, STREAM_STEPS = 8;
+  // 只管显示，text 永远是收全了的；回复结束 / 切到后台时一次补齐。
+  // STREAM_STEPS 原来是 8：实测上游（Trae@38、万象）把 400 字在 1～3 秒内整段推完，8 步只能摊成 0.26 秒，
+  // 肉眼就是「啪一下全出来」，等于没有流式。调到 24：400 字摊约 0.8 秒、1000 字约 2 秒，看得出来在往外冒，
+  // 收尾时仍按 ending 的 3 倍速一次追平，不会拖慢结束
+  const STREAM_TICK = 33, STREAM_STEPS = 24;
   function TextBlock(parent, live) {
     const el = document.createElement("div");
     el.className = "txt";
@@ -1049,10 +1052,29 @@
     const head = el.firstChild, body = el.lastChild, entries = [], members = [], pinned = new Set(), shown = new Set(), counts = { run: 0, err: 0, unknown: 0, ok: 0 };
     const older = document.createElement("button"), newer = document.createElement("button");
     for (const b of [older, newer]) { b.type = "button"; b.className = "ts-older tg-page"; b.hidden = true; body.appendChild(b); }
-    let key = "", disposed = false, start = 0, follow = true, drawing = false, batching = false, isLive = false, dirty = 0, raf = 0;
+    let key = "", disposed = false, start = 0, follow = true, drawing = false, batching = false, isLive = false, autoOpen = false, autoOpened = false, dirty = 0, raf = 0;
     const attention = new Set();
     const stash = document.createDocumentFragment();
-    const showing = () => members.length < 2 || el.classList.contains("open");
+    // 实时轮次（真在跑、不是重放）里步骤组自己摊开，每一步的名字、摘要、状态都看得见，不用点开；
+    // 用户亲手收起（shut）就听用户的。这一轮结束 settleLive() 收回，照旧折成一行「n 个步骤」。
+    // 重放 / 翻历史（busReplay）不摊开：那是已经说完的步骤，几十张卡全展开只会把屏幕刷满
+    const showing = () => members.length < 2 || el.classList.contains("open") || (autoOpen && !el.classList.contains("shut"));
+    const syncLiveOpen = () => {
+      el.classList.toggle("live", autoOpen);
+      if (!autoOpen || el.classList.contains("shut")) return;
+      if (!el.classList.contains("open")) { el.classList.add("open"); autoOpened = true; }
+    };
+    // 这一轮跑完：收回自己加的那次展开。用户手动展开过（foldGet 有记录）或亲手收起的，按用户的来。
+    // 收回要把页里的卡退回暂存，不然 40 张卡留在 DOM 里只靠 CSS 藏着
+    function settleLive() {
+      if (!autoOpen) return;
+      autoOpen = false;
+      el.classList.remove("live");
+      let folded = false;
+      if (autoOpened && !el.classList.contains("shut") && foldGet(key) === undefined) { el.classList.remove("open"); folded = true; }
+      autoOpened = false;
+      if (folded) draw();
+    }
     const setText = (n, s) => { if (n._t !== s) { n.textContent = s; n._t = s; } };
     const deferPaint = () => isLive && !busReplay && typeof requestAnimationFrame === "function";
     function paint(f) {
@@ -1121,7 +1143,9 @@
       const n = members.length;
       el.classList.toggle("single", n < 2);
       if (n < 2) return;
-      const last = members[n - 1].block;
+      // 组头写「正在跑的那一步」，不是永远写最后一步：上一步的结果在等模型时，头里还显示着它为什么在等
+      let cur = members[n - 1].block;
+      if (counts.run) for (let i = n - 1; i >= 0; i--) if (members[i].state === "run") { cur = members[i].block; break; }
       const [cls, label] = counts.run ? ["run", t("运行中")] : counts.err ? ["err", t("有失败")] : counts.unknown ? ["unknown", t("状态未知")] : ["ok", t("完成")];
       if (!hd) {
         head.textContent = "";
@@ -1130,7 +1154,7 @@
         hd = { count: mk("tg-count"), arg: mk("tool-arg"), state: mk("tool-state") };
       }
       setText(hd.count, t("{n} 个步骤", { n }));
-      setText(hd.arg, last.name + (last.summary ? " " + last.summary : ""));
+      setText(hd.arg, cur.name + (cur.summary ? " " + cur.summary : ""));
       const sc = "tool-state " + cls;
       if (hd.state._c !== sc) { hd.state.className = sc; hd.state._c = sc; }
       setText(hd.state, label);
@@ -1211,6 +1235,10 @@
       };
       bind(m);
       m.quiet = quietDone;
+      // 实时跑的这一轮把组摊开：每一步的名字、摘要、状态在屏上滚动，用户看得见 agent 在忙什么；
+      // 跑完 finish() 收回一行摘要（用户亲手收起过的组不摊开，也不在收尾时动它）。
+      // 重放 / 翻历史不摊开（busReplay），那是已经说完的步骤
+      if (m.live && !busReplay) { autoOpen = true; syncLiveOpen(); }
       paint(TG_SUM | (showing() || members.length <= 2 ? TG_DRAW : 0));
       return e;
     }
@@ -1235,9 +1263,9 @@
         const e = { block: b, box: null, at: entries.length }; entries.push(e);
         if (showing()) paint(TG_DRAW); else { mount(e); stash.appendChild(e.box); }
       },
-      finish() { if (disposed) return; batching = true; for (const e of entries) e.block.finish?.(); batching = false; flushAttention(); summary(); },
-      stop() { if (disposed) return; batching = true; for (const e of entries) if (e.block.kind === "think") e.block.finish(); for (const e of members) e.block.stop(); batching = false; flushAttention(); summary(); },
-      fail() { if (disposed) return; batching = true; for (const e of entries) if (e.block.kind === "think") e.block.finish(); for (const e of members) e.block.fail ? e.block.fail() : e.block.stop(); batching = false; flushAttention(); summary(); },
+      finish() { if (disposed) return; batching = true; for (const e of entries) e.block.finish?.(); batching = false; settleLive(); flushAttention(); summary(); },
+      stop() { if (disposed) return; batching = true; for (const e of entries) if (e.block.kind === "think") e.block.finish(); for (const e of members) e.block.stop(); batching = false; settleLive(); flushAttention(); summary(); },
+      fail() { if (disposed) return; batching = true; for (const e of entries) if (e.block.kind === "think") e.block.finish(); for (const e of members) e.block.fail ? e.block.fail() : e.block.stop(); batching = false; settleLive(); flushAttention(); summary(); },
       dispose,
       remove() { dispose(); el.remove(); },
     });

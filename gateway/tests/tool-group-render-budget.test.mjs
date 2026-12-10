@@ -132,14 +132,14 @@ class Node {
   }
 }
 
-function fixture({ images = true, fold } = {}) {
+function fixture({ images = true, fold, replay = true } = {}) {
   const document = { createElement: tag => new Node(tag), createDocumentFragment: () => new Node("#fragment", 11) };
   const root = document.createElement("main"); root.connectedRoot = true;
   const cards = new Map(), results = new Map(), blocks = new WeakMap(), view = { gen: 1 };
   const groups = [], created = [], folds = new Map(); let embeds = 0;
   const context = {
     document, view, TOOL_CARDS: cards, TOOL_RESULTS: results, CHAT_BLOCKS: blocks,
-    AG: { byTool: new Map() }, busReplay: true, MO: { play() {} }, clearTimeout,
+    AG: { byTool: new Map() }, busReplay: replay, MO: { play() {} }, clearTimeout,
     t: (s, args = {}) => String(s).replace(/\{([^}]+)\}/g, (m, k) => args[k] ?? m), esc: escape,
     foldGet: key => folds.has(key) ? folds.get(key) : fold, foldSet: (key, value) => folds.set(key, value),
     trackChatBlock(block) { created.push(block); if (block.el) blocks.set(block.el, block); return block; },
@@ -403,4 +403,48 @@ for (const count of [400, 760]) test("分页按钮能到达全部 " + count + " 
   while (!newer.hidden) { newer.click(); pageIds(group).forEach(id => back.add(id)); }   // 再翻回最后一页
   assert.equal(back.size, count);
   assert.deepEqual([...back].sort((a, b) => a - b), Array.from({ length: count }, (_, i) => i));
+});
+
+// 实时轮次（不是重放）：组自己摊开，每一步都看得见；用户收起就听用户的；这一轮结束收回成一行摘要
+test("live run shows every step, header names the running one, and folds back when the turn ends", t => {
+  const f = setup(t, { replay: false }), group = f.group(6, true);
+  assert.equal(group.el.classList.contains("live"), true, "live group is marked so the skin can style running rows");
+  assert.equal(group.el.classList.contains("open"), true, "live group opens itself instead of hiding behind the header");
+  assert.equal(rows(group), 6, "every live step is mounted, so each summary is readable while it runs");
+  assert.equal(status(group).classList.contains("run"), true);
+
+  // 组头写「还在跑的那一步」，不是写刚结束的最后一步
+  f.cards.get("t5").result(true, "Done");
+  const head = group.el.querySelector(".tg-head").textContent;
+  assert.match(head, /Read \/synthetic\/4/, "header follows the newest still-running step");
+  assert.doesNotMatch(head, /\/synthetic\/5/, "finished last step must not stay in the header");
+
+  // 这一轮结束：收回成一行摘要，页里的卡退回暂存
+  for (let i = 0; i < 6; i++) f.cards.get("t" + i).result(true, "Done");
+  group.finish();
+  assert.equal(group.el.classList.contains("live"), false);
+  assert.equal(group.el.classList.contains("open"), false);
+  assert.equal(rows(group), 0, "finishing the turn stashes the page again");
+  assert.equal(status(group).textContent, "完成");
+});
+
+test("a live group the user folded stays folded for the rest of the turn", t => {
+  const f = setup(t, { replay: false }), group = f.group(4, true);
+  group.el.querySelector(".tg-head").click();
+  assert.ok(group.el.classList.contains("shut"));
+  assert.equal(rows(group), 0);
+  group.tool("later", "Read", { file_path: "/synthetic/later" }, true);
+  assert.equal(rows(group), 0, "later steps must not reopen a group the user folded");
+  assert.ok(group.el.classList.contains("shut"));
+  group.finish();
+  assert.ok(group.el.classList.contains("shut"), "the turn ending must not undo the user's fold");
+  assert.equal(rows(group), 0);
+});
+
+test("replayed history keeps the folded summary instead of expanding every step", t => {
+  const f = setup(t, { replay: true }), group = f.group(9, true);
+  assert.equal(group.el.classList.contains("live"), false);
+  assert.equal(group.el.classList.contains("open"), false);
+  assert.equal(rows(group), 0, "replayed steps stay behind the one-line summary");
+  assert.equal(status(group).textContent, "运行中");
 });
