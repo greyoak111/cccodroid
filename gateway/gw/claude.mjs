@@ -99,11 +99,12 @@ export function ensureShell() {
   const want = process.env.CCAPP_SHELL || (!PREFIX && fs.existsSync(cbash) ? cbash : "");
   const real = want && fs.existsSync(want) ? want : SYS_SH;
 
-  // 包一层再交给 claude，顺手卸掉 CLAUDE_CODE_EXECPATH：
-  // claude 的 shell 快照把 grep/find 换成内置 ugrep/bfs，调法是 exec -a ugrep "$CLAUDE_CODE_EXECPATH" -G …，
-  // 而这个变量 claude 填的是 process.execPath —— 我们经 glibc 加载器启动它，那就是 ld-linux-aarch64.so.1。
-  // 加载器把 -G 当成程序名，于是 grep/find 全挂（"-G: cannot open shared object file"），
-  // 模型就会退而用 env 之类的命令乱试。变量没了，快照里的函数自己会回落到 command grep / command find。
+  // 包一层再交给 claude，顺手卸掉 CLAUDE_CODE_EXECPATH（防宿主给的旧值继续往下传）。
+  // 快照修复：claude 的 shell 快照把 grep/find 换成内置 ugrep/bfs，调法是 exec -a ugrep '<路径>' -G …，
+  // 路径写死自 process.execPath —— 我们经 glibc 加载器启动它，那就是 libldlinux.so。
+  // 加载器把 -G/-S 当成程序名，grep/find 全挂（"-G: cannot open shared object file"），模型只好绕道。
+  // 真 claude 二进制里就编着 bfs/ugrep（按 argv0 分派），包装脚本在每次起 bash 前把快照里那条
+  // 加载器路径换成真 claude 二进制即可。快照每个会话新建一个，用目录 mtime 挡着，平时不扫。
   const dir = PREFIX ? path.join(CFG.home, ".cache", "ccapp-shell") : path.join(CFG.runtime, "bin");
   const sh = path.join(dir, "bash");
   try {
@@ -116,7 +117,31 @@ export function ensureShell() {
     // 经加载器时用 termux-exec 的 linker 版（Env.java 给的 CCAPP_BIONIC_PRELOAD）：数据目录里的程序都改成经 linker64 起
     const tx = process.env.CCAPP_BIONIC_PRELOAD || (PREFIX ? path.join(PREFIX, "lib", "libtermux-exec-ld-preload.so") : "");
     const pre = tx && fs.existsSync(tx) ? 'export LD_PRELOAD="' + tx + '"\n' : "";
-    const body = '#!' + SYS_SH + '\nunset CLAUDE_CODE_EXECPATH\n' + pre + 'exec "' + real + '" "$@"\n';
+    // 把快照里写死的加载器路径换成真 claude 二进制（它内嵌 bfs/ugrep）。候选路径：宿主给的 CCAPP_LOADER /
+    // CCAPP_GW_LOADER、工具包里的 glibc 加载器，以及网关起 claude 用的那两个。用 grep -F 先确认再 sed，
+    // 免得每次会话都重写一遍所有快照。_cc_* 变量在 exec 前清掉，不然会被快照生成脚本抓进环境里。
+    const sq = (s) => "'" + String(s).replace(/'/g, "'\\''") + "'";
+    const snapfix = [
+      '_cc_cl=$CCAPP_CLAUDE',
+      '[ -x "$_cc_cl" ] || _cc_cl=$HOME/.local/share/cccodroid/claude/current/claude',
+      'if [ -x "$_cc_cl" ]; then',
+      '  _cc_d=$HOME/.claude/shell-snapshots',
+      '  _cc_s=$HOME/.cache/ccapp-shell/.snapfix',
+      '  if [ -d "$_cc_d" ] && { [ ! -e "$_cc_s" ] || [ "$_cc_d" -nt "$_cc_s" ]; }; then',
+      '    for _cc_f in "$_cc_d"/*.sh; do',
+      '      [ -f "$_cc_f" ] || continue',
+      '      for _cc_l in "$CCAPP_LOADER" "$CCAPP_GW_LOADER" "$PREFIX/glibc/lib/ld-linux-aarch64.so.1" "$HOME/../gw/glibc/ld-linux-aarch64.so.1" ' + sq(PATHS.loader) + ' ' + sq(PATHS.claudeLoader) + '; do',
+      '        [ -n "$_cc_l" ] && [ "$_cc_l" != "$_cc_cl" ] || continue',
+      '        grep -qF "$_cc_l" "$_cc_f" 2>/dev/null || continue',
+      '        sed -i "s#$_cc_l#$_cc_cl#g" "$_cc_f" 2>/dev/null',
+      '      done',
+      '    done',
+      '    : > "$_cc_s" 2>/dev/null',
+      '  fi',
+      'fi',
+      'unset _cc_cl _cc_d _cc_s _cc_f _cc_l',
+    ].join('\n') + '\n';
+    const body = '#!' + SYS_SH + '\nunset CLAUDE_CODE_EXECPATH\n' + pre + snapfix + 'exec "' + real + '" "$@"\n';
     let need = true;
     try { need = fs.readFileSync(sh, "utf8") !== body; } catch {}
     if (need) writeAtomic(sh, body, { mode: 0o755 });
