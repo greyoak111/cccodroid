@@ -479,9 +479,10 @@
   // 收到的先进缓冲，每 STREAM_TICK 吐一截；积压越多吐得越快（约 STREAM_STEPS 步追平），不会越落越远。
   // 只管显示，text 永远是收全了的；回复结束 / 切到后台时一次补齐。
   // STREAM_STEPS 原来是 8：实测上游（Trae@38、万象）把 400 字在 1～3 秒内整段推完，8 步只能摊成 0.26 秒，
-  // 肉眼就是「啪一下全出来」，等于没有流式。调到 24：400 字摊约 0.8 秒、1000 字约 2 秒，看得出来在往外冒，
-  // 收尾时仍按 ending 的 3 倍速一次追平，不会拖慢结束
-  const STREAM_TICK = 33, STREAM_STEPS = 24;
+  // 肉眼就是「啪一下全出来」，等于没有流式。调到 24：集中到达的一段正文约 0.8 秒追平，看得出来在往外冒。
+  // 步长按当前整块长度算，不能按不断缩小的剩余量算，否则尾部会退化成每次两字、再拖几十个 tick。
+  // 收尾时仍按 3 倍速追平，不会拖慢结束。
+  const STREAM_TICK = 33, STREAM_STEPS = 24, STREAM_END_STEPS = Math.max(1, Math.round(STREAM_STEPS / 3));
   function TextBlock(parent, live) {
     const el = document.createElement("div");
     el.className = "txt";
@@ -531,7 +532,7 @@
       timer = 0;
       const left = text.length - shown;
       if (document.hidden || left <= 0) { if (ending) return paint(true); shown = text.length; return paint(false); }
-      let n = Math.max(2, Math.ceil(left / (ending ? 3 : STREAM_STEPS)));
+      let n = Math.max(2, Math.ceil(text.length / (ending ? STREAM_END_STEPS : STREAM_STEPS)));
       // 别把一个代理对（emoji、生僻字）劈成两半
       const c = text.charCodeAt(shown + n - 1); if (c >= 0xd800 && c <= 0xdbff) n++;
       shown = Math.min(text.length, shown + n);
@@ -1105,7 +1106,7 @@
         e.mounting = true; toolMoQuiet++;
         try { b = realize(e.block, e.box); } finally { e.mounting = false; toolMoQuiet--; }
         if (!b) return;
-        e.block = b; b.host = el; b.reveal = () => reveal(e); b.onChange = () => changed(e); b.quiet = quietDone;
+        e.block = b; b.host = el; b.reveal = (remember) => reveal(e, remember); b.onChange = () => changed(e); b.quiet = quietDone;
         if (b.state !== e.state) { counts[e.state]--; counts[b.state]++; e.state = b.state; if (!batching) paint(TG_SUM); }
       } else if (e.block.el?.parentNode !== e.box) e.box.appendChild(e.block.el);
       return e.box;
@@ -1119,7 +1120,7 @@
       const end = Math.min(entries.length, start + TOOL_GROUP_PAGE), visible = showing();
       for (const e of [...pinned]) {
         const box = e.box;
-        if (!box?.querySelector(".perm:not(.done), .tool-peek") && !(visible && box?.querySelector(".tool.open"))) pinned.delete(e);
+        if (!box?.querySelector(".perm:not(.done), .tool-peek, .tool.open")) pinned.delete(e);
       }
       for (const e of shown) if (e.box?.querySelector(".perm:not(.done), .tool-peek")) pinned.add(e);
       const wanted = new Set(pinned);
@@ -1176,11 +1177,11 @@
       draw();
       return true;
     }
-    function reveal(e) {
+    function reveal(e, remember = true) {
       if (disposed) return null;
       follow = false; start = Math.max(0, e.at - TOOL_GROUP_PAGE + 1);
       el.classList.add("open"); el.classList.remove("shut");
-      if (key) foldSet(key, true);   // 视觉已展开，偏好跟着记，重建后别又折回去
+      if (key && remember) foldSet(key, true);   // 用户导航才记偏好；权限卡自动定位传 false
       draw();
       return e.block;
     }
@@ -1224,8 +1225,8 @@
       entries.push(e); members.push(e); counts[m.state]++;
       const bind = (c, path = []) => {
         c.host = el;
-        c.reveal = () => {
-          let block = reveal(e);
+        c.reveal = (remember) => {
+          let block = reveal(e, remember);
           for (const id of path) { block?.openSub?.(); block?.realizeFor?.(id); block = TOOL_CARDS.get(id); }
           return block;
         };

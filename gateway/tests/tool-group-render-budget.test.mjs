@@ -428,6 +428,29 @@ test("live run shows every step, header names the running one, and folds back wh
   assert.equal(status(group).textContent, "完成");
 });
 
+test("live run keeps an already shown failure open after the automatic fold", t => {
+  const f = setup(t, { replay: false }), group = f.group(6, true);
+  f.cards.get("t1").result(false, "Synthetic live failure");
+  for (let i = 0; i < 6; i++) if (i !== 1) f.cards.get("t" + i).result(true, "Done");
+  group.finish();
+  const failed = f.cards.get("t1");
+  assert.equal(group.el.classList.contains("open"), false);
+  assert.ok(failed.el.isConnected && failed.el.getClientRects().length, "settleLive must not stash the visible failure");
+  assert.ok(failed.el.querySelector(".tool-body").textContent.includes("Synthetic live failure"));
+  assert.equal(rows(group), 1, "only the failed entry remains outside the folded summary");
+});
+
+test("permission auto-reveal does not become a user fold preference", t => {
+  const f = setup(t, { replay: false }), group = f.group(4, true);
+  // PermCard 用 reveal(false) 定位到工具；它不是用户点击组头或子代理导航。
+  const card = f.cards.get("t1").reveal(false), perm = f.document.createElement("div");
+  perm.className = "perm"; card.el.after(perm); perm.classList.add("done");
+  for (let i = 0; i < 4; i++) f.cards.get("t" + i).result(true, "Done");
+  group.finish();
+  assert.equal(group.el.classList.contains("open"), false, "handled permission must not keep the finished group expanded");
+  assert.equal(rows(group), 0);
+});
+
 test("a live group the user folded stays folded for the rest of the turn", t => {
   const f = setup(t, { replay: false }), group = f.group(4, true);
   group.el.querySelector(".tg-head").click();
