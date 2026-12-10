@@ -611,7 +611,8 @@
     return trackChatBlock({
       kind: "think",
       el,
-      append(t) { if (disposed) return; thinking += t; if (!done) { el.classList.add("live"); tick(); } else finish(); },
+      // 整段思考合并且不是同一段的逐字增量时，保留内容块边界，不能把两段首尾粘在一起。
+      append(t, separate = false) { if (disposed) return; if (separate && thinking && t) thinking += "\n\n"; thinking += t; if (!done) { el.classList.add("live"); tick(); } else finish(); },
       set(t) { if (disposed) return; thinking = t; finish(); },
       drop(n) { if (disposed) return 0; thinking = thinking.slice(0, Math.max(0, thinking.length - n)); label.textContent = fmtChars(thinking.length); if (el.open) render(done ? "full" : "tail"); return thinking.length; },
       dispose,

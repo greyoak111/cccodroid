@@ -14,6 +14,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
+import vm from "node:vm";
 
 const src03 = fs.readFileSync(new URL("../web/app/03-perm-status.js", import.meta.url), "utf8");
 
@@ -59,4 +60,42 @@ test("整段思考是真的追加，不是覆盖", () => {
   // 同一条 assistant 消息里可能有多个 thinking 块（stream.mjs 逐个遍历 content 发 thinking），
   // 用 set() 会把前面那段冲掉
   assert.match(whole, /\.append\(/, "should append：多个 thinking 块要接起来，不能只留最后一段");
+  assert.match(whole, /\.append\(t, true\)/, "独立整段合并时要保留段间换行");
+});
+
+test("ThinkBlock 合并整段时保留边界，逐字增量仍原样拼接", () => {
+  const src02 = fs.readFileSync(new URL("../web/app/02-chat-view.js", import.meta.url), "utf8");
+  const begin = src02.indexOf("  function ThinkBlock(");
+  const end = src02.indexOf("\n  function summarizeTool(", begin);
+  assert.ok(begin >= 0 && end > begin, "提取 ThinkBlock 源码");
+  const node = () => ({
+    children: [], style: {}, open: false, textContent: "", innerHTML: "",
+    classList: { add() {}, remove() {} },
+    appendChild(c) { this.children.push(c); return c; },
+    addEventListener() {}, remove() {},
+    querySelector(sel) { return (this.parts ||= {})[sel] ||= node(); },
+  });
+  const ctx = {
+    document: { createElement: node },
+    CHAT_BLOCKS: new WeakMap(), trackChatBlock: (b) => b,
+    t: (s) => s, fmtChars: String,
+    THINK_TAIL: 4000, THINK_CAP: 200000, THINK_TICK: 250,
+    setTimeout: () => 1, clearTimeout() {}, scrollDown() {},
+  };
+  vm.runInNewContext(src02.slice(begin, end) + "\nglobalThis.ThinkBlock = ThinkBlock;", ctx);
+
+  const parent = node(), block = ctx.ThinkBlock(parent);
+  block.append("第一段", true);
+  block.append("第二段", true);
+  block.el.open = true;
+  block.finish();
+  assert.equal(parent.children.length, 1, "两段整段思考只建一张卡");
+  assert.equal(block.el.querySelector(".think-body").textContent, "第一段\n\n第二段");
+
+  const delta = ctx.ThinkBlock(node());
+  delta.append("a");
+  delta.append("b");
+  delta.el.open = true;
+  delta.finish();
+  assert.equal(delta.el.querySelector(".think-body").textContent, "ab", "逐字增量不能擅自加换行");
 });

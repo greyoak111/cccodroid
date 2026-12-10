@@ -903,8 +903,8 @@
       delta(t) { textB().append(t); },
       text(t, uuid) { const b = push(TextBlock(bubble, live)); b.set(t); if (uuid) b.el.dataset.uuid = uuid; },
       thinkDelta(t) { thinkB().append(t); },
-      // 整段思考（桥不给增量时）：和增量走同一条路，能并进上一块就并，不再每次新建一张卡
-      thinking(t) { thinkB().append(t); },
+      // 整段思考（桥不给增量时）：和增量走同一条路，能并进上一块就并；段间留空行，别把首尾文字粘掉
+      thinking(t) { thinkB().append(t, true); },
       /** 流断了重来：删掉上一次请求逐字推出、却没进对话的半截（正文在最后一块，思考在它前面或步骤组里） */
       discard(nText, nThink) {
         const dropTop = (b, n) => { if (b.drop(n) > 0) return; b.remove(); blocks.splice(blocks.indexOf(b), 1); last = blocks[blocks.length - 1] || null; };
