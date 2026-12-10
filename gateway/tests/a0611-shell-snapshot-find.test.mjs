@@ -62,3 +62,16 @@ test("没有新快照时不重复改（mtime 挡着）", () => {
   assert.equal(r.status, 0, r.stderr);
   assert.equal(fs.statSync(f).mtimeMs, before, "没新快照就不该重写");
 });
+
+test("loader 模式的冒号 preload 列表完整写进包装脚本", () => {
+  const list = fakeLoader + ":" + fakeClaude;
+  // ensureShell 在进程内缓存 SHELL_PATH；用新进程生成，避免前面用例的包装缓存盖住本例环境。
+  const moduleUrl = new URL("../gw/claude.mjs", import.meta.url).href;
+  const r = spawnSync(process.execPath, ["--input-type=module", "-e", "import(process.argv[1]).then((m) => process.stdout.write(m.ensureShell()))", moduleUrl], {
+    env: { ...process.env, HOME: home, CCAPP_BIONIC_PRELOAD: list },
+    encoding: "utf8",
+  });
+  assert.equal(r.status, 0, r.stderr);
+  const body = fs.readFileSync(r.stdout.trim(), "utf8");
+  assert.ok(body.includes(`export LD_PRELOAD="${list}"`), "两个真实存在的库都要保留，不能把冒号列表当成一个文件名");
+});

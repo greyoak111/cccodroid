@@ -116,7 +116,8 @@ export function ensureShell() {
     // 代价：glibc 程序继承到它会起不来（claude 本体就是），所以 app/bin/claude 包装里会先清掉。
     // 经加载器时用 termux-exec 的 linker 版（Env.java 给的 CCAPP_BIONIC_PRELOAD）：数据目录里的程序都改成经 linker64 起
     const tx = process.env.CCAPP_BIONIC_PRELOAD || (PREFIX ? path.join(PREFIX, "lib", "libtermux-exec-ld-preload.so") : "");
-    const pre = tx && fs.existsSync(tx) ? 'export LD_PRELOAD="' + tx + '"\n' : "";
+    // loader 模式是 execshimb + termux-exec 的冒号分隔列表；整串 existsSync 会把两个真实库误判成不存在
+    const pre = tx && tx.split(":").every((p) => p && fs.existsSync(p)) ? 'export LD_PRELOAD="' + tx + '"\n' : "";
     // 把快照里写死的加载器路径换成真 claude 二进制（它内嵌 bfs/ugrep）。候选路径：宿主给的 CCAPP_LOADER /
     // CCAPP_GW_LOADER、工具包里的 glibc 加载器，以及网关起 claude 用的那两个。用 grep -F 先确认再 sed，
     // 免得每次会话都重写一遍所有快照。_cc_* 变量在 exec 前清掉，不然会被快照生成脚本抓进环境里。
