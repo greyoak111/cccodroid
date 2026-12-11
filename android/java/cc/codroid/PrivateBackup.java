@@ -27,7 +27,8 @@ import org.json.JSONObject;
 /** 设置 → 排障里的私有数据整体备份。网页/网关只能请求到这里，密码、认证和文件句柄始终留在原生层。 */
 final class PrivateBackup {
     private static final String TAG = "cccodroid-backup";
-    static final int REQ_EXPORT = 12, REQ_IMPORT = 13;
+    // Activity 回调码避开 7–12（附件、网页、工具包与相机）；13 留给开发版邀请文件。
+    static final int REQ_EXPORT = 14, REQ_IMPORT = 15;
     interface Events { void send(String json); }
     static volatile Events events;
 

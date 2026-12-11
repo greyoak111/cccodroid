@@ -56,6 +56,10 @@ public class Wave5AndroidTest {
         eql("网页导入使用独立请求码", MainActivity.webFileRequest(true), MainActivity.REQ_WEB_FILE);
         eql("普通附件保持请求码 7", MainActivity.webFileRequest(false), 7);
         check("网页导入请求不与相机冲突", MainActivity.REQ_WEB_FILE != MainActivity.REQ_CAMERA);
+        Set<Integer> activityRequests = new HashSet<>();
+        for (int code : new int[]{7, 8, 9, MainActivity.REQ_DEVKIT, MainActivity.REQ_CAMERA,
+                MainActivity.REQ_WEB_FILE, PrivateBackup.REQ_EXPORT, PrivateBackup.REQ_IMPORT}) activityRequests.add(code);
+        eql("Activity 文件选择与私有备份请求码全部唯一", activityRequests.size(), 8);
         String mainSrc = readSrc("MainActivity.java");
         int webResult = mainSrc.indexOf("if (req == REQ_WEB_FILE) {");
         int attachResult = mainSrc.indexOf("if (req == 7 && fileCb == null) {");
