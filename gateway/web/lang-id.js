@@ -3168,4 +3168,9 @@ window.I18N_DICT["id"] = {
   "到 扩展 页重新安装组件「{id}」": "Pasang ulang komponen “{id}” di halaman Ekstensi",
   "核查用户级配置失败，这一轮没有启动：{msg}": "Gagal memeriksa konfigurasi tingkat pengguna, sehingga giliran ini tidak dimulai: {msg}",
   "已在排队，跳过这次重复执行": "Sudah dalam antrean; melewati eksekusi duplikat ini",
+  "到期日无效，任务已关": "Tanggal berakhir tidak valid; tugas dinonaktifkan",
+  "上一轮仍在运行，跳过这次重复执行": "Eksekusi sebelumnya masih berjalan; eksekusi duplikat ini dilewati",
+  "只跑一次要填一个真实有效的日期": "Tugas sekali jalan memerlukan tanggal kalender yang valid",
+  "日期格式是真实有效的 YYYY-MM-DD": "Masukkan tanggal kalender yang valid dalam format YYYY-MM-DD",
+  "到期日要填一个真实有效的日期": "Masukkan tanggal berakhir yang valid",
 };

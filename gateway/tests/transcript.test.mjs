@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import crypto from "node:crypto";
-import { findLineOffset, lineHas, readSessionForward, readSessionPage } from "../gw/transcript.mjs";
+import { findLineOffset, lineHas, readSessionForward, readSessionPage, transcriptItems } from "../gw/transcript.mjs";
 
 const DIR = fs.mkdtempSync(path.join(process.env.CCAPP_TMP, "transcript-"));
 const T0 = Date.parse("2026-10-20T00:00:00Z");
@@ -86,4 +86,16 @@ test("往后读的内容和往前翻的内容拼得上", async () => {
   }
   const all = await readSessionForward(file, { after: 0, limit: 200 });
   assert.deepEqual([...back, ...fwd], texts(all.items));
+});
+
+test("FZ-P1-2：40KB 重复 @/ 不触发图片引用正则的平方级回溯", () => {
+  const hostile = "@/".repeat(20000);
+  const started = performance.now();
+  const items = transcriptItems({ type: "user", uuid: "redos", message: { role: "user", content: [
+    { type: "text", text: hostile },
+    { type: "image", source: { type: "base64", media_type: "image/png", data: "AA==" } },
+  ] } });
+  const elapsed = performance.now() - started;
+  assert.ok(items[0].text.endsWith("[图片]"), "畸形引用仍按没有显式图片路径处理");
+  assert.ok(elapsed < 250, `40KB 恶意输入耗时 ${elapsed.toFixed(1)}ms，仍有 ReDoS 风险`);
 });

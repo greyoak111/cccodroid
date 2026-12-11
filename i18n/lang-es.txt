@@ -3165,3 +3165,8 @@
 3165	Vuelve a instalar el componente «{id}» en la página Extensiones
 3166	No se pudo verificar la configuración de usuario, así que este turno no se inició: {msg}
 3167	Ya está en cola; se omite esta ejecución duplicada
+3168	La fecha de fin no es válida; tarea desactivada
+3169	La ejecución anterior sigue en curso; se omite esta ejecución duplicada
+3170	Una tarea de una sola vez necesita una fecha de calendario válida
+3171	Introduce una fecha de calendario válida en formato AAAA-MM-DD
+3172	Introduce una fecha de fin válida

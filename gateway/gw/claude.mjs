@@ -130,8 +130,10 @@ export function ensureShell() {
   // 快照修复：claude 的 shell 快照把 grep/find 换成内置 ugrep/bfs，调法是 exec -a ugrep '<路径>' -G …，
   // 路径写死自 process.execPath —— 我们经 glibc 加载器启动它，那就是 libldlinux.so。
   // 加载器把 -G/-S 当成程序名，grep/find 全挂（"-G: cannot open shared object file"），模型只好绕道。
-  // 真 claude 二进制里就编着 bfs/ugrep（按 argv0 分派），包装脚本在每次起 bash 前把快照里那条
-  // 加载器路径换成真 claude 二进制即可。快照每个会话新建一个，用目录 mtime 挡着，平时不扫。
+  // 真 claude 二进制里就编着 bfs/ugrep（按 argv0 分派）。direct 模式不能只把加载器路径换成真二进制：
+  // 没有 exec-shim 时它的 PT_INTERP=/lib/ld-linux-aarch64.so.1 不存在，会直接 127。保留原加载器，
+  // 按 claudeArgv/rg 的既有形式补 --library-path、--preload 和 --argv0，再让真 claude 分派。
+  // 快照每个会话新建一个，用目录 mtime 挡着，平时不扫。
   const dir = PREFIX ? path.join(CFG.home, ".cache", "ccapp-shell") : path.join(CFG.runtime, "bin");
   const sh = path.join(dir, "bash");
   try {
@@ -145,10 +147,15 @@ export function ensureShell() {
     const tx = process.env.CCAPP_BIONIC_PRELOAD || (PREFIX ? path.join(PREFIX, "lib", "libtermux-exec-ld-preload.so") : "");
     // loader 模式是 execshimb + termux-exec 的冒号分隔列表；整串 existsSync 会把两个真实库误判成不存在
     const pre = tx && tx.split(":").every((p) => p && fs.existsSync(p)) ? 'export LD_PRELOAD="' + tx + '"\n' : "";
-    // 把快照里写死的加载器路径换成真 claude 二进制（它内嵌 bfs/ugrep）。候选路径：宿主给的 CCAPP_LOADER /
-    // CCAPP_GW_LOADER、工具包里的 glibc 加载器，以及网关起 claude 用的那两个。用 grep -F 先确认再 sed，
-    // 免得每次会话都重写一遍所有快照。_cc_* 变量在 exec 前清掉，不然会被快照生成脚本抓进环境里。
+    // 只改 exec 调用，[ -x 加载器 ] 守卫保持原样。匹配里带上紧挨着的 -S/-G，修过的命令不会再次被匹配；
+    // 候选加载器路径有重复也不会重复插参数。bionic 的 LD_PRELOAD 不能带进 glibc，同 bin/rg 一样清掉，
+    // seccomp / exec-shim 仍由 --preload 交给目标。_cc_* 变量在 exec 前清掉，不然会被快照生成脚本抓进环境里。
     const sq = (s) => "'" + String(s).replace(/'/g, "'\\''") + "'";
+    const ccPre = GLIBC_PRELOAD ? " --preload " + sq(GLIBC_PRELOAD) : "";
+    const ccB = "exec -a bfs '$_cc_l' -S";
+    const ccU = "exec -a ugrep '$_cc_l' -G";
+    const ccBNew = "unset LD_PRELOAD; exec -a bfs '$_cc_l' --library-path " + sq(PATHS.claudeLib) + ccPre + " --argv0 bfs '$_cc_cl' -S";
+    const ccUNew = "unset LD_PRELOAD; exec -a ugrep '$_cc_l' --library-path " + sq(PATHS.claudeLib) + ccPre + " --argv0 ugrep '$_cc_cl' -G";
     const snapfix = [
       '_cc_cl=$CCAPP_CLAUDE',
       '[ -x "$_cc_cl" ] || _cc_cl=$HOME/.local/share/cccodroid/claude/current/claude',
@@ -160,14 +167,17 @@ export function ensureShell() {
       '      [ -f "$_cc_f" ] || continue',
       '      for _cc_l in "$CCAPP_LOADER" "$CCAPP_GW_LOADER" "$PREFIX/glibc/lib/ld-linux-aarch64.so.1" "$HOME/../gw/glibc/ld-linux-aarch64.so.1" ' + sq(PATHS.loader) + ' ' + sq(PATHS.claudeLoader) + '; do',
       '        [ -n "$_cc_l" ] && [ "$_cc_l" != "$_cc_cl" ] || continue',
-      '        grep -qF "$_cc_l" "$_cc_f" 2>/dev/null || continue',
-      '        sed -i "s#$_cc_l#$_cc_cl#g" "$_cc_f" 2>/dev/null',
+      "        _cc_b=\"" + ccB + "\"",
+      "        _cc_u=\"" + ccU + "\"",
+      '        if grep -qF "$_cc_b" "$_cc_f" 2>/dev/null || grep -qF "$_cc_u" "$_cc_f" 2>/dev/null; then',
+      '          sed -i -e "s#' + ccB + '#' + ccBNew + '#g" -e "s#' + ccU + '#' + ccUNew + '#g" "$_cc_f" 2>/dev/null',
+      '        fi',
       '      done',
       '    done',
       '    : > "$_cc_s" 2>/dev/null',
       '  fi',
       'fi',
-      'unset _cc_cl _cc_d _cc_s _cc_f _cc_l',
+      'unset _cc_cl _cc_d _cc_s _cc_f _cc_l _cc_b _cc_u',
     ].join('\n') + '\n';
     const body = '#!' + SYS_SH + '\nunset CLAUDE_CODE_EXECPATH\n' + pre + snapfix + 'exec "' + real + '" "$@"\n';
     let need = true;
@@ -531,6 +541,7 @@ export function claudeEnv(o = {}) {
   // 界面一直停在「连接中」（#203）。这里补一档默认（只约束等响应头，流开始后不掐），下面用户自己写的会盖掉它。
   // 不写进厂商对象：协议桥认领的条目要求 extraEnv 为空（bridge-config 的冲突判断）
   if (p.custom) { env.API_TIMEOUT_MS = "90000"; env.CLAUDE_CODE_MAX_RETRIES = "3"; }
+  else delete env.API_TIMEOUT_MS;   // 预置厂商不继承网关进程的值；下面只应用厂商自己的 extraEnv
   for (const [k, v] of Object.entries(p.extraEnv || {})) {
     if (/^[A-Z_][A-Z0-9_]*$/.test(k) && !EXTRA_ENV_DENY.test(k)) env[k] = String(v);
   }
@@ -674,8 +685,17 @@ export function reapOrphans() {
       if (!(env.includes("\0CCAPP_RUN=1\0") || cmd.includes(PATHS.claude))) continue;
       // 起它的网关还活着（setsid 脱出去的后台任务，或者测试里另起的网关碰上了真网关的运行）：不是孤儿，不收。
       // 那个 pid 若被别的进程复用，启动时刻会晚于它，照收
-      const gw = +(/\0CCAPP_GW_PID=(\d+)\0/.exec(env) || [])[1], t0 = gw && gw !== process.pid ? startTicks(gw) : null;
-      if (t0 != null && t0 <= startTicks(+n, st)) continue;
+      const gw = +(/\0CCAPP_GW_PID=(\d+)\0/.exec(env) || [])[1];
+      // 当前网关自己的脱出子进程绝不是「上一任孤儿」；不能把它自己的启动时间置 null 后照死网关处理。
+      if (gw === process.pid) continue;
+      const t0 = gw ? startTicks(gw) : null;
+      let gwAlive = false;
+      if (gw) try { process.kill(gw, 0); gwAlive = true; } catch (e) { gwAlive = e.code === "EPERM"; }
+      if (gwAlive) {
+        const childStart = startTicks(+n, st);
+        // 活网关的 stat 暂时读不到和子进程时刻读不到都必须留下；只有启动时刻证明 PID 已复用才照收。
+        if (t0 == null || childStart == null || t0 <= childStart) continue;
+      }
       victims.push([+n, cmd.replace(/\0/g, " ").trim().slice(0, 80)]);
     } catch {}
   }

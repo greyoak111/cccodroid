@@ -1,4 +1,4 @@
-// 界面语言：网关从 X-CC-Lang 记住最近一次界面语言（server.mjs 每个过了来源校验的请求都会调用 reqLang）
+// 界面语言：网关从 X-CC-Lang 记住最近一次界面语言（server.mjs 只给已鉴权且过来源校验的请求调用 reqLang）
 import "../gw/config.mjs";
 import { test } from "node:test";
 import assert from "node:assert/strict";

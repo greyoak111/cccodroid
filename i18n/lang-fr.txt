@@ -3165,3 +3165,8 @@
 3165	Réinstallez le composant « {id} » depuis la page Extensions
 3166	Échec de la vérification de la configuration utilisateur ; ce tour n'a pas démarré : {msg}
 3167	Déjà en file d'attente ; exécution en double ignorée
+3168	Date de fin non valide ; tâche désactivée
+3169	L'exécution précédente est toujours en cours ; cette exécution en double est ignorée
+3170	Une tâche ponctuelle nécessite une date calendaire valide
+3171	Saisissez une date calendaire valide au format AAAA-MM-JJ
+3172	Saisissez une date de fin valide

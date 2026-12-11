@@ -3168,4 +3168,9 @@ window.I18N_DICT["fr"] = {
   "到 扩展 页重新安装组件「{id}」": "Réinstallez le composant « {id} » depuis la page Extensions",
   "核查用户级配置失败，这一轮没有启动：{msg}": "Échec de la vérification de la configuration utilisateur ; ce tour n'a pas démarré : {msg}",
   "已在排队，跳过这次重复执行": "Déjà en file d'attente ; exécution en double ignorée",
+  "到期日无效，任务已关": "Date de fin non valide ; tâche désactivée",
+  "上一轮仍在运行，跳过这次重复执行": "L'exécution précédente est toujours en cours ; cette exécution en double est ignorée",
+  "只跑一次要填一个真实有效的日期": "Une tâche ponctuelle nécessite une date calendaire valide",
+  "日期格式是真实有效的 YYYY-MM-DD": "Saisissez une date calendaire valide au format AAAA-MM-JJ",
+  "到期日要填一个真实有效的日期": "Saisissez une date de fin valide",
 };

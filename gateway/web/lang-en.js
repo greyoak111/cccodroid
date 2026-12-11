@@ -3202,4 +3202,9 @@ window.I18N_DICT.en = {
   "到 扩展 页重新安装组件「{id}」": "Reinstall component “{id}” on the Extensions page",
   "核查用户级配置失败，这一轮没有启动：{msg}": "Failed to check user-level config, so this turn was not started: {msg}",
   "已在排队，跳过这次重复执行": "Already queued; skipping this duplicate run",
+  "到期日无效，任务已关": "Invalid end date; task disabled",
+  "上一轮仍在运行，跳过这次重复执行": "Previous run is still active; skipping this duplicate run",
+  "只跑一次要填一个真实有效的日期": "A one-time task needs a valid calendar date",
+  "日期格式是真实有效的 YYYY-MM-DD": "Enter a valid calendar date in YYYY-MM-DD format",
+  "到期日要填一个真实有效的日期": "Enter a valid calendar date for the end date",
 };

@@ -110,5 +110,17 @@ test("workflow_run 避开公开仓库的 pull_request_target 限制，仍不执�
   assert.match(wf, /ref: \$\{\{ steps\.pr\.outputs\.base \}\}/, "checkout 只能是 API 核过的 PR 基线");
   assert.match(wf, /git fetch --no-tags .*refs\/pull\/\$PR\/head:refs\/pr-head/, "PR head 只作为 diff 数据取回");
   const executable = wf.split("\n").filter((line) => !line.trimStart().startsWith("#")).join("\n");
-  assert.doesNotMatch(executable, /download-artifact|actions\/cache|npm install|refs\/pr-head.*checkout/i);
+  assert.doesNotMatch(executable, /download-artifact|actions\/cache|npm install/i);
+  // 按 step 核对，而不是跨行扫一个正则：checkout 与 ref 分行也不能漏掉把 PR head 当执行树的形式。
+  const stepList = (text) => text.split(/(?=^      - )/m);
+  const checksOutHead = (text) => stepList(text).some((step) =>
+    (/actions\/checkout@/.test(step) && /ref:\s*refs\/pr-head(?:\s|$)/.test(step))
+    || /git\s+(?:checkout|switch|restore|worktree)\b[\s\S]*refs\/pr-head/.test(step));
+  const checkoutSteps = stepList(executable).filter((step) => /actions\/checkout@/.test(step));
+  assert.equal(checkoutSteps.length, 1, "只允许唯一的基线 checkout step");
+  assert.match(checkoutSteps[0], /ref:\s*\$\{\{ steps\.pr\.outputs\.base \}\}/);
+  assert.equal(checksOutHead(executable), false);
+  const unsafe = executable.replace("ref: ${{ steps.pr.outputs.base }}", "ref: refs/pr-head");
+  assert.notEqual(unsafe, executable);
+  assert.equal(checksOutHead(unsafe), true, "变异自检：把基线 ref 换成 PR head 必须被抓住");
 });

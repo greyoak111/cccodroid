@@ -3,7 +3,7 @@
 import { test, after } from "node:test";
 import assert from "node:assert/strict";
 import http from "node:http";
-import { readBody, readBodyBuf } from "../gw/http.mjs";
+import { fileKind, mimeOf, readBody, readBodyBuf } from "../gw/http.mjs";
 
 async function serve() {
   const srv = http.createServer(async (req, res) => {
@@ -28,4 +28,21 @@ test("195-C.19 请求体超过 readBodyBuf 上限时回 413，且连接没被提
   const ok = await fetch(base + "/buf", { method: "POST", body: "abcd" });
   assert.equal(ok.status, 200);
   assert.equal(await ok.text(), "4");
+});
+
+test("Surface MIME 边界：空值安全，真实文件名里的 # / ? 不截断，正常 MIME 不变", () => {
+  for (const value of [null, undefined]) {
+    assert.equal(mimeOf(value), "application/octet-stream");
+    assert.equal(fileKind(value, false), "other");
+    assert.equal(fileKind(value, true), "dir");
+  }
+  assert.equal(fileKind("C# notes.md", false), "text");
+  assert.equal(fileKind("issue#123.log", false), "text");
+  assert.equal(mimeOf("/data/报告#1.pdf"), "application/pdf");
+  assert.equal(mimeOf("/data/a?b.txt"), "text/plain; charset=utf-8");
+  assert.equal(mimeOf("/assets/photo.JPG"), "image/jpeg");
+  assert.equal(fileKind("/assets/photo.PNG", false), "image");
+  assert.equal(mimeOf("/assets/readme.md"), "text/markdown; charset=utf-8");
+  assert.equal(mimeOf("/assets/plain.txt"), "text/plain; charset=utf-8");
+  assert.equal(mimeOf("/assets/no-extension"), "application/octet-stream");
 });

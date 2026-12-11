@@ -36,6 +36,19 @@ export function agentFilesOf(sessionFile) {
 /** 单条记录里的数组元素坏了（null、数字、被改成对象）不能带崩整页：只认对象块 */
 const blocksOf = (c) => (Array.isArray(c) ? c.filter((x) => x && typeof x === "object") : []);
 
+// 先无回溯地取出候选，再验扩展名。旧写法把 \S+ 和扩展名放在同一个正则里，
+// "@/@/@/…" 会让每个 @/ 都贪婪扫到末尾再逐格退回，形成 O(N²)。
+const IMAGE_CANDIDATE_RE = /@(?:"\/[^"<>`\r\n]+"|\/\S*)/g;
+const IMAGE_QUOTED_EXT_RE = /\.(?:png|jpe?g|gif|webp)"$/i;
+const IMAGE_BARE_EXT_RE = /\.(?:png|jpe?g|gif|webp)\b/i;
+function hasImageRef(text) {
+  for (const m of text.matchAll(IMAGE_CANDIDATE_RE)) {
+    const ref = m[0];
+    if ((ref.startsWith('@"') ? IMAGE_QUOTED_EXT_RE : IMAGE_BARE_EXT_RE).test(ref)) return true;
+  }
+  return false;
+}
+
 /** transcript 的一行 → 0..n 条可渲染的消息 */
 export function transcriptItems(ev) {
   const out = [];
@@ -56,7 +69,7 @@ export function transcriptItems(ev) {
       const blocks = blocksOf(c);
       const texts = blocks.filter((x) => x.type === "text" && typeof x.text === "string" && x.text && !isInjected(x.text)).map((x) => x.text);
       // 「图片随消息发」时原话里已有 @图片路径（含带空格引号形态），不再补一行 [图片]
-      if (blocks.some((x) => x.type === "image") && !texts.some((x) => /(?:@"\/[^"<>`\r\n]+\.(?:png|jpe?g|gif|webp)"|@\/\S+\.(?:png|jpe?g|gif|webp)\b)/i.test(x))) texts.push("[图片]");
+      if (blocks.some((x) => x.type === "image") && !texts.some(hasImageRef)) texts.push("[图片]");
       if (texts.length) out.push({ role: "user", text: texts.join("\n"), uuid: ev.uuid || null });
       for (const r of blocks) {
         if (r.type !== "tool_result") continue;

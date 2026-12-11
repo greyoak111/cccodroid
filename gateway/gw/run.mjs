@@ -240,6 +240,19 @@ SWALLOW_HOOKS.push((sid, msg, kind) => {
     runEmit(run, { type: "note", key: "sfx-swallow", text: tz("上游在回答结尾报了错（{msg}），已按说完处理；如果回答不完整，发一句「继续」", { msg }) });
 });
 
+function bindRunSession(run) {
+  if (!run.sessionId) return;
+  RUN_SESSIONS.set(run.id, run.sessionId);
+  // follow 链沿用第一条的 n:<root>。首条没建会话、后续轮次才拿到 sid 时，也必须回填根，
+  // 否则根失效后 n:<root> 与 s:<sid> 会漏看彼此的占用，停止和撤销中间项也会失去会话归属。
+  if (run.lane?.startsWith("n:")) {
+    const root = run.lane.slice(2);
+    // 既有根也刷新到新近一端；否则满 500 时循环淘汰可能立刻删掉当前车道根。
+    RUN_SESSIONS.delete(root);
+    RUN_SESSIONS.set(root, run.sessionId);
+  }
+}
+
 export async function startRun(item) {
   const { sid0, pdef0, P } = pickProvider(item);
   const KEY = keyOf(P);
@@ -273,7 +286,7 @@ export async function startRun(item) {
   // 在被中断的那个会话里又跑起来了（点了「继续」或者直接接着聊）：等这一轮真答出来再撤中断提示。
   // 以前一开跑就撤，「继续」起不来、空完成时卡片已经没了，用户不知道没跑（0.6.9 审计 195-R.1）。跑着时界面本来就不显示这张卡
   run.intrPending = !!run.sessionId && INTERRUPTED.some((e) => e.sessionId === run.sessionId);
-  if (run.sessionId) { RUN_SESSIONS.set(run.id, run.sessionId); idleDisarm(run.sessionId); }
+  if (run.sessionId) { bindRunSession(run); idleDisarm(run.sessionId); }
   if (run.sessionId) markIncomplete(run.sessionId, run.id);   // 这一轮开跑：先记上，拿到结果再清（FIND-040）
   const emit = (ev) => runEmit(run, ev);
   emit({ type: "run_start", text: run.text, sessionId: run.sessionId, follow: run.follow, cid: run.cid, startedAt: run.startedAt, ...(run.auto ? { auto: run.auto } : {}) });
@@ -888,9 +901,9 @@ export async function startRun(item) {
     run.usageModel = init.model || run.usageModel;
     // 新会话的 run_start 发出时还没有会话号：回填进日志，别的视图切过来、整轮重放时才认得出这是它的
     for (const e of run.log || []) if (e.type === "run_start" && !e.sessionId) e.sessionId = run.sessionId;
-    RUN_SESSIONS.set(run.id, run.sessionId);
+    bindRunSession(run);
     if (run.privTok && !PRIV_TOK.has(run.sessionId)) PRIV_TOK.set(run.sessionId, run.privTok);   // 新会话：有了会话号才挂上
-    if (RUN_SESSIONS.size > 500) RUN_SESSIONS.delete(RUN_SESSIONS.keys().next().value);
+    while (RUN_SESSIONS.size > 500) RUN_SESSIONS.delete(RUN_SESSIONS.keys().next().value);
     rememberSession(run.sessionId);
     if (item.pin) setSessModel(run.sessionId, item.pin, item.projectId);   // 新会话首条带来的选择：有了会话号就记上
     if (item.mergeFrom && !item.sessionId) { recordExtra(run.sessionId, item.mergeFrom); item.mergeFrom = null; }   // 汇合：当场记来源（事后推断不出来）
@@ -1343,7 +1356,7 @@ export async function routeRun(req, res, u, p) {
     const r = setPermMode(String(b.mode || ""));
     if (!r) return sendJson(res, 400, { error: "bad mode" });
     // mode 是实际生效的（安全模式下可能被退回 default），wanted 是用户选的；saved=false 时这次切换重启后会丢（195-A.6）
-    return sendJson(res, 200, { ok: true, mode: r.mode, wanted: SETTINGS.permissionMode, saved: r.saved, live: RUNS.size > 0 });
+    return sendJson(res, 200, { ok: true, mode: r.mode, wanted: SETTINGS.permissionMode, saved: r.saved, runModes: r.runModes, live: RUNS.size > 0 });
   }
   if (req.method === "POST" && p === "/api/task/stop") {
     const b = await readJsonObj(req, res);

@@ -25,9 +25,9 @@ test("整页盖着时来了确认请求：提醒一次，点「查看」打开�
 test("perm_mode 事件：在跑轮次的模式快照跟着改，并重排等着的计划卡", () => {
   const body = take(flow, '      case "perm_mode":', '      case "perm_request":');
   let refreshed = 0;
-  const box = { state: { settings: {} }, setPermChip() {}, $: () => null, srv: { runs: [{ permMode: "default" }, { permMode: null }] }, refreshPlanActs: () => refreshed++ };
+  const box = { state: { settings: {} }, setPermChip() {}, $: () => null, srv: { runs: [{ id: "r1", permMode: "default" }, { id: "r2", permMode: null }] }, refreshPlanActs: () => refreshed++ };
   vm.runInNewContext(`globalThis.f = (ev) => { switch (ev.type) { ${body} } };`, box);
-  box.f({ type: "perm_mode", mode: "auto" });
+  box.f({ type: "perm_mode", mode: "auto", runModes: { r1: "auto" } });
   assert.equal(box.srv.runs[0].permMode, "auto");
   assert.equal(box.srv.runs[1].permMode, null);
   assert.equal(refreshed, 1);
@@ -36,6 +36,57 @@ test("perm_mode 事件：在跑轮次的模式快照跟着改，并重排等着�
   vm.runInNewContext(take(src, "  const runMode = ", "  function PermCard(") + "\nglobalThis.f = permActions;", b2);
   b2.srv.runs[0].id = "r";
   assert.match(b2.f({ tool: "ExitPlanMode" }, "r"), /data-mode="auto" data-keep="1"/);
+});
+
+test("Bus-CE1：没有 runModes 的旧重放事件不得覆盖轮次实际模式", () => {
+  const body = take(flow, '      case "perm_mode":', '      case "perm_request":');
+  const box = { state: { settings: {} }, setPermChip() {}, $: () => null,
+    srv: { runs: [{ id: "sched", permMode: "default" }] }, refreshPlanActs() {} };
+  vm.runInNewContext(`globalThis.f = (ev) => { switch (ev.type) { ${body} } };`, box);
+  box.f({ type: "perm_mode", mode: "bypassPermissions" });
+  assert.equal(box.srv.runs[0].permMode, "default");
+  assert.equal(box.state.settings.permissionMode, "bypassPermissions", "全局值仍更新，只是不冒充每轮实际值");
+});
+
+test("perm_mode：正看轮次的芯片用实际 runModes，旧或畸形事件不污染快照", () => {
+  const body = take(flow, '      case "perm_mode":', '      case "perm_request":');
+  const chips = [], select = { value: "" }, runs = [{ id: "r1", permMode: "plan" }, { id: "r2", permMode: "plan" }];
+  const box = { state: { settings: {} }, setPermChip: (m) => chips.push(m), $: () => select,
+    srv: { runs, run: runs[0] }, refreshPlanActs() {} };
+  vm.runInNewContext(`globalThis.f = (ev) => { switch (ev.type) { ${body} } };`, box);
+  box.f({ type: "perm_mode", mode: "auto", runModes: { r1: "default", r2: "auto" } });
+  assert.deepEqual(runs.map((r) => r.permMode), ["default", "auto"]);
+  assert.equal(chips.at(-1), "default"); assert.equal(select.value, "auto");
+  box.f({ type: "perm_mode", mode: "bypassPermissions" });
+  assert.deepEqual(runs.map((r) => r.permMode), ["default", "auto"], "旧事件没有 runModes，不能覆盖");
+  assert.equal(chips.at(-1), "default", "当前轮芯片也不能被旧全局值覆盖");
+  assert.equal(box.state.settings.permissionMode, "bypassPermissions");
+  box.f({ type: "perm_mode", mode: "plan", runModes: [] });
+  assert.deepEqual(runs.map((r) => r.permMode), ["default", "auto"], "畸形映射同样不动快照");
+  box.f({ type: "perm_mode", runId: "r2", mode: "plan" });
+  assert.equal(runs[1].permMode, "plan", "已有 ev.runId 分支保留");
+  assert.equal(chips.at(-1), "default", "别的轮次不抢当前芯片");
+});
+
+test("权限 POST 回包按 runModes 更新；缺映射的旧回包不改各轮或当前芯片", async () => {
+  const body = take(src, "  async function changePermMode(", "  // 回复底下");
+  const runs = [{ id: "r1", permMode: "plan" }, { id: "r2", permMode: "plan" }];
+  const chips = [], select = { value: "" };
+  let response;
+  const box = {
+    state: { settings: {}, permissionMode: "default" }, srv: { runs, run: runs[0] },
+    api: async () => response, confirm: () => true, $: () => select, setPermChip: (m) => chips.push(m),
+    refreshPlanActs() {}, toast() {}, t: T, modeLabel: (m) => m,
+  };
+  vm.runInNewContext(body + "\nglobalThis.f = changePermMode;", box);
+  response = { mode: "bypassPermissions", wanted: "bypassPermissions", runModes: { r1: "default", r2: "bypassPermissions" }, saved: true, live: true };
+  await box.f("bypassPermissions");
+  assert.deepEqual(runs.map((r) => r.permMode), ["default", "bypassPermissions"]);
+  assert.equal(chips.at(-1), "default"); assert.equal(select.value, "bypassPermissions");
+  response = { mode: "auto", wanted: "auto", saved: true, live: true };
+  await box.f("auto");
+  assert.deepEqual(runs.map((r) => r.permMode), ["default", "bypassPermissions"], "旧回包不改每轮快照");
+  assert.equal(chips.at(-1), "default"); assert.equal(select.value, "auto");
 });
 
 test("权限卡已填的内容：读出来、重建后填回去", () => {

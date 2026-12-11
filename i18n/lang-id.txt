@@ -3165,3 +3165,8 @@
 3165	Pasang ulang komponen “{id}” di halaman Ekstensi
 3166	Gagal memeriksa konfigurasi tingkat pengguna, sehingga giliran ini tidak dimulai: {msg}
 3167	Sudah dalam antrean; melewati eksekusi duplikat ini
+3168	Tanggal berakhir tidak valid; tugas dinonaktifkan
+3169	Eksekusi sebelumnya masih berjalan; eksekusi duplikat ini dilewati
+3170	Tugas sekali jalan memerlukan tanggal kalender yang valid
+3171	Masukkan tanggal kalender yang valid dalam format YYYY-MM-DD
+3172	Masukkan tanggal berakhir yang valid

@@ -13,8 +13,10 @@ console.log = (...a) => process.stderr.write(a.join(" ") + "\n");
 // 防止终端里改 HOME / CCAPP_HOME 让 CFG.home、sealPrepare() 或 install-claude.mjs --recheck 读到伪造目录
 const HERE = path.resolve(import.meta.dirname, "..");
 const siblingHome = path.basename(HERE) === "app" ? path.resolve(HERE, "..", "home") : "";
-const deployedApp = Boolean(siblingHome && fs.existsSync(siblingHome)
-  && (fs.existsSync(path.join(HERE, "FILES")) || fs.existsSync(path.join(HERE, "EDITION"))));
+// files/app 是不可混淆的正式布局；FILES / EDITION 都可能被删，不能拿它们决定要不要锚定 HOME。
+const appLayout = /[\\/]files[\\/]app$/.test(HERE);
+const deployedApp = Boolean(siblingHome && (appLayout || (fs.existsSync(siblingHome)
+  && (fs.existsSync(path.join(HERE, "FILES")) || fs.existsSync(path.join(HERE, "EDITION"))))));
 if (deployedApp) {
   process.env.HOME = siblingHome;
   delete process.env.CCAPP_HOME;

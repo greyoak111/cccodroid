@@ -37,6 +37,29 @@ test("动作形状不对的不排（缓存同 uid 能改）", () => {
   assert.deepEqual(fixPlan(F, "all"), []);
 });
 
+test("reconcileNow 直接并发也共享最内层扫描，结束后才允许下一轮", async () => {
+  const a = reconcileNow(), b = reconcileNow();
+  assert.strictEqual(a, b, "直接调用也必须返回同一个扫描 Promise");
+  const [ra, rb] = await Promise.all([a, b]);
+  assert.strictEqual(ra, rb);
+  const next = reconcileNow();
+  assert.notStrictEqual(next, a, "扫描已结束后应能发起新一轮");
+  await next;
+});
+
+test("forceFresh 先等旧扫描，再返回一轮新的结果；普通调用仍合并", async () => {
+  const first = reconcileRun(), ordinary = reconcileRun(), forced = reconcileRun({ forceFresh: true });
+  const [a, b, c] = await Promise.all([first, ordinary, forced]);
+  assert.strictEqual(b, a, "普通 busy 调用仍复用旧扫描结果");
+  assert.notStrictEqual(c, a, "修补收尾必须拿到旧扫描之后的新结果");
+});
+
+test("forceFresh 也不会把绕过外层的直接旧扫描当作新结果", async () => {
+  const direct = reconcileNow(), forced = reconcileRun({ forceFresh: true });
+  const [a, b] = await Promise.all([direct, forced]);
+  assert.notStrictEqual(b, a, "即使 busy 为空，也要等 scanning 后再新扫");
+});
+
 // ── 真走一遍：造一个已装模块，FILES 里一个文档断链、一个真缺的命令 ──
 const DK = path.join(PREFIX, "libexec/devkit");
 const STAGE = path.join(path.dirname(PREFIX), "devkit-stage");

@@ -599,9 +599,12 @@
       // 网关回的是实际生效的 mode（安全模式下会自动退回 default）和用户选的 wanted（0.6.9 审计 195-A.6 / P1-12）
       const eff = r.mode || r.wanted || mode;
       state.settings.permissionMode = r.wanted || r.mode || mode;   // 全局设置记用户选的；chip / 下拉显示实际生效的
-      setPermChip(eff);
+      const runModes = r.runModes && typeof r.runModes === "object" && !Array.isArray(r.runModes) ? r.runModes : null;
+      if (runModes) for (const x of srv.runs) if (x && Object.hasOwn(runModes, x.id) && typeof runModes[x.id] === "string" && runModes[x.id]) x.permMode = runModes[x.id];
+      // POST 与 perm_mode 事件同口径：正看的轮次显示自己的实际模式；旧回包没有 runModes 时不碰各轮快照。
+      const mapped = srv.run && runModes && Object.hasOwn(runModes, srv.run.id) ? runModes[srv.run.id] : null;
+      setPermChip(srv.run ? (typeof mapped === "string" && mapped ? mapped : srv.run.permMode) : eff);
       $("set-perm").value = eff;
-      for (const x of srv.runs) if (x.permMode) x.permMode = eff;   // 同 perm_mode 事件：等着的计划卡跟着重排（#175-2）
       refreshPlanActs();
       if (eff !== mode) toast(t("安全模式下不问人的几档不生效，现在是「逐项确认」"));
       else if (r.saved === false) toast(t("设置没保存上，重启后会回到原来的权限模式"), true);

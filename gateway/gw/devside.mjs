@@ -371,9 +371,13 @@ export async function routeDevside(req, res, u, p) {
   // 更新（APK / 工具包 / Claude Code）与 Shizuku 一键安装激活：都在应用进程里做，这里只转话
   if (p.startsWith("/api/app/")) {
     const op = p.slice(9);
-    const OPS = ["upd_status", "upd_check", "upd_apply", "upd_set", "upd_verify", "upd_repair", "share_logs", "factory_reset", "share_file", "apk_install", "shz_install", "shz_activate", "shz_pair", "shz_autostart", "shz_adb_keepalive", "shz_repair", "shz_split_settings", "open_app_settings", "freeze_ack", "notify_status", "notify_set", "notify_settings", "island_status", "island_set", "island_preview", "island_promo_settings", "island_overlay_settings", "dev_status", "dev_set", "a11y_settings"];
-    if (op === "shz_split_settings" && req.method !== "POST") return sendJson(res, 405, { ok: false });
-    if (!OPS.includes(op)) return sendJson(res, 404, { ok: false, message: tz("未知操作") });
+    // 与现有 UI 调用逐一对应：纯状态查询只允许 GET；其余（包括打开设置页、预览、检查更新）全部只允许 POST。
+    const GET_OPS = new Set(["upd_status", "notify_status", "island_status", "dev_status"]);
+    const POST_OPS = new Set(["upd_check", "upd_apply", "upd_set", "upd_verify", "upd_repair", "share_logs", "factory_reset", "share_file", "apk_install", "shz_install", "shz_activate", "shz_pair", "shz_autostart", "shz_adb_keepalive", "shz_repair", "shz_split_settings", "open_app_settings", "freeze_ack", "notify_set", "notify_settings", "island_set", "island_preview", "island_promo_settings", "island_overlay_settings", "dev_set", "a11y_settings"]);
+    const read = GET_OPS.has(op);
+    if (!read && !POST_OPS.has(op)) return sendJson(res, 404, { ok: false, message: tz("未知操作") });
+    const want = read ? "GET" : "POST";
+    if (req.method !== want) return sendJson(res, 405, { ok: false });
     let raw = {};
     if (req.method === "POST") {
       raw = await readJsonObj(req, res);

@@ -179,6 +179,22 @@ public class Stab2LHostTest {
         eq("Wave1 Bug5 SQUAT_HIJACKED 不清除 gwBlocked",
             GatewayService.shouldClearBlockedOnAdopt(GatewayService.SQUAT_HIJACKED), false);
 
+        // ── 第二轮 P2-20：SIGTERM 后 PID 复用时绝不能只凭 PID 再发 SIGKILL ──
+        eq("PID 身份 同存活同 UID 同启动时刻可强杀",
+            GatewayService.sameProcessAlive(true, 10258, 10258, 123456, 123456), true);
+        eq("PID 身份 进程已退出不强杀",
+            GatewayService.sameProcessAlive(false, 10258, -1, 123456, -1), false);
+        eq("PID 身份 UID 变了不强杀",
+            GatewayService.sameProcessAlive(true, 10258, 10259, 123456, 123456), false);
+        eq("PID 身份 启动时刻变了说明 PID 复用不强杀",
+            GatewayService.sameProcessAlive(true, 10258, 10258, 123456, 123457), false);
+        eq("PID 身份 原启动时刻未知不强杀",
+            GatewayService.sameProcessAlive(true, 10258, 10258, -1, -1), false);
+        eq("PID 身份 当前启动时刻不可读不强杀",
+            GatewayService.sameProcessAlive(true, 10258, 10258, 123456, -1), false);
+        eq("PID 身份 启动时刻 0 不算有效凭证", GatewayService.sameStartTime(0, 0), false);
+        eq("PID 身份 启动时刻相等且为正才匹配", GatewayService.sameStartTime(42, 42), true);
+
         // ── Env.probeLoopback：后台探测 127.0.0.2（不走主线程、显式 NO_PROXY）──
         try {
             eq("Env.probeLoopback(127.0.0.2) 在支持 127.0.0.2 的主机上返回 true", Env.probeLoopback("127.0.0.2", 300), true);
