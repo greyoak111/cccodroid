@@ -8,7 +8,7 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { execFileSync } from "node:child_process";
-import { repeatHooks, settingsArgs } from "../gw/claude.mjs";
+import { guardHooks, repeatHooks, settingsArgs } from "../gw/claude.mjs";
 import { REPEAT_LIMIT } from "../gw/repeatmind.mjs";
 
 const SH = fs.existsSync("/system/bin/sh") ? "/system/bin/sh" : "/bin/sh";
@@ -23,9 +23,10 @@ const runHook = (cmd, ev) => {
 /** 造一份最小的 transcript：一条真实用户输入代表「这一轮」。
  *  uuid 里带上随机后缀——状态目录是跨测试运行持久的，固定 uuid 会把上一次的计数带进来。 */
 let seq = 0;
+const freshTurn = (name) => "turn-" + name + "-" + Date.now().toString(36) + "-" + process.pid + "-" + (seq++);
 function transcript(name) {
   const f = path.join(root, name + ".jsonl");
-  const turn = "turn-" + name + "-" + Date.now().toString(36) + "-" + (seq++);
+  const turn = freshTurn(name);
   fs.writeFileSync(f, [
     JSON.stringify({ type: "user", uuid: turn, message: { role: "user", content: "原问题" } }),
     JSON.stringify({ type: "assistant", uuid: "a", message: { role: "assistant", content: [{ type: "text", text: "x" }] } }),
@@ -69,17 +70,26 @@ test("发了新问题就是新的一轮，计数从头来", () => {
   for (let i = 1; i < REPEAT_LIMIT; i++) runHook(cmd, ev);
   assert.ok(runHook(cmd, ev).trim(), "第一轮该提醒了");
   // 用户提了新问题：transcript 末尾追加一条真实用户输入
-  fs.appendFileSync(tp, JSON.stringify({ type: "user", uuid: "turn-new", message: { role: "user", content: "新问题" } }) + "\n");
+  fs.appendFileSync(tp, JSON.stringify({ type: "user", uuid: freshTurn("new"), message: { role: "user", content: "新问题" } }) + "\n");
   assert.equal(runHook(cmd, ev).trim(), "", "新一轮第一次不该被旧账带跑");
 });
 
-test("settingsArgs 里 PreToolUse 同时保留 guard 和 repeat 两条", () => {
-  const a = settingsArgs();
-  const i = a.indexOf("--settings");
-  assert.ok(i >= 0, "要带 --settings");
-  const st = JSON.parse(a[i + 1]);
-  assert.ok(Array.isArray(st.hooks?.PreToolUse) && st.hooks.PreToolUse.length >= 1, "PreToolUse 要挂上");
-  assert.equal(st.disableAllHooks, false, "要压过用户的 disableAllHooks");
+test("settingsArgs 里 PreToolUse 同时且各只保留 guard / repeat 一条", () => {
+  const guards = guardHooks(), repeats = repeatHooks();
+  assert.ok(guards?.length === 1 && repeats?.length === 1, "前提：两条钩子都能生成");
+  const read = () => {
+    const a = settingsArgs(), i = a.indexOf("--settings");
+    assert.ok(i >= 0, "要带 --settings");
+    return JSON.parse(a[i + 1]);
+  };
+  for (let run = 0; run < 2; run++) {
+    const st = read(), entries = st.hooks?.PreToolUse || [];
+    const commands = entries.flatMap((e) => (e.hooks || []).map((h) => h.command));
+    assert.equal(commands.filter((c) => c === guards[0].hooks[0].command).length, 1, "guard 必须存在且不能重复追加");
+    assert.equal(commands.filter((c) => c === repeats[0].hooks[0].command).length, 1, "repeat 必须存在且不能重复追加");
+    assert.equal(entries.length, 2, "生成的 PreToolUse 不应覆盖或多出别的条目");
+    assert.equal(st.disableAllHooks, false, "要压过用户的 disableAllHooks");
+  }
 });
 
 test("状态目录在临时目录，跑完不往仓库里写", () => {

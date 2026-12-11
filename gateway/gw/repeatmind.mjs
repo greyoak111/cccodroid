@@ -20,7 +20,7 @@ import fs from "node:fs";
 
 /** 第几次开始提醒（第 4 次 = 已经调过 3 回） */
 export const REPEAT_LIMIT = 4;
-/** transcript 尾部往回扫的窗口；一轮里的工具调用不会超过这个量 */
+/** transcript 每次往回读的块大小；找不到真实用户输入就继续向文件头扫，不把块大小当功能上限 */
 export const TAIL_WINDOW = 512 * 1024;
 /** 状态文件最多留多少个会话，超了删最旧的 */
 const KEEP = 64;
@@ -36,11 +36,12 @@ export function repeatKey(name, input) {
   if (!name || typeof input !== "object" || !input) return null;
   switch (name) {
     case "Read": {
-      // offset/limit 决定读的是哪一段：只读前 100 行和读第 500 行起不是一回事
+      // offset/limit、PDF 页码和大文件开关都会改变读取范围或能否读取；offset:0 与缺省同义。
       const p = str(input.file_path);
       if (!p) return null;
-      const off = num(input.offset), lim = num(input.limit);
-      return "read:" + p + (off ? "@" + off : "") + (lim ? "+" + lim : "");
+      const off = num(input.offset), lim = num(input.limit), pages = str(input.pages);
+      return "read:" + p + (off && off !== "0" ? "@" + off : "") + (lim ? "+" + lim : "") +
+        (pages ? "\u0000pages=" + pages : "") + (input.allow_large === true ? "\u0000allow_large=true" : "");
     }
     case "Bash":
     case "PowerShell": {
@@ -53,9 +54,11 @@ export function repeatKey(name, input) {
       const pat = str(input.pattern);
       if (!pat) return null;
       const bits = ["grep", str(input.path) || ".", pat];
-      for (const k of ["glob", "type", "output_mode", "-A", "-B", "-C", "-i", "-n"]) {
+      const defaults = { output_mode: "files_with_matches", "-A": 0, "-B": 0, "-C": 0, "-i": false, "-n": false,
+        head_limit: 250, offset: 0, multiline: false };
+      for (const k of ["glob", "type", "output_mode", "-A", "-B", "-C", "-i", "-n", "head_limit", "offset", "multiline"]) {
         const v = input[k];
-        if (v !== undefined && v !== null && v !== "" && v !== false) bits.push(k + "=" + String(v));
+        if (v !== undefined && v !== null && v !== "" && v !== false && v !== defaults[k]) bits.push(k + "=" + String(v));
       }
       return bits.join("\u0000");
     }
@@ -79,7 +82,7 @@ export function stateFile(dir, key) {
 function readState(file) {
   try {
     const j = JSON.parse(fs.readFileSync(file, "utf8"));
-    if (!j || typeof j !== "object" || typeof j.counts !== "object") return { counts: {} };
+    if (!j || typeof j !== "object" || Array.isArray(j) || !j.counts || typeof j.counts !== "object" || Array.isArray(j.counts)) return { counts: {} };
     return { counts: j.counts };
   } catch { return { counts: {} }; }
 }
@@ -94,11 +97,12 @@ function writeState(file, counts, now) {
       keep[k] = v; n++;
     }
     fs.writeFileSync(file, JSON.stringify({ at: now, counts: keep }), { mode: 0o600 });
-  } catch { /* 写不了不算错：这层是锦上添花，不能因为它让工具跑不起来 */ }
+    return true;
+  } catch { return false; /* 写不了不算错：这层是锦上添花，不能因为它让工具跑不起来 */ }
 }
 
 /** 清掉过多个会话状态（只按数量，不看时间——轮次边界已经由 turnId 保证） */
-function sweep(dir, now) {
+function sweep(dir, now, current = "") {
   try {
     const names = fs.readdirSync(dir).filter((n) => n.startsWith("repeat-") && n.endsWith(".json"));
     const rows = names.map((n) => {
@@ -107,7 +111,10 @@ function sweep(dir, now) {
       try { at = +JSON.parse(fs.readFileSync(f, "utf8")).at || 0; } catch {}
       return { f, at };
     }).sort((a, b) => b.at - a.at);
-    for (const [i, r] of rows.entries()) if (i >= KEEP) { try { fs.unlinkSync(r.f); } catch {} }
+    // 同一毫秒创建很多轮次时也不能把刚写入的当前轮删掉；当前项固定占一个保留名额。
+    const active = rows.find((r) => r.f === current);
+    const ordered = active ? [active, ...rows.filter((r) => r !== active)] : rows;
+    for (const [i, r] of ordered.entries()) if (i >= KEEP) { try { fs.unlinkSync(r.f); } catch {} }
   } catch {}
 }
 
@@ -117,32 +124,48 @@ function sweep(dir, now) {
  * 但它属于同一轮里工具跑完的回执，不是新的一轮）。
  * 返回 null 表示判不出来——这时不计数（宁可少提醒，也不在错误的边界上打扰）。
  */
+function realUserId(ln) {
+  ln = ln.trim();
+  if (!ln.startsWith("{")) return null;
+  let r; try { r = JSON.parse(ln); } catch { return null; }
+  if (r.type !== "user" || r.isMeta === true || r.isCompactSummary === true) return null;
+  const c = r.message?.content;
+  if (Array.isArray(c) && c.some((b) => b && b.type === "tool_result")) return null;   // 工具回执，不是新的一轮
+  const id = r.uuid || r.timestamp;
+  return id ? String(id) : null;
+}
+
 export function turnIdOf(transcriptPath, window = TAIL_WINDOW) {
   if (!transcriptPath) return null;
   try {
     const st = fs.statSync(transcriptPath);
-    const start = Math.max(0, st.size - window);
+    if (!st.isFile() || st.size <= 0) return null;
     const fd = fs.openSync(transcriptPath, "r");
-    let data;
     try {
-      const buf = Buffer.alloc(Math.min(window, st.size));
-      fs.readSync(fd, buf, 0, buf.length, start);
-      data = buf.toString("utf8");
+      // 每块仍封顶 512KiB，但找不到时继续向文件头读；跨块 UTF-8 和半截行用原始字节接到前一块。
+      // 正常的工具轮次在找到本轮用户输入后立即停，不会为了计数重读整份历史。
+      const step = Math.max(1, Math.min(st.size, Math.floor(Number(window) || TAIL_WINDOW)));
+      let end = st.size, carry = Buffer.alloc(0);
+      while (end > 0) {
+        const start = Math.max(0, end - step), buf = Buffer.alloc(end - start);
+        const got = fs.readSync(fd, buf, 0, buf.length, start);
+        if (got <= 0) break;
+        const data = carry.length ? Buffer.concat([buf.subarray(0, got), carry]) : buf.subarray(0, got);
+        const lines = data.toString("utf8").split("\n");
+        if (start > 0) {
+          const firstNewline = data.indexOf(10);
+          if (firstNewline < 0) { carry = data; end = start; continue; }
+          carry = Buffer.from(data.subarray(0, firstNewline));
+          lines.shift();   // 本块第一行要到前一块才完整，避免把半截 JSON 当记录
+        }
+        for (let i = lines.length - 1; i >= 0; i--) {
+          const id = realUserId(lines[i]);
+          if (id) return id;
+        }
+        end = start;
+      }
+      return null;
     } finally { fs.closeSync(fd); }
-    const lines = data.split("\n");
-    // 窗口不是从文件头开始时，第一条多半是半截，丢掉
-    if (start > 0 && lines.length) lines.shift();
-    for (let i = lines.length - 1; i >= 0; i--) {
-      const ln = lines[i].trim();
-      if (!ln.startsWith("{")) continue;
-      let r; try { r = JSON.parse(ln); } catch { continue; }
-      if (r.type !== "user") continue;
-      const c = r.message?.content;
-      if (Array.isArray(c) && c.some((b) => b && b.type === "tool_result")) continue;   // 工具回执，不是新的一轮
-      const id = r.uuid || r.timestamp;
-      if (id) return String(id);
-    }
-    return null;
   } catch { return null; }
 }
 
@@ -152,11 +175,13 @@ export function noteCall({ dir, turnId, name, input, now = Date.now() }) {
   const key = repeatKey(name, input);
   if (!key) return "";
   const file = stateFile(dir, turnId);
+  const fresh = !fs.existsSync(file);
   const st = readState(file);
   const counts = st.counts;
   counts[key] = (+counts[key] || 0) + 1;
-  writeState(file, counts, now);
-  if (counts[key] % 100 === 0) sweep(dir, now);
+  const wrote = writeState(file, counts, now);
+  // 每个新轮次只调一次也要触发清理；同一 key 满 100 次的老低频兜底保留。
+  if (wrote && (fresh || counts[key] % 100 === 0)) sweep(dir, now, file);
   if (counts[key] < REPEAT_LIMIT) return "";
   return reminder(key, counts[key]);
 }
