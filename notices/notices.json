@@ -1,7 +1,20 @@
 {
  "v": 1,
- "updated": "2026-11-23T15:32:17.882Z",
+ "updated": "2026-12-11T11:26:13.155Z",
  "notices": [
+  {
+   "id": "20261211-v085-reinstall",
+   "level": "warn",
+   "from": "2026-12-11",
+   "title": {
+    "zh": "v0.8.5 旧包覆盖安装说明",
+    "en": "Reinstalling the updated v0.8.5 package"
+   },
+   "body": {
+    "zh": "很抱歉还得发个通知打扰，多有冒犯，还请见谅。\n早先发布的v0.8.5旧包有一处小问题，ai发版发现之后直接越权发v0.8.6被我紧急叫停然后撤回了两版旧包，这一系列乌龙带来的使用上的问题希望各位谅解。\n第一次下载的用户不受影响，但已经下载了旧包的，建议前往官网cccodroid.net和github仓库下载页下载v0.8.5新包覆盖安装。\n感谢各位的理解与支持！",
+    "en": "Sorry to send another notice and disturb you; I hope you’ll excuse the interruption.\nA minor issue was found in the earlier v0.8.5 package. After discovering it during the release process, the AI overstepped its authority and published v0.8.6 directly. I stopped it immediately and withdrew both old packages. Please accept my apologies for the inconvenience caused by this series of mishaps.\nUsers downloading for the first time are unaffected. If you already downloaded an old package, please go to the official website, cccodroid.net, or the GitHub repository’s Releases page and download the new v0.8.5 package to install over it.\nThank you for your understanding and support!"
+   }
+  },
   {
    "id": "20261123-v0720-manual",
    "level": "warn",
