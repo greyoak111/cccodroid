@@ -484,17 +484,23 @@ test("撤销删消息：等长、同 mtime 的原子替换也不能被旧备份�
   const s = makeSession();
   const del = ops.deleteMessage(s.sid, s.q, 0, "user");
   assert.equal(del.ok, true);
-  const before = fs.statSync(s.file), oldIno = fs.lstatSync(s.file, { bigint: true }).ino;
+  const before = fs.statSync(s.file), beforeNs = fs.statSync(s.file, { bigint: true }).mtimeNs;
+  const oldIno = fs.lstatSync(s.file, { bigint: true }).ino;
   const current = fs.readFileSync(s.file, "utf8");
   const replacement = current.replace("回答", "新答");
   assert.equal(Buffer.byteLength(replacement), Buffer.byteLength(current), "夹具必须等长");
   const tmp = s.file + ".atomic-replacement";
   fs.writeFileSync(tmp, replacement);
-  fs.utimesSync(tmp, before.atimeMs / 1000, before.mtimeMs / 1000);
+  // 生产守卫比较 mtimeNs。mtimeMs / 1000 再交给 utimes 会经过两次浮点舍入，Linux CI 上可能差几百纳秒；
+  // 用 @秒.九位纳秒精确落盘，不能把生产断言放宽成容差。
+  const sec = beforeNs / 1000000000n, ns = String(beforeNs % 1000000000n).padStart(9, "0");
+  const touch = spawnSync("touch", ["-m", "-d", `@${sec}.${ns}`, tmp], { encoding: "utf8" });
+  assert.equal(touch.status, 0, `夹具必须精确设置 mtimeNs：${touch.error || touch.stderr}`);
   fs.renameSync(tmp, s.file);
   const after = fs.statSync(s.file);
   assert.equal(after.size, before.size);
   assert.equal(after.mtimeMs, before.mtimeMs, "夹具必须保持 mtime");
+  assert.equal(fs.statSync(s.file, { bigint: true }).mtimeNs, beforeNs, "夹具必须保持纳秒 mtime");
   assert.notEqual(fs.lstatSync(s.file, { bigint: true }).ino, oldIno);
   const undo = ops.undoDelete(s.sid, del.undo);
   assert.equal(fs.readFileSync(s.file, "utf8"), replacement, "旧备份覆盖了原子替换后的新正文");

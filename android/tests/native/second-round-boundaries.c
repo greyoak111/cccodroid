@@ -1,4 +1,6 @@
 /* 第二轮 Android/C 边界回归。直接包含生产源，纯函数与真实 libc 互层都测；不创建/杀无关进程。 */
+/* 多个生产 .c 合进一个翻译单元时，必须在任何系统头之前开启 POSIX/GNU 接口。 */
+#define _GNU_SOURCE
 #define main seccomp_enosys_run_main
 #include "../../native/seccomp-enosys-run.c"
 #undef main
