@@ -218,3 +218,30 @@ test("explicit disable or pause is durable and re-enabling does not restore canc
     assert.deepEqual(scheduled(), []);
   `);
 });
+
+test("a queued occurrence skipped at start has already handed off and never replays", (t) => {
+  const f = scheduleFixture(t), occurrence = { taskId: "guard-budget", at: AT };
+  f.put(DB, db([task("guard-budget", { nextAt: NOW + 86_400_000, busy: "run", missed: "run" })], { pending: [occurrence] }));
+  f.put(LOG, []);
+  f.boot(`
+    fillSlots(); S.tick(AT); await defer();
+    assert.equal(scheduled('guard-budget').length, 1, '真实 fireNow 已把这次计划交给队列');
+    assert.deepEqual(get(DB).pending, [], 'enqueue 的 commitHandoff 已在起跑守卫之前销账');
+    RUNS.clear();
+    S.DB.dailyBudget = 1; S.DB.spent['2026-11-20'] = 2;
+    Q.pump();
+    assert.equal(scheduled().length, 0);
+    assert.deepEqual(get(DB).pending, []);
+    const runs = get(LOG).filter((r) => r.taskId === 'guard-budget');
+    if (runs.length !== 1) throw new Error("FIRST " + JSON.stringify({ runs, db: get(DB), queue: scheduled() }));
+    assert.equal(runs[0].st, 'skip');
+  `);
+  f.boot(`
+    Q.recoverRunMark(); fillSlots(); S.tick();
+    assert.deepEqual(get(DB).pending, []);
+    assert.equal(scheduled().length, 0);
+    assert.equal(S.running().some((r) => r.taskId === 'guard-budget'), false);
+    const runs = get(LOG).filter((r) => r.taskId === 'guard-budget');
+    if (runs.length !== 1) throw new Error("REPLAY " + JSON.stringify({ runs, db: get(DB), queue: scheduled() }));
+  `);
+});

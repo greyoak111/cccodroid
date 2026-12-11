@@ -141,7 +141,7 @@
                 <button id="btn-sess-select" class="btn ghost sm" data-i18n>选择</button>
                 <button id="btn-sess-import" class="btn ghost sm" data-i18n>导入</button>
                 <button id="btn-sess-trash" class="btn ghost sm" data-i18n>回收站</button>
-                <input id="sess-import-file" type="file" accept=".zip,application/zip" hidden>
+                <input id="sess-import-file" type="file" accept=".zip,application/zip" data-web-file hidden>
       </div>
       <div id="sess-bar" class="row-actions sess-bar hidden"></div>
       <div id="session-list" class="list"></div>
@@ -308,7 +308,7 @@
       </details>
       <details class="field ext-sec hidden" id="custom-field" data-sec="custom" data-short="自定义" open><summary><span class="sec-ico"><svg viewBox="0 0 24 24"><path d="M14.7 6.3a4 4 0 0 0-5.4 5.4L3 18l3 3 6.3-6.3a4 4 0 0 0 5.4-5.4l-2.5 2.5-2.5-.5-.5-2.5z"/></svg></span><span data-i18n>自定义组件</span> <span id="custom-count" class="pill"></span></summary>
         <div class="tiny" data-i18n>市场里没有的，可以自己导入 Linux arm64 程序：单个程序，或 .tar.gz / .zip 压缩包。会自动补缺的库、生成命令，Claude 和终端里都能直接用。</div>
-        <div class="it-acts"><button class="btn sm" id="custom-pick" data-i18n>导入程序…</button><input type="file" id="custom-file" class="hidden"></div>
+        <div class="it-acts"><button class="btn sm" id="custom-pick" data-i18n>导入程序…</button><input type="file" id="custom-file" class="hidden" data-web-file></div>
         <div class="cu-row"><input id="custom-path" data-i18n-attr="placeholder" placeholder="或者填本机路径，如 /sdcard/Download/foo.tar.gz" spellcheck="false" autocapitalize="off"><button class="btn ghost sm" id="custom-path-go" data-i18n>分析</button></div>
         <div id="custom-wiz"></div>
         <div id="custom-list" class="list"></div>
@@ -343,7 +343,7 @@
         <div id="ext-skills" class="list"></div>
         <div class="row-actions">
           <button id="ext-s-import" class="btn sm ghost" data-i18n>从 zip 安装技能</button>
-          <input id="ext-s-file" type="file" multiple hidden>
+          <input id="ext-s-file" type="file" multiple data-web-file hidden>
         </div>
         <details class="ext-more" id="ext-s-catbox"><summary data-i18n>官方技能（anthropics/skills）</summary>
           <div class="tiny" data-i18n>Anthropic 官方的技能仓库，装进 ~/.claude/skills；删除在上面的列表里。各个技能的许可证不同，装前可以点链接看一眼。</div>
@@ -438,7 +438,7 @@
               <button type="button" id="prof-av" class="acct-av prof-av" data-i18n-attr="title" title="换头像"></button>
               <input id="prof-name" maxlength="24" autocomplete="off" placeholder="昵称" data-i18n-attr="placeholder">
               <button type="button" id="prof-reset" class="btn sm ghost" data-i18n>还原</button>
-              <input type="file" id="prof-file" accept="image/*" class="hidden">
+              <input type="file" id="prof-file" accept="image/*" class="hidden" data-web-file>
             </div>
           </div>
           <div class="srow">
@@ -504,7 +504,7 @@
             <div class="sl"><b data-i18n>导入的字体</b><p data-i18n>支持 ttf / otf / woff / woff2（≤ 40 MB，最多 10 个），导入后在上方「自选…」启用</p>
               <div id="uf-list" class="uf-list"></div></div>
             <div class="sc"><button type="button" id="uf-add" class="btn sm ghost" data-i18n>导入字体…</button>
-              <input type="file" id="uf-file" accept=".ttf,.otf,.woff,.woff2" class="hidden"></div>
+              <input type="file" id="uf-file" accept=".ttf,.otf,.woff,.woff2" class="hidden" data-web-file></div>
           </div>
           <div class="srow">
             <div class="sl"><b data-i18n>正文字号</b><p data-i18n>对话和输入框里的字</p></div>
@@ -917,6 +917,20 @@
             </div>
             <pre id="status-box" class="mono" data-i18n>读取中…</pre>
             <pre id="cli-out" class="mono hidden"></pre>
+          </div>
+          <div class="sblock">
+            <div class="srow head">
+              <div class="sl"><b data-i18n>应用私有数据整体备份</b><p class="clamp" data-i18n>包含工作区、会话、接口密钥、SSH、首选项、数据库与工具环境；缓存、PID 和 socket 除外。备份使用你另设的密码加密，导出和恢复都需要指纹或锁屏验证。</p></div>
+            </div>
+            <div class="srow sub">
+              <div class="sl"><b data-i18n>导出加密备份</b><p class="clamp" data-i18n>流式写入系统文件面板选择的位置，不在共享目录留下明文副本。忘记备份密码将无法恢复。</p></div>
+              <div class="sc"><button class="btn sm" id="btn-private-export" data-i18n>导出…</button></div>
+            </div>
+            <div class="srow sub">
+              <div class="sl"><b data-i18n>导入并恢复</b><p class="clamp" data-i18n>先完整解密、认证并在私有暂存区校验，再替换当前数据并重启应用；旧数据保留在 files/home/.ccapp-pre-restore。</p></div>
+              <div class="sc"><button class="btn sm danger" id="btn-private-import" data-i18n>导入…</button></div>
+            </div>
+            <div class="tiny" id="private-backup-state" role="status" aria-live="polite"></div>
           </div>
         </div>
   

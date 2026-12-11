@@ -1233,6 +1233,8 @@
       add,
       addThink(b) {
         if (disposed) { b.dispose?.(); return; }
+        // ThinkBlock 构造时会直接插进 body；工具却按帧合批。先摘下，统一由 draw 按 at 挂回，别让后到的思考先上屏。
+        b.el?.remove();
         const e = { block: b, box: null, at: entries.length }; entries.push(e);
         if (showing()) paint(TG_DRAW); else { mount(e); stash.appendChild(e.box); }
       },

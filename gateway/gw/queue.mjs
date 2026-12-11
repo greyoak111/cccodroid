@@ -566,6 +566,12 @@ function checkStartable(q, mutate = true) {
 export const END_HOOKS = [];
 export function endRun(run, fields = {}) {
   if (run.ended) return;
+  if (run.stopRequested) run.aborted = true;
+  // 所有收尾出口都不能丢未送达输入；正常 finish / forceEnd 已调用过时这里是空操作。
+  try { run.requeuePending?.(); } catch (e) { log("退回未送达消息失败: " + e.message); }
+  // finishSafe.catch、forceEnd fallback 等异常出口也保留完整回答和已发生成本的身份。
+  fields = { ...(run.retired ? { retired: true } : {}),
+    ...(run.sched && run.costSeen && fields.costRaw === undefined ? { costRaw: run.costSeen } : {}), ...fields };
   if (run.limitTimer) clearTimeout(run.limitTimer);
   flushPend(run);
   run.ended = true;
@@ -611,16 +617,19 @@ export function forceEnd(run) {
   return true;
 }
 
-export function abortRun(run, { hold = true, userStopped = false } = {}) {
+export function abortRun(run, { hold = true, userStopped = false, keepQueue = false } = {}) {
   if (!run || run.ended) return false;
   if (userStopped) run.userStopped = true;   // 起进程前可能同步收尾，必须先记下停止意图
+  if (keepQueue) run.keepQueue = true;        // 收尾退回 pendingInject 时也要知道：这不是用户点停止
   run.aborted = true;
   run.readyAbort?.abort();
   // 停止要和排队的消息严格隔开：此刻排着的一律挂起，不许这一轮一结束就自动发出去
   // （以前点停止反而是"立刻发下一条"）。用户点 ⚡ 才发；停止之后新发的消息不受影响，照常先跑
   // 并行时只挂起这个会话自己排着的，别的会话不受影响。
+  // keepQueue 只给定时任务的系统性限额：停当前轮，但排着的用户消息和未送达插话都应继续。
   // hold:false 只给「答完了、只剩后台任务、输入已关」的那种：用户要的是让排着的消息发出去，不是停对话
-  if (hold) holdLane(run); else run.retired = true;   // retired：这一轮的回答早就完整了，收尾别报成「已中断」
+  if (keepQueue) { /* 不 holdLane，也不 retired：当前轮仍按中断收尾 */ }
+  else if (hold) holdLane(run); else run.retired = true;   // retired：这一轮的回答早就完整了，收尾别报成「已中断」
   // 还没起进程（在等桥、拉模型清单、起端侧模型、核验程序…）：这些等待不全能中断，等它们回来才收尾的话，
   // 这段时间槽一直占着、界面一直「生成中」。现在就收尾；等待回来后 startRun 看到 aborted / ended 不再起进程（0.6.9 审计 200-7-07）
   if (!run.child && run.preSpawn) { log(`${runTag(run)} ⏹ 起进程前停止，立即收尾`); endRun(run, { durationMs: 0 }); return true; }

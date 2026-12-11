@@ -2600,573 +2600,594 @@
 2600	Bookmark tidak tersimpan: penyimpanan penuh atau tidak ada izin
 2601	Folder proyek tugas sudah tidak ada. Edit tugas dan pilih proyek atau folder lain
 2602	Sesi hasil percabangan tidak dapat ditulis ke disk: {err}
-2603	Tugas sekali jalan perlu tanggal
-2604	Waktu mulai harus 0–23 jam, 0–59 menit
-2605	Tanggal harus berformat YYYY-MM-DD
-2606	Waktu harus 0–23 jam, 0–59 menit
-2607	Pilih setidaknya satu hari (bilangan bulat 1–7)
-2608	Tanggal bulan harus 1–31 atau 「hari terakhir」
-2609	Interval harus bilangan bulat 1–24 jam
-2610	Gagal menyimpan: penyimpanan penuh atau tidak ada izin
-2611	Waktu selesai harus 0–23 jam, 0–59 menit
-2612	(Teks terlalu panjang; hanya menampilkan {n} karakter pertama)
-2613	Dalam mode aman, mode yang tidak bertanya tidak berlaku; sekarang «Tanya setiap kali»
-2614	Pengaturan tidak tersimpan; mode izin sebelumnya akan kembali setelah mulai ulang
-2615	Pesan asli terlalu panjang; hanya 65.000 karakter pertama yang dipulihkan
-2616	Sementara tidak dapat mengambil pemberitahuan keamanan
-2617	Mengambil pemberitahuan keamanan…
-2618	Host berubah, kunci lama telah dihapus; silakan isi ulang
-2619	Waktu reset sudah lewat; akan diperbarui setelah pesan berikutnya
-2620	Proyek dibuat; folder sudah berisi CLAUDE.md, jadi instruksi yang Anda isi tidak ditulis
-2621	Login resmi · sudah masuk
-2622	Login resmi · belum masuk
-2623	Login resmi · status masuk tidak dapat dipastikan
-2624	Login resmi · saat terakhir diperiksa sudah masuk
-2625	Login resmi · saat terakhir diperiksa belum masuk
-2626	Masuk ke akun Anda
-2627	Proses masuk masih berlangsung; tautan otorisasi akan terbuka begitu tersedia.
-2628	Hapus model «{id}»? File akan dihapus dari folder model.
-2629	Model «{id}» dihapus
-2630	{n} diimpor; lalu gagal: {msg}
-2631	Toolkit diperbarui; belum ada versi yang cocok
-2632	Toolkit diperbarui dan indeks komponen belum memiliki versi untuk toolkit saat ini. Perbarui toolkit dulu, atau ketuk «Periksa pembaruan» untuk memuat ulang indeks.
-2633	Garis pemadatan minimal 100k; disimpan sebagai 100k
-2634	Tidak bisa menulis catatan pemasangan (penyimpanan penuh atau tidak ada izin); pemasangan ini tidak dilanjutkan
-2635	Berkas sudah ditempatkan, tetapi catatan pemasangan gagal ditulis (penyimpanan penuh atau tidak ada izin). Silakan pasang ulang atau hapus
-2636	Tidak bisa menulis catatan komponen (penyimpanan penuh atau tidak ada izin); pemasangan ini tidak selesai
-2637	Endpoint mengembalikan {s}, tetapi formatnya tidak sesuai, jadi kunci tidak bisa dipastikan: {what}
-2638	(kosong)
-2639	Upstream melaporkan galat di akhir jawaban ({msg}); dianggap selesai. Jika jawaban belum lengkap, kirim “lanjutkan”.
-2640	Jalur “{ep}” yang dipilih untuk {name} sudah tidak ada. Pilih ulang jalur di Pengaturan dan masukkan kunci untuk jalur itu.
-2641	Alamat ini memakai http tanpa enkripsi: kunci dan percakapan dikirim ke mesin lain tanpa dienkripsi. Ganti ke https jika bisa.
-2642	Tugas terjadwal berjalan di gilirannya sendiri: dipindah ke depan dan dimulai begitu giliran saat ini selesai
-2643	Berhenti jika terlampaui dan dihitung gagal; hanya berlaku untuk API resmi
-2644	Rute diganti — kunci lama dihapus, silakan masukkan lagi
-2645	Gagal memuat riwayat: {msg} 
-2646	Selama pemasangan, {n} file bersama terhapus oleh pencopotan — silakan pasang ulang
-2647	Model di perangkat {model} yang disematkan ke sesi ini sudah tidak ada — pilih yang lain di panel model
-2648	Memeriksa file model di perangkat…
-2649	File model di perangkat telah diubah (checksum tidak cocok), jadi demi keamanan tidak dimuat: {file}
-2650	File model di perangkat bukan GGUF (mungkin telah diubah), jadi tidak dimuat: {file}
-2651	Waktu masuk habis (15 menit)
-2652	Proses masuk masih berjalan — halaman otorisasi akan terbuka setelah alamatnya diterima
-2653	Info unduhan modul ini tidak lengkap — perbarui Devkit dulu
-2654	Paket modul tidak memiliki daftar file (MANIFEST), jadi demi keamanan tidak dipasang
-2655	Daftar file paket modul berisi jalur yang tidak valid: {file}
-2656	Modul "{name}" belum menyelesaikan penyiapan awal ({err}); memasang ulang akan mencobanya lagi
-2657	Daftar proyek tidak dapat disimpan (penyimpanan penuh atau tidak dapat ditulis); perubahan ini akan hilang setelah dimulai ulang
-2658	{n} percakapan tidak dapat dipindahkan ke tempat sampah, jadi folder tidak dihapus: {why}
-2659	{n} file bersama yang dibutuhkan komponen "{id}" telah dihapus
-2660	Gateway dihentikan sistem sebelum proses ini selesai
-2661	waktu habis
-2662	tidak ada keluaran
-2663	Menjalankan swauji… (butuh satu-dua menit)
-2664	Terakhir {time}: {pass} lulus, {fail} gagal
-2665	diukur sebelum Devkit atau aplikasi diperbarui
-2666	Belum ada hasil swauji
-2667	Proses terakhir tidak menghasilkan apa pun: {why}
-2668	Pemeriksaan yang gagal
-2669	Sistem tidak mengizinkan aplikasi ini memulai layanan Work Island, jadi tidak ada yang ditampilkan.
-2670	Aplikasi Work Island tidak terdeteksi — pasang dulu, lalu ketuk Coba lagi.
-2671	Swauji perangkat
-2672	Ulangi swauji
-2673	Mingguan · {model}
-2674	Durasi
-2675	1 hari
-2676	Catatan sesi asli tidak bisa dihapus, jadi sesi tetap di tempat semula: {err}
-2677	Giliran ini tidak selesai: gateway dimulai ulang saat aplikasi diperbarui (dimulai {when}).
-2678	Giliran ini tidak selesai: gateway dihentikan atau dimulai ulang (dimulai {when}).
-2679	Folder kerja {dir} sudah tidak ada (dihapus, diganti nama, atau kartu penyimpanan dilepas), jadi giliran ini tidak dijalankan. Kembalikan foldernya, atau ubah path di pengaturan proyek, lalu kirim lagi.
-2680	Giliran ini terhenti sebelum dimulai (dikirim {when}).
-2681	Percakapan melebihi batas konteks model. Jalankan /compact lalu lanjutkan, atau mulai percakapan baru.
-2682	Endpoint menolak kunci: periksa di Pengaturan → Endpoint apakah API key sudah benar dan belum kedaluwarsa atau dinonaktifkan.
-2683	Saldo atau kuota akun habis: isi ulang atau cek kuota di konsol penyedia.
-2684	Terlalu banyak permintaan, atau batas penggunaan tercapai: tunggu sebentar lalu coba lagi.
-2685	Endpoint tidak menemukan model atau alamat ini: periksa nama model dan URL endpoint.
-2686	Penyedia mengalami galat atau kelebihan beban: coba lagi nanti. Jika terus terjadi, ganti model atau endpoint.
-2687	Tidak bisa menjangkau endpoint: periksa jaringan, atau apakah URL endpoint salah.
-2688	Buka ini di aplikasi cccodroid
-2689	Arsip berisi terlalu banyak berkas ({n}, maksimal {max}); tidak ada yang diimpor
-2690	Hanya {n} pertama yang ditampilkan; gunakan filter
-2691	Ekstrak pilihan ({n})
-2692	Kompres ({n})
-2693	Arsip: ketuk “Buka arsip” untuk melihat isinya, atau langsung ekstrak
-2694	Buka arsip
-2695	Ekstrak…
-2696	Setelah dinonaktifkan, Claude tidak melihatnya. File perintah tetap ada; bisa diaktifkan lagi kapan saja.
-2697	Hanya nama
-2698	Hanya saat kamu memanggilnya
-2699	Mode skill
-2700	Berlaku mulai giliran berikutnya
-2701	Nonaktif: Claude tidak akan terhubung. Pengaturannya disimpan; ketuk Aktifkan untuk menambahkannya lagi.
-2702	Nonaktifkan server MCP {name}? Pengaturannya disimpan dulu, jadi bisa diaktifkan lagi kapan saja.
-2703	Aktifkan server MCP {name}? Ini akan ditambahkan kembali: {target}
-2704	Hapus server MCP nonaktif {name}? Tidak bisa diaktifkan lagi dengan sekali ketuk.
-2705	~/.claude/settings.json bukan JSON yang valid. Perbaiki dulu
-2706	Hanya server MCP yang kamu tambahkan sendiri (cakupan pengguna) yang bisa dinonaktifkan
-2707	Daftar nonaktif tidak bisa ditulis
-2708	Tidak ada di daftar nonaktif
-2709	Komponen ini tidak terpasang
-2710	Modul ini tidak bisa dinonaktifkan
-2711	Kompres…
-2712	Encoding nama file
-2713	Jika nama rusak, coba encoding lain
-2714	{n} entri
-2715	Terenkripsi
-2716	Ekstrak semua…
-2717	Tutup arsip
-2718	Kembali ke arsip
-2719	Versi ini tidak menyertakan 7-Zip, jadi tidak bisa membuka arsip jenis ini
-2720	Tidak bisa membuka arsip: {msg}
-2721	{size} terkompresi
-2722	Tautan simbolik (tidak diekstrak)
-2723	Mengekstrak…
-2724	Kata sandi salah
-2725	Terlalu besar untuk pratinjau; ekstrak dulu
-2726	Ruang penyimpanan tidak cukup
-2727	Gagal mengekstrak: {msg}
-2728	Masukkan kata sandi
-2729	Kata sandi salah, coba lagi
-2730	OK
-2731	{n} item terpilih
-2732	Ekstrak {what}
-2733	Ekstrak ke
-2734	Folder saat ini
-2735	Kata sandi (kosongkan jika tidak terenkripsi)
-2736	File yang sudah ada dengan nama sama tidak ditimpa; yang baru diganti nama menjadi “nama (2)”. Tautan simbolik tidak diekstrak.
-2737	Ekstrak
-2738	Tulis path lengkap (diawali /)
-2739	Kompres “{name}”
-2740	Kompres {n} item
-2741	Nama arsip
-2742	Format
-2743	Tingkat kompresi
-2744	Simpan saja
-2745	Tercepat
-2746	Normal
-2747	Terkecil (lambat)
-2748	Kata sandi (opsional, zip / 7z)
-2749	Enkripsi juga nama file (7z)
-2750	Zip terenkripsi memakai AES-256, yang mungkin tidak bisa dibuka alat lama; jangan pakai kata sandi demi kompatibilitas. Folder kredensial seperti .ssh tidak dimasukkan.
-2751	Kompres
-2752	Tidak bisa mengekstrak atau mengompres ke lokasi ini
-2753	Versi ini tidak menyertakan 7-Zip
-2754	Arsip tidak bisa disimpan di dalam folder yang sedang dikompres
-2755	Mengekstrak
-2756	Mengompres
-2757	Diekstrak ke {path}
-2758	Dikompres menjadi {path}
-2759	Pilih
-2760	Prompt sistem tidak bisa ditulis ke file, jadi giliran ini tidak dimulai: {msg}
-2761	Kembalikan pengaturan awal
-2762	Dialog konfirmasi tidak muncul
-2763	Pasang ulang komponen ini (diunduh lagi)
-2764	Pasang ulang modul devkit ini (diunduh lagi)
-2765	Perbaiki devkit: unduh ulang versi ini dan pasang ulang; layanan dijeda 1–2 menit selama pemasangan
-2766	Pasang ulang Claude Code
-2767	Perbaiki semua
-2768	Perbaiki
-2769	Menunggu
-2770	Sedang berjalan…
-2771	Diserahkan ke aplikasi
-2772	Sedang memperbaiki. Menutup halaman ini tidak menghentikannya; setelah selesai akan diperiksa ulang otomatis:
-2773	Perbaikan selesai:
-2774	Pantau langkah yang diserahkan ke aplikasi di Pengaturan → Pembaruan, lalu ketuk “Periksa catatan” lagi setelah selesai.
-2775	Perbaikan selesai, {n} langkah gagal
-2776	Perbaikan selesai
-2777	Akan diperbaiki dengan urutan ini, lalu diperiksa ulang otomatis:
-2778	Perbaiki item ini:
-2779	Pemasangan ulang mengunduh dari internet; file, percakapan, dan pengaturan Anda tidak terpengaruh. Lanjutkan?
-2780	Indeks gagal verifikasi tanda tangan, jadi komponen tidak bisa dipasang
-2781	Versi di indeks ({v}) lebih lama dari yang terpasang ({now}); penurunan versi ditolak
-2782	Perbaikan atau pemeriksaan sedang berjalan; coba lagi setelah selesai
-2783	Tidak ada masalah yang bisa diperbaiki otomatis
-2784	Masih ada langkah yang berjalan di aplikasi:
-2785	Langkah yang diserahkan ke aplikasi masih berjalan; ketuk “Periksa catatan” setelah selesai
-2786	Browser bawaan
-2787	Paket yang diunduh pkg
-2788	Indeks silsilah
-2789	Memindai…
-2790	Aplikasi ini memakai {app}; sisa di perangkat {free}
-2791	Pemindaian terakhir: {when}
-2792	Belum pernah dipindai
-2793	{n} hari, sesuai setelan Anda
-2794	Disimpan selamanya
-2795	Pembersihan otomatis terakhir: {when}, membebaskan {size}
-2796	Belum ada pembersihan otomatis
-2797	Cache
-2798	Total {size}; diunduh atau dibangun ulang otomatis bila perlu
-2799	Sedang dipakai
-2800	Sesi berjalan
-2801	Tak berubah 7 hari
-2802	Terakhir diubah: {when}
-2803	Hapus yang dipilih
-2804	File sementara
-2805	Total {size}, {old} di antaranya tak berubah 7 hari. Termasuk keluaran perintah latar belakang dan folder sementara sisa pengujian dan build
-2806	{n} terbesar
-2807	Bersihkan yang lebih dari 7 hari
-2808	File sampingan Claude Code
-2809	Log debug, snapshot shell, log MCP, dan cadangan .claude.json: total {size}; {n} item ({auto}) bisa dibersihkan (lebih dari 30 hari; 5 cadangan terbaru disimpan)
-2810	{n} sesi, total {size}. Sesi tidak pernah dihapus otomatis; hapus dari daftar sesi, dan sesi masuk ke tempat sampah dulu
-2811	Data runtime komponen (~/.cccodroid)
-2812	{name} (dipasang dengan pkg)
-2813	Folder bersama /sdcard/cccodroid
-2814	Program dan file Anda
-2815	Hanya ukuran; tidak ada yang dihapus di sini
-2816	Tempat sampah sesi
-2817	{n} item, {size}; dikosongkan otomatis setelah 30 hari
-2818	Program sisa toolkit lama
-2819	Tinjau
-2820	Data runtime sisa komponen {id} yang dihapus
-2821	Statistik penggunaan
-2822	Tempat pembersihan lain
-2823	✓ Menghapus {n} item, membebaskan {size}
-2824	{n} item tidak dihapus (sedang dipakai atau di luar folder yang diizinkan)
-2825	Tidak ada yang dipilih
-2826	Hapus {n} item sementara yang dipilih? Tidak bisa dibatalkan.
-2827	Hapus data runtime sisa {id}? Saat dipasang ulang akan diunduh lagi.
-2828	✓ Dihapus
-2829	Penyimpanan
-2830	Ruang terpakai
-2831	Pindai
-2832	Penyimpanan sesi
-2833	Pembersihan otomatis
-2834	Hanya membersihkan cache, file sementara yang tak berubah 7 hari, dan file sampingan Claude Code yang lebih dari 30 hari. Sesi, file Anda, dan program tidak pernah dihapus otomatis
-2835	Daftar API
-2836	Tambah API
-2837	{n} model
-2838	Hapus ({n})
-2839	Hapus {what} secara permanen? Tindakan ini tidak dapat dibatalkan.
-2840	Folder akan dihapus beserta seluruh isinya.
-2841	{n} item dihapus
-2842	URL daftar model (opsional; jika kosong, /models dicari otomatis dari alamat API)
-2843	Status proses sebelumnya tidak dapat dipulihkan (catatan tidak terbaca atau formatnya salah), jadi giliran yang terputus dan pesan dalam antrean tidak akan muncul; berkas aslinya tetap disimpan.
-2844	Status proses tidak dapat disimpan (penyimpanan mungkin penuh atau tanpa izin). Jika aplikasi ditutup oleh sistem, giliran ini mungkin tidak dapat dipulihkan.
-2845	(Giliran sebelumnya tidak selesai dengan normal; balasan di atas mungkin tidak lengkap)
-2846	Sesi berhasil diimpor, tetapi judul kustom tidak dapat disimpan (penyimpanan mungkin penuh atau tidak ada izin). Judul asli akan tampil setelah mulai ulang
-2847	Daftar sesi tidak dapat dibaca ({msg}); ini bukan berarti tidak ada sesi. Periksa izin penyimpanan lalu segarkan.
-2848	Permintaan habis waktu: gateway tidak merespons ({n} dtk)
-2849	Gateway offline: {msg} · Ketuk untuk mencoba lagi
-2850	Giliran sebelumnya gagal di latar belakang: {msg}
-2851	Alamat mengembalikan {s}, tetapi isi responsnya terlalu besar (lebih dari 8 MB) untuk memastikan kunci valid
-2852	Giliran sebelumnya selesai, tetapi giliran berikutnya tidak mendapat hasil (terputus)
-2853	Direktori tidak ada: {dir}; memakai {cwd} sebagai gantinya
-2854	API mengembalikan error, bukan balasan normal:
-2855	Batas maksimum garis pemadatan adalah 1M; disimpan sebagai 1M
-2856	HONOR / Huawei dan sistem serupa membekukan Shizuku di latar belakang dan memperlambat aktivasi: di Pengelolaan aplikasi → Shizuku, aktifkan "Abaikan pengoptimalan baterai".
-2857	Pertama dicatat: {time}
-2858	Waktu tidak diketahui
-2859	Jendela konteks (opsional, jumlah token, 1k=1024; kosong = 200k)
-2860	Variabel lingkungan, opsional, dipisahkan koma (KEY=nilai)
-2861	Header, opsional, dipisahkan koma (Header: nilai), mis. Authorization: Bearer token-anda
-2862	Header
-2863	MCP jarak jauh memakai header: tulis {bad} dengan titik dua, mis. Authorization: Bearer token-anda
-2864	MCP jarak jauh tidak mendukung variabel lingkungan: tulis header sebagai Header: nilai, mis. Authorization: Bearer token-anda
-2865	Hapus dari konfigurasi
-2866	Header saat ini
-2867	Variabel lingkungan saat ini
-2868	Perubahan {name} tersimpan
-2869	Gagal mengedit: {msg}
-2870	Gagal menyimpan: {msg}; konfigurasi lama dipulihkan apa adanya
-2871	Gagal menyimpan: {msg}, dan konfigurasi lama tidak bisa dipulihkan — silakan periksa manual
-2872	Tidak bisa membuka editor: {msg}
-2873	Mengedit {name}: kosongkan = pertahankan nilai, ketuk × untuk hapus, isi untuk mengganti
-2874	Server MCP ini tidak ditemukan (konektor akun tidak bisa diedit)
-2875	Sudah ada server MCP dengan nama ini
-2876	stdio tidak menyimpan header: {names} akan dibuang. Lanjutkan?
-2877	Jika server ada di perangkat ini, isi http://127.0.0.1:port — IP LAN berubah saat jaringan berganti dan koneksi putus
-2878	Ini tampak seperti alamat LAN: jika server ada di perangkat ini, ganti ke http://127.0.0.1:port — IP LAN berubah dan koneksi putus
-2879	Gabungkan PDF
-2880	Ekstrak halaman
-2881	Pisahkan per halaman
-2882	Putar halaman
-2883	Kompres PDF
-2884	PDF ke gambar
-2885	Halaman tidak valid. Gunakan format 1-3,5 dan periksa jumlah halaman.
-2886	Pemrosesan PDF gagal: {code}
-2887	File yang dipilih bukan PDF
-2888	Pindah ke atas
-2889	Pindah ke bawah
-2890	Pilih PDF di panel file atau klik “Pilih PDF…”.
-2891	Alat PDF belum tersedia: {tools}. Instal “Kotak alat PDF” di Ekstensi → Komponen opsional.
-2892	Mengimpor PDF…
-2893	Memproses PDF…
-2894	Pemrosesan selesai
-2895	Kompresi tidak memperkecil ukuran. File asli tetap tersimpan.
-2896	Buka folder hasil
-2897	Koneksi terputus. Mencoba lagi…
-2898	Kotak alat PDF
-2899	File hanya diproses di perangkat ini. File asli tidak ditimpa.
-2900	Operasi
-2901	Buka komponen opsional
-2902	Tambah dari panel file
-2903	Pilih PDF…
-2904	Gabungkan hingga 20 PDF. Pilih satu PDF untuk operasi lain.
-2905	Halaman
-2906	Format: 1-3,5. Kosongkan untuk semua halaman.
-2907	Sudut rotasi
-2908	Kualitas kompresi
-2909	Buku elektronik (ebook)
-2910	File kecil (screen)
-2911	Cetak (printer)
-2912	Format gambar
-2913	Resolusi
-2914	Rendah (72 DPI)
-2915	Tinggi (150 DPI)
-2916	Maksimal 100 halaman per proses. Sisi panjang gambar dibatasi 2048 piksel.
-2917	Folder hasil (baru)
-2918	Mulai pemrosesan
-2919	Pilih maksimal 20 PDF dengan total 256 MB.
-2920	Jumlah halaman PDF tidak boleh melebihi 1000.
-2921	PDF tidak dapat diproses. Pastikan file tidak rusak dan tanpa kata sandi.
-2922	Waktu pemrosesan habis. Kurangi halaman lalu coba lagi.
-2923	Tugas PDF sedang berjalan. Coba lagi nanti.
-2924	Instal komponen kotak alat PDF, lalu buka kembali.
-2925	Masukkan folder hasil baru di lokasi yang dapat ditulis.
-2926	Hasil melebihi 512 MB. Kurangi halaman atau resolusi.
-2927	berkas
-2928	Cadangan dari pemasangan sebelumnya belum dipulihkan. Coba lagi, atau hapus lalu pasang ulang.
-2929	Pulau Kerja (Status Langsung)
-2930	Live Updates / Pulau Sistem (Android 16+)
-2931	Kapsul mengambang cadangan (tembus sentuhan, tampil di latar belakang)
-2932	Pratinjau 10 dtk
-2933	Izinkan Live Updates
-2934	Izinkan hamparan
-2935	Notifikasi aplikasi atau saluran Pulau Kerja dimatikan di pengaturan sistem.
-2936	Live Updates belum diizinkan untuk aplikasi ini; akan ditampilkan sebagai notifikasi progres biasa.
-2937	Kapsul mengambang aktif, tetapi izin tampil di atas aplikasi lain belum diberikan.
-2938	✓ Live Updates sistem siap
-2939	✓ Kapsul mengambang siap
-2940	Perangkat ini di bawah Android 16. Status memakai notifikasi progres, atau aktifkan kapsul mengambang.
-2941	Pratinjau 10 detik dimulai — buka layar utama atau lihat bilah status
-2942	Pratinjau gagal
-2943	Indeks
-2944	Nama file memori tidak valid
-2945	Memori tidak ditemukan
-2946	Hanya file memori biasa yang boleh dilihat
-2947	File memori terlalu besar (lebih dari 1 MB)
-2948	Memori hanya-baca dan tidak dapat diubah di sini
-2949	Buka Pengaturan dalam layar terbagi
-2950	Tidak diketahui
-2951	Jaga ADB nirkabel tetap aktif
-2952	Koneksi ADB lokal siap
-2953	Menyiapkan koneksi ADB lokal…
-2954	Android menggunakan port ADB lain.
-2955	Menunggu koneksi ADB lokal. Setelah ponsel dinyalakan ulang, aktifkan Shizuku melalui Wi-Fi terlebih dahulu.
-2956	Android belum mengizinkan ADB lokal. Periksa izin debug dan pasangkan ulang bila perlu.
-2957	ADB lokal untuk sementara tidak tersedia. Sistem akan mencoba lagi otomatis. Jika izin debug dicabut, Anda dapat memasangkan ulang.
-2958	Tidak bisa memastikan apakah perangkat sedang mengisi daya
-2959	Tidak bisa membaca level baterai saat ini
-2960	Menunggu tugas latar belakang
-2961	diam {d}
-2962	sisa {d}
-2963	Terima pengumuman pemeliharaan
-2964	Cadangan proksi pihak ketiga GitHub (gh-proxy.com)
-2965	Pemeriksaan pertama: konfigurasi global berikut berlaku di setiap giliran. Pastikan Anda sendiri yang menambahkannya (membatalkan akan mencadangkannya ke ~/.ccapp-userconf/quarantine).
-2966	Pilih Urungkan jika bukan Anda yang mengubahnya (memulihkan konfigurasi, menghentikan proses sisa, dan mengarantina file baru), atau Simpan jika perubahan Anda.
-2967	Pemeriksaan keamanan bermasalah. Tolak jika Anda ragu dengan tindakan ini.
-2968	Konfigurasi proyek menjalankan program lokal secara langsung. Pilih Jangan muat jika sumbernya tidak dikenal (chat tetap berjalan); setelah diizinkan, konfirmasi hanya diminta saat ada perubahan.
-2969	Jika bukan permintaan Anda, ini mungkin injeksi instruksi dari halaman web atau file—sebaiknya tolak. Mengizinkan tidak akan menanyakan lagi aksi serupa pada giliran ini.
-2970	Perubahan konfigurasi pengguna belum dikonfirmasi
-2971	Pemeriksaan keamanan gagal — konfirmasi manual
-2972	Akan mengubah file prompt atau aturan keamanan: {w}
-2973	Akan mengakses kunci atau kredensial login: {w}
-2974	Terputus, menyambung ulang… (generasi tetap berjalan)
-2975	Menganggur hampir 1 jam; memadatkan konteks otomatis untuk menghemat pemakaian berikutnya (dapat dimatikan di Pengaturan).
-2976	Menunggu konfirmasi
-2977	Perubahan baru
-2978	File konfigurasi diubah dari luar; dipulihkan ke pengaturan saat ini: 
-2979	File runtime diubah dari luar; proteksi pemulihan aktif: 
-2980	Chat baru menunggu konfirmasi · lihat “Chat belum disimpan” di bilah samping
-2981	Siap · {n} tugas latar berjalan
-2982	Siap · menyelesaikan tugas latar
-2983	Status {n} operasi tidak diketahui saat terputus ({list}). Periksa hasilnya sebelum melanjutkan.
-2984	Konfirmasi kedaluwarsa ({n} mnt tanpa respons); giliran tidak dimulai ({when}).
-2985	Progres sebelumnya tersimpan. Ketuk Lanjutkan untuk meneruskan dari titik henti.
-2986	Pesan terkirim — tidak perlu kirim ulang
-2987	Pengiriman belum terkonfirmasi: {msg}
-2988	Penyimpanan penuh, draf tidak tersimpan. Salin atau kirim sekarang.
-2989	Disimpan di /sdcard/cccodroid/models (Q4_K_M). Aktifkan di Pengaturan → Penyedia & model. RAM perangkat {ram} GB, disarankan 1–4B.
-2990	Copot komponen {name}? (File milik Anda tidak terpengaruh.)
-2991	Hapus juga cache runtime {size} milik {name} ({path})?
-2992	Ekspor dan bagikan paket diagnostik?\n\nBerisi: versi & perangkat, status toolkit & pemeriksaan mandiri, log terbaru yang telah disensor, catatan perbaikan, hasil koneksi jaringan.\nTidak berisi: kunci, kredensial, email, isi pesan, maupun riwayat sesi.
-2993	Mode lokal secara bawaan hanya mengaktifkan chat. Untuk menyesuaikan alat & parameter, edit {file} atau kirim perintah ini ke model cloud:
-2994	(status cache; gagal memuat ulang: {msg})
-2995	Atau jalankan perintah login langsung di terminal bawaan:
-2996	Jalur sebelumnya sudah dihapus. Pilih jalur baru dan masukkan ulang Key.
-2997	Sebaiknya atur batas pemakaian di konsol penyedia, dan segera ganti Key jika dicurigai bocor.
-2998	Jika sulit mengetik lewat panel notifikasi, buka Pengaturan secara layar belah terlebih dahulu lalu buka dialog kode penyandingan.
-2999	Membuka Pengaturan dalam layar belah…
-3000	ADB terhubung, menunggu otorisasi Shizuku.
-3001	Ringkasan bulan ini
-3002	Contoh templat (ganti dengan alamat layanan sebenarnya)
-3003	Pemanggilan pihak ketiga dikonfigurasi sendiri; penyedia dapat melihat Key, kode, dan percakapan Anda. Gunakan hanya layanan tepercaya.
-3004	Chat belum disimpan
-3005	Jalankan sekarang
-3006	Berjalan otomatis sesuai jadwal di direktori terpilih dan menyimpan hasilnya sebagai sesi. Aksi yang butuh konfirmasi otomatis ditolak; jadwal terlewat mengikuti kebijakan tiap tugas.
-3007	Melewati sisa tugas hari itu saat batas tercapai (hanya menghitung biaya API resmi; pemanggilan pihak ketiga tidak dihitung).
-3008	Tugas terjadwal nonaktif secara bawaan untuk langganan pribadi. Pastikan sesuai ketentuan layanan sebelum mengaktifkan (API Key bebas batas).
-3009	Dilewati kali ini
-3010	Menggunakan pemanggilan pihak ketiga: tidak masuk batas biaya, hanya dibatasi durasi sekali jalan.
-3011	Login dengan langganan pribadi: eksekusi terjadwal yang sering dapat memicu pembatasan akun; disarankan memakai API Key.
-3012	Kontribusi terjemahan, pengujian, dokumentasi, dan kode sangat terbuka — lihat panduan kontribusi di repositori.
-3013	Browser eksternal tidak dilindungi sandbox; skrip dapat membaca file sekitar dan mengakses layanan lokal. Lanjutkan hanya untuk halaman tepercaya.
-3014	File biner — tidak dapat dibuka sebagai teks.
-3015	Izinkan halaman ini mengakses internet?\n\nSaat online, skrip dapat mengirim keluar file hingga 3 tingkat folder di atasnya. Aktifkan hanya untuk halaman tepercaya.
-3016	File terlalu besar ({size}). Beralih ke Tata letak asli (PDF) atau buka dengan aplikasi eksternal.
-3017	Menginstal LibreOffice di latar belakang…
-3018	[Proses berhenti]
-3019	[Gagal mengirim, menyambung ulang gateway]
-3020	Lihat durasi per giliran & linimasa panggilan alat
-3021	Baru pertama? Ketuk “Cara membaca” di kanan atas
-3022	Ada pesan serupa di bawah yang belum tersimpan — tunggu giliran ini selesai sebelum menandai
-3023	Belum ada markah. Ketuk ikon markah di bawah pesan untuk menambahkan.
-3024	Halaman interaktif (HTML)
-3025	Memuat ulang antarmuka…
-3026	Versi aplikasi ini belum mendukung pemulihan otomatis; perbarui aplikasi atau mulai ulang gateway
-3027	Guliran macet? Tekan lama judul bilah atas ~0,6 dtk untuk memulihkan
-3028	Pemulihan otomatis berhenti; mengubah konfigurasi tidak membukanya. Jalankan diagnostik di bawah lalu atur ulang jumlah pemulihan.
-3029	Verifikasi bridge gagal dan pemulihan otomatis berhenti (menyimpan konfigurasi tidak menghapusnya); jalankan diagnostik terlebih dulu.
-3030	Bridge dinonaktifkan (menyimpan konfigurasi tidak mengaktifkannya). Aktifkan komponen di halaman Ekstensi terlebih dulu.
-3031	Komponen bridge tidak tersedia; periksa status instalasi (jumlah pemulihan tidak diatur ulang otomatis).
-3032	Perbarui komponen bridge terlebih dahulu sebelum digunakan.
-3033	Bridge belum siap; lihat diagnostik di bawah (sesi saat ini tetap sama dan menyimpan konfigurasi tidak mengatur ulang pemulihan).
-3034	Bridge sedang sibuk. Coba lagi sebentar lagi.
-3035	Pemeriksaan konsistensi konfigurasi gagal. Ikuti petunjuk di bawah dan jangan langsung menghapus direktori.
-3036	Gagal membaca konfigurasi bridge. Kembali ke Ekstensi lalu coba lagi.
-3037	Gunakan alamat HTTPS API tanpa kredensial, parameter kueri, atau fragmen.
-3038	Masukkan alamat Chat Completions — Responses API belum didukung.
-3039	Path tidak dapat dilengkapi otomatis; masukkan URL /chat/completions lengkap.
-3040	Mendukung beberapa endpoint kompatibel OpenAI; berlaku setelah disimpan.
-3041	Hanya membaca status lokal — tidak mengubah konfigurasi maupun menghubungi server.
-3042	Cadangkan konfigurasi bridge sebelum migrasi atau instal ulang (hanya endpoint, kunci, dan daftar model; tanpa riwayat chat).
-3043	Jangan bagikan file konfigurasi yang berisi kunci secara publik.
-3044	Masukkan URL API penyedia (bukan halaman login web).
-3045	Ambil daftar model otomatis (mengirim API Key ke layanan tersebut)
-3046	Ambil ulang
-3047	Cari atau ketik nama model
-3048	Setelah ditambahkan, atur jendela konteks dan model bawaan masing-masing.
-3049	Menggunakan ukuran jendela dari API atau bawaan 200.000 token; dapat diubah manual.
-3050	Percakapan, hasil alat, dan gambar akan dikirim ke layanan ini.
-3051	Inferensi belum diuji
-3052	Disinkronkan ke Pengaturan → Penyedia & model.
-3053	Sesi lain dapat memilihnya lewat chip model di bawah kolom input.
-3054	Periksa perbedaan konfigurasi lokal dan buat rencana sinkronisasi (pemeriksaan tidak mengubah apa pun).
-3055	Hanya menyinkronkan daftar model, model default, dan mode autentikasi; tidak menjalankan/menghentikan layanan atau mengubah kunci, file runtime, kunci pemulihan, atau sesi aktif (berlaku 60 dtk).
-3056	Konfirmasi sinkronisasi
-3057	Pastikan aplikasi dan komponen sudah versi terbaru; tunggu sesi aktif selesai sebelum memeriksa ulang.
-3058	Saat pemulihan otomatis berhenti atau verifikasi gagal, sinkronisasi catatan tidak membuka kunci pemulihan; periksa diagnostik dulu lalu perbarui atau instal ulang di Ekstensi tanpa menghapus folder runtime.
-3059	Saat melaporkan masalah, sertakan versi & kode diagnostik — jangan pernah lampirkan kunci atau konfigurasi lengkap.
-3060	Memeriksa ulang akan menghapus input yang belum disimpan di halaman ini. Lanjutkan?
-3061	Perbarui komponen bridge untuk menambah beberapa endpoint; konfigurasi tunggal saat ini tetap dapat dipakai.
-3062	Edit satu endpoint setiap kali; semua perubahan berlaku setelah mengetuk Simpan konfigurasi.
-3063	Centang untuk mengambil daftar otomatis, atau ketik langsung secara manual.
-3064	Hapus endpoint “{name}” beserta modelnya? (Berlaku setelah konfigurasi disimpan.)
-3065	Bridge sedang sibuk, coba lagi nanti.
-3066	Rencana perbaikan kedaluwarsa atau status berubah; periksa ulang.
-3067	Tidak ditemukan perbedaan yang dapat disinkronkan; jika masih bermasalah, buka panduan di bawah.
-3068	Tidak dapat sinkron otomatis pada status saat ini; ikuti panduan di bawah dan jangan hapus direktori.
-3069	Memeriksa item yang dapat disinkronkan…
-3070	{n} model dan metode autentikasi siap disinkronkan.
-3071	Rencana sinkronisasi siap — konfirmasi untuk menyimpan.
-3072	Sinkronkan catatan penyedia bridge?\n\nHanya memperbarui daftar model, model bawaan, dan autentikasi; URL & kunci tetap.
-3073	Menyinkronkan catatan penyedia…
-3074	Hasil sinkronisasi belum terkonfirmasi; periksa ulang status dan jangan kirim berulang.
-3075	Penyedia telah ditulis namun pemetaan belum selesai; periksa ulang status.
-3076	Catatan penyedia berhasil disinkronkan.
-3077	Alamat penyedia, autentikasi, atau catatan koneksi lokal tidak cocok dengan bridge.
-3078	Format atau isi daftar model tersimpan tidak sesuai.
-3079	Gagal membaca atau memvalidasi catatan pemetaan penyedia bridge.
-3080	Pendaftaran layanan lokal tidak cocok dengan catatan koneksi.
-3081	Penanda kepemilikan direktori runtime bawaan tidak cocok; periksa konfigurasi lama atau status folder.
-3082	Pemeriksaan keamanan komponen gagal (tanpa rincian item).
-3083	Konflik konfigurasi (komponen versi lama tidak merinci penyebab; mungkin terkait file runtime, kepemilikan, atau catatan penyedia).
-3084	Komponen belum tersedia
-3085	Bridge sibuk
-3086	Tidak dapat membaca status bridge
-3087	Konfigurasi telah ditulis, tetapi langkah berikutnya belum selesai; periksa ulang status terlebih dahulu.
-3088	Penyimpanan belum selesai; periksa petunjuk di atas.
-3089	Periksa versi aplikasi & komponen terlebih dahulu — jangan hapus atau ubah direktori runtime.
-3090	Alamat layanan berubah — isi ulang API Key (kunci lama tidak dikirim ke alamat baru).
-3091	Kunci tersimpan disembunyikan; kosongkan jika tidak diubah atau isi nilai baru untuk mengganti.
-3092	Menyimpan konfigurasi…
-3093	Menyimpan tidak memanggil model jarak jauh atau mengalihkan sesi saat ini (daftar model dimuat; inferensi chat belum diuji).
-3094	Masukkan bilangan bulat 1024–16777216 (mendukung 256k, 1m), atau kosongkan untuk nilai bawaan.
-3095	Masukkan nama model yang valid (tanpa koma atau baris baru).
-3096	Masukkan API Key yang valid untuk mengambil daftar otomatis.
-3097	Pengambilan dibatalkan — coba lagi atau ketik manual.
-3098	Menyiapkan pengambilan daftar model…
-3099	Masukkan ulang API Key lalu coba lagi.
-3100	Daftar model kosong — ketik nama secara manual atau coba lagi.
-3101	{count} model dimuat (maks. 500) — cari atau ketik manual.
-3102	Menyimpan…
-3103	Daftar dimuat, inferensi belum diuji
-3104	Bridge lokal siap
-3105	Pemulihan otomatis berhenti
-3106	Verifikasi bridge gagal
-3107	Bridge nonaktif
-3108	Konfigurasi disimpan; bridge belum siap
-3109	ID model bentrok, >200 karakter, atau total >100 model; sesuaikan sebelum menyimpan.
-3110	Simpan semua konfigurasi endpoint?\n\nPercakapan, hasil alat, dan gambar akan dikirim sesuai model ke:\n{origins}
-3111	Simpan konfigurasi endpoint ini?\n\nPercakapan, hasil alat, dan gambar akan dikirim ke {origin}.\n({verification})
-3112	Alamat API gagal divalidasi; periksa lalu coba lagi.
-3113	Masukkan ulang API Key (kunci lama tidak dapat dipakai untuk alamat baru).
-3114	Penyimpanan belum selesai; periksa status lokal lalu coba lagi.
-3115	Gagal memilih penyedia ini untuk sesi baru; coba lagi.
-3116	Konfigurasi bridge belum selesai; periksa kolom atau status komponen lalu coba lagi.
-3117	Konflik status pengiriman — silakan kirim ulang.
-3118	Koneksi upstream terputus lebih awal; balasan mungkin belum lengkap, kirim “Lanjutkan” untuk meneruskan.
-3119	Sela (tambahkan ke giliran saat ini)
-3120	↩ Pulihkan draf yang dihapus
-3121	Perubahan berlaku mulai pesan berikutnya.
-3122	Registri publik (tanpa tinjauan resmi); paket npm berjalan di perangkat ini — pastikan sumbernya sebelum menginstal.
-3123	Jalankan perintah otomatis pada momen tertentu (sebelum/sesudah alat, kirim pesan, selesai balas) untuk menahan aksi, menambah konteks, atau memformat.
-3124	Warna aksen tombol, tautan, dan pilihan (kontras menyesuaikan tema terang/gelap otomatis)
-3125	Sematkan di bilah atas, masukkan ke “⋯”, atau sembunyikan; seret pegangan kiri untuk mengurutkan
-3126	Mendukung ttf / otf / woff / woff2 (≤ 40 MB, maks. 10); aktifkan lewat “Kustom…” di atas setelah diimpor
-3127	Menyembunyikan penyedia dari menu model namun tetap menyimpan konfigurasi dan kunci
-3128	Buat judul sesi otomatis setelah balasan pertama (memakai sedikit token; dapat memilih model ringan)
-3129	Selalu minta konfirmasi saat membaca kredensial (.env / SSH / API Key), baca/ketuk layar, papan klip, atau berbagi keluar (termasuk saat Izinkan Semua) untuk mencegah prompt injection.
-3130	Khusus kanal resmi: memadatkan otomatis sesi >200rb token setelah menganggur ~54 mnt (sebelum cache kedaluwarsa) demi menghemat kuota & biaya.
-3131	Tampilkan progres & konfirmasi secara langsung di Notifikasi Langsung / Dynamic Island (Android 16+) atau kapsul mengambang; menutup 8 dtk setelah selesai.
-3132	Izinkan baca/tulis di luar ruang kerja lewat --add-dir sekaligus menjadi pintasan di penjelajah file.
-3133	Lewati sementara CLAUDE.md, skill, plugin, Hooks, dan MCP tanpa mengubah file lokal; matikan untuk memulihkan.
-3134	Jalankan beberapa sesi secara paralel (~ratusan MB RAM per sesi; 1 = berurutan).
-3135	Tangkap syscall baru yang diblokir Android agar biner statis seperti Go tidak crash (berlaku pada pesan berikutnya).
-3136	Otomatis sesuai paket: eksekusi langsung pada targetSdk 28, lewat pemuat sistem pada targetSdk 36 (perlu mulai ulang gateway).
-3137	Izinkan menghentikan aplikasi latar di luar daftar putih (perlu Shizuku)
-3138	Menghentikan aplikasi latar sebelum perintah berat (<code>cc-mem run -- cmd</code>); mempertahankan layar depan, layar belah, aplikasi ber-notifikasi tetap (proksi/musik), peluncur, IME, aksesibilitas, VPN, Shizuku, dan daftar putih.
-3139	Menyimpan sesi lokal selamanya kecuali dihapus manual ke Sampah (mengikuti cleanupPeriodDays jika diatur di settings.json).
-3140	Mengaktifkan USB debugging sistem dan mengalihkan adbd ke TCP 5555 (dapat dijangkau di LAN) agar Shizuku pulih saat Wi-Fi putus; saat dimatikan mencoba kembali ke USB, dan setelah mulai ulang perlu Wi-Fi sekali.
-3141	Lewati konfirmasi per perintah istimewa (risiko ditanggung sendiri): jalankan perintah Shizuku tanpa dialog selama batas waktu; perintah yang menyentuh aplikasi ini atau Shizuku tetap dicegat sebisa mungkin, namun tidak semua bentukbypass dapat tertangkap. Untuk satu sesi, centang pada kotak konfirmasi
-3142	targetSdk 28 paling kompatibel secara bawaan; otomatis beralih ke targetSdk 36 jika ditolak perangkat baru tanpa menghapus data.
-3143	Memperbarui Claude Code otomatis; memberi tahu usai unduhan versi aplikasi baru (atau instal saat menganggur lewat Shizuku); toolkit diunduh lewat Wi‑Fi untuk dipasang saat buka berikutnya.
-3144	Mengambil pemberitahuan pemeliharaan bertanda tangan tiap 3 jam (permintaan statis tanpa data perangkat); berhenti saat dimatikan.
-3145	Mati secara bawaan: mengunduh lewat proksi pihak ketiga hanya jika sumber resmi & mirror gagal (proksi melihat IP publik; hash & tanda tangan tetap diverifikasi).
-3146	Ekspor log tersensor & status lingkungan (tanpa kunci, email, dan isi chat) untuk pelacakan masalah atau lampiran Issue.
-3147	Ekspor paket diagnostik
-3148	Membuka halaman Issue baru berisi model perangkat, versi OS, dan hasil cek mandiri (tanpa log maupun chat).
-3149	Mereset konfigurasi pengguna, pengaturan aplikasi, dan file startup shell (dicadangkan ke ~/.ccapp-reset); sesi, ruang kerja, toolkit, dan kunci tetap disimpan.
-3150	Memeriksa kompiler, Python, Node, git, dll. lalu menyinkronkan statusnya ke Claude (otomatis diuji ulang usai pembaruan).
-3151	Gagal memuat antarmuka — ketuk untuk mencoba lagi
-3152	Menyimpan tidak memanggil model jarak jauh atau mengalihkan sesi saat ini.
-3153	Apa yang terjadi
-3154	API Key
-3155	Terlalu banyak file yang berubah; hanya menampilkan {n} item pertama
-3156	Diff terlalu panjang; hanya menampilkan bagian awal
-3157	Dokumen ini terlalu besar saat dibuka. Beralih ke "Tata letak asli" untuk pratinjau PDF, atau buka di aplikasi eksternal.
-3158	Sebagian direktori sesi sementara tidak dapat dibaca; marka buku terkait tetap dipertahankan.
-3159	Manifes paket komponen kosong
-3160	Entri manifes paket komponen tidak valid: {file}
-3161	Jenis file tidak terduga dalam paket komponen: {file}
-3162	Gagal menulis ~/.claude/settings.json
-3163	Gagal menyimpan status keterampilan
-3164	Folder ini dilindungi (root sistem/penyimpanan bersama atau berisi direktori privat aplikasi) dan tidak dapat dihapus
-3165	Pasang ulang komponen “{id}” di halaman Ekstensi
-3166	Gagal memeriksa konfigurasi tingkat pengguna, sehingga giliran ini tidak dimulai: {msg}
-3167	Sudah dalam antrean; melewati eksekusi duplikat ini
-3168	Tanggal berakhir tidak valid; tugas dinonaktifkan
-3169	Eksekusi sebelumnya masih berjalan; eksekusi duplikat ini dilewati
-3170	Tugas sekali jalan memerlukan tanggal kalender yang valid
-3171	Masukkan tanggal kalender yang valid dalam format YYYY-MM-DD
-3172	Masukkan tanggal berakhir yang valid
+2603	Waktu mulai harus 0–23 jam, 0–59 menit
+2604	Waktu harus 0–23 jam, 0–59 menit
+2605	Pilih setidaknya satu hari (bilangan bulat 1–7)
+2606	Tanggal bulan harus 1–31 atau 「hari terakhir」
+2607	Interval harus bilangan bulat 1–24 jam
+2608	Gagal menyimpan: penyimpanan penuh atau tidak ada izin
+2609	Waktu selesai harus 0–23 jam, 0–59 menit
+2610	(Teks terlalu panjang; hanya menampilkan {n} karakter pertama)
+2611	Dalam mode aman, mode yang tidak bertanya tidak berlaku; sekarang «Tanya setiap kali»
+2612	Pengaturan tidak tersimpan; mode izin sebelumnya akan kembali setelah mulai ulang
+2613	Pesan asli terlalu panjang; hanya 65.000 karakter pertama yang dipulihkan
+2614	Sementara tidak dapat mengambil pemberitahuan keamanan
+2615	Mengambil pemberitahuan keamanan…
+2616	Host berubah, kunci lama telah dihapus; silakan isi ulang
+2617	Waktu reset sudah lewat; akan diperbarui setelah pesan berikutnya
+2618	Proyek dibuat; folder sudah berisi CLAUDE.md, jadi instruksi yang Anda isi tidak ditulis
+2619	Login resmi · sudah masuk
+2620	Login resmi · belum masuk
+2621	Login resmi · status masuk tidak dapat dipastikan
+2622	Login resmi · saat terakhir diperiksa sudah masuk
+2623	Login resmi · saat terakhir diperiksa belum masuk
+2624	Masuk ke akun Anda
+2625	Proses masuk masih berlangsung; tautan otorisasi akan terbuka begitu tersedia.
+2626	Hapus model «{id}»? File akan dihapus dari folder model.
+2627	Model «{id}» dihapus
+2628	{n} diimpor; lalu gagal: {msg}
+2629	Toolkit diperbarui; belum ada versi yang cocok
+2630	Toolkit diperbarui dan indeks komponen belum memiliki versi untuk toolkit saat ini. Perbarui toolkit dulu, atau ketuk «Periksa pembaruan» untuk memuat ulang indeks.
+2631	Garis pemadatan minimal 100k; disimpan sebagai 100k
+2632	Tidak bisa menulis catatan pemasangan (penyimpanan penuh atau tidak ada izin); pemasangan ini tidak dilanjutkan
+2633	Berkas sudah ditempatkan, tetapi catatan pemasangan gagal ditulis (penyimpanan penuh atau tidak ada izin). Silakan pasang ulang atau hapus
+2634	Tidak bisa menulis catatan komponen (penyimpanan penuh atau tidak ada izin); pemasangan ini tidak selesai
+2635	Endpoint mengembalikan {s}, tetapi formatnya tidak sesuai, jadi kunci tidak bisa dipastikan: {what}
+2636	(kosong)
+2637	Upstream melaporkan galat di akhir jawaban ({msg}); dianggap selesai. Jika jawaban belum lengkap, kirim “lanjutkan”.
+2638	Jalur “{ep}” yang dipilih untuk {name} sudah tidak ada. Pilih ulang jalur di Pengaturan dan masukkan kunci untuk jalur itu.
+2639	Alamat ini memakai http tanpa enkripsi: kunci dan percakapan dikirim ke mesin lain tanpa dienkripsi. Ganti ke https jika bisa.
+2640	Tugas terjadwal berjalan di gilirannya sendiri: dipindah ke depan dan dimulai begitu giliran saat ini selesai
+2641	Berhenti jika terlampaui dan dihitung gagal; hanya berlaku untuk API resmi
+2642	Rute diganti — kunci lama dihapus, silakan masukkan lagi
+2643	Gagal memuat riwayat: {msg} 
+2644	Selama pemasangan, {n} file bersama terhapus oleh pencopotan — silakan pasang ulang
+2645	Model di perangkat {model} yang disematkan ke sesi ini sudah tidak ada — pilih yang lain di panel model
+2646	Memeriksa file model di perangkat…
+2647	File model di perangkat telah diubah (checksum tidak cocok), jadi demi keamanan tidak dimuat: {file}
+2648	File model di perangkat bukan GGUF (mungkin telah diubah), jadi tidak dimuat: {file}
+2649	Waktu masuk habis (15 menit)
+2650	Proses masuk masih berjalan — halaman otorisasi akan terbuka setelah alamatnya diterima
+2651	Info unduhan modul ini tidak lengkap — perbarui Devkit dulu
+2652	Paket modul tidak memiliki daftar file (MANIFEST), jadi demi keamanan tidak dipasang
+2653	Daftar file paket modul berisi jalur yang tidak valid: {file}
+2654	Modul "{name}" belum menyelesaikan penyiapan awal ({err}); memasang ulang akan mencobanya lagi
+2655	Daftar proyek tidak dapat disimpan (penyimpanan penuh atau tidak dapat ditulis); perubahan ini akan hilang setelah dimulai ulang
+2656	{n} percakapan tidak dapat dipindahkan ke tempat sampah, jadi folder tidak dihapus: {why}
+2657	{n} file bersama yang dibutuhkan komponen "{id}" telah dihapus
+2658	Gateway dihentikan sistem sebelum proses ini selesai
+2659	waktu habis
+2660	tidak ada keluaran
+2661	Menjalankan swauji… (butuh satu-dua menit)
+2662	Terakhir {time}: {pass} lulus, {fail} gagal
+2663	diukur sebelum Devkit atau aplikasi diperbarui
+2664	Belum ada hasil swauji
+2665	Proses terakhir tidak menghasilkan apa pun: {why}
+2666	Pemeriksaan yang gagal
+2667	Sistem tidak mengizinkan aplikasi ini memulai layanan Work Island, jadi tidak ada yang ditampilkan.
+2668	Aplikasi Work Island tidak terdeteksi — pasang dulu, lalu ketuk Coba lagi.
+2669	Swauji perangkat
+2670	Ulangi swauji
+2671	Mingguan · {model}
+2672	Durasi
+2673	1 hari
+2674	Catatan sesi asli tidak bisa dihapus, jadi sesi tetap di tempat semula: {err}
+2675	Giliran ini tidak selesai: gateway dimulai ulang saat aplikasi diperbarui (dimulai {when}).
+2676	Giliran ini tidak selesai: gateway dihentikan atau dimulai ulang (dimulai {when}).
+2677	Folder kerja {dir} sudah tidak ada (dihapus, diganti nama, atau kartu penyimpanan dilepas), jadi giliran ini tidak dijalankan. Kembalikan foldernya, atau ubah path di pengaturan proyek, lalu kirim lagi.
+2678	Giliran ini terhenti sebelum dimulai (dikirim {when}).
+2679	Percakapan melebihi batas konteks model. Jalankan /compact lalu lanjutkan, atau mulai percakapan baru.
+2680	Endpoint menolak kunci: periksa di Pengaturan → Endpoint apakah API key sudah benar dan belum kedaluwarsa atau dinonaktifkan.
+2681	Saldo atau kuota akun habis: isi ulang atau cek kuota di konsol penyedia.
+2682	Terlalu banyak permintaan, atau batas penggunaan tercapai: tunggu sebentar lalu coba lagi.
+2683	Endpoint tidak menemukan model atau alamat ini: periksa nama model dan URL endpoint.
+2684	Penyedia mengalami galat atau kelebihan beban: coba lagi nanti. Jika terus terjadi, ganti model atau endpoint.
+2685	Tidak bisa menjangkau endpoint: periksa jaringan, atau apakah URL endpoint salah.
+2686	Buka ini di aplikasi cccodroid
+2687	Arsip berisi terlalu banyak berkas ({n}, maksimal {max}); tidak ada yang diimpor
+2688	Hanya {n} pertama yang ditampilkan; gunakan filter
+2689	Ekstrak pilihan ({n})
+2690	Kompres ({n})
+2691	Arsip: ketuk “Buka arsip” untuk melihat isinya, atau langsung ekstrak
+2692	Buka arsip
+2693	Ekstrak…
+2694	Setelah dinonaktifkan, Claude tidak melihatnya. File perintah tetap ada; bisa diaktifkan lagi kapan saja.
+2695	Hanya nama
+2696	Hanya saat kamu memanggilnya
+2697	Mode skill
+2698	Berlaku mulai giliran berikutnya
+2699	Nonaktif: Claude tidak akan terhubung. Pengaturannya disimpan; ketuk Aktifkan untuk menambahkannya lagi.
+2700	Nonaktifkan server MCP {name}? Pengaturannya disimpan dulu, jadi bisa diaktifkan lagi kapan saja.
+2701	Aktifkan server MCP {name}? Ini akan ditambahkan kembali: {target}
+2702	Hapus server MCP nonaktif {name}? Tidak bisa diaktifkan lagi dengan sekali ketuk.
+2703	~/.claude/settings.json bukan JSON yang valid. Perbaiki dulu
+2704	Hanya server MCP yang kamu tambahkan sendiri (cakupan pengguna) yang bisa dinonaktifkan
+2705	Daftar nonaktif tidak bisa ditulis
+2706	Tidak ada di daftar nonaktif
+2707	Komponen ini tidak terpasang
+2708	Modul ini tidak bisa dinonaktifkan
+2709	Kompres…
+2710	Encoding nama file
+2711	Jika nama rusak, coba encoding lain
+2712	{n} entri
+2713	Terenkripsi
+2714	Ekstrak semua…
+2715	Tutup arsip
+2716	Kembali ke arsip
+2717	Versi ini tidak menyertakan 7-Zip, jadi tidak bisa membuka arsip jenis ini
+2718	Tidak bisa membuka arsip: {msg}
+2719	{size} terkompresi
+2720	Tautan simbolik (tidak diekstrak)
+2721	Mengekstrak…
+2722	Kata sandi salah
+2723	Terlalu besar untuk pratinjau; ekstrak dulu
+2724	Ruang penyimpanan tidak cukup
+2725	Gagal mengekstrak: {msg}
+2726	Masukkan kata sandi
+2727	Kata sandi salah, coba lagi
+2728	OK
+2729	{n} item terpilih
+2730	Ekstrak {what}
+2731	Ekstrak ke
+2732	Folder saat ini
+2733	Kata sandi (kosongkan jika tidak terenkripsi)
+2734	File yang sudah ada dengan nama sama tidak ditimpa; yang baru diganti nama menjadi “nama (2)”. Tautan simbolik tidak diekstrak.
+2735	Ekstrak
+2736	Tulis path lengkap (diawali /)
+2737	Kompres “{name}”
+2738	Kompres {n} item
+2739	Nama arsip
+2740	Format
+2741	Tingkat kompresi
+2742	Simpan saja
+2743	Tercepat
+2744	Normal
+2745	Terkecil (lambat)
+2746	Kata sandi (opsional, zip / 7z)
+2747	Enkripsi juga nama file (7z)
+2748	Zip terenkripsi memakai AES-256, yang mungkin tidak bisa dibuka alat lama; jangan pakai kata sandi demi kompatibilitas. Folder kredensial seperti .ssh tidak dimasukkan.
+2749	Kompres
+2750	Tidak bisa mengekstrak atau mengompres ke lokasi ini
+2751	Versi ini tidak menyertakan 7-Zip
+2752	Arsip tidak bisa disimpan di dalam folder yang sedang dikompres
+2753	Mengekstrak
+2754	Mengompres
+2755	Diekstrak ke {path}
+2756	Dikompres menjadi {path}
+2757	Pilih
+2758	Prompt sistem tidak bisa ditulis ke file, jadi giliran ini tidak dimulai: {msg}
+2759	Kembalikan pengaturan awal
+2760	Dialog konfirmasi tidak muncul
+2761	Pasang ulang komponen ini (diunduh lagi)
+2762	Pasang ulang modul devkit ini (diunduh lagi)
+2763	Perbaiki devkit: unduh ulang versi ini dan pasang ulang; layanan dijeda 1–2 menit selama pemasangan
+2764	Pasang ulang Claude Code
+2765	Perbaiki semua
+2766	Perbaiki
+2767	Menunggu
+2768	Sedang berjalan…
+2769	Diserahkan ke aplikasi
+2770	Sedang memperbaiki. Menutup halaman ini tidak menghentikannya; setelah selesai akan diperiksa ulang otomatis:
+2771	Perbaikan selesai:
+2772	Pantau langkah yang diserahkan ke aplikasi di Pengaturan → Pembaruan, lalu ketuk “Periksa catatan” lagi setelah selesai.
+2773	Perbaikan selesai, {n} langkah gagal
+2774	Perbaikan selesai
+2775	Akan diperbaiki dengan urutan ini, lalu diperiksa ulang otomatis:
+2776	Perbaiki item ini:
+2777	Pemasangan ulang mengunduh dari internet; file, percakapan, dan pengaturan Anda tidak terpengaruh. Lanjutkan?
+2778	Indeks gagal verifikasi tanda tangan, jadi komponen tidak bisa dipasang
+2779	Versi di indeks ({v}) lebih lama dari yang terpasang ({now}); penurunan versi ditolak
+2780	Perbaikan atau pemeriksaan sedang berjalan; coba lagi setelah selesai
+2781	Tidak ada masalah yang bisa diperbaiki otomatis
+2782	Masih ada langkah yang berjalan di aplikasi:
+2783	Langkah yang diserahkan ke aplikasi masih berjalan; ketuk “Periksa catatan” setelah selesai
+2784	Browser bawaan
+2785	Paket yang diunduh pkg
+2786	Indeks silsilah
+2787	Memindai…
+2788	Aplikasi ini memakai {app}; sisa di perangkat {free}
+2789	Pemindaian terakhir: {when}
+2790	Belum pernah dipindai
+2791	{n} hari, sesuai setelan Anda
+2792	Disimpan selamanya
+2793	Pembersihan otomatis terakhir: {when}, membebaskan {size}
+2794	Belum ada pembersihan otomatis
+2795	Cache
+2796	Total {size}; diunduh atau dibangun ulang otomatis bila perlu
+2797	Sedang dipakai
+2798	Sesi berjalan
+2799	Tak berubah 7 hari
+2800	Terakhir diubah: {when}
+2801	Hapus yang dipilih
+2802	File sementara
+2803	Total {size}, {old} di antaranya tak berubah 7 hari. Termasuk keluaran perintah latar belakang dan folder sementara sisa pengujian dan build
+2804	{n} terbesar
+2805	Bersihkan yang lebih dari 7 hari
+2806	File sampingan Claude Code
+2807	Log debug, snapshot shell, log MCP, dan cadangan .claude.json: total {size}; {n} item ({auto}) bisa dibersihkan (lebih dari 30 hari; 5 cadangan terbaru disimpan)
+2808	{n} sesi, total {size}. Sesi tidak pernah dihapus otomatis; hapus dari daftar sesi, dan sesi masuk ke tempat sampah dulu
+2809	Data runtime komponen (~/.cccodroid)
+2810	{name} (dipasang dengan pkg)
+2811	Folder bersama /sdcard/cccodroid
+2812	Program dan file Anda
+2813	Hanya ukuran; tidak ada yang dihapus di sini
+2814	Tempat sampah sesi
+2815	{n} item, {size}; dikosongkan otomatis setelah 30 hari
+2816	Program sisa toolkit lama
+2817	Tinjau
+2818	Data runtime sisa komponen {id} yang dihapus
+2819	Statistik penggunaan
+2820	Tempat pembersihan lain
+2821	✓ Menghapus {n} item, membebaskan {size}
+2822	{n} item tidak dihapus (sedang dipakai atau di luar folder yang diizinkan)
+2823	Tidak ada yang dipilih
+2824	Hapus {n} item sementara yang dipilih? Tidak bisa dibatalkan.
+2825	Hapus data runtime sisa {id}? Saat dipasang ulang akan diunduh lagi.
+2826	✓ Dihapus
+2827	Penyimpanan
+2828	Ruang terpakai
+2829	Pindai
+2830	Penyimpanan sesi
+2831	Pembersihan otomatis
+2832	Hanya membersihkan cache, file sementara yang tak berubah 7 hari, dan file sampingan Claude Code yang lebih dari 30 hari. Sesi, file Anda, dan program tidak pernah dihapus otomatis
+2833	Daftar API
+2834	Tambah API
+2835	{n} model
+2836	Hapus ({n})
+2837	Hapus {what} secara permanen? Tindakan ini tidak dapat dibatalkan.
+2838	Folder akan dihapus beserta seluruh isinya.
+2839	{n} item dihapus
+2840	URL daftar model (opsional; jika kosong, /models dicari otomatis dari alamat API)
+2841	Status proses sebelumnya tidak dapat dipulihkan (catatan tidak terbaca atau formatnya salah), jadi giliran yang terputus dan pesan dalam antrean tidak akan muncul; berkas aslinya tetap disimpan.
+2842	Status proses tidak dapat disimpan (penyimpanan mungkin penuh atau tanpa izin). Jika aplikasi ditutup oleh sistem, giliran ini mungkin tidak dapat dipulihkan.
+2843	(Giliran sebelumnya tidak selesai dengan normal; balasan di atas mungkin tidak lengkap)
+2844	Sesi berhasil diimpor, tetapi judul kustom tidak dapat disimpan (penyimpanan mungkin penuh atau tidak ada izin). Judul asli akan tampil setelah mulai ulang
+2845	Daftar sesi tidak dapat dibaca ({msg}); ini bukan berarti tidak ada sesi. Periksa izin penyimpanan lalu segarkan.
+2846	Permintaan habis waktu: gateway tidak merespons ({n} dtk)
+2847	Gateway offline: {msg} · Ketuk untuk mencoba lagi
+2848	Giliran sebelumnya gagal di latar belakang: {msg}
+2849	Alamat mengembalikan {s}, tetapi isi responsnya terlalu besar (lebih dari 8 MB) untuk memastikan kunci valid
+2850	Giliran sebelumnya selesai, tetapi giliran berikutnya tidak mendapat hasil (terputus)
+2851	Direktori tidak ada: {dir}; memakai {cwd} sebagai gantinya
+2852	API mengembalikan error, bukan balasan normal:
+2853	Batas maksimum garis pemadatan adalah 1M; disimpan sebagai 1M
+2854	HONOR / Huawei dan sistem serupa membekukan Shizuku di latar belakang dan memperlambat aktivasi: di Pengelolaan aplikasi → Shizuku, aktifkan "Abaikan pengoptimalan baterai".
+2855	Pertama dicatat: {time}
+2856	Waktu tidak diketahui
+2857	Jendela konteks (opsional, jumlah token, 1k=1024; kosong = 200k)
+2858	Variabel lingkungan, opsional, dipisahkan koma (KEY=nilai)
+2859	Header, opsional, dipisahkan koma (Header: nilai), mis. Authorization: Bearer token-anda
+2860	Header
+2861	MCP jarak jauh memakai header: tulis {bad} dengan titik dua, mis. Authorization: Bearer token-anda
+2862	MCP jarak jauh tidak mendukung variabel lingkungan: tulis header sebagai Header: nilai, mis. Authorization: Bearer token-anda
+2863	Hapus dari konfigurasi
+2864	Header saat ini
+2865	Variabel lingkungan saat ini
+2866	Perubahan {name} tersimpan
+2867	Gagal mengedit: {msg}
+2868	Gagal menyimpan: {msg}; konfigurasi lama dipulihkan apa adanya
+2869	Gagal menyimpan: {msg}, dan konfigurasi lama tidak bisa dipulihkan — silakan periksa manual
+2870	Tidak bisa membuka editor: {msg}
+2871	Mengedit {name}: kosongkan = pertahankan nilai, ketuk × untuk hapus, isi untuk mengganti
+2872	Server MCP ini tidak ditemukan (konektor akun tidak bisa diedit)
+2873	Sudah ada server MCP dengan nama ini
+2874	stdio tidak menyimpan header: {names} akan dibuang. Lanjutkan?
+2875	Jika server ada di perangkat ini, isi http://127.0.0.1:port — IP LAN berubah saat jaringan berganti dan koneksi putus
+2876	Ini tampak seperti alamat LAN: jika server ada di perangkat ini, ganti ke http://127.0.0.1:port — IP LAN berubah dan koneksi putus
+2877	Gabungkan PDF
+2878	Ekstrak halaman
+2879	Pisahkan per halaman
+2880	Putar halaman
+2881	Kompres PDF
+2882	PDF ke gambar
+2883	Halaman tidak valid. Gunakan format 1-3,5 dan periksa jumlah halaman.
+2884	Pemrosesan PDF gagal: {code}
+2885	File yang dipilih bukan PDF
+2886	Pindah ke atas
+2887	Pindah ke bawah
+2888	Pilih PDF di panel file atau klik “Pilih PDF…”.
+2889	Alat PDF belum tersedia: {tools}. Instal “Kotak alat PDF” di Ekstensi → Komponen opsional.
+2890	Mengimpor PDF…
+2891	Memproses PDF…
+2892	Pemrosesan selesai
+2893	Kompresi tidak memperkecil ukuran. File asli tetap tersimpan.
+2894	Buka folder hasil
+2895	Koneksi terputus. Mencoba lagi…
+2896	Kotak alat PDF
+2897	File hanya diproses di perangkat ini. File asli tidak ditimpa.
+2898	Operasi
+2899	Buka komponen opsional
+2900	Tambah dari panel file
+2901	Pilih PDF…
+2902	Gabungkan hingga 20 PDF. Pilih satu PDF untuk operasi lain.
+2903	Halaman
+2904	Format: 1-3,5. Kosongkan untuk semua halaman.
+2905	Sudut rotasi
+2906	Kualitas kompresi
+2907	Buku elektronik (ebook)
+2908	File kecil (screen)
+2909	Cetak (printer)
+2910	Format gambar
+2911	Resolusi
+2912	Rendah (72 DPI)
+2913	Tinggi (150 DPI)
+2914	Maksimal 100 halaman per proses. Sisi panjang gambar dibatasi 2048 piksel.
+2915	Folder hasil (baru)
+2916	Mulai pemrosesan
+2917	Pilih maksimal 20 PDF dengan total 256 MB.
+2918	Jumlah halaman PDF tidak boleh melebihi 1000.
+2919	PDF tidak dapat diproses. Pastikan file tidak rusak dan tanpa kata sandi.
+2920	Waktu pemrosesan habis. Kurangi halaman lalu coba lagi.
+2921	Tugas PDF sedang berjalan. Coba lagi nanti.
+2922	Instal komponen kotak alat PDF, lalu buka kembali.
+2923	Masukkan folder hasil baru di lokasi yang dapat ditulis.
+2924	Hasil melebihi 512 MB. Kurangi halaman atau resolusi.
+2925	berkas
+2926	Cadangan dari pemasangan sebelumnya belum dipulihkan. Coba lagi, atau hapus lalu pasang ulang.
+2927	Pulau Kerja (Status Langsung)
+2928	Live Updates / Pulau Sistem (Android 16+)
+2929	Kapsul mengambang cadangan (tembus sentuhan, tampil di latar belakang)
+2930	Pratinjau 10 dtk
+2931	Izinkan Live Updates
+2932	Izinkan hamparan
+2933	Notifikasi aplikasi atau saluran Pulau Kerja dimatikan di pengaturan sistem.
+2934	Live Updates belum diizinkan untuk aplikasi ini; akan ditampilkan sebagai notifikasi progres biasa.
+2935	Kapsul mengambang aktif, tetapi izin tampil di atas aplikasi lain belum diberikan.
+2936	✓ Live Updates sistem siap
+2937	✓ Kapsul mengambang siap
+2938	Perangkat ini di bawah Android 16. Status memakai notifikasi progres, atau aktifkan kapsul mengambang.
+2939	Pratinjau 10 detik dimulai — buka layar utama atau lihat bilah status
+2940	Pratinjau gagal
+2941	Indeks
+2942	Nama file memori tidak valid
+2943	Memori tidak ditemukan
+2944	Hanya file memori biasa yang boleh dilihat
+2945	File memori terlalu besar (lebih dari 1 MB)
+2946	Memori hanya-baca dan tidak dapat diubah di sini
+2947	Buka Pengaturan dalam layar terbagi
+2948	Tidak diketahui
+2949	Jaga ADB nirkabel tetap aktif
+2950	Koneksi ADB lokal siap
+2951	Menyiapkan koneksi ADB lokal…
+2952	Android menggunakan port ADB lain.
+2953	Menunggu koneksi ADB lokal. Setelah ponsel dinyalakan ulang, aktifkan Shizuku melalui Wi-Fi terlebih dahulu.
+2954	Android belum mengizinkan ADB lokal. Periksa izin debug dan pasangkan ulang bila perlu.
+2955	ADB lokal untuk sementara tidak tersedia. Sistem akan mencoba lagi otomatis. Jika izin debug dicabut, Anda dapat memasangkan ulang.
+2956	Tidak bisa memastikan apakah perangkat sedang mengisi daya
+2957	Tidak bisa membaca level baterai saat ini
+2958	Menunggu tugas latar belakang
+2959	diam {d}
+2960	sisa {d}
+2961	Terima pengumuman pemeliharaan
+2962	Cadangan proksi pihak ketiga GitHub (gh-proxy.com)
+2963	Pemeriksaan pertama: konfigurasi global berikut berlaku di setiap giliran. Pastikan Anda sendiri yang menambahkannya (membatalkan akan mencadangkannya ke ~/.ccapp-userconf/quarantine).
+2964	Pilih Urungkan jika bukan Anda yang mengubahnya (memulihkan konfigurasi, menghentikan proses sisa, dan mengarantina file baru), atau Simpan jika perubahan Anda.
+2965	Pemeriksaan keamanan bermasalah. Tolak jika Anda ragu dengan tindakan ini.
+2966	Konfigurasi proyek menjalankan program lokal secara langsung. Pilih Jangan muat jika sumbernya tidak dikenal (chat tetap berjalan); setelah diizinkan, konfirmasi hanya diminta saat ada perubahan.
+2967	Jika bukan permintaan Anda, ini mungkin injeksi instruksi dari halaman web atau file—sebaiknya tolak. Mengizinkan tidak akan menanyakan lagi aksi serupa pada giliran ini.
+2968	Perubahan konfigurasi pengguna belum dikonfirmasi
+2969	Pemeriksaan keamanan gagal — konfirmasi manual
+2970	Akan mengubah file prompt atau aturan keamanan: {w}
+2971	Akan mengakses kunci atau kredensial login: {w}
+2972	Terputus, menyambung ulang… (generasi tetap berjalan)
+2973	Menganggur hampir 1 jam; memadatkan konteks otomatis untuk menghemat pemakaian berikutnya (dapat dimatikan di Pengaturan).
+2974	Menunggu konfirmasi
+2975	Perubahan baru
+2976	File konfigurasi diubah dari luar; dipulihkan ke pengaturan saat ini: 
+2977	File runtime diubah dari luar; proteksi pemulihan aktif: 
+2978	Chat baru menunggu konfirmasi · lihat “Chat belum disimpan” di bilah samping
+2979	Siap · {n} tugas latar berjalan
+2980	Siap · menyelesaikan tugas latar
+2981	Status {n} operasi tidak diketahui saat terputus ({list}). Periksa hasilnya sebelum melanjutkan.
+2982	Konfirmasi kedaluwarsa ({n} mnt tanpa respons); giliran tidak dimulai ({when}).
+2983	Progres sebelumnya tersimpan. Ketuk Lanjutkan untuk meneruskan dari titik henti.
+2984	Pesan terkirim — tidak perlu kirim ulang
+2985	Pengiriman belum terkonfirmasi: {msg}
+2986	Penyimpanan penuh, draf tidak tersimpan. Salin atau kirim sekarang.
+2987	Disimpan di /sdcard/cccodroid/models (Q4_K_M). Aktifkan di Pengaturan → Penyedia & model. RAM perangkat {ram} GB, disarankan 1–4B.
+2988	Copot komponen {name}? (File milik Anda tidak terpengaruh.)
+2989	Hapus juga cache runtime {size} milik {name} ({path})?
+2990	Ekspor dan bagikan paket diagnostik?\n\nBerisi: versi & perangkat, status toolkit & pemeriksaan mandiri, log terbaru yang telah disensor, catatan perbaikan, hasil koneksi jaringan.\nTidak berisi: kunci, kredensial, email, isi pesan, maupun riwayat sesi.
+2991	Mode lokal secara bawaan hanya mengaktifkan chat. Untuk menyesuaikan alat & parameter, edit {file} atau kirim perintah ini ke model cloud:
+2992	(status cache; gagal memuat ulang: {msg})
+2993	Atau jalankan perintah login langsung di terminal bawaan:
+2994	Jalur sebelumnya sudah dihapus. Pilih jalur baru dan masukkan ulang Key.
+2995	Sebaiknya atur batas pemakaian di konsol penyedia, dan segera ganti Key jika dicurigai bocor.
+2996	Jika sulit mengetik lewat panel notifikasi, buka Pengaturan secara layar belah terlebih dahulu lalu buka dialog kode penyandingan.
+2997	Membuka Pengaturan dalam layar belah…
+2998	ADB terhubung, menunggu otorisasi Shizuku.
+2999	Ringkasan bulan ini
+3000	Contoh templat (ganti dengan alamat layanan sebenarnya)
+3001	Pemanggilan pihak ketiga dikonfigurasi sendiri; penyedia dapat melihat Key, kode, dan percakapan Anda. Gunakan hanya layanan tepercaya.
+3002	Chat belum disimpan
+3003	Jalankan sekarang
+3004	Berjalan otomatis sesuai jadwal di direktori terpilih dan menyimpan hasilnya sebagai sesi. Aksi yang butuh konfirmasi otomatis ditolak; jadwal terlewat mengikuti kebijakan tiap tugas.
+3005	Melewati sisa tugas hari itu saat batas tercapai (hanya menghitung biaya API resmi; pemanggilan pihak ketiga tidak dihitung).
+3006	Tugas terjadwal nonaktif secara bawaan untuk langganan pribadi. Pastikan sesuai ketentuan layanan sebelum mengaktifkan (API Key bebas batas).
+3007	Dilewati kali ini
+3008	Menggunakan pemanggilan pihak ketiga: tidak masuk batas biaya, hanya dibatasi durasi sekali jalan.
+3009	Login dengan langganan pribadi: eksekusi terjadwal yang sering dapat memicu pembatasan akun; disarankan memakai API Key.
+3010	Kontribusi terjemahan, pengujian, dokumentasi, dan kode sangat terbuka — lihat panduan kontribusi di repositori.
+3011	Browser eksternal tidak dilindungi sandbox; skrip dapat membaca file sekitar dan mengakses layanan lokal. Lanjutkan hanya untuk halaman tepercaya.
+3012	File biner — tidak dapat dibuka sebagai teks.
+3013	Izinkan halaman ini mengakses internet?\n\nSaat online, skrip dapat mengirim keluar file hingga 3 tingkat folder di atasnya. Aktifkan hanya untuk halaman tepercaya.
+3014	File terlalu besar ({size}). Beralih ke Tata letak asli (PDF) atau buka dengan aplikasi eksternal.
+3015	Menginstal LibreOffice di latar belakang…
+3016	[Proses berhenti]
+3017	[Gagal mengirim, menyambung ulang gateway]
+3018	Lihat durasi per giliran & linimasa panggilan alat
+3019	Baru pertama? Ketuk “Cara membaca” di kanan atas
+3020	Ada pesan serupa di bawah yang belum tersimpan — tunggu giliran ini selesai sebelum menandai
+3021	Belum ada markah. Ketuk ikon markah di bawah pesan untuk menambahkan.
+3022	Halaman interaktif (HTML)
+3023	Memuat ulang antarmuka…
+3024	Versi aplikasi ini belum mendukung pemulihan otomatis; perbarui aplikasi atau mulai ulang gateway
+3025	Guliran macet? Tekan lama judul bilah atas ~0,6 dtk untuk memulihkan
+3026	Pemulihan otomatis berhenti; mengubah konfigurasi tidak membukanya. Jalankan diagnostik di bawah lalu atur ulang jumlah pemulihan.
+3027	Verifikasi bridge gagal dan pemulihan otomatis berhenti (menyimpan konfigurasi tidak menghapusnya); jalankan diagnostik terlebih dulu.
+3028	Bridge dinonaktifkan (menyimpan konfigurasi tidak mengaktifkannya). Aktifkan komponen di halaman Ekstensi terlebih dulu.
+3029	Komponen bridge tidak tersedia; periksa status instalasi (jumlah pemulihan tidak diatur ulang otomatis).
+3030	Perbarui komponen bridge terlebih dahulu sebelum digunakan.
+3031	Bridge belum siap; lihat diagnostik di bawah (sesi saat ini tetap sama dan menyimpan konfigurasi tidak mengatur ulang pemulihan).
+3032	Bridge sedang sibuk. Coba lagi sebentar lagi.
+3033	Pemeriksaan konsistensi konfigurasi gagal. Ikuti petunjuk di bawah dan jangan langsung menghapus direktori.
+3034	Gagal membaca konfigurasi bridge. Kembali ke Ekstensi lalu coba lagi.
+3035	Gunakan alamat HTTPS API tanpa kredensial, parameter kueri, atau fragmen.
+3036	Masukkan alamat Chat Completions — Responses API belum didukung.
+3037	Path tidak dapat dilengkapi otomatis; masukkan URL /chat/completions lengkap.
+3038	Mendukung beberapa endpoint kompatibel OpenAI; berlaku setelah disimpan.
+3039	Hanya membaca status lokal — tidak mengubah konfigurasi maupun menghubungi server.
+3040	Cadangkan konfigurasi bridge sebelum migrasi atau instal ulang (hanya endpoint, kunci, dan daftar model; tanpa riwayat chat).
+3041	Jangan bagikan file konfigurasi yang berisi kunci secara publik.
+3042	Masukkan URL API penyedia (bukan halaman login web).
+3043	Ambil daftar model otomatis (mengirim API Key ke layanan tersebut)
+3044	Ambil ulang
+3045	Cari atau ketik nama model
+3046	Setelah ditambahkan, atur jendela konteks dan model bawaan masing-masing.
+3047	Menggunakan ukuran jendela dari API atau bawaan 200.000 token; dapat diubah manual.
+3048	Percakapan, hasil alat, dan gambar akan dikirim ke layanan ini.
+3049	Inferensi belum diuji
+3050	Disinkronkan ke Pengaturan → Penyedia & model.
+3051	Sesi lain dapat memilihnya lewat chip model di bawah kolom input.
+3052	Periksa perbedaan konfigurasi lokal dan buat rencana sinkronisasi (pemeriksaan tidak mengubah apa pun).
+3053	Hanya menyinkronkan daftar model, model default, dan mode autentikasi; tidak menjalankan/menghentikan layanan atau mengubah kunci, file runtime, kunci pemulihan, atau sesi aktif (berlaku 60 dtk).
+3054	Konfirmasi sinkronisasi
+3055	Pastikan aplikasi dan komponen sudah versi terbaru; tunggu sesi aktif selesai sebelum memeriksa ulang.
+3056	Saat pemulihan otomatis berhenti atau verifikasi gagal, sinkronisasi catatan tidak membuka kunci pemulihan; periksa diagnostik dulu lalu perbarui atau instal ulang di Ekstensi tanpa menghapus folder runtime.
+3057	Saat melaporkan masalah, sertakan versi & kode diagnostik — jangan pernah lampirkan kunci atau konfigurasi lengkap.
+3058	Memeriksa ulang akan menghapus input yang belum disimpan di halaman ini. Lanjutkan?
+3059	Perbarui komponen bridge untuk menambah beberapa endpoint; konfigurasi tunggal saat ini tetap dapat dipakai.
+3060	Edit satu endpoint setiap kali; semua perubahan berlaku setelah mengetuk Simpan konfigurasi.
+3061	Centang untuk mengambil daftar otomatis, atau ketik langsung secara manual.
+3062	Hapus endpoint “{name}” beserta modelnya? (Berlaku setelah konfigurasi disimpan.)
+3063	Bridge sedang sibuk, coba lagi nanti.
+3064	Rencana perbaikan kedaluwarsa atau status berubah; periksa ulang.
+3065	Tidak ditemukan perbedaan yang dapat disinkronkan; jika masih bermasalah, buka panduan di bawah.
+3066	Tidak dapat sinkron otomatis pada status saat ini; ikuti panduan di bawah dan jangan hapus direktori.
+3067	Memeriksa item yang dapat disinkronkan…
+3068	{n} model dan metode autentikasi siap disinkronkan.
+3069	Rencana sinkronisasi siap — konfirmasi untuk menyimpan.
+3070	Sinkronkan catatan penyedia bridge?\n\nHanya memperbarui daftar model, model bawaan, dan autentikasi; URL & kunci tetap.
+3071	Menyinkronkan catatan penyedia…
+3072	Hasil sinkronisasi belum terkonfirmasi; periksa ulang status dan jangan kirim berulang.
+3073	Penyedia telah ditulis namun pemetaan belum selesai; periksa ulang status.
+3074	Catatan penyedia berhasil disinkronkan.
+3075	Alamat penyedia, autentikasi, atau catatan koneksi lokal tidak cocok dengan bridge.
+3076	Format atau isi daftar model tersimpan tidak sesuai.
+3077	Gagal membaca atau memvalidasi catatan pemetaan penyedia bridge.
+3078	Pendaftaran layanan lokal tidak cocok dengan catatan koneksi.
+3079	Penanda kepemilikan direktori runtime bawaan tidak cocok; periksa konfigurasi lama atau status folder.
+3080	Pemeriksaan keamanan komponen gagal (tanpa rincian item).
+3081	Konflik konfigurasi (komponen versi lama tidak merinci penyebab; mungkin terkait file runtime, kepemilikan, atau catatan penyedia).
+3082	Komponen belum tersedia
+3083	Bridge sibuk
+3084	Tidak dapat membaca status bridge
+3085	Konfigurasi telah ditulis, tetapi langkah berikutnya belum selesai; periksa ulang status terlebih dahulu.
+3086	Penyimpanan belum selesai; periksa petunjuk di atas.
+3087	Periksa versi aplikasi & komponen terlebih dahulu — jangan hapus atau ubah direktori runtime.
+3088	Alamat layanan berubah — isi ulang API Key (kunci lama tidak dikirim ke alamat baru).
+3089	Kunci tersimpan disembunyikan; kosongkan jika tidak diubah atau isi nilai baru untuk mengganti.
+3090	Menyimpan konfigurasi…
+3091	Menyimpan tidak memanggil model jarak jauh atau mengalihkan sesi saat ini (daftar model dimuat; inferensi chat belum diuji).
+3092	Masukkan bilangan bulat 1024–16777216 (mendukung 256k, 1m), atau kosongkan untuk nilai bawaan.
+3093	Masukkan nama model yang valid (tanpa koma atau baris baru).
+3094	Masukkan API Key yang valid untuk mengambil daftar otomatis.
+3095	Pengambilan dibatalkan — coba lagi atau ketik manual.
+3096	Menyiapkan pengambilan daftar model…
+3097	Masukkan ulang API Key lalu coba lagi.
+3098	Daftar model kosong — ketik nama secara manual atau coba lagi.
+3099	{count} model dimuat (maks. 500) — cari atau ketik manual.
+3100	Menyimpan…
+3101	Daftar dimuat, inferensi belum diuji
+3102	Bridge lokal siap
+3103	Pemulihan otomatis berhenti
+3104	Verifikasi bridge gagal
+3105	Bridge nonaktif
+3106	Konfigurasi disimpan; bridge belum siap
+3107	ID model bentrok, >200 karakter, atau total >100 model; sesuaikan sebelum menyimpan.
+3108	Simpan semua konfigurasi endpoint?\n\nPercakapan, hasil alat, dan gambar akan dikirim sesuai model ke:\n{origins}
+3109	Simpan konfigurasi endpoint ini?\n\nPercakapan, hasil alat, dan gambar akan dikirim ke {origin}.\n({verification})
+3110	Alamat API gagal divalidasi; periksa lalu coba lagi.
+3111	Masukkan ulang API Key (kunci lama tidak dapat dipakai untuk alamat baru).
+3112	Penyimpanan belum selesai; periksa status lokal lalu coba lagi.
+3113	Gagal memilih penyedia ini untuk sesi baru; coba lagi.
+3114	Konfigurasi bridge belum selesai; periksa kolom atau status komponen lalu coba lagi.
+3115	Konflik status pengiriman — silakan kirim ulang.
+3116	Koneksi upstream terputus lebih awal; balasan mungkin belum lengkap, kirim “Lanjutkan” untuk meneruskan.
+3117	Sela (tambahkan ke giliran saat ini)
+3118	↩ Pulihkan draf yang dihapus
+3119	Perubahan berlaku mulai pesan berikutnya.
+3120	Registri publik (tanpa tinjauan resmi); paket npm berjalan di perangkat ini — pastikan sumbernya sebelum menginstal.
+3121	Jalankan perintah otomatis pada momen tertentu (sebelum/sesudah alat, kirim pesan, selesai balas) untuk menahan aksi, menambah konteks, atau memformat.
+3122	Warna aksen tombol, tautan, dan pilihan (kontras menyesuaikan tema terang/gelap otomatis)
+3123	Sematkan di bilah atas, masukkan ke “⋯”, atau sembunyikan; seret pegangan kiri untuk mengurutkan
+3124	Mendukung ttf / otf / woff / woff2 (≤ 40 MB, maks. 10); aktifkan lewat “Kustom…” di atas setelah diimpor
+3125	Menyembunyikan penyedia dari menu model namun tetap menyimpan konfigurasi dan kunci
+3126	Buat judul sesi otomatis setelah balasan pertama (memakai sedikit token; dapat memilih model ringan)
+3127	Selalu minta konfirmasi saat membaca kredensial (.env / SSH / API Key), baca/ketuk layar, papan klip, atau berbagi keluar (termasuk saat Izinkan Semua) untuk mencegah prompt injection.
+3128	Khusus kanal resmi: memadatkan otomatis sesi >200rb token setelah menganggur ~54 mnt (sebelum cache kedaluwarsa) demi menghemat kuota & biaya.
+3129	Tampilkan progres & konfirmasi secara langsung di Notifikasi Langsung / Dynamic Island (Android 16+) atau kapsul mengambang; menutup 8 dtk setelah selesai.
+3130	Izinkan baca/tulis di luar ruang kerja lewat --add-dir sekaligus menjadi pintasan di penjelajah file.
+3131	Lewati sementara CLAUDE.md, skill, plugin, Hooks, dan MCP tanpa mengubah file lokal; matikan untuk memulihkan.
+3132	Jalankan beberapa sesi secara paralel (~ratusan MB RAM per sesi; 1 = berurutan).
+3133	Tangkap syscall baru yang diblokir Android agar biner statis seperti Go tidak crash (berlaku pada pesan berikutnya).
+3134	Otomatis sesuai paket: eksekusi langsung pada targetSdk 28, lewat pemuat sistem pada targetSdk 36 (perlu mulai ulang gateway).
+3135	Izinkan menghentikan aplikasi latar di luar daftar putih (perlu Shizuku)
+3136	Menghentikan aplikasi latar sebelum perintah berat (<code>cc-mem run -- cmd</code>); mempertahankan layar depan, layar belah, aplikasi ber-notifikasi tetap (proksi/musik), peluncur, IME, aksesibilitas, VPN, Shizuku, dan daftar putih.
+3137	Menyimpan sesi lokal selamanya kecuali dihapus manual ke Sampah (mengikuti cleanupPeriodDays jika diatur di settings.json).
+3138	Mengaktifkan USB debugging sistem dan mengalihkan adbd ke TCP 5555 (dapat dijangkau di LAN) agar Shizuku pulih saat Wi-Fi putus; saat dimatikan mencoba kembali ke USB, dan setelah mulai ulang perlu Wi-Fi sekali.
+3139	Lewati konfirmasi per perintah istimewa (risiko ditanggung sendiri): jalankan perintah Shizuku tanpa dialog selama batas waktu; perintah yang menyentuh aplikasi ini atau Shizuku tetap dicegat sebisa mungkin, namun tidak semua bentukbypass dapat tertangkap. Untuk satu sesi, centang pada kotak konfirmasi
+3140	targetSdk 28 paling kompatibel secara bawaan; otomatis beralih ke targetSdk 36 jika ditolak perangkat baru tanpa menghapus data.
+3141	Memperbarui Claude Code otomatis; memberi tahu usai unduhan versi aplikasi baru (atau instal saat menganggur lewat Shizuku); toolkit diunduh lewat Wi‑Fi untuk dipasang saat buka berikutnya.
+3142	Mengambil pemberitahuan pemeliharaan bertanda tangan tiap 3 jam (permintaan statis tanpa data perangkat); berhenti saat dimatikan.
+3143	Mati secara bawaan: mengunduh lewat proksi pihak ketiga hanya jika sumber resmi & mirror gagal (proksi melihat IP publik; hash & tanda tangan tetap diverifikasi).
+3144	Ekspor log tersensor & status lingkungan (tanpa kunci, email, dan isi chat) untuk pelacakan masalah atau lampiran Issue.
+3145	Ekspor paket diagnostik
+3146	Membuka halaman Issue baru berisi model perangkat, versi OS, dan hasil cek mandiri (tanpa log maupun chat).
+3147	Mereset konfigurasi pengguna, pengaturan aplikasi, dan file startup shell (dicadangkan ke ~/.ccapp-reset); sesi, ruang kerja, toolkit, dan kunci tetap disimpan.
+3148	Memeriksa kompiler, Python, Node, git, dll. lalu menyinkronkan statusnya ke Claude (otomatis diuji ulang usai pembaruan).
+3149	Gagal memuat antarmuka — ketuk untuk mencoba lagi
+3150	Menyimpan tidak memanggil model jarak jauh atau mengalihkan sesi saat ini.
+3151	Apa yang terjadi
+3152	API Key
+3153	Terlalu banyak file yang berubah; hanya menampilkan {n} item pertama
+3154	Diff terlalu panjang; hanya menampilkan bagian awal
+3155	Dokumen ini terlalu besar saat dibuka. Beralih ke "Tata letak asli" untuk pratinjau PDF, atau buka di aplikasi eksternal.
+3156	Sebagian direktori sesi sementara tidak dapat dibaca; marka buku terkait tetap dipertahankan.
+3157	Manifes paket komponen kosong
+3158	Entri manifes paket komponen tidak valid: {file}
+3159	Jenis file tidak terduga dalam paket komponen: {file}
+3160	Gagal menulis ~/.claude/settings.json
+3161	Gagal menyimpan status keterampilan
+3162	Folder ini dilindungi (root sistem/penyimpanan bersama atau berisi direktori privat aplikasi) dan tidak dapat dihapus
+3163	Pasang ulang komponen “{id}” di halaman Ekstensi
+3164	Gagal memeriksa konfigurasi tingkat pengguna, sehingga giliran ini tidak dimulai: {msg}
+3165	Sudah dalam antrean; melewati eksekusi duplikat ini
+3166	Tanggal berakhir tidak valid; tugas dinonaktifkan
+3167	Eksekusi sebelumnya masih berjalan; eksekusi duplikat ini dilewati
+3168	Tugas sekali jalan memerlukan tanggal kalender yang valid
+3169	Masukkan tanggal kalender yang valid dalam format YYYY-MM-DD
+3170	Masukkan tanggal berakhir yang valid
+3171	Kuota langganan M Plan (hanya jendela 5 jam dan mingguan; tidak ada kuota bulanan)
+3172	Grup QQ
+3173	Ketuk untuk menyalin nomor grup
+3174	Kode QR
+3175	Sembunyikan kode QR
+3176	Kode QR grup QQ
+3177	Nomor grup {n} disalin
+3178	Grup & kontribusi
+3179	Komunitas · Diskusi
+3180	Silakan gabung grup untuk diskusi umum; untuk lapor bug gunakan Pengaturan → Umpan balik di GitHub (otomatis menyertakan info perangkat & cek mandiri).
+3181	Tidak dapat membuka layar pencadangan native
+3182	{what}: {done}/{total} berkas, {bytes}
+3183	Menyiapkan {what}; jangan tutup aplikasi
+3184	Selesai: {msg}
+3185	Cadangan lengkap data pribadi aplikasi
+3186	Mencakup ruang kerja, sesi, kunci penyedia, SSH, preferensi, basis data, dan lingkungan alat; tidak mencakup cache, PID, dan socket. Kata sandi terpisah mengenkripsi cadangan, dan ekspor maupun pemulihan memerlukan verifikasi biometrik atau kunci layar.
+3187	Ekspor cadangan terenkripsi
+3188	Menulis secara streaming ke lokasi yang dipilih di pemilih berkas sistem tanpa meninggalkan salinan teks polos di penyimpanan bersama. Kata sandi yang lupa membuat pemulihan tidak mungkin.
+3189	Ekspor…
+3190	Impor dan pulihkan
+3191	Mendekripsi, mengautentikasi, dan memverifikasi salinan staging pribadi sebelum mengganti data saat ini dan memulai ulang aplikasi; data lama disimpan di files/home/.ccapp-pre-restore.
+3192	Impor…
+3193	Beberapa pesan belum tersimpan dalam catatan sesi. Buka ulang sesi sebelum mencoba lagi.

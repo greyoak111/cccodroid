@@ -253,8 +253,14 @@ setTimeout(async () => {
     if (PROVIDER.nativeModels) return;
     // 清单要拉几秒：这期间用户切了厂商或选了别的型号，结果就作废（不能拿 A 家清单改 B 家的型号，审查 B27）
     const P0 = PROVIDER, m0 = SETTINGS.model;
-    const ms = await fetchModels(true, P0);
+    const r = await fetchModels(true, P0, { withSource: true });
     if (PROVIDER !== P0 || PROVIDER.id !== P0.id || SETTINGS.model !== m0) return;
+    // 网络失败 / 静态兜底清单不能当成上游事实，更不能据此改写并保存用户选过的模型。
+    if (r.source !== "remote" && r.source !== "inline" && r.source !== "local") {
+      log(`模型校验跳过：[${P0.id}] 本次没拿到真实清单（来源 ${r.source}），保持用户设置不变`);
+      return;
+    }
+    const ms = r.list;
     if (!ms.length || !SETTINGS.model) return;
     if (!ms.some((m) => m.id === SETTINGS.model)) {
       const old = SETTINGS.model;

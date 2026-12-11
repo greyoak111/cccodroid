@@ -1,7 +1,7 @@
 import { log } from "./config.mjs";
 import { SETTINGS, saveSettings } from "./settings-store.mjs";
 import { PROVIDER, providerById } from "./providers.mjs";
-import { defaultCompactLine, effortLevelsOf, fetchModels, normEffort } from "./models.mjs";
+import { CLAUDE_EFFORT, defaultCompactLine, effortLevelsOf, fetchModels, normEffort } from "./models.mjs";
 import { effectiveAutoCompact } from "./stream.mjs";
 import { effectiveModel, setSessModel } from "./sessmodel.mjs";
 
@@ -15,7 +15,9 @@ export async function handleLocalCommand(name, arg, reply, sid, stopped = () => 
   // 清单、档位、校验都按这个会话真跑的那家：钉的 → 项目默认 → 全局（和 run.mjs、/api/models 同一套，#78）
   const now = effectiveModel(sid);
   const P = providerById(now.provider) || PROVIDER;
-  const models = await fetchModels(false, P, { guess: true });   // 只是读清单：走 10 分钟缓存，项目那家清单地址慢时别每次干等
+  const { list: models, source: modelSource } = await fetchModels(false, P, { guess: true, withSource: true });   // 只是读清单：走 10 分钟缓存，项目那家清单地址慢时别每次干等
+  // 网络失败的兜底能力表只用于列出用户配置的型号，不能据此替他归一化或别名改写档位。
+  const usingFallback = modelSource === "fallback";
   // 等清单期间用户点了停止：这条命令就算撤回了，迟到的清单不能再改型号、强度或压缩线（#142-1）
   if (stopped()) return reply("已停止，没有改动。", name === "models" ? "model" : name);
   const curId = now.model, curEff = now.effort;
@@ -129,7 +131,7 @@ export async function handleLocalCommand(name, arg, reply, sid, stopped = () => 
         "model"
       );
     }
-    const eff = normEffort(target, curEff, P);
+    const eff = usingFallback ? curEff : normEffort(target, curEff, P);
     const effChanged = eff !== curEff;
     const cr = commit({ model: target.id, effort: eff || "" });
     if (cr !== true) return staleReply("model", cr);
@@ -159,13 +161,13 @@ export async function handleLocalCommand(name, arg, reply, sid, stopped = () => 
       );
     }
     const t = arg.toLowerCase().trim();
-    if (levels.includes(t)) {
+    if (levels.includes(t) || (usingFallback && CLAUDE_EFFORT.includes(t))) {
       const cr = commit({ effort: t });
       if (cr !== true) return staleReply("effort", cr);
       return reply(`思考强度已设为 **${t}**（模型 ${curId || "默认"}）。\n\n下一条消息生效${scope}。`, "effort");
     }
     // claude 认 low/medium/high/xhigh/max，DeepSeek 只有 low/high/max，做个就近映射
-    const alias = { medium: "high", xhigh: "max", highest: "max", lowest: "low", normal: "high" }[t];
+    const alias = usingFallback ? null : { medium: "high", xhigh: "max", highest: "max", lowest: "low", normal: "high" }[t];
     if (alias && levels.includes(alias)) {
       const cr = commit({ effort: alias });
       if (cr !== true) return staleReply("effort", cr);

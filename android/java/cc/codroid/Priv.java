@@ -715,6 +715,14 @@ final class Priv {
                     resp = new JSONObject().put("ok", true).put("asked", true);
                     break;
                 }
+                case "private_backup": {
+                    // 只允许请求原生界面；密码、SAF 句柄和一次性生物认证都在 PrivateBackup，不经 socket。
+                    String mode = req.optString("mode");
+                    if (!"export".equals(mode) && !"import".equals(mode)) { resp = new JSONObject().put("ok", false).put("message", Tr.t("请求参数不对")); break; }
+                    if (!foreground()) { resp = new JSONObject().put("ok", false).put("message", Tr.t("请先把 cccodroid 切到前台")); break; }
+                    ctx.startActivity(MainActivity.internal(ctx, MainActivity.ACTION_PRIVATE_BACKUP).putExtra("mode", mode).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+                    resp = new JSONObject().put("ok", true).put("asked", true); break;
+                }
                 case "share_file": {
                     // 查看器、用量月报都走这里：不在固定分享根里的文件走零拷贝单文件只读句柄（支持 >512 MB 大文件）
                     try {

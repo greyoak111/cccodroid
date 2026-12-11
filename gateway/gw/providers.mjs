@@ -37,8 +37,10 @@ export const BUILTIN_PROVIDER = {
 //   智谱 GLM   docs.bigmodel.cn/cn/guide/develop/claude
 //   通义千问   help.aliyun.com/zh/model-studio/claude-code
 //   Kimi      platform.kimi.com/docs/guide/agent-support
+//   Kimi Code Plan  www.kimi.com/code/docs/en/third-party-tools/claude-code.html（2026-12-10，订阅与按量 Key 不通用）
 //   2026-10-26 补齐（官方文档 + 不带密钥探测 /v1/messages 回 401、对照路径 404）：
 //   MiniMax   platform.minimaxi.com/docs/m-plan/claude-code.md（国内已换 api.minimax.cn）
+//   MiniMax M Plan  platform.minimax.cn/docs/m-plan/usage-rules.md#api-query（订阅 Key 与按量 Key 不通用；额度接口只认订阅 Key）
 //   火山方舟   docs.volcengine.com/docs/ark/coding-plan-personal-ai-claude-code（只有 Coding Plan 有 Anthropic 端点）
 //   小米 MiMo  mimo.mi.com/docs/zh-CN/tokenplan/integration/claudecode
 //   阶跃星辰   platform.stepfun.com/docs/zh/step-plan/integrations/claude-code.md
@@ -50,6 +52,23 @@ export const BUILTIN_PROVIDER = {
 // 名字规矩：界面不是中文时显示 labelEn，所以厂商、线路都给英文名；模型显示名一律英文。
 // claude 直连这些端点（ANTHROPIC_BASE_URL + 密钥变量），不需要协议转换。
 // 配置文件只存用户自己的东西（密钥、选的线路、改过的默认模型）；目录本身随版本更新。
+// MiniMax 的清单接口只回 id / display_name（官方文档 api-reference/models/anthropic/list-models），
+// claude 不认识这些型号：窗口不给就一律按 200k 压。窗口取官方模型页（"支持 1M 上下文"）和 models.dev 公共目录（2026-12-10 核对）。
+// 思考档位只写官方文档写明的：M4 五档、API 默认 max（m-plan/claude-code.md「如何调整思考深度」）；
+// M3.1 Flash 文档里只出现过 low / medium / high / max（m-plan/model-pairing-guide.md），xhigh 没写就不给。
+// M2.x 官方模型页已标"下线"，接口还在返回，照列。
+const MINIMAX_MODELS = [
+  { id: "MiniMax-M4", name: "MiniMax M4", context_window: 1000000, effort: { supported_levels: ["low", "medium", "high", "xhigh", "max"], default_level: "max" } },
+  { id: "MiniMax-M3.1-Flash", name: "MiniMax M3.1 Flash", context_window: 1000000, effort: { supported_levels: ["low", "medium", "high", "max"] } },
+  { id: "MiniMax-M3", name: "MiniMax M3", context_window: 1000000 },
+  { id: "MiniMax-M2.7", name: "MiniMax M2.7", context_window: 204800 },
+  { id: "MiniMax-M2.7-highspeed", name: "MiniMax M2.7 Highspeed", context_window: 204800 },
+  { id: "MiniMax-M2.5", name: "MiniMax M2.5", context_window: 204800 },
+  { id: "MiniMax-M2.5-highspeed", name: "MiniMax M2.5 Highspeed", context_window: 204800 },
+  { id: "MiniMax-M2.1", name: "MiniMax M2.1", context_window: 204800 },
+  { id: "MiniMax-M2.1-highspeed", name: "MiniMax M2.1 Highspeed", context_window: 204800 },
+  { id: "MiniMax-M2", name: "MiniMax M2", context_window: 204800 },
+];
 const PRESETS = {
   anthropic: {
     label: "Claude 账户登录", labelEn: "Claude account sign-in", group: "claude", login: true, nativeModels: true,
@@ -170,6 +189,26 @@ const PRESETS = {
       { id: "kimi-k3", name: "Kimi K3", context_window: 1048576 },
     ],
   },
+  "kimi-plan": {
+    label: "Kimi Code Plan", group: "third", authStyle: "x-api-key", modelsAuth: "bearer",
+    defaultModel: "k3.1-pro", fastModel: "k3.1-pro",
+    endpoints: [
+      { id: "cn", label: "国内 · kimi.com", labelEn: "China · kimi.com", baseUrl: "https://api.kimi.com/coding",
+        modelsUrl: "https://api.kimi.com/coding/v1/models", keyUrl: "https://www.kimi.com/code/console" },
+      { id: "intl", label: "国际 · kimi.ai", labelEn: "International · kimi.ai", baseUrl: "https://api.kimi.ai/coding",
+        modelsUrl: "https://api.kimi.ai/coding/v1/models", keyUrl: "https://www.kimi.ai/code/console" },
+    ],
+    hint: "Kimi 会员订阅的 API Key，在 Kimi Code Console 创建；与开放平台按量付费的 Key、端点和模型 ID 都不通用。可用模型及各自上下文窗口从官方 /models 按账户读取；高速模型也有套餐门槛。",
+    hintEn: "Use a Kimi membership API key from Kimi Code Console. Pay-as-you-go keys, endpoints, and model IDs are separate. Available models and their context windows come from the official /models endpoint for this account; high-speed models also have plan requirements.",
+    fallbackModels: [
+      { id: "kimi-for-coding", name: "Kimi for Coding · K2.8 Preview", context_window: 1048576 },
+      { id: "kimi-for-coding-highspeed", name: "Kimi for Coding · K2.7 Code Highspeed", context_window: 262144 },
+      { id: "k3", name: "Kimi K3 (retires 2026-12-18)", context_window: 1048576 },
+      { id: "k3-256k", name: "Kimi K3 256K (retires 2026-12-18)", context_window: 262144 },
+      { id: "k3.1-pro", name: "Kimi K3.1 Pro", context_window: 1048576 },
+      { id: "k3.1-pro-highspeed", name: "Kimi K3.1 Pro Highspeed (2x usage cost)", context_window: 1048576 },
+    ],
+  },
   minimax: {
     label: "MiniMax", group: "third", authStyle: "bearer", modelsAuth: "bearer",
     defaultModel: "MiniMax-M3.1-Flash", fastModel: "MiniMax-M3",
@@ -179,12 +218,22 @@ const PRESETS = {
       { id: "intl", label: "国际 · minimax.io", labelEn: "International · minimax.io", baseUrl: "https://api.minimax.io/anthropic",
         modelsUrl: "https://api.minimax.io/v1/models", keyUrl: "https://platform.minimax.io/user-center/basic-information/interface-key" },
     ],
-    hint: "按量计费的 Key 和 M Plan / Token Plan 订阅 Key 都填这里。M3.1 Flash 总是开着思考，关不掉。",
-    hintEn: "Works with both pay-as-you-go keys and M Plan / Token Plan subscription keys. M3.1 Flash always thinks; it can't be turned off.",
-    fallbackModels: [
-      { id: "MiniMax-M3.1-Flash", name: "MiniMax M3.1 Flash", context_window: 1000000 },
-      { id: "MiniMax-M3", name: "MiniMax M3", context_window: 1000000 },
+    hint: "按量计费的 Key 填这里；M Plan / Token Plan 订阅 Key 请选「MiniMax M Plan」。M3.1 Flash 总是开着思考，关不掉。",
+    hintEn: "For pay-as-you-go keys. For M Plan / Token Plan subscription keys pick “MiniMax M Plan”. M3.1 Flash always thinks; it can't be turned off.",
+    fallbackModels: MINIMAX_MODELS,
+  },
+  "minimax-plan": {
+    label: "MiniMax M Plan", group: "third", authStyle: "bearer", modelsAuth: "bearer",
+    defaultModel: "MiniMax-M4", fastModel: "MiniMax-M3.1-Flash",
+    endpoints: [
+      { id: "cn", label: "国内 · minimax.cn", labelEn: "China · minimax.cn", baseUrl: "https://api.minimax.cn/anthropic",
+        modelsUrl: "https://api.minimax.cn/v1/models", keyUrl: "https://platform.minimax.cn/console/plan" },
+      { id: "intl", label: "国际 · minimax.io", labelEn: "International · minimax.io", baseUrl: "https://api.minimax.io/anthropic",
+        modelsUrl: "https://api.minimax.io/v1/models", keyUrl: "https://platform.minimax.io/console/plan" },
     ],
+    hint: "M Plan / Token Plan 订阅 Key，在订阅页创建；与按量计费的 Key 不通用。额度只有 5 小时和每周两个窗口，没有月度额度。",
+    hintEn: "M Plan / Token Plan subscription key, created on the plan page; not interchangeable with pay-as-you-go keys. Quota has only a 5-hour and a weekly window, no monthly quota.",
+    fallbackModels: MINIMAX_MODELS,
   },
   ark: {
     label: "火山方舟（豆包）", labelEn: "Volcengine Ark (Doubao)", group: "third", authStyle: "bearer", modelsAuth: "bearer",
@@ -866,15 +915,24 @@ const BILL_HOSTS = {
   "api.deepseek.com": { kind: "deepseek" },
   "api.moonshot.cn": { kind: "kimi", host: "https://api.moonshot.cn", currency: "CNY" },
   "api.moonshot.ai": { kind: "kimi", host: "https://api.moonshot.ai", currency: "USD" },
+  "api.kimi.com": { kind: "kimi-plan", host: "https://api.kimi.com" },
+  "api.kimi.ai": { kind: "kimi-plan", host: "https://api.kimi.ai" },
   "open.bigmodel.cn": { kind: "glm", host: "https://open.bigmodel.cn" },
   "api.z.ai": { kind: "glm", host: "https://api.z.ai" },
   "openrouter.ai": { kind: "openrouter", currency: "USD" },
+  // 订阅 Plan 的额度接口只认订阅 Key（按量 Key 查会报 1016）：只有 M Plan 那个预置条目查，按量计费的 minimax 照旧只记 token
+  "api.minimax.cn": { kind: "minimax-plan", host: "https://api.minimax.cn", planOnly: "minimax-plan" },
+  "api.minimax.io": { kind: "minimax-plan", host: "https://api.minimax.io", planOnly: "minimax-plan" },
 };
-export function billKind(v) {
+/** id：条目 id（billingInfo 手里那份合成配置没带 id，要另外给）。planOnly 的主机只有那一条预置条目能查 */
+export function billKind(v, id) {
   let u; try { u = new URL(String(v.baseUrl || "")); } catch { return { kind: "none" }; }
   if (u.protocol !== "https:" || u.username || u.password) return { kind: "none" };
   const hit = Object.hasOwn(BILL_HOSTS, u.hostname) ? BILL_HOSTS[u.hostname] : null;
-  return hit ? { ...hit } : { kind: "none" };
+  if (!hit) return { kind: "none" };
+  if (hit.planOnly && (id || v.id) !== hit.planOnly) return { kind: "none" };
+  const { planOnly, ...rest } = hit;
+  return { ...rest };
 }
 
 async function fetchJson(url, headers) {
@@ -883,6 +941,94 @@ async function fetchJson(url, headers) {
   let j = null; try { j = JSON.parse(text); } catch {}
   if (!r.ok) throw new Error(`HTTP ${r.status}：${(j && (j.error?.message || j.message || j.msg)) || text.slice(0, 120)}`);
   return j;
+}
+
+// Kimi Code Plan 官方 CLI 的 usages 接口（非公开稳定 API，可能变）。OAuth 当前响应用 used_ratio；
+// Console API Key 的公开实测样例仍用 usage / limits / totalQuota，百分比数字是字符串，两种都认。
+const kimiNum = (v) => {
+  if (typeof v !== "number" && typeof v !== "string") return null;
+  if (typeof v === "string" && !v.trim()) return null;
+  const n = Number(v);
+  return Number.isFinite(n) ? n : null;
+};
+const kimiReset = (v) => {
+  if (typeof v !== "string" || !v) return 0;
+  const ms = Date.parse(v);
+  return Number.isFinite(ms) ? ms : 0;
+};
+const kimiPct = (v) => Math.round(Math.max(0, Math.min(100, v)) * 1e6) / 1e6;
+function kimiRatio(raw) {
+  if (!isObj(raw)) return null;
+  const ratio = kimiNum(raw.used_ratio);
+  return ratio === null ? null : { pct: kimiPct(ratio * 100), resetsAt: kimiReset(raw.reset_time) };
+}
+function kimiLegacy(raw) {
+  if (!isObj(raw)) return null;
+  const limit = kimiNum(raw.limit), used = kimiNum(raw.used), remaining = kimiNum(raw.remaining);
+  const pct = limit > 0 && used !== null ? used / limit * 100
+    : limit > 0 && remaining !== null ? (limit - remaining) / limit * 100 : null;
+  return pct === null ? null : { pct: kimiPct(pct), resetsAt: kimiReset(raw.resetTime) };
+}
+function kimiPlan(j) {
+  if (!isObj(j)) throw new Error("Kimi Code 额度响应不是 JSON 对象");
+  const usages = isObj(j.usages) ? j.usages : null;
+  const limits = Array.isArray(j.limits) ? j.limits : null;
+  const five = limits?.find((x) => isObj(x) && isObj(x.window) && Number(x.window.duration) === 300 && x.window.timeUnit === "TIME_UNIT_MINUTE")?.detail;
+  const known = usages !== null || limits !== null || isObj(j.usage) || isObj(j.totalQuota);
+  if (!known) throw new Error(j.error?.message || j.message || "Kimi Code 额度响应缺少 usages 字段");
+  const plan = [];
+  let fields = 0;
+  const add = (window, modern, legacy) => {
+    if (modern !== undefined) fields++;
+    if (legacy !== undefined) fields++;
+    const q = kimiRatio(modern) || kimiLegacy(legacy);
+    if (q) plan.push({ window, ...q });
+  };
+  add("5h", usages?.limit_5h, five);
+  add("week", usages?.limit_7d, j.usage);
+  // 与官方 CLI 一致：月行是会员共享总额度；limit_month_code 只是其中 Kimi Code 的用量拆分。
+  add("month", usages?.limit_month_total, j.totalQuota);
+  if (fields && !plan.length) throw new Error("Kimi Code 额度字段无法解析");
+  const level = j.user?.membership?.level;
+  return { plan, level: typeof level === "string" ? level.slice(0, 80) : null };
+}
+
+// MiniMax M Plan / Token Plan 官方额度接口（platform.minimax.cn/docs/m-plan/usage-rules.md#api-query，2026-12-10 核对）：
+// 只有 5 小时 + 每周两个窗口，没有月度窗口；百分比是带 % 的字符串；status 3 = 这个窗口没有限制。
+// 出错时 HTTP 仍是 200，靠 base_resp.status_code 认（1016 Key 无效、1003 Key 无权限）。
+const mmPct = (v) => {
+  if (typeof v === "number") return Number.isFinite(v) ? v : null;
+  if (typeof v !== "string") return null;
+  const m = /^\s*(\d+(?:\.\d+)?)\s*%?\s*$/.exec(v);
+  return m ? Number(m[1]) : null;
+};
+const mmReset = (end, remains) => {
+  const e = Number(end), r = Number(remains);
+  if (Number.isFinite(e) && e > 0) return e;                 // 窗口重置时间（毫秒时间戳）
+  return Number.isFinite(r) && r > 0 ? Date.now() + r : 0;   // 没给重置时间就用"还剩多少毫秒"
+};
+/** 官方响应 → { plan:[{ window, pct, resetsAt, unlimited? }] }。纯函数，单测直接用 */
+function minimaxPlan(j) {
+  if (!isObj(j)) throw new Error("MiniMax 额度响应不是 JSON 对象");
+  const br = isObj(j.base_resp) ? j.base_resp : null;
+  if (br && br.status_code != null && Number(br.status_code) !== 0)
+    throw new Error(`MiniMax 额度接口报错 ${br.status_code}：${String(br.status_msg || "").slice(0, 120)}`);
+  const list = Array.isArray(j.model_remains) ? j.model_remains.filter(isObj) : [];
+  // M Plan / Token Plan 的额度池固定叫 general；别的名字（老 Coding Plan 按模型分池）有就用第一条
+  const m = list.find((x) => x.model_name === "general") || list[0];
+  if (!m) throw new Error("MiniMax 额度响应缺少 model_remains");
+  const plan = [];
+  const win = (window, used, total, status, end, remains) => {
+    if (Number(status) === 3) { plan.push({ window, pct: 0, resetsAt: 0, unlimited: true }); return; }
+    const u = mmPct(used), t = mmPct(total);
+    if (u === null) return;
+    const pct = t !== null && t > 0 ? u / t * 100 : u;
+    plan.push({ window, pct: Math.round(Math.max(0, Math.min(100, pct)) * 1e6) / 1e6, resetsAt: mmReset(end, remains) });
+  };
+  win("5h", m.current_interval_used_percent, m.current_interval_total_percent, m.current_interval_status, m.end_time, m.remains_time);
+  win("week", m.current_weekly_used_percent, m.current_weekly_total_percent, m.current_weekly_status, m.weekly_end_time, m.weekly_remains_time);
+  if (!plan.length) throw new Error("MiniMax 额度响应里没有认得出的额度字段");
+  return { plan, level: null };
 }
 
 /** 问平台要余额 → { currency, balance, parts:[{k,v}] } 或套餐额度 { plan:[...] } */
@@ -903,6 +1049,10 @@ async function queryBalance(v, k) {
     const j = await fetchJson(k.host + "/v1/users/me/balance", { Authorization: `Bearer ${key}` });
     if (j.code !== 0 || !j.data) throw new Error(j.error?.message || j.message || "code " + j.code);
     return { currency: k.currency, balance: +j.data.available_balance, parts: [{ k: "voucher", v: +j.data.voucher_balance }, { k: "cash", v: +j.data.cash_balance }] };
+  }
+  if (k.kind === "kimi-plan") {
+    const j = await fetchJson(k.host + "/coding/v1/usages", { Authorization: `Bearer ${key}`, Accept: "application/json" });
+    return kimiPlan(j);
   }
   if (k.kind === "openrouter") {
     const j = await fetchJson("https://openrouter.ai/api/v1/key", { Authorization: `Bearer ${key}` });
@@ -927,6 +1077,10 @@ async function queryBalance(v, k) {
         used: x.usage != null ? +x.usage : null, remaining: x.remaining != null ? +x.remaining : null,
       })),
     };
+  }
+  if (k.kind === "minimax-plan") {
+    const j = await fetchJson(k.host + "/backend/account/token_plan/remains_percent", { Authorization: `Bearer ${key}`, Accept: "application/json" });
+    return minimaxPlan(j);
   }
   return null;
 }
@@ -1015,7 +1169,7 @@ const BAL_CACHE = new Map();   // id → { at, acct, data }
 async function billingInfo(id, force) {
   const v = PROVIDERS_CFG.providers[id];
   if (!v) return { error: tz("没有这家厂商") };
-  const k = billKind(v);
+  const k = billKind(v, id);
   const out = { id, kind: k.kind, hasKey: !!String(v.apiKey || "").trim() };
   if (k.kind !== "none" && out.hasKey) {
     const c = BAL_CACHE.get(id), acct = acctOf(v);   // 查之前取定：查的途中换了 Key，这次结果也算在查的那个账户上
@@ -1041,7 +1195,7 @@ async function billingInfo(id, force) {
 const billPending = new Map();
 export function billAfterRun(id) {
   const v = PROVIDERS_CFG.providers[id];
-  if (!v || billKind(v).kind === "none" || !String(v.apiKey || "").trim()) return;
+  if (!v || billKind(v, id).kind === "none" || !String(v.apiKey || "").trim()) return;
   for (const t of billPending.get(id) || []) clearTimeout(t);
   // 查完推一条 billing：顶栏的余额速览、用量页跟着更新（bus.mjs 间接引用本文件，这里按需加载免得循环引用）
   const done = () => import("./bus.mjs").then((m) => m.publish({ type: "billing", id })).catch(() => {});
@@ -1230,4 +1384,4 @@ export async function routeProviders(req, res, u, p) {
 
 // 设置已在 settings-store.mjs 载入；本模块的变量此时都已初始化，在这里解析生效厂商（原来在 settings.mjs 顶层调，单独导入时会撞死区）
 applyProvider();
-export const _billForTest = { noteBalance, billOf, billShape, noteTokens };   // 只给测试用
+export const _billForTest = { noteBalance, billOf, billShape, noteTokens, queryBalance, minimaxPlan };   // 只给测试用

@@ -186,12 +186,25 @@
     const p = PJ.list.find((x) => x.id === c.dataset.pj); if (!p) return;
     e.preventDefault(); projMenu(p, c);
   });
+  const projectDefWrites = new Map();
   $("tab-projects").addEventListener("change", async (e) => {
-    const k = e.target.dataset.def; const p = PJ.detail && PJ.detail.project; if (!k || !p) return;
+    const target = e.target, k = target.dataset.def; const p = PJ.detail && PJ.detail.project; if (!k || !p) return;
     // 换接口时型号一起清掉：旧型号名是给原来那家的
-    const patch = k === "provider" ? { provider: e.target.value, model: "" } : { [k]: e.target.value };
-    try { const r = await jsend("/api/projects/" + encodeURIComponent(p.id), patch, "PATCH"); Object.assign(p, r.project); toast(t("已保存")); loadProjects(); if (k === "provider") renderProject($("tab-projects")); }
-    catch (err) { e.target.value = p[k] || ""; toast(err.message, true); }   // 没存上：下拉框回到真正存着的值（审查 E11）
+    const patch = k === "provider" ? { provider: target.value, model: "" } : { [k]: target.value };
+    // 同一项目按操作顺序写；不同项目互不阻塞。旧回执也不能整对象盖回较新的详情。
+    const w = projectDefWrites.get(p.id) || { seq: 0, tail: Promise.resolve() };
+    projectDefWrites.set(p.id, w);
+    const seq = ++w.seq;
+    const post = () => jsend("/api/projects/" + encodeURIComponent(p.id), patch, "PATCH");
+    const pending = w.tail.catch(() => {}).then(post);
+    w.tail = pending;
+    try {
+      const r = await pending;
+      if (seq !== w.seq) return;
+      Object.assign(p, r.project); toast(t("已保存")); loadProjects(); if (k === "provider") renderProject($("tab-projects"));
+    }
+    catch (err) { if (seq === w.seq) { target.value = p[k] || ""; toast(err.message, true); } }   // 没存上：下拉框回到真正存着的值（审查 E11）
+    finally { if (w.tail === pending) projectDefWrites.delete(p.id); }
   });
   function openProject(id) { PJ.openSeq = (PJ.openSeq || 0) + 1; PJ.cur = id; PJ.detail = null; if (curPage !== "projects") openPage("projects"); else { renderProjects(); $("page-body").scrollTop = 0; } }
   /** 在项目里开新对话：换到空白会话，记下项目，发第一条时网关在项目目录里跑 */

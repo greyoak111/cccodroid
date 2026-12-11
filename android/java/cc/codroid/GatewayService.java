@@ -145,7 +145,24 @@ public class GatewayService extends Service {
 
     @Override public void onCreate() {
         super.onCreate();
+        // 活动事务由 Activity 的后台线程持锁收口；仅状态 1 留底待迁移时，新数据已完整就位，
+        // 直接运行即可，不能在服务主线程等锁，也不能把 retained 误判成永久禁止启动。
+        boolean pending = PrivateBackup.hasPending(this);
+        if (pending && !PrivateBackup.committedOnly(this)) {
+            NotificationManager nm = getSystemService(NotificationManager.class);
+            nm.createNotificationChannel(new NotificationChannel(CH, "cccodroid", NotificationManager.IMPORTANCE_LOW));
+            Notification n = new Notification.Builder(this, CH).setSmallIcon(android.R.drawable.stat_sys_upload_done)
+                .setContentTitle("cccodroid").setContentText("cccodroid").setOngoing(true).build();
+            if (Build.VERSION.SDK_INT >= 34) startForeground(1, n, 0x40000000); else startForeground(1, n);
+            stopSelf(); return;
+        }
+        boolean retained = pending;
+        if (!pending) {
+            try { retained = PrivateBackup.recoverAtStartup(this); }
+            catch (Exception e) { Log.e(TAG, "私有备份恢复事务未收口，停止启动（" + e.getClass().getSimpleName() + "）"); stopSelf(); return; }
+        }
         Tr.init(this);
+        if (retained) PrivateBackup.retainedWarning(this);
         env = new Env(this);
         NotificationManager nm = getSystemService(NotificationManager.class);
         NotificationChannel ch = new NotificationChannel(CH, Tr.t("后台运行"), NotificationManager.IMPORTANCE_LOW);
@@ -234,6 +251,7 @@ public class GatewayService extends Service {
     }
 
     @Override public int onStartCommand(Intent i, int flags, int id) {
+        if (env == null) { stopSelf(); return START_NOT_STICKY; }   // onCreate 的恢复事务回滚失败
         // 又收到一次启动请求（用户回到界面、闹钟、粘性重建）：划掉后的空闲查询查到一半也要作废重判（BUG-A02）
         synchronized (life) { startSeq++; lastStartId = id; }
         // 只认自己通知里那个「停止」：服务是导出的，有跨用户权限的进程（shell、别的拿了 Shizuku 的应用）也能发；对不上就当普通启动（审查 v0.5.9 B5）
@@ -356,6 +374,7 @@ public class GatewayService extends Service {
     }
 
     @Override public void onDestroy() {
+        if (env == null) { if (self == this) self = null; super.onDestroy(); return; }  // 未过恢复门：不能构造会读首选项的单例
         if (self == this) self = null;
         gwBlocked = null;
         synchronized (life) { lifeGen++; stopping = true; foreground = false; }

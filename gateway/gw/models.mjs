@@ -43,7 +43,9 @@ export function normalizeModels(j) {
       if (lv.length) effort = { supported_levels: lv, default_level: "high" };
     }
     // 只认已知的输入类型：这串会显示在界面上，厂商 / 第三方接口返回什么都不能原样透传（审查 v0.5.5 Web-M1）
-    let mods = Array.isArray(m.input_modalities) ? m.input_modalities.filter((x) => ["text", "image", "audio", "video", "pdf", "document", "file"].includes(x)) : null;
+    const rawMods = Array.isArray(m.input_modalities) ? m.input_modalities
+      : m.modalities && Array.isArray(m.modalities.input) ? m.modalities.input : null;
+    let mods = rawMods ? rawMods.filter((x) => ["text", "image", "audio", "video", "pdf", "document", "file"].includes(x)) : null;
     if (!mods || !mods.length) {
       const img = caps.image_input && caps.image_input.supported;
       mods = img ? ["text", "image"] : ["text"];
@@ -52,8 +54,8 @@ export function normalizeModels(j) {
     return {
       id: String(m.id).slice(0, 200),
       name: String(m.name || m.display_name || m.id).slice(0, 200),
-      context_window: Number(m.context_window || m.contextWindow || m.max_input_tokens) || 0,
-      max_output_tokens: Number(m.max_output_tokens || m.maxOutputTokens || m.max_tokens) || 0,
+      context_window: Number(m.context_window || m.contextWindow || m.max_input_tokens || m.limit?.context || m.context_length) || 0,
+      max_output_tokens: Number(m.max_output_tokens || m.maxOutputTokens || m.max_tokens || m.limit?.output) || 0,
       input_modalities: mods,
       effort,
     };
@@ -109,7 +111,7 @@ const LOGIN_MODELS = [
 
 // claude --effort 认的全部档位（claude --help 原文：low, medium, high, xhigh, max）。
 // 原生厂商的模型不带档位信息时就用这一套 —— 以前回落成 DeepSeek 的三档，medium/xhigh 凭空消失。
-const CLAUDE_EFFORT = ["low", "medium", "high", "xhigh", "max"];
+export const CLAUDE_EFFORT = ["low", "medium", "high", "xhigh", "max"];
 export function effortLevelsOf(model, p = PROVIDER) {
   // 清单可能来自用户可改的 ccapp-providers.json：supported_levels 不是数组时不能原样返回，
   // 否则调用方的 .includes/.join 会抛 TypeError（审查 11-05）
@@ -290,23 +292,26 @@ export function expireModelCache() { CACHE_GEN++; MODELS_AT = 0; for (const c of
 /** p：哪家（缺省 = 全局生效的）。按家各缓存 10 分钟；全局那家的结果同时放进 MODELS。
  *  guess：自定义端口没填清单地址时去猜 /models。只在用户打开清单（面板、/model）时猜：开跑前要等清单，
  *  连不上的端口逐个试要白等好几个 15 秒 */
-export async function fetchModels(force, p = PROVIDER, { guess = false } = {}) {
-  const gen = CACHE_GEN, list = await fetchModelsOf(p, force, guess);
+export async function fetchModels(force, p = PROVIDER, { guess = false, withSource = false } = {}) {
+  const gen = CACHE_GEN, r = await fetchModelsOf(p, force, guess);
+  const list = r.list;
   // 全局那份跟着按家缓存走：并发刷新时缓存里留的是后发起的那次（见 keep），这里不按完成顺序另写一份
   if (gen === CACHE_GEN && p.id === PROVIDER.id) { const c = CACHE.get(p.id); MODELS = c && c.sig === sigOf(p) ? c.list : list; MODELS_AT = Date.now(); MODELS_FOR = sigOf(p); }
-  return list;
+  // 启动校验用 withSource 区分真实清单与兜底；普通调用方仍只拿数组。
+  return withSource ? r : list;
 }
 async function fetchModelsOf(p, force, guess) {
   const sig = sigOf(p), c0 = CACHE.get(p.id), c = c0 && c0.sig === sig ? c0 : null, gen = CACHE_GEN, seq = ++REQ_SEQ;
   // 同一配置两次刷新重叠、先发的后回来：不许盖掉后发的结果（#102 04-002）
-  const keep = (list, ttl = true) => {
+  // source 默认 fallback：以后新增分支若忘了标来源，也不能被启动校验当成真实清单。
+  const keep = (list, ttl = true, source = "fallback") => {
     const cur = CACHE.get(p.id);
-    if (gen === CACHE_GEN && !(cur && cur.sig === sig && cur.seq > seq)) CACHE.set(p.id, { list, at: ttl ? Date.now() : 0, sig, seq });
-    return list;
+    if (gen === CACHE_GEN && !(cur && cur.sig === sig && cur.seq > seq)) CACHE.set(p.id, { list, at: ttl ? Date.now() : 0, sig, seq, source });
+    return { list, source };
   };
-  if (!force && c && c.at && Date.now() - c.at < 600000) return c.list;
-  if (p.local) return keep(localModels(), false);   // 端侧：模型目录里有什么就是什么（每次现扫，刚放进去的文件马上能选）
-  if (isLoginMode(p)) return keep((p.fallbackModels && p.fallbackModels.length) ? p.fallbackModels : LOGIN_MODELS);
+  if (!force && c && c.at && Date.now() - c.at < 600000) return { list: c.list, source: c.source || "cache" };
+  if (p.local) return keep(localModels(), false, "local");   // 端侧：模型目录里有什么就是什么（每次现扫，刚放进去的文件马上能选）
+  if (isLoginMode(p)) return keep((p.fallbackModels && p.fallbackModels.length) ? p.fallbackModels : LOGIN_MODELS, true, "login");
   const fkey = `${p.id}|${sig}|${guess ? 1 : 0}|${gen}`;
   if (!force && MODELS_INFLIGHT.has(fkey)) return MODELS_INFLIGHT.get(fkey);
   const run = (async () => {
@@ -314,7 +319,7 @@ async function fetchModelsOf(p, force, guess) {
     const inline = inlineModels(p.modelsUrl);
     if (inline) {
       const list = withCatalog(withConfigured(mergeKnown(inline, p.fallbackModels, true), p), p);
-      if (list.length) return keep(list);
+      if (list.length) return keep(list, true, "inline");
     }
 
     const key = keyOf(p);
@@ -347,7 +352,7 @@ async function fetchModelsOf(p, force, guess) {
     // 不带密钥（modelsAuth:"none"）也一样要过 modelsUrlOk：配置能分享导入，不能让它拿网关当跳板，每轮去敲内网地址（v0513b 中-2）
     if (p.modelsUrl && (key || p.modelsAuth === "none") && modelsUrlOk(p)) {
       const list = await pull(p.modelsUrl);
-      if (list) return keep(list);
+      if (list) return keep(list, true, "remote");
     } else if (!p.modelsUrl && p.custom && key && (guess || GUESSED.has(sig))) {
       // 自定义端口没填清单地址：按接口地址猜几个同主机的 /models（第三方端口多半同时开着 OpenAI 形状的清单）。
       // 只试和接口同主机同端口的地址（照样过 modelsUrlOk），密钥不会被带去别处；猜中的记在这份配置名下，下次直接用
@@ -355,14 +360,17 @@ async function fetchModelsOf(p, force, guess) {
       for (const url of hit ? [hit] : guessModelsUrls(p.baseUrl)) {
         if (!modelsUrlOk({ baseUrl: p.baseUrl, modelsUrl: url })) continue;
         const list = await pull(url);
-        if (list) { GUESSED.set(sig, url); return keep(list); }
+        if (list) { GUESSED.set(sig, url); return keep(list, true, "remote"); }
       }
       if (hit) GUESSED.delete(sig);
     }
     // 该猜而这次没猜（开跑前那次）：先用兜底清单，但不记 10 分钟，用户打开清单时照样去猜
     const skipped = !p.modelsUrl && p.custom && key && !guess && !GUESSED.has(sig);
-    return keep(c && c.list ? c.list
-      : withConfigured((p.fallbackModels || []).map((m) => ({ context_window: 0, max_output_tokens: 0, input_modalities: ["text"], effort: null, ...m })), p), !skipped);
+    const base = c && c.list ? c.list
+      : withConfigured((p.fallbackModels || []).map((m) => ({ context_window: 0, max_output_tokens: 0, input_modalities: ["text"], effort: null, ...m })), p);
+    keep(base, !skipped, c && c.source ? c.source : "fallback");
+    // 本次没拉到真实清单：即使复用了旧缓存，也只把这次结果标成 fallback，启动校验不得据此改配置。
+    return { list: base, source: "fallback" };
   })().finally(() => { if (MODELS_INFLIGHT.get(fkey) === run) MODELS_INFLIGHT.delete(fkey); });
   if (!force) MODELS_INFLIGHT.set(fkey, run);
   return run;

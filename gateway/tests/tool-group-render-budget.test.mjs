@@ -132,14 +132,15 @@ class Node {
   }
 }
 
-function fixture({ images = true, fold } = {}) {
+function fixture({ images = true, fold, replay = true, defer = false } = {}) {
   const document = { createElement: tag => new Node(tag), createDocumentFragment: () => new Node("#fragment", 11) };
   const root = document.createElement("main"); root.connectedRoot = true;
   const cards = new Map(), results = new Map(), blocks = new WeakMap(), view = { gen: 1 };
   const groups = [], created = [], folds = new Map(); let embeds = 0;
+  const rafs = new Map(); let rafId = 0;
   const context = {
     document, view, TOOL_CARDS: cards, TOOL_RESULTS: results, CHAT_BLOCKS: blocks,
-    AG: { byTool: new Map() }, busReplay: true, MO: { play() {} }, clearTimeout,
+    AG: { byTool: new Map() }, busReplay: replay, MO: { play() {} }, clearTimeout,
     t: (s, args = {}) => String(s).replace(/\{([^}]+)\}/g, (m, k) => args[k] ?? m), esc: escape,
     foldGet: key => folds.has(key) ? folds.get(key) : fold, foldSet: (key, value) => folds.set(key, value),
     trackChatBlock(block) { created.push(block); if (block.el) blocks.set(block.el, block); return block; },
@@ -152,9 +153,20 @@ function fixture({ images = true, fold } = {}) {
       box.className = "inline-img"; img.dataset.synthetic = "1"; box.appendChild(img); el.appendChild(box);
     },
   };
+  if (defer) Object.assign(context, {
+    requestAnimationFrame(fn) { const id = ++rafId; rafs.set(id, fn); return id; },
+    cancelAnimationFrame(id) { rafs.delete(id); },
+  });
+  const flushRaf = () => {
+    for (let guard = 0; rafs.size; guard++) {
+      assert.ok(guard < 20, "synthetic rAF queue must settle");
+      const pending = [...rafs.values()]; rafs.clear();
+      for (const fn of pending) fn();
+    }
+  };
   const api = new Function(...Object.keys(context), components + "\nreturn {ToolGroup, ToolBlock, LazyCard, realize, toolResult};")(...Object.values(context));
   return {
-    ...api, root, view, cards, results, created, document, get embeds() { return embeds; },
+    ...api, root, view, cards, results, created, document, flushRaf, get embeds() { return embeds; },
     group(count = 100, live = true, agentAt = -1) {
       const group = api.ToolGroup(root); groups.push(group);
       for (let i = 0; i < count; i++) group.tool("t" + i, i === agentAt ? "Agent" : "Read", { file_path: "/synthetic/" + i }, live);
@@ -403,4 +415,36 @@ for (const count of [400, 760]) test("分页按钮能到达全部 " + count + " 
   while (!newer.hidden) { newer.click(); pageIds(group).forEach(id => back.add(id)); }   // 再翻回最后一页
   assert.equal(back.size, count);
   assert.deepEqual([...back].sort((a, b) => a - b), Array.from({ length: count }, (_, i) => i));
+});
+
+test("same-frame tool and thinking deltas never expose out-of-order DOM", t => {
+  const f = setup(t, { replay: false, defer: true, fold: true }), group = f.group(0, true);
+  const think = (text) => {
+    // 与生产 ThinkBlock(group.body) 一致：构造时先直接插入，再交给 addThink 接管。
+    const el = f.document.createElement("details"); el.className = "think"; el.textContent = text;
+    group.body.appendChild(el);
+    group.addThink({ kind: "think", el, dispose() { el.remove(); } });
+  };
+  const order = () => group.body.childNodes.flatMap((n) => {
+    if (n.classList.contains("think")) return ["raw:" + n.textContent];
+    if (!n.classList.contains("tg-entry")) return [];
+    return [n.querySelector(".think")?.textContent || n.querySelector(".tool-arg")?.textContent || "?"];
+  });
+  group.tool("one", "Read", { file_path: "/synthetic/one" }, true); f.flushRaf();
+  think("B"); f.flushRaf();
+  assert.deepEqual(order(), ["/synthetic/one", "B"]);
+
+  group.tool("two", "Read", { file_path: "/synthetic/two" }, true);
+  think("C");
+  assert.deepEqual(order(), ["/synthetic/one", "B"], "新思考和新工具都等同一帧，不允许思考先裸露上屏");
+  assert.equal(group.body.childNodes.filter((n) => n.classList.contains("think")).length, 0);
+  f.flushRaf();
+  assert.deepEqual(order(), ["/synthetic/one", "B", "/synthetic/two", "C"]);
+
+  think("D");
+  group.tool("three", "Read", { file_path: "/synthetic/three" }, true);
+  assert.deepEqual(order(), ["/synthetic/one", "B", "/synthetic/two", "C"], "反过来的同帧思考也不能先裸露上屏");
+  assert.equal(group.body.childNodes.filter((n) => n.classList.contains("think")).length, 0);
+  f.flushRaf();
+  assert.deepEqual(order(), ["/synthetic/one", "B", "/synthetic/two", "C", "D", "/synthetic/three"]);
 });

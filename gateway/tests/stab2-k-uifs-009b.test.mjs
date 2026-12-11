@@ -19,6 +19,11 @@ globalThis.fetch = async (url, opts) => {
     return new Response(JSON.stringify({ error: { message: `Authentication Fails, Your api key: ${FAKE} is invalid` } }),
       { status: 401, headers: { "content-type": "application/json" } });
   }
+  if (u === "https://api.kimi.com/coding/v1/usages") {
+    hits++;
+    return new Response(JSON.stringify({ message: `Kimi authentication failed for ${FAKE}` }),
+      { status: 401, headers: { "content-type": "application/json" } });
+  }
   if (/^https?:\/\/127\.0\.0\.1[:/]/.test(u)) return realFetch(url, opts);
   throw new Error("测试里不外发：" + u);
 };
@@ -28,7 +33,10 @@ fs.mkdirSync(CFG.home, { recursive: true });
 const providersFile = path.join(CFG.home, "ccapp-providers.json");
 fs.writeFileSync(providersFile, JSON.stringify({
   active: "deepseek-t",
-  providers: { "deepseek-t": { label: "t", baseUrl: "https://api.deepseek.com/anthropic", apiKey: FAKE } },
+  providers: {
+    "deepseek-t": { label: "t", baseUrl: "https://api.deepseek.com/anthropic", apiKey: FAKE },
+    "kimi-plan-t": { label: "k", baseUrl: "https://api.kimi.com/coding", apiKey: FAKE },
+  },
 }));
 after(() => { try { fs.rmSync(providersFile, { force: true }); } catch {} });
 const { routeProviders } = await import("../gw/providers.mjs");
@@ -50,4 +58,14 @@ test("UIFS-009b：余额查询的上游报错回显认证值时，balanceError �
   assert.doesNotMatch(j.balanceError, new RegExp(FAKE), "上游回显的 Key 原样进了 balanceError");
   assert.match(j.balanceError, /HTTP 401/, "脱敏后仍保留状态码");
   assert.match(j.balanceError, /Your api key: … is invalid/, "脱敏后仍保留可排查的上下文");
+});
+
+test("UIFS-009b：Kimi Plan 额度错误同样脱敏，且请求只走官方 usages 地址", async () => {
+  const r = await realFetch(`http://127.0.0.1:${srv.address().port}/api/billing?id=kimi-plan-t&refresh=1`);
+  assert.equal(r.status, 200);
+  const j = await r.json();
+  assert.equal(j.kind, "kimi-plan");
+  assert.equal(typeof j.balanceError, "string", "应带回额度错误");
+  assert.doesNotMatch(j.balanceError, new RegExp(FAKE), "额度接口回显的 Key 原样进了 balanceError");
+  assert.match(j.balanceError, /HTTP 401/, "脱敏后仍保留状态码");
 });

@@ -67,12 +67,16 @@ test("P1-4：权限确认一直没人答 → 到点按拒绝并停止处理，�
   const s = crypto.randomUUID();
   script([init(s), { type: "control_request", request_id: "perm-1", request: { subtype: "can_use_tool", tool_name: "Bash", input: { command: "echo hi" }, tool_use_id: "tu-1" } }, { sleep: 3 }, result], 0);
   await startRun({ id: "a0610-perm", message: "fixture", cwd: root, permissionMode: "default" });
+  const run = RUNS.get("a0610-perm");
   await until(() => events.some((e) => e.type === "perm_request" && e.id === "perm-1"));
   await until(() => events.some((e) => e.type === "perm_resolved" && e.id === "perm-1"), 5000);
   const r = events.find((e) => e.type === "perm_resolved" && e.id === "perm-1");
   assert.equal(r.behavior, "deny");
   assert.equal(r.interrupt, true);
   await until(() => endOf("a0610-perm"));
+  assert.equal(endOf("a0610-perm").aborted, true, `停止后却按正常完成上报：${JSON.stringify(endOf("a0610-perm"))}`);
+  assert.notEqual(endOf("a0610-perm").subtype, "success");
+  assert.notEqual(run.userStopped, true, "无人回答的超时不能冒充用户主动停止");
 });
 
 test("195-W.3：空闲轮次收尾定时器在跑时插话 → 定时器撤掉，stdin 不被关", async () => {

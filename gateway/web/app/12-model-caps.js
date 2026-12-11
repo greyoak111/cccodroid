@@ -67,15 +67,18 @@
     state.pendingModel = null;
   }
   // 只改这个会话；patch 为 null 表示回到跟随全局默认
-  let pickSeq = 0;
+  let pickSeq = 0, pickTail = Promise.resolve();
   async function pickSessModel(patch) {
     if (!view.sessionId) {
       state.pendingModel = patch ? { ...(state.pendingModel || {}), ...patch } : null;
       return refreshSessModel();
     }
     const sid = view.sessionId, gen = view.gen, seq = ++pickSeq;
-    const r = await api("/api/session-model", { method: "POST", headers: { "content-type": "application/json" },
+    const post = () => api("/api/session-model", { method: "POST", headers: { "content-type": "application/json" },
       body: JSON.stringify(patch ? { id: sid, ...patch } : { id: sid, reset: true }) });
+    // 不只丢旧回执：请求本身也按点击顺序发，否则旧请求晚到服务端，仍会把最新选择盖回去。
+    // 前一次失败不阻断后一次；下面的 seq/view 校验仍负责不让旧回执画到别的会话。
+    const r = await (pickTail = pickTail.catch(() => {}).then(post));
     // 回执慢、人已经切到别的会话：A 的结果不许写进 B 的标签（审查 D-01）。抛出去让调用方别接着重画
     // 切走又切回来（A→B→A）、或者之后又选过一次：旧回执也不算（审查 #52 D-01）
     if (view.sessionId !== sid || view.gen !== gen || seq !== pickSeq) { const e = new Error(""); e.stale = true; throw e; }

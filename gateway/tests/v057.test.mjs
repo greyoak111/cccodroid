@@ -11,16 +11,19 @@ const home = process.env.CCAPP_HOME;
 const proj = path.join(home, ".claude", "projects", "-v057");
 fs.mkdirSync(proj, { recursive: true });
 
-// 会话里 texts 依次是用户说的话，每句后面跟一条回答
-function session(texts) {
-  const sid = crypto.randomUUID(), L = [], uu = [];
+// 会话里 texts 依次是用户说的话，每句后面跟一条回答；可选 lead 造一条没有提问的回复
+function session(texts, { lead = "" } = {}) {
+  const sid = crypto.randomUUID(), L = [], uu = [], aa = [];
+  let prev = null;
+  if (lead) L.push({ type: "assistant", uuid: lead, parentUuid: null, sessionId: sid, message: { role: "assistant", content: [{ type: "text", text: "前导回复" }] } });
   for (const t of texts) {
-    const u = crypto.randomUUID(); uu.push(u);
-    L.push({ type: "user", uuid: u, sessionId: sid, message: { role: "user", content: t } });
-    L.push({ type: "assistant", uuid: crypto.randomUUID(), sessionId: sid, message: { role: "assistant", content: [{ type: "text", text: "答" }] } });
+    const u = crypto.randomUUID(), a = crypto.randomUUID(); uu.push(u); aa.push(a);
+    L.push({ type: "user", uuid: u, parentUuid: prev, sessionId: sid, message: { role: "user", content: t } });
+    L.push({ type: "assistant", uuid: a, parentUuid: u, sessionId: sid, message: { role: "assistant", content: [{ type: "text", text: "答" }] } });
+    prev = a;
   }
   fs.writeFileSync(path.join(proj, sid + ".jsonl"), L.map((l) => JSON.stringify(l)).join("\n") + "\n");
-  return { sid, uu };
+  return { sid, uu, aa };
 }
 
 // 起一个只挂某个路由的小服务，测完关掉
@@ -51,6 +54,43 @@ test("认消息：没 uuid 时同文好几条，条数恰好对上才认，对�
   assert.match(r.message, /好几次|several/);
   assert.equal(locateUserTurn(sid, "别的", 9).best, 1, "只有一条同文：条数不准也是它");
   assert.equal(locateUserTurn(sid, "没说过", 0).ok, false);
+});
+
+test("分页历史：回复 uuid 精确认轮；找不到、冲突或没有前驱都拒绝", async () => {
+  const { locateUserTurn } = await import("../gw/sessionops.mjs");
+  const { sid, uu, aa } = session(["同一句", "同一句", "同一句"]);
+  const r = locateUserTurn(sid, "", 0, "", false, aa[1]);
+  assert.equal(r.ok, true, JSON.stringify(r));
+  assert.equal(r.best, 1, "不能靠三条相同原文猜轮次");
+  assert.equal(locateUserTurn(sid, "同一句", 0, "", false, crypto.randomUUID()).status, 409, "回复对不上不能退回原文");
+  assert.equal(locateUserTurn(sid, "", 0, crypto.randomUUID(), false, aa[1]).status, 409, "两个 uuid 冲突时 fail closed");
+  const lead = crypto.randomUUID(), orphan = session(["后来的问题"], { lead });
+  assert.equal(locateUserTurn(orphan.sid, "", 0, "", false, lead).status, 409, "不能选回复之后的提问");
+});
+
+test("分页历史：fork 路由只按 replyUuid 保留目标轮", async () => {
+  const { routeSessions } = await import("../gw/sessions.mjs");
+  const go = await serve(routeSessions);
+  const { sid, aa } = session(["同一句", "同一句", "同一句"]);
+  const res = await go(`/api/session/${sid}/fork`, { method: "POST", body: JSON.stringify({ replyUuid: aa[1] }) });
+  const text = await res.text();
+  assert.equal(res.status, 200, text);
+  const r = JSON.parse(text);
+  assert.equal(r.kept, 2);
+  assert.equal(r.total, 3);
+  const lines = fs.readFileSync(path.join(proj, r.id + ".jsonl"), "utf8").trim().split("\n").map((l) => JSON.parse(l));
+  assert.equal(lines.length, 4, "两轮提问 + 回复");
+  assert.ok(lines.every((l) => l.sessionId === r.id));
+});
+
+test("分页历史：删除回复也按 replyUuid 定位，不依赖 DOM 里的用户原文", async () => {
+  const { deleteMessage } = await import("../gw/sessionops.mjs");
+  const { sid, aa } = session(["同一句", "同一句", "同一句"]);
+  const r = deleteMessage(sid, "", 0, "bot", "", aa[1]);
+  assert.equal(r.ok, true, JSON.stringify(r));
+  const lines = fs.readFileSync(path.join(proj, sid + ".jsonl"), "utf8").trim().split("\n").map((l) => JSON.parse(l));
+  assert.equal(lines.filter((l) => l.type === "user").length, 3, "只删回复，不动三轮提问");
+  assert.deepEqual(lines.filter((l) => l.type === "assistant").map((l) => l.uuid), [aa[0], aa[2]]);
 });
 
 test("定时任务：直接调接口也不收 0 次、没日期的有效期（E10）", async () => {

@@ -1,0 +1,176 @@
+// Kimi Code Plan：订阅 API Key 与开放平台按量 Key 分开；额度兼容官方 CLI 当前响应和 API Key 已实测的旧响应。
+import "../gw/config.mjs";
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import vm from "node:vm";
+import { billKind, providerById, _billForTest } from "../gw/providers.mjs";
+import { dropModelCache, fetchModels, normalizeModels } from "../gw/models.mjs";
+import { claudeEnv } from "../gw/claude.mjs";
+import { slice, T, ESC } from "./fixtures/card-vm.mjs";
+
+const KEY = "fixture-kimi-key-NOT-REAL";
+// 2026-12-10 经用户许可，用现有 Kimi Plan Key 实测官方 /coding/v1/models；has_more=false。
+// 响应里 limit.context 与 context_length 逐项一致。这里只留非敏感模型元数据，不含密钥。
+const LIVE_WINDOWS = [
+  ["kimi-for-coding", 1048576], ["kimi-for-coding-highspeed", 262144],
+  ["k3", 1048576], ["k3-256k", 262144], ["k3.1-pro", 1048576], ["k3.1-pro-highspeed", 1048576],
+];
+
+async function query(t, payload, baseUrl = "https://api.kimi.com/coding") {
+  const calls = [];
+  t.mock.method(globalThis, "fetch", async (url, opts) => {
+    calls.push({ url: String(url), opts });
+    return new Response(typeof payload === "string" ? payload : JSON.stringify(payload), {
+      status: 200, headers: { "content-type": "application/json" },
+    });
+  });
+  const out = await _billForTest.queryBalance({ baseUrl, apiKey: KEY }, billKind({ baseUrl }));
+  return { out, calls };
+}
+
+test("Kimi Code Plan 是独立预置：官方订阅端点、模型 ID 与按量 Kimi 不混用", () => {
+  const p = providerById("kimi-plan");
+  assert.ok(p, "缺少 kimi-plan 预置");
+  assert.equal(p.label, "Kimi Code Plan");
+  assert.equal(p.group, "third");
+  assert.equal(p.authStyle, "x-api-key", "Claude Code 官方示例使用 ANTHROPIC_API_KEY");
+  assert.equal(p.modelsAuth, "bearer", "模型清单与额度接口使用 Bearer");
+  assert.equal(p.defaultModel, "k3.1-pro");
+  assert.equal(p.fastModel, "k3.1-pro", "高档套餐之外不要默认选受限的高速模型");
+  assert.equal(p.endpoints[0].baseUrl, "https://api.kimi.com/coding");
+  assert.equal(p.endpoints[0].modelsUrl, "https://api.kimi.com/coding/v1/models");
+  assert.equal(p.endpoints[1].baseUrl, "https://api.kimi.ai/coding");
+  assert.equal(p.endpoints[1].modelsUrl, "https://api.kimi.ai/coding/v1/models");
+  assert.deepEqual(p.fallbackModels.map((m) => [m.id, m.context_window]), LIVE_WINDOWS,
+    "离线回退也与真实账户清单一致，不得把 1M 型号错标成 256K");
+  assert.ok(!p.fallbackModels.some((m) => m.id === "k3.1-pro[1m]"), "真实清单没有另行返回这个别名");
+  assert.ok(p.fallbackModels.some((m) => m.id === "kimi-for-coding"));
+  assert.equal(providerById("kimi").defaultModel, "kimi-k3.1-pro", "原有按量预置保持不变");
+  assert.ok(!p.fallbackModels.some((m) => m.id === "kimi-k3.1-pro"), "订阅侧不能使用按量侧的模型 ID");
+});
+
+test("Kimi 额度只认 HTTPS 官方主机；伪装域名、账号密码和明文地址一律不认", () => {
+  assert.deepEqual(billKind({ baseUrl: "https://api.kimi.com/coding" }), { kind: "kimi-plan", host: "https://api.kimi.com" });
+  assert.deepEqual(billKind({ baseUrl: "https://api.kimi.ai/coding/" }), { kind: "kimi-plan", host: "https://api.kimi.ai" });
+  for (const baseUrl of [
+    "https://api.kimi.com.evil.example/coding", "https://api.kimi.ai.proxy.example/coding",
+    "https://api.kimi.com@evil.example/coding", "https://user:pw@api.kimi.com/coding",
+    "http://api.kimi.com/coding", "https://api.moonshot.cn/anthropic",
+  ]) assert.equal(billKind({ baseUrl }).kind, baseUrl.includes("moonshot") ? "kimi" : "none", baseUrl);
+});
+
+test("官方 /coding/v1/models 的 limit 和 modalities 能归一成上下文与输入能力", () => {
+  const [m] = normalizeModels({ data: [{
+    id: "k3.1-pro", display_name: "Kimi K3.1 Pro",
+    limit: { context: 262144, output: 8192 }, modalities: { input: ["text", "image", "video"], output: ["text"] },
+  }] });
+  assert.equal(m.name, "Kimi K3.1 Pro");
+  assert.equal(m.context_window, 262144);
+  assert.equal(m.max_output_tokens, 8192);
+  assert.deepEqual(m.input_modalities, ["text", "image", "video"]);
+  const [legacy] = normalizeModels({ data: [{ id: "legacy", context_length: 1048576 }] });
+  assert.equal(legacy.context_window, 1048576, "limit 缺失时也认官方原生 context_length");
+});
+
+test("真实账户的六个模型全部读取，并逐个把准确窗口注入 Claude Code", async (t) => {
+  dropModelCache(); t.after(() => dropModelCache());
+  const calls = [];
+  t.mock.method(globalThis, "fetch", async (url, opts) => {
+    calls.push({ url: String(url), opts });
+    return Response.json({ data: LIVE_WINDOWS.map(([id, context]) => ({
+      id, display_name: id, context_length: context, limit: { context },
+      modalities: { input: ["text", "image"], output: ["text"] },
+    })), has_more: false });
+  });
+  const p = { ...providerById("kimi-plan"), id: "kimi-plan-live-fixture", apiKey: KEY };
+  const list = await fetchModels(true, p);
+  assert.deepEqual(list.map((m) => [m.id, m.context_window]), LIVE_WINDOWS);
+  assert.equal(calls.length, 1, "has_more=false，不应漏掉第二页或多发请求");
+  assert.equal(calls[0].opts.headers.Authorization, `Bearer ${KEY}`);
+  for (const [id, context] of LIVE_WINDOWS) {
+    const env = claudeEnv({ provider: p, model: id });
+    assert.equal(env.ANTHROPIC_MODEL, id);
+    assert.equal(env.CLAUDE_CODE_MAX_CONTEXT_TOKENS, String(context), `${id} 不得按未知模型锁在 200k`);
+  }
+});
+
+test("官方 CLI 当前 usages 响应：五小时、旧套餐周额度、会员月总额度和重置时间", async (t) => {
+  const { out, calls } = await query(t, {
+    user: { membership: { level: "LEVEL_ADVANCED" } },
+    usages: {
+      limit_5h: { used_ratio: 0.3, reset_time: "2026-12-11T18:00:00Z" },
+      limit_7d: { used_ratio: "0.2", reset_time: "2026-12-17T00:00:00Z" },
+      limit_month_total: { used_ratio: 0.4, reset_time: "2027-01-01T00:00:00Z" },
+      limit_month_code: { used_ratio: 0.25, reset_time: "2027-01-01T00:00:00Z" },
+    },
+  });
+  assert.equal(out.level, "LEVEL_ADVANCED");
+  assert.deepEqual(out.plan, [
+    { window: "5h", pct: 30, resetsAt: Date.parse("2026-12-11T18:00:00Z") },
+    { window: "week", pct: 20, resetsAt: Date.parse("2026-12-17T00:00:00Z") },
+    { window: "month", pct: 40, resetsAt: Date.parse("2027-01-01T00:00:00Z") },
+  ], "monthCode 是月总额度的拆分，不能冒充第二个月额度");
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].url, "https://api.kimi.com/coding/v1/usages");
+  assert.equal(calls[0].opts.headers.Authorization, `Bearer ${KEY}`);
+  assert.equal(calls[0].opts.headers.Accept, "application/json");
+});
+
+test("新套餐没有 limit_7d 就只显示五小时和月额度；海外请求只去 api.kimi.ai", async (t) => {
+  const { out, calls } = await query(t, {
+    usages: {
+      limit_5h: { used_ratio: 0.5, reset_time: "2026-12-10T20:00:00Z" },
+      limit_month_total: { used_ratio: 0.1 },
+    },
+  }, "https://api.kimi.ai/coding/");
+  assert.deepEqual(out.plan.map((x) => [x.window, x.pct, x.resetsAt]), [
+    ["5h", 50, Date.parse("2026-12-10T20:00:00Z")], ["month", 10, 0],
+  ]);
+  assert.equal(calls[0].url, "https://api.kimi.ai/coding/v1/usages");
+});
+
+test("订阅 API Key 已实测的旧响应：从 300 分钟 limits、usage、totalQuota 读三类百分比", async (t) => {
+  const { out } = await query(t, {
+    user: { membership: { level: "LEVEL_ADVANCED" } },
+    usage: { limit: "100", used: "2", remaining: "98", resetTime: "2026-12-17T07:05:56Z" },
+    limits: [
+      { window: { duration: 60, timeUnit: "TIME_UNIT_MINUTE" }, detail: { limit: "100", used: "99" } },
+      { window: { duration: 300, timeUnit: "TIME_UNIT_MINUTE" }, detail: { limit: "100", used: "7", remaining: "93", resetTime: "2026-12-10T12:05:56Z" } },
+    ],
+    totalQuota: { limit: "100", remaining: "60" },
+  });
+  assert.deepEqual(out.plan, [
+    { window: "5h", pct: 7, resetsAt: Date.parse("2026-12-10T12:05:56Z") },
+    { window: "week", pct: 2, resetsAt: Date.parse("2026-12-17T07:05:56Z") },
+    { window: "month", pct: 40, resetsAt: 0 },
+  ]);
+});
+
+test("200 也不能把 HTML、数组或带坏配额字段的响应当作零用量", async (t) => {
+  const payloads = ["<html>login</html>", [], null, { usages: { limit_5h: { used_ratio: "not-a-number" } } }];
+  for (const [i, payload] of payloads.entries()) await t.test(`畸形响应 ${i}`, async (st) => {
+    await assert.rejects(query(st, payload), /Kimi Code|额度|JSON/);
+  });
+});
+
+function loadBillUi() {
+  const src = fs.readFileSync(new URL("../web/app/09-settings.js", import.meta.url), "utf8");
+  const fn = slice(src, "  const billCur = () =>", "  async function loadBill(p, force) {", "09-settings.js");
+  const ctx = { I18N: { lang: "zh" }, t: T, esc: ESC, qbWarnCfg: () => ({ bal: 0 }) };
+  vm.runInNewContext(`${fn}\nglobalThis.__bill = { billRows, billBrief };`, ctx);
+  return ctx.__bill;
+}
+
+test("套餐界面复用现有五小时/周/月与摘要；Kimi 不再显示智谱说明", () => {
+  const ui = loadBillUi();
+  const plan = [{ window: "5h", pct: 30, resetsAt: 0 }, { window: "month", pct: 40, resetsAt: 0 }];
+  const html = ui.billRows({ kind: "kimi-plan", plan }, { id: "kimi-plan" }, false);
+  assert.ok(html.includes("5 小时") && html.includes("每月"), html);
+  assert.ok(!html.includes("智谱"), html);
+  assert.equal(ui.billBrief({ kind: "kimi-plan", plan }).text, "5 小时 30% · 每月 40%");
+  const empty = ui.billRows({ kind: "kimi-plan", plan: [] }, { id: "kimi-plan" }, false);
+  assert.ok(empty.includes("查不到这个接口的额度"), empty);
+  assert.ok(!empty.includes("智谱"), empty);
+  assert.ok(ui.billRows({ kind: "glm", plan }, { id: "glm" }, false).includes("智谱"), "智谱原有说明保持不动");
+});

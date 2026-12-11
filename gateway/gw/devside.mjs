@@ -322,6 +322,7 @@ const APP_FIELDS = {
   upd_verify: { full: "boolean" }, upd_repair: { full: "boolean" },
   share_file: { path: "string", mime: "string" },
   apk_install: { path: "string" },
+  private_backup: { mode: "string" },
   shz_pair: { code: "string" }, shz_autostart: { enable: "boolean", pageTicket: "string" }, shz_adb_keepalive: { enable: "boolean", pageTicket: "string" },
   notify_set: { done: "boolean", ask: "boolean" },
   island_set: { systemIsland: "boolean", overlay: "boolean", overlayY: "number", overlayOpacity: "number" },
@@ -373,7 +374,7 @@ export async function routeDevside(req, res, u, p) {
     const op = p.slice(9);
     // 与现有 UI 调用逐一对应：纯状态查询只允许 GET；其余（包括打开设置页、预览、检查更新）全部只允许 POST。
     const GET_OPS = new Set(["upd_status", "notify_status", "island_status", "dev_status"]);
-    const POST_OPS = new Set(["upd_check", "upd_apply", "upd_set", "upd_verify", "upd_repair", "share_logs", "factory_reset", "share_file", "apk_install", "shz_install", "shz_activate", "shz_pair", "shz_autostart", "shz_adb_keepalive", "shz_repair", "shz_split_settings", "open_app_settings", "freeze_ack", "notify_set", "notify_settings", "island_set", "island_preview", "island_promo_settings", "island_overlay_settings", "dev_set", "a11y_settings"]);
+    const POST_OPS = new Set(["upd_check", "upd_apply", "upd_set", "upd_verify", "upd_repair", "share_logs", "factory_reset", "private_backup", "share_file", "apk_install", "shz_install", "shz_activate", "shz_pair", "shz_autostart", "shz_adb_keepalive", "shz_repair", "shz_split_settings", "open_app_settings", "freeze_ack", "notify_set", "notify_settings", "island_set", "island_preview", "island_promo_settings", "island_overlay_settings", "dev_set", "a11y_settings"]);
     const read = GET_OPS.has(op);
     if (!read && !POST_OPS.has(op)) return sendJson(res, 404, { ok: false, message: tz("未知操作") });
     const want = read ? "GET" : "POST";
@@ -392,6 +393,7 @@ export async function routeDevside(req, res, u, p) {
       b[k] = v;
     }
     if (op === "shz_adb_keepalive" && typeof b.enable !== "boolean") return sendJson(res, 400, { ok: false, message: tz("请求参数不对") });
+    if (op === "private_backup" && !["export", "import"].includes(b.mode)) return sendJson(res, 400, { ok: false, message: tz("请求参数不对") });
     if (!PREFIX) return sendJson(res, 200, await devApp(op, b));
     // 激活 / 打开自动激活要等用户在原生对话框里点（最多 60 秒），和 keepalive 一样放长；装 APK 还要先把包拷进暂存再等确认
     const out = await privCall({ ...b, op }, op === "shz_activate" || op === "shz_autostart" || op === "shz_adb_keepalive" ? 65000 : op === "apk_install" ? 120000 : undefined);

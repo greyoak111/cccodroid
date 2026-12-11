@@ -2600,573 +2600,594 @@
 2600	Les signets n'ont pas été enregistrés : stockage plein ou permission refusée
 2601	Le dossier du projet de la tâche n'existe plus. Modifiez la tâche et choisissez un autre projet ou dossier
 2602	La session dérivée n'a pas pu être écrite sur le disque : {err}
-2603	Une tâche ponctuelle nécessite une date
-2604	L'heure de début doit être comprise entre 0 et 23 h, 0 et 59 min
-2605	La date doit être au format AAAA-MM-JJ
-2606	L'heure doit être comprise entre 0 et 23 h, 0 et 59 min
-2607	Choisissez au moins un jour de la semaine (entiers 1–7)
-2608	Le jour du mois doit être 1–31 ou « dernier jour »
-2609	L'intervalle doit être un entier de 1 à 24 heures
-2610	Enregistrement impossible : stockage plein ou permission refusée
-2611	L'heure de fin doit être comprise entre 0 et 23 h, 0 et 59 min
-2612	(Texte trop long ; seuls les {n} premiers caractères sont affichés)
-2613	En mode sécurisé, les modes qui ne posent pas de question ne s'appliquent pas ; c'est maintenant « Demander à chaque fois »
-2614	Les paramètres n'ont pas été enregistrés ; l'ancien mode d'autorisation reviendra après redémarrage
-2615	Le message d'origine était trop long ; seuls les 65 000 premiers caractères ont été restaurés
-2616	Impossible de récupérer les avis de sécurité pour le moment
-2617	Récupération des avis de sécurité…
-2618	L'hôte a changé, l'ancienne clé a été effacée ; saisissez-la à nouveau
-2619	L'heure de réinitialisation est passée ; actualisation après le prochain message
-2620	Projet créé ; le dossier contenait déjà un CLAUDE.md, vos instructions n'ont pas été écrites
-2621	connexion officielle · connecté
-2622	connexion officielle · non connecté
-2623	connexion officielle · état de connexion indéterminable
-2624	connexion officielle · connecté lors de la dernière vérification
-2625	connexion officielle · non connecté lors de la dernière vérification
-2626	Connectez-vous à votre compte
-2627	La connexion est toujours en cours ; le lien d'autorisation s'ouvrira dès qu'il arrivera.
-2628	Supprimer le modèle « {id} » ? Le fichier sera retiré du dossier des modèles.
-2629	Modèle « {id} » supprimé
-2630	{n} importé(s) ; échec ensuite : {msg}
-2631	La boîte à outils a été mise à jour ; aucune version compatible pour l'instant
-2632	La boîte à outils a été mise à jour et l'index des composants n'a pas encore de version adaptée. Mettez d'abord à jour la boîte à outils, ou appuyez sur « Rechercher des mises à jour » pour recharger l'index.
-2633	La ligne de compactage est au minimum de 100k ; enregistrée à 100k
-2634	Impossible d'écrire l'enregistrement d'installation (stockage plein ou permission refusée) ; cette installation ne s'est pas poursuivie
-2635	Les fichiers sont en place, mais l'enregistrement d'installation n'a pas pu être écrit (stockage plein ou permission refusée). Réinstallez ou désinstallez
-2636	Impossible d'écrire l'enregistrement du composant (stockage plein ou permission refusée) ; cette installation n'a pas été terminée
-2637	Le point d'accès a renvoyé {s}, mais pas au format attendu : impossible de confirmer la clé : {what}
-2638	(vide)
-2639	L’amont a signalé une erreur à la fin de la réponse ({msg}) ; elle a été considérée comme terminée. Si elle semble incomplète, envoyez « continue ».
-2640	La ligne « {ep} » choisie pour {name} n’existe plus. Choisissez une ligne dans les réglages et saisissez sa clé.
-2641	Cette adresse utilise http non chiffré : votre clé et la conversation sont envoyées à l'autre machine sans chiffrement. Passez en https si possible.
-2642	Les tâches planifiées s’exécutent dans leur propre tour : elle passe en tête et démarre dès la fin du tour en cours
-2643	S’arrête en cas de dépassement et compte comme un échec ; ne s’applique qu’à l’API officielle
-2644	Itinéraire changé : l’ancienne clé a été effacée, saisissez-la à nouveau
-2645	Impossible de charger l’historique : {msg} 
-2646	Pendant l’installation, une désinstallation a supprimé {n} fichiers partagés ; réinstallez
-2647	Le modèle local {model} épinglé à cette session n’existe plus ; choisissez-en un autre dans le panneau des modèles
-2648	Vérification du fichier du modèle local…
-2649	Le fichier du modèle local a été modifié (somme de contrôle différente) ; par sécurité, il n’est pas chargé : {file}
-2650	Le fichier du modèle local n’est pas au format GGUF (il a peut-être été modifié) ; il n’est pas chargé : {file}
-2651	Délai de connexion dépassé (15 minutes)
-2652	La connexion est toujours en cours ; la page d’autorisation s’ouvrira dès que son adresse arrivera
-2653	Les informations de téléchargement de ce module sont incomplètes ; mettez d’abord à jour le kit de dév.
-2654	Le paquet du module n’a pas de liste de fichiers (MANIFEST) ; par sécurité, il n’est pas installé
-2655	La liste de fichiers du paquet du module contient un chemin non valide : {file}
-2656	Le module « {name} » n’a pas terminé sa configuration initiale ({err}) ; une nouvelle installation la relancera
-2657	La liste des projets n’a pas pu être enregistrée (stockage plein ou non inscriptible) ; cette modification sera perdue au redémarrage
-2658	{n} discussions n’ont pas pu être déplacées dans la corbeille ; le dossier n’a donc pas été supprimé : {why}
-2659	{n} fichiers partagés dont dépend le composant « {id} » ont été supprimés
-2660	La passerelle a été arrêtée par le système avant la fin de cette exécution
-2661	délai dépassé
-2662	aucune sortie
-2663	Autotest en cours… (une ou deux minutes)
-2664	Dernière exécution {time} : {pass} réussis, {fail} échoués
-2665	mesuré avant la mise à jour du kit de dév. ou de l’app
-2666	Pas encore de résultats d’autotest
-2667	La dernière exécution n’a donné aucun résultat : {why}
-2668	Vérifications échouées
-2669	Le système n’autorise pas cette app à démarrer le service Work Island ; rien n’est donc affiché.
-2670	L’app Work Island n’a pas été détectée : installez-la, puis touchez Réessayer.
-2671	Autotest de l’appareil
-2672	Relancer l’autotest
-2673	Hebdomadaire · {model}
-2674	Durée
-2675	1 jour
-2676	Impossible de supprimer l’enregistrement d’origine de la session ; elle reste à sa place : {err}
-2677	Ce tour n’a pas abouti : la passerelle a redémarré pendant la mise à jour de l’app (commencé {when}).
-2678	Ce tour n’a pas abouti : la passerelle a été arrêtée ou redémarrée (commencé {when}).
-2679	Le dossier de travail {dir} a disparu (supprimé, renommé ou carte de stockage retirée) : ce tour n’a pas été exécuté. Remettez le dossier ou changez le chemin dans les réglages du projet, puis renvoyez.
-2680	Ce tour a été interrompu avant de commencer (envoyé {when}).
-2681	La conversation dépasse la limite de contexte du modèle. Lancez /compact puis continuez, ou ouvrez une nouvelle conversation.
-2682	Le point d’accès a refusé la clé : vérifiez dans Réglages → Points d’accès que la clé API est correcte, non expirée et non désactivée.
-2683	Solde ou quota épuisé : rechargez ou vérifiez votre quota dans la console du fournisseur.
-2684	Trop de requêtes ou limite d’usage atteinte : patientez un peu puis réessayez.
-2685	Le point d’accès ne trouve pas ce modèle ou cette adresse : vérifiez le nom du modèle et l’URL.
-2686	Le fournisseur a rencontré une erreur ou est surchargé : réessayez plus tard. Si cela persiste, changez de modèle ou de point d’accès.
-2687	Impossible de joindre le point d’accès : vérifiez le réseau ou l’URL.
-2688	Ouvrez ceci dans l'application cccodroid
-2689	L'archive contient trop de fichiers ({n}, {max} au maximum) ; rien n'a été importé
-2690	Seuls les {n} premiers sont affichés ; utilisez le filtre
-2691	Extraire la sélection ({n})
-2692	Compresser ({n})
-2693	Archive : touchez « Ouvrir l’archive » pour parcourir son contenu, ou extrayez-la directement
-2694	Ouvrir l’archive
-2695	Extraire…
-2696	Une fois désactivé, Claude ne le voit plus. Les fichiers de commandes restent ; vous pouvez le réactiver à tout moment.
-2697	Nom seulement
-2698	Seulement quand vous l'invoquez
-2699	Mode de la compétence
-2700	Pris en compte au prochain tour
-2701	Désactivé : Claude ne s'y connectera pas. Ses réglages sont conservés ; touchez Activer pour le rajouter.
-2702	Désactiver le serveur MCP {name} ? Ses réglages sont d'abord enregistrés, vous pourrez le réactiver à tout moment.
-2703	Activer le serveur MCP {name} ? Ceci sera rajouté : {target}
-2704	Supprimer le serveur MCP désactivé {name} ? Vous ne pourrez plus le réactiver d'un geste.
-2705	~/.claude/settings.json n'est pas un JSON valide. Corrigez-le d'abord
-2706	Seuls les serveurs MCP que vous avez ajoutés (portée utilisateur) peuvent être désactivés
-2707	Impossible d'écrire la liste des désactivés
-2708	Absent de la liste des désactivés
-2709	Ce composant n'est pas installé
-2710	Ce module ne peut pas être désactivé
-2711	Compresser…
-2712	Encodage des noms
-2713	Si les noms sont illisibles, essayez un autre encodage
-2714	{n} éléments
-2715	Chiffré
-2716	Tout extraire…
-2717	Fermer l’archive
-2718	Revenir à l’archive
-2719	Cette version n’inclut pas 7-Zip et ne peut pas ouvrir ce type d’archive
-2720	Impossible d’ouvrir l’archive : {msg}
-2721	{size} compressé
-2722	Lien symbolique (non extrait)
-2723	Extraction…
-2724	Mot de passe incorrect
-2725	Trop volumineux pour l’aperçu ; extrayez-le d’abord
-2726	Espace de stockage insuffisant
-2727	Échec de l’extraction : {msg}
-2728	Saisir le mot de passe
-2729	Mot de passe incorrect, réessayez
-2730	OK
-2731	{n} éléments sélectionnés
-2732	Extraire {what}
-2733	Extraire vers
-2734	Dossier actuel
-2735	Mot de passe (vide si non chiffré)
-2736	Les fichiers existants du même nom ne sont jamais écrasés ; les nouveaux sont renommés « nom (2) ». Les liens symboliques ne sont pas extraits.
-2737	Extraire
-2738	Saisissez un chemin complet (commençant par /)
-2739	Compresser « {name} »
-2740	Compresser {n} éléments
-2741	Nom de l’archive
-2742	Format
-2743	Niveau de compression
-2744	Stockage seul
-2745	Le plus rapide
-2746	Normal
-2747	Taille minimale (lent)
-2748	Mot de passe (facultatif, zip / 7z)
-2749	Chiffrer aussi les noms (7z)
-2750	Le zip chiffré utilise AES-256, que certains anciens outils ne savent pas ouvrir ; sans mot de passe pour une compatibilité maximale. Les dossiers d’identifiants comme .ssh sont exclus.
-2751	Compresser
-2752	Impossible d’extraire ou de compresser à cet emplacement
-2753	Cette version n’inclut pas 7-Zip
-2754	L’archive ne peut pas être enregistrée dans un dossier en cours de compression
-2755	Extraction
-2756	Compression
-2757	Extrait vers {path}
-2758	Compressé dans {path}
-2759	Sélection
-2760	Impossible d'écrire l'invite système dans un fichier ; ce tour n'a pas démarré : {msg}
-2761	Réinitialiser les réglages
-2762	La boîte de confirmation ne s'est pas affichée
-2763	Réinstaller ce composant (nouveau téléchargement)
-2764	Réinstaller ce module de la boîte à outils (nouveau téléchargement)
-2765	Réparer la boîte à outils : retélécharger cette version et la réinstaller ; le service est suspendu 1 à 2 minutes pendant l'installation
-2766	Réinstaller Claude Code
-2767	Tout réparer
-2768	Réparer
-2769	En attente
-2770	En cours…
-2771	Confié à l'application
-2772	Réparation en cours. Fermer cette page ne l'arrête pas ; une nouvelle vérification se fait automatiquement à la fin :
-2773	Réparation terminée :
-2774	Suivez les étapes confiées à l'application dans Paramètres → Mettre à jour, puis touchez « Vérifier les enregistrements » une fois terminées.
-2775	Réparation terminée, {n} étape(s) en échec
-2776	Réparation terminée
-2777	Réparation dans cet ordre, puis nouvelle vérification automatique :
-2778	Réparer cet élément :
-2779	La réinstallation télécharge depuis Internet ; vos fichiers, conversations et réglages ne sont pas touchés. Continuer ?
-2780	L'index n'a pas passé la vérification de signature ; impossible d'installer des composants
-2781	La version de l'index ({v}) est plus ancienne que celle installée ({now}) ; rétrogradation refusée
-2782	Une réparation ou une vérification est déjà en cours ; réessayez quand elle sera terminée
-2783	Aucun problème réparable automatiquement
-2784	Des étapes sont encore en cours dans l'application :
-2785	Les étapes confiées à l'application sont encore en cours ; touchez « Vérifier les enregistrements » une fois terminées
-2786	Navigateur intégré
-2787	Paquets téléchargés par pkg
-2788	Index de la généalogie
-2789	Analyse…
-2790	Cette application occupe {app} ; {free} libres sur l'appareil
-2791	Dernière analyse : {when}
-2792	Pas encore analysé
-2793	{n} jours, selon votre réglage
-2794	Conservées indéfiniment
-2795	Dernier nettoyage auto : {when}, {size} libérés
-2796	Aucun nettoyage auto pour l'instant
-2797	Caches
-2798	{size} au total ; retéléchargés ou reconstruits automatiquement si besoin
-2799	En cours d'utilisation
-2800	Session en cours
-2801	Inchangé depuis 7 jours
-2802	Dernière modification : {when}
-2803	Supprimer la sélection
-2804	Fichiers temporaires
-2805	{size} au total, dont {old} inchangés depuis 7 jours. Inclut la sortie des commandes en arrière-plan et les dossiers temporaires laissés par les tests et compilations
-2806	Les {n} plus gros
-2807	Nettoyer ceux de plus de 7 jours
-2808	Fichiers annexes de Claude Code
-2809	Journaux de débogage, instantanés shell, journaux MCP et sauvegardes de .claude.json : {size} au total ; {n} éléments ({auto}) peuvent être nettoyés (plus de 30 jours ; les 5 sauvegardes les plus récentes sont conservées)
-2810	{n} sessions, {size} au total. Les sessions ne sont jamais supprimées automatiquement ; supprimez-les depuis la liste des sessions, elles passent d'abord par la corbeille
-2811	Données d'exécution des composants (~/.cccodroid)
-2812	{name} (installé avec pkg)
-2813	Dossier partagé /sdcard/cccodroid
-2814	Programmes et vos fichiers
-2815	Tailles uniquement ; rien n'est supprimé ici
-2816	Corbeille des sessions
-2817	{n} éléments, {size} ; vidés automatiquement au bout de 30 jours
-2818	Programmes laissés par une ancienne boîte à outils
-2819	Examiner
-2820	Données d'exécution laissées par le composant supprimé {id}
-2821	Statistiques d'utilisation
-2822	Autres emplacements de nettoyage
-2823	✓ {n} éléments supprimés, {size} libérés
-2824	{n} éléments non supprimés (en cours d'utilisation ou hors des dossiers autorisés)
-2825	Rien de sélectionné
-2826	Supprimer les {n} éléments temporaires sélectionnés ? Action irréversible.
-2827	Supprimer les données d'exécution laissées par {id} ? Une réinstallation les retéléchargera.
-2828	✓ Supprimé
-2829	Stockage
-2830	Espace utilisé
-2831	Analyser
-2832	Conservation des sessions
-2833	Nettoyage automatique
-2834	Ne nettoie que les caches, les fichiers temporaires inchangés depuis 7 jours et les fichiers annexes de Claude Code de plus de 30 jours. Les sessions, vos fichiers et les programmes ne sont jamais supprimés automatiquement
-2835	Liste des API
-2836	Ajouter une API
-2837	{n} modèles
-2838	Supprimer ({n})
-2839	Supprimer définitivement {what} ? Cette action est irréversible.
-2840	Les dossiers seront supprimés avec tout leur contenu.
-2841	{n} élément(s) supprimé(s)
-2842	URL de la liste des modèles (facultatif ; si vide, /models est recherché automatiquement à partir de l'adresse de l'API)
-2843	L’état d’exécution précédent n’a pas pu être récupéré (registre illisible ou mal formé) ; les tours interrompus et les messages en file n’apparaîtront pas. Le fichier d’origine a été conservé.
-2844	L’état d’exécution n’a pas pu être enregistré (stockage plein ou permission refusée). Si le système ferme l’application, ce tour risque de ne pas être récupérable.
-2845	(Le tour précédent ne s'est pas terminé normalement ; la réponse ci-dessus peut être incomplète.)
-2846	Les sessions ont été importées, mais les titres personnalisés n'ont pas pu être enregistrés (stockage plein ou permission refusée). Les titres d'origine réapparaîtront après un redémarrage
-2847	La liste des sessions n'a pas pu être lue ({msg}) ; cela ne signifie pas qu'il n'y a pas de sessions. Vérifiez les permissions de stockage puis actualisez.
-2848	Délai dépassé : la passerelle n'a pas répondu ({n} s)
-2849	Passerelle hors ligne : {msg} · Touchez pour réessayer
-2850	Le tour précédent a échoué en arrière-plan : {msg}
-2851	L'adresse a renvoyé {s}, mais la réponse est trop volumineuse (plus de 8 Mo) pour confirmer que la clé est valide
-2852	Le tour précédent est terminé, mais le tour suivant n'a reçu aucun résultat (interrompu)
-2853	Dossier introuvable : {dir} ; {cwd} est utilisé à la place
-2854	L'API a renvoyé une erreur, pas une réponse normale :
-2855	La limite de compactage est de 1 M maximum ; enregistrée à 1 M
-2856	HONOR / Huawei et systèmes similaires gèlent Shizuku en arrière-plan et ralentissent l'activation : dans Gestion des applications → Shizuku, activez « Ignorer l'optimisation de la batterie ».
-2857	Premier enregistrement : {time}
-2858	Heure inconnue
-2859	Fenêtre de contexte (facultatif, en tokens, 1k=1024 ; vide = 200k)
-2860	Variables d’env., facultatif, séparées par des virgules (CLÉ=valeur)
-2861	En-têtes, facultatif, séparés par des virgules (Header: valeur), ex. Authorization: Bearer votre-jeton
-2862	En-têtes
-2863	Le MCP distant prend des en-têtes : écrivez {bad} avec deux-points, ex. Authorization: Bearer votre-jeton
-2864	Le MCP distant ne prend pas de variables d’env. : écrivez les en-têtes sous la forme Header: valeur, ex. Authorization: Bearer votre-jeton
-2865	Retirer de la configuration
-2866	En-têtes actuels
-2867	Variables d’env. actuelles
-2868	Modifications enregistrées pour {name}
-2869	Échec de la modification : {msg}
-2870	Échec de l’enregistrement : {msg} ; l’ancienne configuration a été restaurée telle quelle
-2871	Échec de l’enregistrement : {msg}, et l’ancienne configuration n’a pas pu être restaurée — vérifiez manuellement
-2872	Impossible d’ouvrir l’éditeur : {msg}
-2873	Modification de {name} : laisser vide = conserver la valeur, × pour supprimer, écrire pour remplacer
-2874	Ce serveur MCP est introuvable (les connecteurs de compte ne peuvent pas être modifiés)
-2875	Un serveur MCP porte déjà ce nom
-2876	stdio ne conserve pas les en-têtes : {names} seront supprimés. Continuer ?
-2877	Si le serveur tourne sur cet appareil, mettez http://127.0.0.1:port ; l'IP locale change avec le réseau et coupe la connexion
-2878	Cela ressemble à une adresse locale : si le serveur tourne sur cet appareil, remplacez-la par http://127.0.0.1:port ; l'IP locale change et la connexion tombe
-2879	Fusionner des PDF
-2880	Extraire des pages
-2881	Séparer les pages
-2882	Pivoter les pages
-2883	Compresser un PDF
-2884	PDF en images
-2885	Pages incorrectes. Utilisez le format 1-3,5 et vérifiez le nombre de pages.
-2886	Échec du traitement PDF : {code}
-2887	Le fichier sélectionné n'est pas un PDF
-2888	Monter
-2889	Descendre
-2890	Sélectionnez des PDF dans les fichiers ou cliquez sur « Choisir des PDF… ».
-2891	Outils PDF manquants : {tools}. Installez « Boîte à outils PDF » dans Extensions → Composants optionnels.
-2892	Importation des PDF…
-2893	Traitement du PDF…
-2894	Traitement terminé
-2895	La compression n'a pas réduit la taille. L'original est conservé.
-2896	Ouvrir le dossier de sortie
-2897	Connexion interrompue. Nouvelle tentative…
-2898	Boîte à outils PDF
-2899	Les fichiers sont traités sur cet appareil. Les originaux ne sont pas écrasés.
-2900	Opération
-2901	Ouvrir les composants optionnels
-2902	Ajouter depuis les fichiers
-2903	Choisir des PDF…
-2904	Fusionnez jusqu'à 20 PDF. Sélectionnez un PDF pour les autres opérations.
-2905	Pages
-2906	Format : 1-3,5. Laissez vide pour toutes les pages.
-2907	Angle de rotation
-2908	Qualité de compression
-2909	Livre numérique (ebook)
-2910	Petit fichier (screen)
-2911	Impression (printer)
-2912	Format d'image
-2913	Résolution
-2914	Basse (72 DPI)
-2915	Haute (150 DPI)
-2916	Jusqu'à 100 pages à la fois. Le grand côté des images est limité à 2048 pixels.
-2917	Dossier de sortie (nouveau)
-2918	Lancer le traitement
-2919	Choisissez jusqu'à 20 PDF, 256 Mo au total.
-2920	Le nombre total de pages PDF ne peut pas dépasser 1000.
-2921	Traitement impossible. Vérifiez que le PDF est intact et sans mot de passe.
-2922	Délai dépassé. Réduisez le nombre de pages et réessayez.
-2923	Une tâche PDF est déjà en cours. Réessayez plus tard.
-2924	Installez le composant PDF, puis rouvrez la boîte à outils.
-2925	Indiquez un nouveau dossier de sortie dans un emplacement accessible en écriture.
-2926	La sortie dépasse 512 Mo. Réduisez les pages ou la résolution.
-2927	fichier(s)
-2928	La sauvegarde de la dernière installation n'a pas encore été restaurée. Réessayez, sinon désinstallez puis réinstallez.
-2929	Îlot de travail (statut en direct)
-2930	Mises à jour en direct / Îlot système (Android 16+)
-2931	Capsule flottante de secours (tactile traversant, affichée en arrière-plan)
-2932	Aperçu (10 s)
-2933	Autoriser les mises à jour en direct
-2934	Autoriser la superposition
-2935	Les notifications de l'application ou le canal de l'îlot de travail sont désactivés dans les paramètres système.
-2936	Les mises à jour en direct ne sont pas encore autorisées pour cette application ; une notification de progression standard sera utilisée.
-2937	La capsule flottante est activée, mais l'autorisation de superposition n'est pas encore accordée.
-2938	✓ Mises à jour en direct prêtes
-2939	✓ Capsule flottante prête
-2940	Cet appareil est sous Android < 16. Le statut utilisera une notification de progression, ou vous pouvez activer la capsule flottante.
-2941	Aperçu de 10 s lancé — passez à l'écran d'accueil ou regardez la barre d'état
-2942	Échec de l'aperçu
-2943	Index
-2944	Nom de fichier mémoire invalide
-2945	Mémoire introuvable
-2946	Seuls les fichiers mémoire ordinaires peuvent être consultés
-2947	Le fichier mémoire est trop volumineux (plus de 1 Mo)
-2948	Les mémoires sont en lecture seule ici
-2949	Ouvrir les réglages en écran partagé
-2950	Inconnu
-2951	Maintenir ADB sans fil actif
-2952	Connexion ADB locale prête
-2953	Préparation de la connexion ADB locale…
-2954	Android utilise un autre port ADB.
-2955	En attente de la connexion ADB locale. Après un redémarrage, activez d’abord Shizuku via le Wi-Fi.
-2956	Android n’a pas autorisé ADB local. Vérifiez les autorisations de débogage et associez de nouveau l’appareil si besoin.
-2957	ADB local est temporairement indisponible. Nouvel essai automatique. Si l’autorisation de débogage a été révoquée, vous pouvez refaire l’association.
-2958	Impossible de savoir si l'appareil est en charge
-2959	Impossible de lire le niveau de batterie actuel
-2960	En attente des tâches en arrière-plan
-2961	inactif {d}
-2962	{d} restant
-2963	Annonces de maintenance
-2964	Relais proxy tiers GitHub en secours (gh-proxy.com)
-2965	Première vérification : ces réglages globaux s'appliquent à chaque tour. Confirmez qu'ils viennent de vous (annuler les sauvegarde dans ~/.ccapp-userconf/quarantine).
-2966	Choisissez Annuler si ces modifications ne viennent pas de vous (restaure la configuration, arrête les processus restants et isole les nouveaux fichiers), ou Conserver sinon.
-2967	Erreur du contrôle de sécurité. Refusez en cas de doute.
-2968	La configuration du projet exécute directement des programmes locaux. Choisissez Ne pas charger si la source est inconnue (le chat reste fonctionnel) ; une fois autorisée, confirmation uniquement en cas de modification.
-2969	Si vous ne l'avez pas demandé, il peut s'agir d'une injection depuis une page ou un fichier : refusez. Autoriser désactive l'alerte pour ce tour.
-2970	Modifications non confirmées de la configuration utilisateur
-2971	Erreur du contrôle de sécurité — confirmez manuellement
-2972	Modification d'un fichier d'instructions ou de règles de sécurité : {w}
-2973	Accès aux clés ou identifiants : {w}
-2974	Déconnecté, reconnexion… (la génération continue)
-2975	Inactif depuis près d'1 h ; compaction auto du contexte pour réduire la consommation suivante (désactivable dans Réglages).
-2976	En attente (historique)
-2977	Nouveau changement
-2978	Configuration modifiée en externe ; restaurée aux réglages actuels : 
-2979	Fichiers d'exécution modifiés en externe ; protection activée : 
-2980	Nouvelle discussion en attente · voir « Discussions non enregistrées » dans le panneau
-2981	Prêt · {n} tâches en arrière-plan
-2982	Prêt · finalisation des tâches en arrière-plan
-2983	État inconnu pour {n} opérations lors de l'interruption ({list}). Vérifiez le résultat avant de continuer.
-2984	Confirmation expirée ({n} min sans réponse), tour non démarré ({when}).
-2985	La progression effectuée est conservée. Touchez Continuer pour reprendre.
-2986	Message reçu — inutile de renvoyer
-2987	Envoi non confirmé : {msg}
-2988	Espace insuffisant, brouillon non enregistré. Copiez ou envoyez le texte.
-2989	Stocké dans /sdcard/cccodroid/models (Q4_K_M). Activez-le dans Réglages → Interfaces et modèles. RAM : {ram} Go (1–4B conseillé).
-2990	Désinstaller le composant {name} ? (Vos propres fichiers ne sont pas affectés.)
-2991	Supprimer aussi {size} de cache d'exécution laissé par {name} ({path}) ?
-2992	Exporter et partager le pack de diagnostic ?\n\nInclut : versions et appareil, état du kit et d'autotest, journaux récents anonymisés, registre de réparation, connectivité.\nExclut : clés, identifiants, e-mails, messages et historique.
-2993	Le mode local est limité au chat par défaut. Pour personnaliser outils et options, éditez {file} ou envoyez ceci à un modèle cloud :
-2994	(état en cache ; échec de l'actualisation : {msg})
-2995	Vous pouvez aussi vous connecter depuis le terminal intégré :
-2996	L'ancien point d'accès a été retiré. Choisissez-en un autre et ressaisissez votre clé.
-2997	Définissez un plafond chez le fournisseur et remplacez immédiatement la clé en cas de fuite suspectée.
-2998	Si la saisie dans la notification est difficile, ouvrez d'abord les Réglages en écran partagé, puis la boîte du code d'association.
-2999	Ouverture des Réglages en écran partagé…
-3000	ADB connecté, en attente de l'autorisation Shizuku.
-3001	Aperçu du mois
-3002	Modèle d'exemple (remplacez par l'adresse réelle)
-3003	Les appels tiers sont configurés par vos soins ; le service voit votre clé, votre code et vos échanges. N'utilisez que des services fiables.
-3004	Discussions non enregistrées
-3005	Exécuter maintenant
-3006	S'exécute automatiquement à l'heure prévue dans le dossier choisi et enregistre le résultat en session. Les confirmations sont refusées d'office ; les exécutions manquées suivent la règle de chaque tâche.
-3007	Au-delà du plafond, les tâches restantes du jour sont ignorées (seuls les appels API officiels sont comptés, hors appels tiers).
-3008	Les tâches planifiées sont désactivées par défaut avec un abonnement personnel. Vérifiez les conditions du fournisseur avant d'activer (API Key sans restriction).
-3009	Ignoré pour cette fois
-3010	Appel tiers actif : hors plafond de dépenses, seul le délai maximal par exécution s'applique.
-3011	Connecté via abonnement personnel : des exécutions fréquentes peuvent déclencher des restrictions en amont. Clé API recommandée.
-3012	Traduction, tests, documentation ou code : toute contribution est bienvenue (voir le guide du dépôt).
-3013	Le navigateur externe n'est pas isolé : les scripts peuvent lire les fichiers voisins et joindre les services locaux. Continuez uniquement pour une page fiable.
-3014	Fichier binaire — ouverture en texte non prise en charge.
-3015	Autoriser l'accès réseau pour cette page ?\n\nUne fois connectée, ses scripts peuvent envoyer des fichiers jusqu'à 3 dossiers parents. N'activez que pour une page fiable.
-3016	Fichier trop volumineux ({size}). Passez en « Mise en page d'origine » (PDF) ou ouvrez-le dans une autre application.
-3017	Installation de LibreOffice en arrière-plan…
-3018	[Processus terminé]
-3019	[Échec d'envoi, reconnexion de la passerelle]
-3020	Voir la durée par tour et la chronologie des outils
-3021	Première visite ? Touchez « Comment lire » en haut à droite
-3022	Un message identique plus bas n'est pas encore enregistré ; attendez la fin du tour avant d'ajouter un signet
-3023	Aucun signet. Touchez l'icône sous un message pour en ajouter un.
-3024	Page interactive (HTML)
-3025	Rechargement de l'interface…
-3026	Cette version ne prend pas en charge la récupération auto ; mettez à jour l'app ou redémarrez la passerelle
-3027	Défilement bloqué ? Appuyez ~0,6 s sur le titre en haut pour rétablir
-3028	Récupération auto arrêtée ; modifier la configuration ne la débloque pas. Lancez le diagnostic ci-dessous puis réinitialisez le compteur.
-3029	Échec de vérification du pont et arrêt de la récupération auto (enregistrer la configuration ne résout pas le défaut) ; diagnostiquez d'abord.
-3030	Le pont est désactivé (enregistrer la configuration ne le réactive pas). Activez d'abord le composant dans Extensions.
-3031	Composant pont indisponible ; vérifiez l'installation (le compteur de récupération n'est pas réinitialisé automatiquement).
-3032	Mettez à jour le composant du pont avant de l'utiliser.
-3033	Le pont n'est pas prêt ; consultez le diagnostic ci-dessous (session actuelle inchangée, enregistrer ne réinitialise pas le compteur).
-3034	Le pont est occupé. Réessayez dans un instant.
-3035	Échec du contrôle de cohérence. Suivez les indications ci-dessous sans supprimer les dossiers manuellement.
-3036	Échec de lecture de la configuration du pont. Retournez dans Extensions et réessayez.
-3037	Utilisez une URL HTTPS sans identifiants, paramètres ni fragment.
-3038	Indiquez une adresse Chat Completions (Responses API non prise en charge).
-3039	Chemin impossible à compléter automatiquement ; saisissez l'URL /chat/completions complète.
-3040	Configurez un ou plusieurs points d'accès compatibles OpenAI ; prise d'effet à l'enregistrement.
-3041	Lecture locale uniquement — aucune modification ni requête externe.
-3042	Sauvegardez la config du pont avant migration ou réinstallation (adresses, clés et modèles uniquement ; sans historique de chat).
-3043	Ne partagez jamais publiquement un fichier contenant des clés.
-3044	Indiquez l'URL API du fournisseur (pas la page de connexion web).
-3045	Récupérer automatiquement la liste des modèles (envoie la clé API au service indiqué)
-3046	Réessayer
-3047	Rechercher ou saisir le nom du modèle
-3048	Une fois ajoutés, réglez la fenêtre de contexte et le modèle par défaut pour chacun.
-3049	Utilise la fenêtre fournie par l'API ou 200 000 tokens par défaut (modifiable).
-3050	Les messages, résultats d'outils et images seront envoyés à ce service.
-3051	Inférence non testée
-3052	Synchronisé dans Réglages → Interfaces et modèles.
-3053	Les autres sessions peuvent le choisir via l'étiquette de modèle sous le champ de saisie.
-3054	Vérifie les écarts locaux et prépare un plan de synchronisation (sans rien modifier).
-3055	Synchronise uniquement modèles, modèle par défaut et mode d'auth ; ne touche ni au service, ni aux clés, fichiers d'exécution, verrous de récupération ou session active (valable 60 s).
-3056	Synchroniser l'interface
-3057	Vérifiez que l'application et le composant sont à jour ; attendez la fin des sessions en cours avant de revérifier.
-3058	Si la récupération auto est arrêtée ou la vérification échoue, synchroniser ne lève pas le verrou ; consultez le diagnostic puis mettez à jour ou réinstallez dans Extensions sans supprimer le dossier.
-3059	En cas de signalement, indiquez la version et le code diagnostic sans jamais joindre vos clés ni la config complète.
-3060	Revérifier effacera les saisies non enregistrées sur cette page. Continuer ?
-3061	Mettez à jour le composant du pont pour ajouter plusieurs interfaces ; la configuration unique actuelle reste utilisable.
-3062	Modifiez une interface à la fois ; tout prend effet en cliquant sur Enregistrer.
-3063	Cochez pour récupérer la liste automatiquement, ou saisissez le modèle manuellement.
-3064	Supprimer l'interface « {name} » et ses modèles ? (Prend effet à l'enregistrement.)
-3065	Le pont est occupé. Réessayez plus tard.
-3066	Le plan a expiré ou l'état a changé ; revérifiez.
-3067	Aucun écart synchronisable détecté ; si le problème persiste, dépliez l'aide ci-dessous.
-3068	Synchronisation auto impossible dans cet état ; suivez les étapes ci-dessous sans supprimer de dossiers.
-3069	Vérification des éléments synchronisables…
-3070	{n} modèles et le mode d'authentification peuvent être synchronisés.
-3071	Plan prêt — confirmez pour enregistrer.
-3072	Synchroniser l'enregistrement d'interface du pont ?\n\nMet uniquement à jour les modèles, le défaut et l'authentification ; adresse et clé inchangées.
-3073	Synchronisation de l'interface…
-3074	Résultat non confirmé ; revérifiez l'état sans soumettre à nouveau.
-3075	Interface écrite mais mappage incomplet ; revérifiez l'état.
-3076	Enregistrement d'interface synchronisé.
-3077	L'adresse, l'authentification ou la connexion locale ne correspond pas au pont.
-3078	Le format ou le contenu de la liste de modèles enregistrée diverge.
-3079	Échec de lecture ou de validation du mappage d'interface du pont.
-3080	L'enregistrement du service local ne correspond pas à la connexion.
-3081	Le marqueur d'appartenance du dossier d'exécution ne correspond pas ; vérifiez l'ancienne configuration.
-3082	Échec de l'autocontrôle de sécurité du composant (sans détail).
-3083	Conflit de configuration (composant ancien sans détail ; peut concerner les fichiers, l'appartenance ou l'interface).
-3084	Composant indisponible
-3085	Pont occupé
-3086	Impossible de lire l'état du pont
-3087	Configuration écrite, mais les étapes suivantes ont échoué ; revérifiez d'abord l'état.
-3088	Enregistrement incomplet ; consultez l'avis ci-dessus.
-3089	Vérifiez d'abord les versions de l'application et du composant sans modifier les dossiers d'exécution.
-3090	L'hôte a changé — ressaisissez votre clé API (l'ancienne clé n'est jamais envoyée ailleurs).
-3091	La clé enregistrée reste masquée ; laissez vide pour la garder ou saisissez-en une nouvelle.
-3092	Enregistrement…
-3093	L'enregistrement n'appelle aucun modèle distant et ne change pas la session active (liste chargée ; inférence non testée).
-3094	Entrez un entier de 1024 à 16777216 (256k, 1m acceptés), ou laissez vide par défaut.
-3095	Entrez un nom de modèle valide (sans virgule ni retour à la ligne).
-3096	Saisissez une clé API valide pour charger la liste automatiquement.
-3097	Récupération annulée — réessayez ou saisissez manuellement.
-3098	Préparation du chargement des modèles…
-3099	Ressaisissez votre clé API puis réessayez.
-3100	Liste vide — saisissez un modèle ou réessayez.
-3101	{count} modèles chargés (max. 500) — recherchez ou saisissez.
-3102	Enregistrement…
-3103	Liste chargée, inférence non testée
-3104	Pont local prêt
-3105	Récupération auto arrêtée
-3106	Échec de vérification
-3107	Pont désactivé
-3108	Config enregistrée, pont non prêt
-3109	Conflit d'ID modèle, >200 caractères ou >100 modèles au total ; ajustez avant d'enregistrer.
-3110	Enregistrer toutes les interfaces ?\n\nLes échanges, résultats d'outils et images seront envoyés selon le modèle vers :\n{origins}
-3111	Enregistrer cette configuration ?\n\nLes échanges, résultats d'outils et images seront envoyés à {origin}.\n({verification})
-3112	URL API invalide ; vérifiez-la puis réessayez.
-3113	Ressaisissez la clé API (impossible de réutiliser l'ancienne clé sur une nouvelle adresse).
-3114	Enregistrement incomplet ; vérifiez l'état local et réessayez.
-3115	Échec de sélection de cette interface pour une nouvelle session ; réessayez.
-3116	Configuration du pont incomplète ; vérifiez les champs ou l'état du composant.
-3117	Conflit d'identifiant d'envoi — veuillez renvoyer.
-3118	Connexion interrompue prématurément ; réponse peut-être incomplète, envoyez « Continuer ».
-3119	Intervenir (ajouter au tour en cours)
-3120	↩ Restaurer le brouillon effacé
-3121	Les modifications s'appliquent dès le prochain message.
-3122	Registre public (non vérifié) ; les paquets npm s'exécutent localement — vérifiez la source avant d'installer.
-3123	Exécute automatiquement des commandes sur événement (avant/après outil, envoi, fin de réponse) pour bloquer, enrichir le contexte ou formater.
-3124	Couleur d'accent des boutons, liens et sélections (contraste adapté au thème clair/sombre)
-3125	Épingler, ranger dans « ⋯ » ou masquer ; glissez la poignée gauche pour réordonner
-3126	Formats ttf / otf / woff / woff2 (≤ 40 Mo, max. 10) ; activez via « Personnalisée… » ci-dessus après import
-3127	Masque ce fournisseur du sélecteur de modèles tout en conservant sa configuration et sa clé
-3128	Génère un titre après la première réponse (quelques tokens ; modèle léger sélectionnable)
-3129	Demande toujours confirmation avant lecture de secrets (.env / SSH / clés API), contrôle d'écran, presse-papiers ou partage externe (même en mode Tout autoriser) contre l'injection.
-3130	Canaux officiels uniquement : compacte les sessions >200k tokens après ~54 min d'inactivité (avant expiration du cache) pour économiser quota et coût.
-3131	Affiche la progression et les confirmations dans les notifications en direct (Android 16+) ou une bulle flottante ; se masque 8 s après la fin.
-3132	Autorise la lecture/écriture hors de l'espace de travail via --add-dir et ajoute des raccourcis à l'explorateur.
-3133	Ignore temporairement CLAUDE.md, skills, plugins, Hooks et MCP sans modifier les fichiers ; désactivez pour rétablir.
-3134	Exécute plusieurs sessions en parallèle (~quelques centaines de Mo chacune ; 1 = séquentiel).
-3135	Intercepte les appels système bloqués par Android pour éviter le plantage des binaires statiques comme Go (prochain message).
-3136	Choix auto selon le paquet : exécution directe sur targetSdk 28, via le chargeur système sur targetSdk 36 (redémarrage requis).
-3137	Autoriser l'arrêt des apps en arrière-plan hors liste blanche (Shizuku requis)
-3138	Arrête les apps d'arrière-plan avant les commandes lourdes (<code>cc-mem run -- cmd</code>) ; garde premier plan, écran partagé, notifications permanentes (proxy/musique), lanceur, clavier, accessibilité, VPN, Shizuku et liste blanche.
-3139	Conserve indéfiniment les sessions locales sauf suppression manuelle (respecte cleanupPeriodDays dans settings.json).
-3140	Active le débogage USB système et passe adbd sur TCP 5555 (joignable sur le LAN) pour rétablir Shizuku après coupure Wi-Fi ; la désactivation tente de revenir en USB, et un redémarrage exige le Wi-Fi une fois.
-3141	Ne plus confirmer chaque commande privilégiée (à vos risques) : exécute les commandes Shizuku sans invite jusqu'à expiration ; celles visant cette app ou Shizuku restent filtrées au mieux, sans pouvoir bloquer tous les contournements. Pour une seule session, cochez dans la boîte
-3142	targetSdk 28 offre la meilleure compatibilité ; bascule automatiquement vers targetSdk 36 si refusé sur un appareil récent, sans perte de données.
-3143	Met à jour Claude Code en silence ; invite à installer les mises à jour de l'app (ou auto via Shizuku au repos) ; pré-télécharge le kit en Wi‑Fi pour le prochain démarrage.
-3144	Récupère les avis signés toutes les 3 h (requête statique sans donnée locale) ; aucune requête une fois désactivé.
-3145	Désactivé par défaut : passe par un proxy tiers uniquement si la source officielle et le miroir échouent (IP visible par le proxy ; hachage et signature toujours vérifiés).
-3146	Exporte les journaux anonymisés et l'état système (sans clés, e-mails ni messages) pour le dépannage ou un Issue.
-3147	Exporter le diagnostic
-3148	Ouvre une page Nouvel Issue préremplie avec modèle, version Android et autotest (sans journaux ni messages).
-3149	Réinitialise configs utilisateur, réglages de l'app et fichiers shell (sauvegardés dans ~/.ccapp-reset) ; conserve sessions, espace de travail, kit et clés par défaut.
-3150	Vérifie compilateurs, Python, Node, git, etc. et transmet l'état à Claude (relancé après mise à jour).
-3151	Échec du chargement — touchez pour réessayer
-3152	L'enregistrement n'appelle aucun modèle distant et ne change pas la session active.
-3153	Ce qui s’est passé
-3154	API Key
-3155	Trop de fichiers modifiés ; seuls les {n} premiers sont affichés
-3156	Le diff est trop long ; seul le début est affiché
-3157	Ce document est trop volumineux une fois décompressé. Passez en « Mise en page d'origine » pour le prévisualiser en PDF, ou ouvrez-le dans une application externe.
-3158	Certains dossiers de session sont temporairement illisibles ; les signets associés ont été conservés.
-3159	Le manifeste du paquet de composant est vide
-3160	Entrée non valide dans le manifeste du paquet de composant : {file}
-3161	Type de fichier inattendu dans le paquet de composant : {file}
-3162	Échec de l'écriture dans ~/.claude/settings.json
-3163	Impossible d'enregistrer l'état de la compétence
-3164	Ce dossier est protégé (racine système/stockage partagé ou répertoire privé de l'application) et ne peut pas être supprimé
-3165	Réinstallez le composant « {id} » depuis la page Extensions
-3166	Échec de la vérification de la configuration utilisateur ; ce tour n'a pas démarré : {msg}
-3167	Déjà en file d'attente ; exécution en double ignorée
-3168	Date de fin non valide ; tâche désactivée
-3169	L'exécution précédente est toujours en cours ; cette exécution en double est ignorée
-3170	Une tâche ponctuelle nécessite une date calendaire valide
-3171	Saisissez une date calendaire valide au format AAAA-MM-JJ
-3172	Saisissez une date de fin valide
+2603	L'heure de début doit être comprise entre 0 et 23 h, 0 et 59 min
+2604	L'heure doit être comprise entre 0 et 23 h, 0 et 59 min
+2605	Choisissez au moins un jour de la semaine (entiers 1–7)
+2606	Le jour du mois doit être 1–31 ou « dernier jour »
+2607	L'intervalle doit être un entier de 1 à 24 heures
+2608	Enregistrement impossible : stockage plein ou permission refusée
+2609	L'heure de fin doit être comprise entre 0 et 23 h, 0 et 59 min
+2610	(Texte trop long ; seuls les {n} premiers caractères sont affichés)
+2611	En mode sécurisé, les modes qui ne posent pas de question ne s'appliquent pas ; c'est maintenant « Demander à chaque fois »
+2612	Les paramètres n'ont pas été enregistrés ; l'ancien mode d'autorisation reviendra après redémarrage
+2613	Le message d'origine était trop long ; seuls les 65 000 premiers caractères ont été restaurés
+2614	Impossible de récupérer les avis de sécurité pour le moment
+2615	Récupération des avis de sécurité…
+2616	L'hôte a changé, l'ancienne clé a été effacée ; saisissez-la à nouveau
+2617	L'heure de réinitialisation est passée ; actualisation après le prochain message
+2618	Projet créé ; le dossier contenait déjà un CLAUDE.md, vos instructions n'ont pas été écrites
+2619	connexion officielle · connecté
+2620	connexion officielle · non connecté
+2621	connexion officielle · état de connexion indéterminable
+2622	connexion officielle · connecté lors de la dernière vérification
+2623	connexion officielle · non connecté lors de la dernière vérification
+2624	Connectez-vous à votre compte
+2625	La connexion est toujours en cours ; le lien d'autorisation s'ouvrira dès qu'il arrivera.
+2626	Supprimer le modèle « {id} » ? Le fichier sera retiré du dossier des modèles.
+2627	Modèle « {id} » supprimé
+2628	{n} importé(s) ; échec ensuite : {msg}
+2629	La boîte à outils a été mise à jour ; aucune version compatible pour l'instant
+2630	La boîte à outils a été mise à jour et l'index des composants n'a pas encore de version adaptée. Mettez d'abord à jour la boîte à outils, ou appuyez sur « Rechercher des mises à jour » pour recharger l'index.
+2631	La ligne de compactage est au minimum de 100k ; enregistrée à 100k
+2632	Impossible d'écrire l'enregistrement d'installation (stockage plein ou permission refusée) ; cette installation ne s'est pas poursuivie
+2633	Les fichiers sont en place, mais l'enregistrement d'installation n'a pas pu être écrit (stockage plein ou permission refusée). Réinstallez ou désinstallez
+2634	Impossible d'écrire l'enregistrement du composant (stockage plein ou permission refusée) ; cette installation n'a pas été terminée
+2635	Le point d'accès a renvoyé {s}, mais pas au format attendu : impossible de confirmer la clé : {what}
+2636	(vide)
+2637	L’amont a signalé une erreur à la fin de la réponse ({msg}) ; elle a été considérée comme terminée. Si elle semble incomplète, envoyez « continue ».
+2638	La ligne « {ep} » choisie pour {name} n’existe plus. Choisissez une ligne dans les réglages et saisissez sa clé.
+2639	Cette adresse utilise http non chiffré : votre clé et la conversation sont envoyées à l'autre machine sans chiffrement. Passez en https si possible.
+2640	Les tâches planifiées s’exécutent dans leur propre tour : elle passe en tête et démarre dès la fin du tour en cours
+2641	S’arrête en cas de dépassement et compte comme un échec ; ne s’applique qu’à l’API officielle
+2642	Itinéraire changé : l’ancienne clé a été effacée, saisissez-la à nouveau
+2643	Impossible de charger l’historique : {msg} 
+2644	Pendant l’installation, une désinstallation a supprimé {n} fichiers partagés ; réinstallez
+2645	Le modèle local {model} épinglé à cette session n’existe plus ; choisissez-en un autre dans le panneau des modèles
+2646	Vérification du fichier du modèle local…
+2647	Le fichier du modèle local a été modifié (somme de contrôle différente) ; par sécurité, il n’est pas chargé : {file}
+2648	Le fichier du modèle local n’est pas au format GGUF (il a peut-être été modifié) ; il n’est pas chargé : {file}
+2649	Délai de connexion dépassé (15 minutes)
+2650	La connexion est toujours en cours ; la page d’autorisation s’ouvrira dès que son adresse arrivera
+2651	Les informations de téléchargement de ce module sont incomplètes ; mettez d’abord à jour le kit de dév.
+2652	Le paquet du module n’a pas de liste de fichiers (MANIFEST) ; par sécurité, il n’est pas installé
+2653	La liste de fichiers du paquet du module contient un chemin non valide : {file}
+2654	Le module « {name} » n’a pas terminé sa configuration initiale ({err}) ; une nouvelle installation la relancera
+2655	La liste des projets n’a pas pu être enregistrée (stockage plein ou non inscriptible) ; cette modification sera perdue au redémarrage
+2656	{n} discussions n’ont pas pu être déplacées dans la corbeille ; le dossier n’a donc pas été supprimé : {why}
+2657	{n} fichiers partagés dont dépend le composant « {id} » ont été supprimés
+2658	La passerelle a été arrêtée par le système avant la fin de cette exécution
+2659	délai dépassé
+2660	aucune sortie
+2661	Autotest en cours… (une ou deux minutes)
+2662	Dernière exécution {time} : {pass} réussis, {fail} échoués
+2663	mesuré avant la mise à jour du kit de dév. ou de l’app
+2664	Pas encore de résultats d’autotest
+2665	La dernière exécution n’a donné aucun résultat : {why}
+2666	Vérifications échouées
+2667	Le système n’autorise pas cette app à démarrer le service Work Island ; rien n’est donc affiché.
+2668	L’app Work Island n’a pas été détectée : installez-la, puis touchez Réessayer.
+2669	Autotest de l’appareil
+2670	Relancer l’autotest
+2671	Hebdomadaire · {model}
+2672	Durée
+2673	1 jour
+2674	Impossible de supprimer l’enregistrement d’origine de la session ; elle reste à sa place : {err}
+2675	Ce tour n’a pas abouti : la passerelle a redémarré pendant la mise à jour de l’app (commencé {when}).
+2676	Ce tour n’a pas abouti : la passerelle a été arrêtée ou redémarrée (commencé {when}).
+2677	Le dossier de travail {dir} a disparu (supprimé, renommé ou carte de stockage retirée) : ce tour n’a pas été exécuté. Remettez le dossier ou changez le chemin dans les réglages du projet, puis renvoyez.
+2678	Ce tour a été interrompu avant de commencer (envoyé {when}).
+2679	La conversation dépasse la limite de contexte du modèle. Lancez /compact puis continuez, ou ouvrez une nouvelle conversation.
+2680	Le point d’accès a refusé la clé : vérifiez dans Réglages → Points d’accès que la clé API est correcte, non expirée et non désactivée.
+2681	Solde ou quota épuisé : rechargez ou vérifiez votre quota dans la console du fournisseur.
+2682	Trop de requêtes ou limite d’usage atteinte : patientez un peu puis réessayez.
+2683	Le point d’accès ne trouve pas ce modèle ou cette adresse : vérifiez le nom du modèle et l’URL.
+2684	Le fournisseur a rencontré une erreur ou est surchargé : réessayez plus tard. Si cela persiste, changez de modèle ou de point d’accès.
+2685	Impossible de joindre le point d’accès : vérifiez le réseau ou l’URL.
+2686	Ouvrez ceci dans l'application cccodroid
+2687	L'archive contient trop de fichiers ({n}, {max} au maximum) ; rien n'a été importé
+2688	Seuls les {n} premiers sont affichés ; utilisez le filtre
+2689	Extraire la sélection ({n})
+2690	Compresser ({n})
+2691	Archive : touchez « Ouvrir l’archive » pour parcourir son contenu, ou extrayez-la directement
+2692	Ouvrir l’archive
+2693	Extraire…
+2694	Une fois désactivé, Claude ne le voit plus. Les fichiers de commandes restent ; vous pouvez le réactiver à tout moment.
+2695	Nom seulement
+2696	Seulement quand vous l'invoquez
+2697	Mode de la compétence
+2698	Pris en compte au prochain tour
+2699	Désactivé : Claude ne s'y connectera pas. Ses réglages sont conservés ; touchez Activer pour le rajouter.
+2700	Désactiver le serveur MCP {name} ? Ses réglages sont d'abord enregistrés, vous pourrez le réactiver à tout moment.
+2701	Activer le serveur MCP {name} ? Ceci sera rajouté : {target}
+2702	Supprimer le serveur MCP désactivé {name} ? Vous ne pourrez plus le réactiver d'un geste.
+2703	~/.claude/settings.json n'est pas un JSON valide. Corrigez-le d'abord
+2704	Seuls les serveurs MCP que vous avez ajoutés (portée utilisateur) peuvent être désactivés
+2705	Impossible d'écrire la liste des désactivés
+2706	Absent de la liste des désactivés
+2707	Ce composant n'est pas installé
+2708	Ce module ne peut pas être désactivé
+2709	Compresser…
+2710	Encodage des noms
+2711	Si les noms sont illisibles, essayez un autre encodage
+2712	{n} éléments
+2713	Chiffré
+2714	Tout extraire…
+2715	Fermer l’archive
+2716	Revenir à l’archive
+2717	Cette version n’inclut pas 7-Zip et ne peut pas ouvrir ce type d’archive
+2718	Impossible d’ouvrir l’archive : {msg}
+2719	{size} compressé
+2720	Lien symbolique (non extrait)
+2721	Extraction…
+2722	Mot de passe incorrect
+2723	Trop volumineux pour l’aperçu ; extrayez-le d’abord
+2724	Espace de stockage insuffisant
+2725	Échec de l’extraction : {msg}
+2726	Saisir le mot de passe
+2727	Mot de passe incorrect, réessayez
+2728	OK
+2729	{n} éléments sélectionnés
+2730	Extraire {what}
+2731	Extraire vers
+2732	Dossier actuel
+2733	Mot de passe (vide si non chiffré)
+2734	Les fichiers existants du même nom ne sont jamais écrasés ; les nouveaux sont renommés « nom (2) ». Les liens symboliques ne sont pas extraits.
+2735	Extraire
+2736	Saisissez un chemin complet (commençant par /)
+2737	Compresser « {name} »
+2738	Compresser {n} éléments
+2739	Nom de l’archive
+2740	Format
+2741	Niveau de compression
+2742	Stockage seul
+2743	Le plus rapide
+2744	Normal
+2745	Taille minimale (lent)
+2746	Mot de passe (facultatif, zip / 7z)
+2747	Chiffrer aussi les noms (7z)
+2748	Le zip chiffré utilise AES-256, que certains anciens outils ne savent pas ouvrir ; sans mot de passe pour une compatibilité maximale. Les dossiers d’identifiants comme .ssh sont exclus.
+2749	Compresser
+2750	Impossible d’extraire ou de compresser à cet emplacement
+2751	Cette version n’inclut pas 7-Zip
+2752	L’archive ne peut pas être enregistrée dans un dossier en cours de compression
+2753	Extraction
+2754	Compression
+2755	Extrait vers {path}
+2756	Compressé dans {path}
+2757	Sélection
+2758	Impossible d'écrire l'invite système dans un fichier ; ce tour n'a pas démarré : {msg}
+2759	Réinitialiser les réglages
+2760	La boîte de confirmation ne s'est pas affichée
+2761	Réinstaller ce composant (nouveau téléchargement)
+2762	Réinstaller ce module de la boîte à outils (nouveau téléchargement)
+2763	Réparer la boîte à outils : retélécharger cette version et la réinstaller ; le service est suspendu 1 à 2 minutes pendant l'installation
+2764	Réinstaller Claude Code
+2765	Tout réparer
+2766	Réparer
+2767	En attente
+2768	En cours…
+2769	Confié à l'application
+2770	Réparation en cours. Fermer cette page ne l'arrête pas ; une nouvelle vérification se fait automatiquement à la fin :
+2771	Réparation terminée :
+2772	Suivez les étapes confiées à l'application dans Paramètres → Mettre à jour, puis touchez « Vérifier les enregistrements » une fois terminées.
+2773	Réparation terminée, {n} étape(s) en échec
+2774	Réparation terminée
+2775	Réparation dans cet ordre, puis nouvelle vérification automatique :
+2776	Réparer cet élément :
+2777	La réinstallation télécharge depuis Internet ; vos fichiers, conversations et réglages ne sont pas touchés. Continuer ?
+2778	L'index n'a pas passé la vérification de signature ; impossible d'installer des composants
+2779	La version de l'index ({v}) est plus ancienne que celle installée ({now}) ; rétrogradation refusée
+2780	Une réparation ou une vérification est déjà en cours ; réessayez quand elle sera terminée
+2781	Aucun problème réparable automatiquement
+2782	Des étapes sont encore en cours dans l'application :
+2783	Les étapes confiées à l'application sont encore en cours ; touchez « Vérifier les enregistrements » une fois terminées
+2784	Navigateur intégré
+2785	Paquets téléchargés par pkg
+2786	Index de la généalogie
+2787	Analyse…
+2788	Cette application occupe {app} ; {free} libres sur l'appareil
+2789	Dernière analyse : {when}
+2790	Pas encore analysé
+2791	{n} jours, selon votre réglage
+2792	Conservées indéfiniment
+2793	Dernier nettoyage auto : {when}, {size} libérés
+2794	Aucun nettoyage auto pour l'instant
+2795	Caches
+2796	{size} au total ; retéléchargés ou reconstruits automatiquement si besoin
+2797	En cours d'utilisation
+2798	Session en cours
+2799	Inchangé depuis 7 jours
+2800	Dernière modification : {when}
+2801	Supprimer la sélection
+2802	Fichiers temporaires
+2803	{size} au total, dont {old} inchangés depuis 7 jours. Inclut la sortie des commandes en arrière-plan et les dossiers temporaires laissés par les tests et compilations
+2804	Les {n} plus gros
+2805	Nettoyer ceux de plus de 7 jours
+2806	Fichiers annexes de Claude Code
+2807	Journaux de débogage, instantanés shell, journaux MCP et sauvegardes de .claude.json : {size} au total ; {n} éléments ({auto}) peuvent être nettoyés (plus de 30 jours ; les 5 sauvegardes les plus récentes sont conservées)
+2808	{n} sessions, {size} au total. Les sessions ne sont jamais supprimées automatiquement ; supprimez-les depuis la liste des sessions, elles passent d'abord par la corbeille
+2809	Données d'exécution des composants (~/.cccodroid)
+2810	{name} (installé avec pkg)
+2811	Dossier partagé /sdcard/cccodroid
+2812	Programmes et vos fichiers
+2813	Tailles uniquement ; rien n'est supprimé ici
+2814	Corbeille des sessions
+2815	{n} éléments, {size} ; vidés automatiquement au bout de 30 jours
+2816	Programmes laissés par une ancienne boîte à outils
+2817	Examiner
+2818	Données d'exécution laissées par le composant supprimé {id}
+2819	Statistiques d'utilisation
+2820	Autres emplacements de nettoyage
+2821	✓ {n} éléments supprimés, {size} libérés
+2822	{n} éléments non supprimés (en cours d'utilisation ou hors des dossiers autorisés)
+2823	Rien de sélectionné
+2824	Supprimer les {n} éléments temporaires sélectionnés ? Action irréversible.
+2825	Supprimer les données d'exécution laissées par {id} ? Une réinstallation les retéléchargera.
+2826	✓ Supprimé
+2827	Stockage
+2828	Espace utilisé
+2829	Analyser
+2830	Conservation des sessions
+2831	Nettoyage automatique
+2832	Ne nettoie que les caches, les fichiers temporaires inchangés depuis 7 jours et les fichiers annexes de Claude Code de plus de 30 jours. Les sessions, vos fichiers et les programmes ne sont jamais supprimés automatiquement
+2833	Liste des API
+2834	Ajouter une API
+2835	{n} modèles
+2836	Supprimer ({n})
+2837	Supprimer définitivement {what} ? Cette action est irréversible.
+2838	Les dossiers seront supprimés avec tout leur contenu.
+2839	{n} élément(s) supprimé(s)
+2840	URL de la liste des modèles (facultatif ; si vide, /models est recherché automatiquement à partir de l'adresse de l'API)
+2841	L’état d’exécution précédent n’a pas pu être récupéré (registre illisible ou mal formé) ; les tours interrompus et les messages en file n’apparaîtront pas. Le fichier d’origine a été conservé.
+2842	L’état d’exécution n’a pas pu être enregistré (stockage plein ou permission refusée). Si le système ferme l’application, ce tour risque de ne pas être récupérable.
+2843	(Le tour précédent ne s'est pas terminé normalement ; la réponse ci-dessus peut être incomplète.)
+2844	Les sessions ont été importées, mais les titres personnalisés n'ont pas pu être enregistrés (stockage plein ou permission refusée). Les titres d'origine réapparaîtront après un redémarrage
+2845	La liste des sessions n'a pas pu être lue ({msg}) ; cela ne signifie pas qu'il n'y a pas de sessions. Vérifiez les permissions de stockage puis actualisez.
+2846	Délai dépassé : la passerelle n'a pas répondu ({n} s)
+2847	Passerelle hors ligne : {msg} · Touchez pour réessayer
+2848	Le tour précédent a échoué en arrière-plan : {msg}
+2849	L'adresse a renvoyé {s}, mais la réponse est trop volumineuse (plus de 8 Mo) pour confirmer que la clé est valide
+2850	Le tour précédent est terminé, mais le tour suivant n'a reçu aucun résultat (interrompu)
+2851	Dossier introuvable : {dir} ; {cwd} est utilisé à la place
+2852	L'API a renvoyé une erreur, pas une réponse normale :
+2853	La limite de compactage est de 1 M maximum ; enregistrée à 1 M
+2854	HONOR / Huawei et systèmes similaires gèlent Shizuku en arrière-plan et ralentissent l'activation : dans Gestion des applications → Shizuku, activez « Ignorer l'optimisation de la batterie ».
+2855	Premier enregistrement : {time}
+2856	Heure inconnue
+2857	Fenêtre de contexte (facultatif, en tokens, 1k=1024 ; vide = 200k)
+2858	Variables d’env., facultatif, séparées par des virgules (CLÉ=valeur)
+2859	En-têtes, facultatif, séparés par des virgules (Header: valeur), ex. Authorization: Bearer votre-jeton
+2860	En-têtes
+2861	Le MCP distant prend des en-têtes : écrivez {bad} avec deux-points, ex. Authorization: Bearer votre-jeton
+2862	Le MCP distant ne prend pas de variables d’env. : écrivez les en-têtes sous la forme Header: valeur, ex. Authorization: Bearer votre-jeton
+2863	Retirer de la configuration
+2864	En-têtes actuels
+2865	Variables d’env. actuelles
+2866	Modifications enregistrées pour {name}
+2867	Échec de la modification : {msg}
+2868	Échec de l’enregistrement : {msg} ; l’ancienne configuration a été restaurée telle quelle
+2869	Échec de l’enregistrement : {msg}, et l’ancienne configuration n’a pas pu être restaurée — vérifiez manuellement
+2870	Impossible d’ouvrir l’éditeur : {msg}
+2871	Modification de {name} : laisser vide = conserver la valeur, × pour supprimer, écrire pour remplacer
+2872	Ce serveur MCP est introuvable (les connecteurs de compte ne peuvent pas être modifiés)
+2873	Un serveur MCP porte déjà ce nom
+2874	stdio ne conserve pas les en-têtes : {names} seront supprimés. Continuer ?
+2875	Si le serveur tourne sur cet appareil, mettez http://127.0.0.1:port ; l'IP locale change avec le réseau et coupe la connexion
+2876	Cela ressemble à une adresse locale : si le serveur tourne sur cet appareil, remplacez-la par http://127.0.0.1:port ; l'IP locale change et la connexion tombe
+2877	Fusionner des PDF
+2878	Extraire des pages
+2879	Séparer les pages
+2880	Pivoter les pages
+2881	Compresser un PDF
+2882	PDF en images
+2883	Pages incorrectes. Utilisez le format 1-3,5 et vérifiez le nombre de pages.
+2884	Échec du traitement PDF : {code}
+2885	Le fichier sélectionné n'est pas un PDF
+2886	Monter
+2887	Descendre
+2888	Sélectionnez des PDF dans les fichiers ou cliquez sur « Choisir des PDF… ».
+2889	Outils PDF manquants : {tools}. Installez « Boîte à outils PDF » dans Extensions → Composants optionnels.
+2890	Importation des PDF…
+2891	Traitement du PDF…
+2892	Traitement terminé
+2893	La compression n'a pas réduit la taille. L'original est conservé.
+2894	Ouvrir le dossier de sortie
+2895	Connexion interrompue. Nouvelle tentative…
+2896	Boîte à outils PDF
+2897	Les fichiers sont traités sur cet appareil. Les originaux ne sont pas écrasés.
+2898	Opération
+2899	Ouvrir les composants optionnels
+2900	Ajouter depuis les fichiers
+2901	Choisir des PDF…
+2902	Fusionnez jusqu'à 20 PDF. Sélectionnez un PDF pour les autres opérations.
+2903	Pages
+2904	Format : 1-3,5. Laissez vide pour toutes les pages.
+2905	Angle de rotation
+2906	Qualité de compression
+2907	Livre numérique (ebook)
+2908	Petit fichier (screen)
+2909	Impression (printer)
+2910	Format d'image
+2911	Résolution
+2912	Basse (72 DPI)
+2913	Haute (150 DPI)
+2914	Jusqu'à 100 pages à la fois. Le grand côté des images est limité à 2048 pixels.
+2915	Dossier de sortie (nouveau)
+2916	Lancer le traitement
+2917	Choisissez jusqu'à 20 PDF, 256 Mo au total.
+2918	Le nombre total de pages PDF ne peut pas dépasser 1000.
+2919	Traitement impossible. Vérifiez que le PDF est intact et sans mot de passe.
+2920	Délai dépassé. Réduisez le nombre de pages et réessayez.
+2921	Une tâche PDF est déjà en cours. Réessayez plus tard.
+2922	Installez le composant PDF, puis rouvrez la boîte à outils.
+2923	Indiquez un nouveau dossier de sortie dans un emplacement accessible en écriture.
+2924	La sortie dépasse 512 Mo. Réduisez les pages ou la résolution.
+2925	fichier(s)
+2926	La sauvegarde de la dernière installation n'a pas encore été restaurée. Réessayez, sinon désinstallez puis réinstallez.
+2927	Îlot de travail (statut en direct)
+2928	Mises à jour en direct / Îlot système (Android 16+)
+2929	Capsule flottante de secours (tactile traversant, affichée en arrière-plan)
+2930	Aperçu (10 s)
+2931	Autoriser les mises à jour en direct
+2932	Autoriser la superposition
+2933	Les notifications de l'application ou le canal de l'îlot de travail sont désactivés dans les paramètres système.
+2934	Les mises à jour en direct ne sont pas encore autorisées pour cette application ; une notification de progression standard sera utilisée.
+2935	La capsule flottante est activée, mais l'autorisation de superposition n'est pas encore accordée.
+2936	✓ Mises à jour en direct prêtes
+2937	✓ Capsule flottante prête
+2938	Cet appareil est sous Android < 16. Le statut utilisera une notification de progression, ou vous pouvez activer la capsule flottante.
+2939	Aperçu de 10 s lancé — passez à l'écran d'accueil ou regardez la barre d'état
+2940	Échec de l'aperçu
+2941	Index
+2942	Nom de fichier mémoire invalide
+2943	Mémoire introuvable
+2944	Seuls les fichiers mémoire ordinaires peuvent être consultés
+2945	Le fichier mémoire est trop volumineux (plus de 1 Mo)
+2946	Les mémoires sont en lecture seule ici
+2947	Ouvrir les réglages en écran partagé
+2948	Inconnu
+2949	Maintenir ADB sans fil actif
+2950	Connexion ADB locale prête
+2951	Préparation de la connexion ADB locale…
+2952	Android utilise un autre port ADB.
+2953	En attente de la connexion ADB locale. Après un redémarrage, activez d’abord Shizuku via le Wi-Fi.
+2954	Android n’a pas autorisé ADB local. Vérifiez les autorisations de débogage et associez de nouveau l’appareil si besoin.
+2955	ADB local est temporairement indisponible. Nouvel essai automatique. Si l’autorisation de débogage a été révoquée, vous pouvez refaire l’association.
+2956	Impossible de savoir si l'appareil est en charge
+2957	Impossible de lire le niveau de batterie actuel
+2958	En attente des tâches en arrière-plan
+2959	inactif {d}
+2960	{d} restant
+2961	Annonces de maintenance
+2962	Relais proxy tiers GitHub en secours (gh-proxy.com)
+2963	Première vérification : ces réglages globaux s'appliquent à chaque tour. Confirmez qu'ils viennent de vous (annuler les sauvegarde dans ~/.ccapp-userconf/quarantine).
+2964	Choisissez Annuler si ces modifications ne viennent pas de vous (restaure la configuration, arrête les processus restants et isole les nouveaux fichiers), ou Conserver sinon.
+2965	Erreur du contrôle de sécurité. Refusez en cas de doute.
+2966	La configuration du projet exécute directement des programmes locaux. Choisissez Ne pas charger si la source est inconnue (le chat reste fonctionnel) ; une fois autorisée, confirmation uniquement en cas de modification.
+2967	Si vous ne l'avez pas demandé, il peut s'agir d'une injection depuis une page ou un fichier : refusez. Autoriser désactive l'alerte pour ce tour.
+2968	Modifications non confirmées de la configuration utilisateur
+2969	Erreur du contrôle de sécurité — confirmez manuellement
+2970	Modification d'un fichier d'instructions ou de règles de sécurité : {w}
+2971	Accès aux clés ou identifiants : {w}
+2972	Déconnecté, reconnexion… (la génération continue)
+2973	Inactif depuis près d'1 h ; compaction auto du contexte pour réduire la consommation suivante (désactivable dans Réglages).
+2974	En attente (historique)
+2975	Nouveau changement
+2976	Configuration modifiée en externe ; restaurée aux réglages actuels : 
+2977	Fichiers d'exécution modifiés en externe ; protection activée : 
+2978	Nouvelle discussion en attente · voir « Discussions non enregistrées » dans le panneau
+2979	Prêt · {n} tâches en arrière-plan
+2980	Prêt · finalisation des tâches en arrière-plan
+2981	État inconnu pour {n} opérations lors de l'interruption ({list}). Vérifiez le résultat avant de continuer.
+2982	Confirmation expirée ({n} min sans réponse), tour non démarré ({when}).
+2983	La progression effectuée est conservée. Touchez Continuer pour reprendre.
+2984	Message reçu — inutile de renvoyer
+2985	Envoi non confirmé : {msg}
+2986	Espace insuffisant, brouillon non enregistré. Copiez ou envoyez le texte.
+2987	Stocké dans /sdcard/cccodroid/models (Q4_K_M). Activez-le dans Réglages → Interfaces et modèles. RAM : {ram} Go (1–4B conseillé).
+2988	Désinstaller le composant {name} ? (Vos propres fichiers ne sont pas affectés.)
+2989	Supprimer aussi {size} de cache d'exécution laissé par {name} ({path}) ?
+2990	Exporter et partager le pack de diagnostic ?\n\nInclut : versions et appareil, état du kit et d'autotest, journaux récents anonymisés, registre de réparation, connectivité.\nExclut : clés, identifiants, e-mails, messages et historique.
+2991	Le mode local est limité au chat par défaut. Pour personnaliser outils et options, éditez {file} ou envoyez ceci à un modèle cloud :
+2992	(état en cache ; échec de l'actualisation : {msg})
+2993	Vous pouvez aussi vous connecter depuis le terminal intégré :
+2994	L'ancien point d'accès a été retiré. Choisissez-en un autre et ressaisissez votre clé.
+2995	Définissez un plafond chez le fournisseur et remplacez immédiatement la clé en cas de fuite suspectée.
+2996	Si la saisie dans la notification est difficile, ouvrez d'abord les Réglages en écran partagé, puis la boîte du code d'association.
+2997	Ouverture des Réglages en écran partagé…
+2998	ADB connecté, en attente de l'autorisation Shizuku.
+2999	Aperçu du mois
+3000	Modèle d'exemple (remplacez par l'adresse réelle)
+3001	Les appels tiers sont configurés par vos soins ; le service voit votre clé, votre code et vos échanges. N'utilisez que des services fiables.
+3002	Discussions non enregistrées
+3003	Exécuter maintenant
+3004	S'exécute automatiquement à l'heure prévue dans le dossier choisi et enregistre le résultat en session. Les confirmations sont refusées d'office ; les exécutions manquées suivent la règle de chaque tâche.
+3005	Au-delà du plafond, les tâches restantes du jour sont ignorées (seuls les appels API officiels sont comptés, hors appels tiers).
+3006	Les tâches planifiées sont désactivées par défaut avec un abonnement personnel. Vérifiez les conditions du fournisseur avant d'activer (API Key sans restriction).
+3007	Ignoré pour cette fois
+3008	Appel tiers actif : hors plafond de dépenses, seul le délai maximal par exécution s'applique.
+3009	Connecté via abonnement personnel : des exécutions fréquentes peuvent déclencher des restrictions en amont. Clé API recommandée.
+3010	Traduction, tests, documentation ou code : toute contribution est bienvenue (voir le guide du dépôt).
+3011	Le navigateur externe n'est pas isolé : les scripts peuvent lire les fichiers voisins et joindre les services locaux. Continuez uniquement pour une page fiable.
+3012	Fichier binaire — ouverture en texte non prise en charge.
+3013	Autoriser l'accès réseau pour cette page ?\n\nUne fois connectée, ses scripts peuvent envoyer des fichiers jusqu'à 3 dossiers parents. N'activez que pour une page fiable.
+3014	Fichier trop volumineux ({size}). Passez en « Mise en page d'origine » (PDF) ou ouvrez-le dans une autre application.
+3015	Installation de LibreOffice en arrière-plan…
+3016	[Processus terminé]
+3017	[Échec d'envoi, reconnexion de la passerelle]
+3018	Voir la durée par tour et la chronologie des outils
+3019	Première visite ? Touchez « Comment lire » en haut à droite
+3020	Un message identique plus bas n'est pas encore enregistré ; attendez la fin du tour avant d'ajouter un signet
+3021	Aucun signet. Touchez l'icône sous un message pour en ajouter un.
+3022	Page interactive (HTML)
+3023	Rechargement de l'interface…
+3024	Cette version ne prend pas en charge la récupération auto ; mettez à jour l'app ou redémarrez la passerelle
+3025	Défilement bloqué ? Appuyez ~0,6 s sur le titre en haut pour rétablir
+3026	Récupération auto arrêtée ; modifier la configuration ne la débloque pas. Lancez le diagnostic ci-dessous puis réinitialisez le compteur.
+3027	Échec de vérification du pont et arrêt de la récupération auto (enregistrer la configuration ne résout pas le défaut) ; diagnostiquez d'abord.
+3028	Le pont est désactivé (enregistrer la configuration ne le réactive pas). Activez d'abord le composant dans Extensions.
+3029	Composant pont indisponible ; vérifiez l'installation (le compteur de récupération n'est pas réinitialisé automatiquement).
+3030	Mettez à jour le composant du pont avant de l'utiliser.
+3031	Le pont n'est pas prêt ; consultez le diagnostic ci-dessous (session actuelle inchangée, enregistrer ne réinitialise pas le compteur).
+3032	Le pont est occupé. Réessayez dans un instant.
+3033	Échec du contrôle de cohérence. Suivez les indications ci-dessous sans supprimer les dossiers manuellement.
+3034	Échec de lecture de la configuration du pont. Retournez dans Extensions et réessayez.
+3035	Utilisez une URL HTTPS sans identifiants, paramètres ni fragment.
+3036	Indiquez une adresse Chat Completions (Responses API non prise en charge).
+3037	Chemin impossible à compléter automatiquement ; saisissez l'URL /chat/completions complète.
+3038	Configurez un ou plusieurs points d'accès compatibles OpenAI ; prise d'effet à l'enregistrement.
+3039	Lecture locale uniquement — aucune modification ni requête externe.
+3040	Sauvegardez la config du pont avant migration ou réinstallation (adresses, clés et modèles uniquement ; sans historique de chat).
+3041	Ne partagez jamais publiquement un fichier contenant des clés.
+3042	Indiquez l'URL API du fournisseur (pas la page de connexion web).
+3043	Récupérer automatiquement la liste des modèles (envoie la clé API au service indiqué)
+3044	Réessayer
+3045	Rechercher ou saisir le nom du modèle
+3046	Une fois ajoutés, réglez la fenêtre de contexte et le modèle par défaut pour chacun.
+3047	Utilise la fenêtre fournie par l'API ou 200 000 tokens par défaut (modifiable).
+3048	Les messages, résultats d'outils et images seront envoyés à ce service.
+3049	Inférence non testée
+3050	Synchronisé dans Réglages → Interfaces et modèles.
+3051	Les autres sessions peuvent le choisir via l'étiquette de modèle sous le champ de saisie.
+3052	Vérifie les écarts locaux et prépare un plan de synchronisation (sans rien modifier).
+3053	Synchronise uniquement modèles, modèle par défaut et mode d'auth ; ne touche ni au service, ni aux clés, fichiers d'exécution, verrous de récupération ou session active (valable 60 s).
+3054	Synchroniser l'interface
+3055	Vérifiez que l'application et le composant sont à jour ; attendez la fin des sessions en cours avant de revérifier.
+3056	Si la récupération auto est arrêtée ou la vérification échoue, synchroniser ne lève pas le verrou ; consultez le diagnostic puis mettez à jour ou réinstallez dans Extensions sans supprimer le dossier.
+3057	En cas de signalement, indiquez la version et le code diagnostic sans jamais joindre vos clés ni la config complète.
+3058	Revérifier effacera les saisies non enregistrées sur cette page. Continuer ?
+3059	Mettez à jour le composant du pont pour ajouter plusieurs interfaces ; la configuration unique actuelle reste utilisable.
+3060	Modifiez une interface à la fois ; tout prend effet en cliquant sur Enregistrer.
+3061	Cochez pour récupérer la liste automatiquement, ou saisissez le modèle manuellement.
+3062	Supprimer l'interface « {name} » et ses modèles ? (Prend effet à l'enregistrement.)
+3063	Le pont est occupé. Réessayez plus tard.
+3064	Le plan a expiré ou l'état a changé ; revérifiez.
+3065	Aucun écart synchronisable détecté ; si le problème persiste, dépliez l'aide ci-dessous.
+3066	Synchronisation auto impossible dans cet état ; suivez les étapes ci-dessous sans supprimer de dossiers.
+3067	Vérification des éléments synchronisables…
+3068	{n} modèles et le mode d'authentification peuvent être synchronisés.
+3069	Plan prêt — confirmez pour enregistrer.
+3070	Synchroniser l'enregistrement d'interface du pont ?\n\nMet uniquement à jour les modèles, le défaut et l'authentification ; adresse et clé inchangées.
+3071	Synchronisation de l'interface…
+3072	Résultat non confirmé ; revérifiez l'état sans soumettre à nouveau.
+3073	Interface écrite mais mappage incomplet ; revérifiez l'état.
+3074	Enregistrement d'interface synchronisé.
+3075	L'adresse, l'authentification ou la connexion locale ne correspond pas au pont.
+3076	Le format ou le contenu de la liste de modèles enregistrée diverge.
+3077	Échec de lecture ou de validation du mappage d'interface du pont.
+3078	L'enregistrement du service local ne correspond pas à la connexion.
+3079	Le marqueur d'appartenance du dossier d'exécution ne correspond pas ; vérifiez l'ancienne configuration.
+3080	Échec de l'autocontrôle de sécurité du composant (sans détail).
+3081	Conflit de configuration (composant ancien sans détail ; peut concerner les fichiers, l'appartenance ou l'interface).
+3082	Composant indisponible
+3083	Pont occupé
+3084	Impossible de lire l'état du pont
+3085	Configuration écrite, mais les étapes suivantes ont échoué ; revérifiez d'abord l'état.
+3086	Enregistrement incomplet ; consultez l'avis ci-dessus.
+3087	Vérifiez d'abord les versions de l'application et du composant sans modifier les dossiers d'exécution.
+3088	L'hôte a changé — ressaisissez votre clé API (l'ancienne clé n'est jamais envoyée ailleurs).
+3089	La clé enregistrée reste masquée ; laissez vide pour la garder ou saisissez-en une nouvelle.
+3090	Enregistrement…
+3091	L'enregistrement n'appelle aucun modèle distant et ne change pas la session active (liste chargée ; inférence non testée).
+3092	Entrez un entier de 1024 à 16777216 (256k, 1m acceptés), ou laissez vide par défaut.
+3093	Entrez un nom de modèle valide (sans virgule ni retour à la ligne).
+3094	Saisissez une clé API valide pour charger la liste automatiquement.
+3095	Récupération annulée — réessayez ou saisissez manuellement.
+3096	Préparation du chargement des modèles…
+3097	Ressaisissez votre clé API puis réessayez.
+3098	Liste vide — saisissez un modèle ou réessayez.
+3099	{count} modèles chargés (max. 500) — recherchez ou saisissez.
+3100	Enregistrement…
+3101	Liste chargée, inférence non testée
+3102	Pont local prêt
+3103	Récupération auto arrêtée
+3104	Échec de vérification
+3105	Pont désactivé
+3106	Config enregistrée, pont non prêt
+3107	Conflit d'ID modèle, >200 caractères ou >100 modèles au total ; ajustez avant d'enregistrer.
+3108	Enregistrer toutes les interfaces ?\n\nLes échanges, résultats d'outils et images seront envoyés selon le modèle vers :\n{origins}
+3109	Enregistrer cette configuration ?\n\nLes échanges, résultats d'outils et images seront envoyés à {origin}.\n({verification})
+3110	URL API invalide ; vérifiez-la puis réessayez.
+3111	Ressaisissez la clé API (impossible de réutiliser l'ancienne clé sur une nouvelle adresse).
+3112	Enregistrement incomplet ; vérifiez l'état local et réessayez.
+3113	Échec de sélection de cette interface pour une nouvelle session ; réessayez.
+3114	Configuration du pont incomplète ; vérifiez les champs ou l'état du composant.
+3115	Conflit d'identifiant d'envoi — veuillez renvoyer.
+3116	Connexion interrompue prématurément ; réponse peut-être incomplète, envoyez « Continuer ».
+3117	Intervenir (ajouter au tour en cours)
+3118	↩ Restaurer le brouillon effacé
+3119	Les modifications s'appliquent dès le prochain message.
+3120	Registre public (non vérifié) ; les paquets npm s'exécutent localement — vérifiez la source avant d'installer.
+3121	Exécute automatiquement des commandes sur événement (avant/après outil, envoi, fin de réponse) pour bloquer, enrichir le contexte ou formater.
+3122	Couleur d'accent des boutons, liens et sélections (contraste adapté au thème clair/sombre)
+3123	Épingler, ranger dans « ⋯ » ou masquer ; glissez la poignée gauche pour réordonner
+3124	Formats ttf / otf / woff / woff2 (≤ 40 Mo, max. 10) ; activez via « Personnalisée… » ci-dessus après import
+3125	Masque ce fournisseur du sélecteur de modèles tout en conservant sa configuration et sa clé
+3126	Génère un titre après la première réponse (quelques tokens ; modèle léger sélectionnable)
+3127	Demande toujours confirmation avant lecture de secrets (.env / SSH / clés API), contrôle d'écran, presse-papiers ou partage externe (même en mode Tout autoriser) contre l'injection.
+3128	Canaux officiels uniquement : compacte les sessions >200k tokens après ~54 min d'inactivité (avant expiration du cache) pour économiser quota et coût.
+3129	Affiche la progression et les confirmations dans les notifications en direct (Android 16+) ou une bulle flottante ; se masque 8 s après la fin.
+3130	Autorise la lecture/écriture hors de l'espace de travail via --add-dir et ajoute des raccourcis à l'explorateur.
+3131	Ignore temporairement CLAUDE.md, skills, plugins, Hooks et MCP sans modifier les fichiers ; désactivez pour rétablir.
+3132	Exécute plusieurs sessions en parallèle (~quelques centaines de Mo chacune ; 1 = séquentiel).
+3133	Intercepte les appels système bloqués par Android pour éviter le plantage des binaires statiques comme Go (prochain message).
+3134	Choix auto selon le paquet : exécution directe sur targetSdk 28, via le chargeur système sur targetSdk 36 (redémarrage requis).
+3135	Autoriser l'arrêt des apps en arrière-plan hors liste blanche (Shizuku requis)
+3136	Arrête les apps d'arrière-plan avant les commandes lourdes (<code>cc-mem run -- cmd</code>) ; garde premier plan, écran partagé, notifications permanentes (proxy/musique), lanceur, clavier, accessibilité, VPN, Shizuku et liste blanche.
+3137	Conserve indéfiniment les sessions locales sauf suppression manuelle (respecte cleanupPeriodDays dans settings.json).
+3138	Active le débogage USB système et passe adbd sur TCP 5555 (joignable sur le LAN) pour rétablir Shizuku après coupure Wi-Fi ; la désactivation tente de revenir en USB, et un redémarrage exige le Wi-Fi une fois.
+3139	Ne plus confirmer chaque commande privilégiée (à vos risques) : exécute les commandes Shizuku sans invite jusqu'à expiration ; celles visant cette app ou Shizuku restent filtrées au mieux, sans pouvoir bloquer tous les contournements. Pour une seule session, cochez dans la boîte
+3140	targetSdk 28 offre la meilleure compatibilité ; bascule automatiquement vers targetSdk 36 si refusé sur un appareil récent, sans perte de données.
+3141	Met à jour Claude Code en silence ; invite à installer les mises à jour de l'app (ou auto via Shizuku au repos) ; pré-télécharge le kit en Wi‑Fi pour le prochain démarrage.
+3142	Récupère les avis signés toutes les 3 h (requête statique sans donnée locale) ; aucune requête une fois désactivé.
+3143	Désactivé par défaut : passe par un proxy tiers uniquement si la source officielle et le miroir échouent (IP visible par le proxy ; hachage et signature toujours vérifiés).
+3144	Exporte les journaux anonymisés et l'état système (sans clés, e-mails ni messages) pour le dépannage ou un Issue.
+3145	Exporter le diagnostic
+3146	Ouvre une page Nouvel Issue préremplie avec modèle, version Android et autotest (sans journaux ni messages).
+3147	Réinitialise configs utilisateur, réglages de l'app et fichiers shell (sauvegardés dans ~/.ccapp-reset) ; conserve sessions, espace de travail, kit et clés par défaut.
+3148	Vérifie compilateurs, Python, Node, git, etc. et transmet l'état à Claude (relancé après mise à jour).
+3149	Échec du chargement — touchez pour réessayer
+3150	L'enregistrement n'appelle aucun modèle distant et ne change pas la session active.
+3151	Ce qui s’est passé
+3152	API Key
+3153	Trop de fichiers modifiés ; seuls les {n} premiers sont affichés
+3154	Le diff est trop long ; seul le début est affiché
+3155	Ce document est trop volumineux une fois décompressé. Passez en « Mise en page d'origine » pour le prévisualiser en PDF, ou ouvrez-le dans une application externe.
+3156	Certains dossiers de session sont temporairement illisibles ; les signets associés ont été conservés.
+3157	Le manifeste du paquet de composant est vide
+3158	Entrée non valide dans le manifeste du paquet de composant : {file}
+3159	Type de fichier inattendu dans le paquet de composant : {file}
+3160	Échec de l'écriture dans ~/.claude/settings.json
+3161	Impossible d'enregistrer l'état de la compétence
+3162	Ce dossier est protégé (racine système/stockage partagé ou répertoire privé de l'application) et ne peut pas être supprimé
+3163	Réinstallez le composant « {id} » depuis la page Extensions
+3164	Échec de la vérification de la configuration utilisateur ; ce tour n'a pas démarré : {msg}
+3165	Déjà en file d'attente ; exécution en double ignorée
+3166	Date de fin non valide ; tâche désactivée
+3167	L'exécution précédente est toujours en cours ; cette exécution en double est ignorée
+3168	Une tâche ponctuelle nécessite une date calendaire valide
+3169	Saisissez une date calendaire valide au format AAAA-MM-JJ
+3170	Saisissez une date de fin valide
+3171	Quota de l’abonnement M Plan (uniquement une fenêtre de 5 heures et une fenêtre hebdomadaire ; pas de quota mensuel)
+3172	Groupe QQ
+3173	Touchez pour copier le numéro
+3174	QR code
+3175	Masquer le QR code
+3176	QR code du groupe QQ
+3177	Numéro {n} copié
+3178	Communauté et contribution
+3179	Communauté · Discussions
+3180	Rejoignez le groupe pour discuter ; pour les bugs, passez par Réglages → Retour sur GitHub (modèle et autotest préremplis).
+3181	Impossible d’ouvrir l’écran de sauvegarde natif
+3182	{what} : {done}/{total} fichiers, {bytes}
+3183	Préparation de {what}; ne fermez pas l’application
+3184	Terminé : {msg}
+3185	Sauvegarde complète des données privées de l’application
+3186	Inclut l’espace de travail, les sessions, les clés de fournisseur, SSH, les préférences, les bases de données et l’environnement d’outils; exclut les caches, PID et sockets. Un mot de passe distinct chiffre la sauvegarde; l’exportation et la restauration exigent une validation biométrique ou par verrouillage d’écran.
+3187	Exporter la sauvegarde chiffrée
+3188	Écrit en flux vers l’emplacement choisi dans le sélecteur de fichiers système, sans copie en clair dans le stockage partagé. Sans le mot de passe, la restauration est impossible.
+3189	Exporter…
+3190	Importer et restaurer
+3191	Déchiffre, authentifie et vérifie une copie privée intermédiaire avant de remplacer les données actuelles et de redémarrer l’application; les anciennes données restent dans files/home/.ccapp-pre-restore.
+3192	Importer…
+3193	Certains messages ne sont pas encore enregistrés dans l'historique. Rouvrez la conversation avant de réessayer.

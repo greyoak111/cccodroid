@@ -438,15 +438,19 @@
     }
     if (Array.isArray(b.plan)) {
       const W = { "5h": t("5 小时"), week: t("每周"), month: t("每月") };
+      const note = b.kind === "glm" ? t("Coding Plan 套餐额度（智谱没有公开的余额接口，按量计费的 Key 查不到）")
+        : b.kind === "minimax-plan" ? t("M Plan 订阅额度（只有 5 小时和每周两个窗口，没有月度额度）") : "";
       rows.push(b.plan.length
         ? `<div class="quota">${b.plan.map((x) => {
             const pct = Math.max(0, Math.min(100, x.pct)), cls = pct >= 90 ? "hot" : pct >= 70 ? "warm" : "";
             const reset = x.resetsAt ? new Date(x.resetsAt).toLocaleString([], { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" }) : "";
-            return `<div class="quota-row"><span class="quota-l">${esc(W[x.window] || x.window)}</span>
-              <span class="quota-bar"><i class="${cls}" style="width:${pct}%"></i></span><span class="quota-v">${Math.round(pct)}%</span>
-              <span class="tiny">${reset ? t("{time} 重置", { time: esc(reset) }) : ""}</span></div>`;
-          }).join("")}<div class="tiny">${t("Coding Plan 套餐额度（智谱没有公开的余额接口，按量计费的 Key 查不到）")}</div></div>`
-        : `<div class="tiny">${t("这把 Key 没有 Coding Plan 套餐额度；智谱没有公开的按量余额接口，请到控制台查看")}</div>`);
+            // unlimited：平台说这个窗口没有限制（MiniMax 的 status 3），画条没意义
+            return `<div class="quota-row"><span class="quota-l">${esc(W[x.window] || x.window)}</span>` + (x.unlimited
+              ? `<span class="tiny">${t("不限")}</span>`
+              : `<span class="quota-bar"><i class="${cls}" style="width:${pct}%"></i></span><span class="quota-v">${Math.round(pct)}%</span>
+              <span class="tiny">${reset ? t("{time} 重置", { time: esc(reset) }) : ""}</span>`) + `</div>`;
+          }).join("")}${note ? `<div class="tiny">${note}</div>` : ""}</div>`
+        : `<div class="tiny">${b.kind === "glm" ? t("这把 Key 没有 Coding Plan 套餐额度；智谱没有公开的按量余额接口，请到控制台查看") : t("查不到这个接口的额度")}</div>`);
     }
     if (b.kind === "none" && !brief) rows.push(`<div class="tiny">${esc(p.id === "qwen"
       ? t("百炼的余额挂在阿里云主账号上，API Key 查不到，请到百炼控制台查看。下面是本机记录的 token 用量。")
@@ -486,7 +490,7 @@
     if (Array.isArray(b.plan) && b.plan.length) {
       const W = { "5h": t("5 小时"), week: t("每周"), month: t("每月") };
       const top = Math.max(...b.plan.map((x) => +x.pct || 0));
-      return { text: b.plan.map((x) => (W[x.window] || x.window) + " " + Math.round(x.pct) + "%").join(" · "), lvl: top >= 90 ? 2 : top >= 70 ? 1 : 0 };
+      return { text: b.plan.map((x) => (W[x.window] || x.window) + " " + (x.unlimited ? t("不限") : Math.round(x.pct) + "%")).join(" · "), lvl: top >= 90 ? 2 : top >= 70 ? 1 : 0 };
     }
     if (b.kind === "openrouter" && Number.isFinite(b.usage)) return { text: t("已用 {v}", { v: fmt(b.usage, "USD") }), lvl: 0 };
     if (b.balanceError) return { text: t("余额查询失败"), lvl: 0 };

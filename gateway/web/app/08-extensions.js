@@ -1659,6 +1659,27 @@
     const r = await post("/api/app/factory_reset").catch((e) => ({ ok: false, message: e.message }));
     if (!r.ok) toast(r.message || t("没弹出确认框"), true);
   });
+  // 私有备份：网页只发 export/import 请求。密码、一次性生物认证、SAF 句柄和恢复执行都在原生层。
+  const privateBackupButtons = () => [$("btn-private-export"), $("btn-private-import")];
+  async function requestPrivateBackup(mode) {
+    const r = await post("/api/app/private_backup", { mode }).catch((e) => ({ ok: false, message: e.message }));
+    if (!r.ok) toast(r.message || t("打不开原生备份界面"), true);
+  }
+  $("btn-private-export").addEventListener("click", () => requestPrivateBackup("export"));
+  $("btn-private-import").addEventListener("click", () => requestPrivateBackup("import"));
+  window.addEventListener?.("ccapp-backup", (e) => {
+    let d;
+    try { d = JSON.parse(String(e.detail?.value || "")); } catch { return; }
+    if (!d || !["export", "import"].includes(d.mode)) return;
+    privateBackupButtons().forEach((b) => { b.disabled = !!d.running; });
+    const box = $("private-backup-state"), what = d.mode === "export" ? t("导出") : t("恢复");
+    box.classList.toggle("warn", d.ok === false);
+    if (d.running && d.stage === "copy") {
+      const bytes = `${fmtSize(Number(d.bytes) || 0)} / ${fmtSize(Number(d.totalBytes) || 0)}`;
+      box.textContent = t("正在{what}：{done}/{total} 个文件，{bytes}", { what, done: Number(d.files) || 0, total: Number(d.totalFiles) || 0, bytes });
+    } else if (d.running) box.textContent = t("正在准备{what}，请不要关闭应用", { what });
+    else box.textContent = d.ok ? t("完成：{msg}", { msg: String(d.message || "") }) : t("失败：{msg}", { msg: String(d.message || "") });
+  });
   // 到 GitHub 反馈：网关拼好链接（设备、ROM、自检、组件），先给用户看要填进去的内容，再用外部浏览器打开
   $("btn-issue").addEventListener("click", async () => {
     const b = $("btn-issue");

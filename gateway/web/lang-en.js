@@ -1,7 +1,6 @@
-// English dictionary: Chinese source text (the key) → English.  See i18n.js / langs.js for the rules.
+// en dictionary: Chinese source text (the key) → English.  See i18n.js / langs.js for the rules.
 window.I18N_DICT = window.I18N_DICT || {};
 window.I18N_DICT.en = {
-  // ── drawer tabs & relative time ──
   "会话": "Sessions",
   "设置": "Settings",
   "能力": "Capabilities",
@@ -10,8 +9,6 @@ window.I18N_DICT.en = {
   "{n} 小时前": (v) => `${v.n} hour${v.n == 1 ? "" : "s"} ago`,
   "{n} 天前": (v) => `${v.n} day${v.n == 1 ? "" : "s"} ago`,
   "界面脚本出错：{msg}": "UI script error: {msg}",
-
-  // ── chat / messages ──
   "已复制": "Copied",
   "复制失败": "Copy failed",
   "复制": "Copy",
@@ -51,8 +48,6 @@ window.I18N_DICT.en = {
   "全部清除": "Clear all",
   "插话：递进正在跑的这一轮，不打断": "Interject: feed into the running turn without interrupting",
   "撤销这条": "Remove this one",
-
-  // ── sign-in ──
   "正在启动登录…": "Starting sign-in…",
   "启动登录失败": "Could not start sign-in",
   "当前还没有会话": "No session yet",
@@ -84,8 +79,6 @@ window.I18N_DICT.en = {
   "下载": "Download",
   "已插入目录路径": "Directory path inserted",
   "已插入文件路径": "File path inserted",
-
-  // ── sessions list ──
   "还没有历史会话。": "No past sessions yet.",
   "重命名": "Rename",
   "删除": "Delete",
@@ -93,8 +86,6 @@ window.I18N_DICT.en = {
   "已删除": "Deleted",
   "刷新列表": "Refresh list",
   "断开当前": "Disconnect current",
-
-  // ── providers ──
   "第三方（填 Key 即用）": "Third-party (add a key and go)",
   "自定义接口": "Custom endpoints",
   " · 未配 Key": " · no key",
@@ -154,8 +145,6 @@ window.I18N_DICT.en = {
   "删除接口「{name}」？": "Delete the endpoint “{name}”?",
   "默认模型名必填": "A default model name is required",
   "已添加": "Added",
-
-  // ── Shizuku / background ──
   "没装 Shizuku": "Shizuku is not installed",
   "Shizuku 已安装，但服务没在运行（重启手机后需要在 Shizuku 里重新启动）": "Shizuku is installed but its service is not running (start it in the Shizuku app after a reboot)",
   "Shizuku 在运行，还没授权给 cccodroid": "Shizuku is running but has not been authorized for cccodroid",
@@ -196,8 +185,6 @@ window.I18N_DICT.en = {
   "重启手机后自动重新激活（需连着 Wi‑Fi；会在开机时启动 cccodroid 后台服务）": "Reactivate automatically after a reboot (needs Wi-Fi; starts cccodroid's background service at boot)",
   "后台保活增强：放宽安卓的“幽灵进程”上限（防止并行编译时子进程被系统杀掉）、加入电池白名单、允许后台运行": "Keep-alive boost: raise Android's “phantom process” limit (so parallel builds don't have their subprocesses killed), add to the battery whitelist, allow background running",
   "开启后，终端里可用 <code>priv '命令'</code> 以 shell 身份执行（pm / am / settings / dumpsys / logcat / screencap…），Claude 也会用它。 没有 Shizuku 时基础开发功能照常，只是这些调试能力用不了。": "Once enabled, <code>priv 'command'</code> runs in the terminal as the shell user (pm / am / settings / dumpsys / logcat / screencap…), and Claude can use it too. Without Shizuku the basic development features still work — only these debug capabilities are unavailable.",
-
-  // ── updates ──
   "已是最新": "Up to date",
   "有新版本": "Update available",
   "下载中": "Downloading",
@@ -223,8 +210,6 @@ window.I18N_DICT.en = {
   "✓ 已应用": "✓ Applied",
   "（幽灵进程上限 {n}）": " (phantom process limit {n})",
   "✓ 已恢复": "✓ Restored",
-
-  // ── models / settings ──
   "（默认：{model}）": "(default: {model})",
   "（默认，由 claude 决定）": "(default — claude decides)",
   "（默认，由 claude 按模型决定）": "(default — claude decides per model)",
@@ -271,16 +256,12 @@ window.I18N_DICT.en = {
   "用量逼近这个值时自动摘要历史。留空即不干预；也可在输入框打 <code>/autocompact &lt;n&gt;k</code>。": "History is summarized automatically as usage approaches this value. Empty means no interference; you can also type <code>/autocompact &lt;n&gt;k</code> in the input box.",
   "运行状态": "Runtime status",
   "跑一次 doctor": "Run doctor",
-
-  // ── capabilities ──
   "工具": "Tools",
   "技能": "Skills",
   "子代理": "Subagents",
   "MCP 服务器": "MCP servers",
   "查询 MCP": "Query MCP",
   "插件": "Plugins",
-
-  // ── file browser / UI chrome ──
   "会话与设置": "Sessions and settings",
   "连接中…": "Connecting…",
   "文件浏览器": "File browser",
@@ -298,9 +279,7 @@ window.I18N_DICT.en = {
   "插入到输入框": "Insert into input box",
   "新建会话": "New session",
   "松手即附加": "Drop to attach",
-    // 欢迎语（整段被拆成若干片段，因为中间夹着图标和 <code> 标签）
   "＋ 新增自定义接口…": "＋ Add a custom endpoint…",
-  // 运行状态面板
   "网关": "Gateway",
   "运行时": "Runtime",
   "缺失": "missing",
@@ -497,7 +476,6 @@ window.I18N_DICT.en = {
   "登录 GitHub": "Sign in to GitHub",
   "一次性码已复制，在打开的页面里粘贴": "One-time code copied — paste it on the page that opens",
   "退出 GitHub 账号 {name}？gh 会删掉它保存的令牌。": "Sign out of GitHub account {name}? gh will delete its saved token.",
-  // ── 权限确认 ──
   "逐项确认": "Ask each time",
   "自动接受编辑": "Auto-accept edits",
   "只做计划": "Plan only",
@@ -558,7 +536,6 @@ window.I18N_DICT.en = {
   "在浏览器打开下面的地址完成授权，授权后浏览器跳回本机，登录自动完成：": "Open the link below in your browser to authorize. Afterwards the browser returns to this device and sign-in completes automatically:",
   "浏览器跳不回来（比如在别的设备上授权）：打开终端运行 {cmd}，把页面给出的授权码直接贴给 claude。": "If the browser can't come back (e.g. you authorized on another device): open a terminal, run {cmd}, and paste the code shown on the page straight into claude.",
   "在终端里登录": "Sign in from a terminal",
-  // ── 扩展页：分类索引条、官方技能目录、MCP 注册表 ──
   "开发工具": "Developer tools",
   "文档办公": "Documents & office",
   "图像影音": "Image, audio & video",
@@ -621,9 +598,7 @@ window.I18N_DICT.en = {
   "用 Anthropic 的 Key，或 DeepSeek、智谱 GLM、通义千问、Kimi 等兼容接口的 Key，按用量付费。": "Use an Anthropic key, or a key for a compatible API such as DeepSeek, Zhipu GLM, Qwen or Kimi; pay as you go.",
   "去选接口、填 Key": "Choose an API and enter a key",
   "两条路都在 ☰ → 设置 → 接口，以后随时能换。": "Both are under ☰ → Settings → API, and you can switch any time.",
-  // ── 大屏布局 ──
   "拖动调整宽度，双击复原": "Drag to resize, double-tap to reset",
-  // ── 文件面板：新建 / 重命名 ──
   "新建文件": "New file",
   "新建文件夹": "New folder",
   "已经有同名的文件或文件夹": "Something with that name already exists",
@@ -633,7 +608,6 @@ window.I18N_DICT.en = {
   "新建文本": "New text",
   "名称里不能有 /": "Names can't contain /",
   "重命名为": "Rename to",
-  // ── memory manager (cc-mem) ──
   "内存管家": "Memory manager",
   "白名单：每行一个包名，例如 com.tencent.mm": "Allowlist: one package name per line, e.g. com.tencent.mm",
   "保存白名单": "Save allowlist",
@@ -1288,7 +1262,6 @@ window.I18N_DICT.en = {
   "这个组件只能用在 ARM Mali GPU（天玑、Exynos 等）的设备上，本机用不了": "This component only works on devices with an ARM Mali GPU (Dimensity, Exynos and others); it can't run here",
   "只限 ARM Mali GPU（天玑、Exynos 等）设备，本机用不了": "ARM Mali GPU (Dimensity, Exynos…) only; can't run here",
   "Mali 专用": "Mali only",
-  // ── 设备工具（device-mcp / DeviceTools / A11y）──
   "设备工具": "Device tools",
   "让 Claude 使用设备工具（通知、剪贴板、打开链接 / 日历 / 闹钟、分享文件…）": "Let Claude use device tools (notifications, clipboard, opening links / calendar / alarms, sharing files…)",
   "调用时和其他工具一样，按你选的权限模式确认。会打开别的应用的只是预填，保存、发送、拨出都由你在那个应用里点。": "Calls are confirmed like any other tool, according to your permission mode. Anything that opens another app only pre-fills it; you tap save, send or call in that app yourself.",
@@ -1329,7 +1302,6 @@ window.I18N_DICT.en = {
   "求索 · 跟随系统": "Seeker · Follow system",
   "求索 · 浅色": "Seeker · Light",
   "求索 · 深色": "Seeker · Dark",
-  // ── 工具包模块（0.3.9）
   "Claude Code 本身": "Claude Code itself",
   "git 面板": "Git panel",
   "Shizuku 一键启动（无线调试）": "One-tap Shizuku start (wireless debugging)",
@@ -1366,9 +1338,7 @@ window.I18N_DICT.en = {
   "有模块正在安装，等它结束再试": "A module is being installed; try again when it finishes",
   "工具包模块": "Toolkit modules",
   "开发工具包按用途拆成模块，用得上的才装。基础模块必装；共享运行库跟着用它的模块自动装卸。": "The developer toolkit is split into modules by purpose — install only what you need. The base module is required; shared libraries are installed and removed automatically with the modules that use them.",
-  // ── 工具包模块（0.3.9）
   "主要命令：": "Main commands:",
-  // ── 排队提示：没到并行上限时如实说是这个会话上一轮还没结束（0.3.10）
   "待发 {n} 条 · 这个会话的上一轮还没完全结束（后台任务在跑或正在收尾），结束后依次发出": "{n} waiting · this conversation's previous turn hasn't fully finished (background tasks running or wrapping up); they'll go out after it ends",
   "已排队：这个会话的上一轮还没完全结束，结束后发出": "Queued: this conversation's previous turn hasn't fully finished; it will go out after that",
   "卸载开发工具包？\n\n会删掉整个工具包，连同装在里面的组件、加装的模块、你用 pip / npm -g / pkg 装的东西，然后回到首次安装，重新选下载来源和模块。\n\n会话、工作区、登录和设置都保留。正在跑的终端会被关掉。": "Uninstall the development kit?\n\nThis deletes the whole kit, including the components installed in it, any extra modules, and anything you installed with pip / npm -g / pkg, then returns to first-time setup so you can choose the download source and modules again.\n\nConversations, workspace, sign-in and settings are kept. Open terminals will be closed.",
@@ -1556,7 +1526,6 @@ window.I18N_DICT.en = {
   "计划": "Plan",
   "自动": "Auto",
   "不问就拒": "Deny unasked",
-  // ── 项目与定时任务（0.3.x）──
   "不在项目里": "Not in a project",
   "定时任务": "Scheduled tasks",
   "已检查组件更新": "Checked for component updates",
@@ -1911,7 +1880,6 @@ window.I18N_DICT.en = {
   "长按：5 秒后截屏": "Long-press: screenshot in 5 s",
   "展开工具": "Show tools",
   "收起工具": "Hide tools",
-  // ── 能力页：斜杠命令的说明与分类（gw/caps.mjs）──
   "查看上下文窗口占用与技能清单": "See context window usage and loaded skills",
   "压缩对话历史，释放上下文空间": "Compress the conversation to free up context",
   "清空当前会话上下文，另起一段": "Clear this session's context and start fresh",
@@ -2635,9 +2603,7 @@ window.I18N_DICT.en = {
   "书签没保存上：存储满了或没有权限": "Bookmarks weren't saved: storage is full or there's no permission",
   "任务所在的项目目录已经不在了：编辑任务重新选个项目或目录": "The task's project folder no longer exists. Edit the task and pick another project or folder",
   "分叉的会话没能落盘：{err}": "The forked session couldn't be written to disk: {err}",
-  "只跑一次要填一个日期": "A one-time task needs a date",
   "开始时间要填 0–23 时、0–59 分": "Start time must be 0–23 hours, 0–59 minutes",
-  "日期格式是 YYYY-MM-DD": "Date must be in YYYY-MM-DD format",
   "时间要填 0–23 时、0–59 分": "Time must be 0–23 hours, 0–59 minutes",
   "星期要选 1–7 之间的整数值，至少一天": "Pick at least one weekday (integers 1–7)",
   "每月几号要填 1–31 或「最后一天」": "Day of month must be 1–31 or “last day”",
@@ -2880,8 +2846,6 @@ window.I18N_DICT.en = {
   "（上一轮没有正常结束，上面的回复可能不完整）": "(The previous turn did not finish normally; the reply above may be incomplete)",
   "会话已导入，但自定义标题没保存上（存储满了或没有权限），重启后会显示原来的标题": "Sessions were imported, but custom titles could not be saved (storage may be full or permission denied). Original titles will show after a restart.",
   "会话列表读不出来（{msg}），不是没有会话；检查存储权限后再刷新。": "The session list could not be read ({msg}) — this does not mean there are no sessions. Check storage permissions and refresh.",
-
-  // ── stability report 11-11/11-12: send path, receipts, streams, terminal ──
   "请求超时：网关没有响应（{n} 秒）": "Request timed out: the gateway didn't respond ({n}s)",
   "网关离线：{msg} · 点这里重试": "Gateway offline: {msg} · Tap to retry",
   "上一轮在后台失败：{msg}": "The previous turn failed in the background: {msg}",
@@ -2890,7 +2854,7 @@ window.I18N_DICT.en = {
   "目录不存在：{dir}，已改用 {cwd}": "Directory not found: {dir}; using {cwd} instead",
   "接口报错，不是正常回复：": "The API returned an error, not a normal reply:",
   "压缩线最大 1M，已按 1M 存": "Compact line max is 1M; saved as 1M",
-  "荣耀 / 华为等系统会冻住后台的 Shizuku、拖慢激活：到系统应用管理 → Shizuku 里打开「忽略电池优化」防冻。": "Honor / Huawei and similar systems freeze background Shizuku and slow down activation: in system App management \u2192 Shizuku, enable \"Ignore battery optimization\" to prevent freezing.",
+  "荣耀 / 华为等系统会冻住后台的 Shizuku、拖慢激活：到系统应用管理 → Shizuku 里打开「忽略电池优化」防冻。": "Honor / Huawei and similar systems freeze background Shizuku and slow down activation: in system App management → Shizuku, enable \"Ignore battery optimization\" to prevent freezing.",
   "首次记录：{time}": "First recorded: {time}",
   "时间未知": "Unknown time",
   "上下文窗口（选填，token 数，1k=1024；不填按 200k 算）": "Context window (optional, tokens, 1k=1024; blank = 200k)",
@@ -3207,4 +3171,27 @@ window.I18N_DICT.en = {
   "只跑一次要填一个真实有效的日期": "A one-time task needs a valid calendar date",
   "日期格式是真实有效的 YYYY-MM-DD": "Enter a valid calendar date in YYYY-MM-DD format",
   "到期日要填一个真实有效的日期": "Enter a valid calendar date for the end date",
+  "M Plan 订阅额度（只有 5 小时和每周两个窗口，没有月度额度）": "M Plan subscription quota (only a 5-hour and a weekly window; there is no monthly quota)",
+  "QQ 交流群": "QQ group",
+  "点一下复制群号": "Tap to copy the group number",
+  "二维码": "QR code",
+  "收起二维码": "Hide QR code",
+  "QQ 交流群二维码": "QQ group QR code",
+  "已复制群号 {n}": "Group number {n} copied",
+  "交流群与参与": "Community & contributing",
+  "交流群 · 讨论区": "Community · Discussions",
+  "日常交流欢迎进群；提交 Bug 建议走「设置 → 到 GitHub 反馈」（自动附带机型与自检信息）。": "Join the group for general chat; for bugs, use Settings → Feedback on GitHub (auto-fills device & self-check info).",
+  "打不开原生备份界面": "Couldn't open the native backup screen",
+  "正在{what}：{done}/{total} 个文件，{bytes}": "{what}: {done}/{total} files, {bytes}",
+  "正在准备{what}，请不要关闭应用": "Preparing {what}; please keep the app open",
+  "完成：{msg}": "Done: {msg}",
+  "应用私有数据整体备份": "Full private app data backup",
+  "包含工作区、会话、接口密钥、SSH、首选项、数据库与工具环境；缓存、PID 和 socket 除外。备份使用你另设的密码加密，导出和恢复都需要指纹或锁屏验证。": "Includes the workspace, sessions, provider keys, SSH, preferences, databases, and tool environment; excludes caches, PIDs, and sockets. A separate password encrypts the backup, and both export and restore require biometric or screen-lock verification.",
+  "导出加密备份": "Export encrypted backup",
+  "流式写入系统文件面板选择的位置，不在共享目录留下明文副本。忘记备份密码将无法恢复。": "Streams to the location chosen in the system file picker without leaving a plaintext copy in shared storage. The backup cannot be restored if you forget its password.",
+  "导出…": "Export…",
+  "导入并恢复": "Import and restore",
+  "先完整解密、认证并在私有暂存区校验，再替换当前数据并重启应用；旧数据保留在 files/home/.ccapp-pre-restore。": "Decrypts, authenticates, and verifies a private staging copy before replacing current data and restarting the app; previous data is kept in files/home/.ccapp-pre-restore.",
+  "导入…": "Import…",
+  "有消息还没存进会话记录，请重新打开会话后再操作": "Some messages aren't saved in the session record yet. Reopen the session before retrying.",
 };

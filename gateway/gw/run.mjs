@@ -620,7 +620,7 @@ export async function startRun(item) {
   run.childStart = procStart(child.pid) ?? nowTicks();
   // 核过之后、真正执行之前程序被换掉了（含双跳 TOCTOU）：这一轮停掉（DeepSeek 复核建议 2）
   checkSpawnedSeal(wrapped ? run.claudePid : child.pid);
-  if (item.timeoutMs > 0) run.limitTimer = setTimeout(() => { run.timedOut = true; log(`${runTag(run)} ⏱ 超过时长上限 ${Math.round(item.timeoutMs / 60000)} 分钟，停止`); abortRun(run); }, item.timeoutMs);
+  if (item.timeoutMs > 0) run.limitTimer = setTimeout(() => { run.timedOut = true; log(`${runTag(run)} ⏱ 超过时长上限 ${Math.round(item.timeoutMs / 60000)} 分钟，停止`); abortRun(run, { keepQueue: true }); }, item.timeoutMs);
   child.stdin.on("error", () => {});
   const writeUser = (content) => child.stdin.write(JSON.stringify({ type: "user", message: { role: "user", content } }) + "\n");
   // 该建档时，提醒作为本轮消息的第二段跟进去：读用户消息的地方只认第一段、或跳过 <…> 开头的段，历史 / 搜索 / 分叉比对都看不见它。斜杠命令不带（包成两段 claude 就不认它是命令了）
@@ -785,10 +785,14 @@ export async function startRun(item) {
     if (!writeCtl({ type: "control_response", response: { subtype: "success", request_id: id, response: resp } })) return false;
     run.perms.delete(id);
     armIdleClose();
-    // 「拒绝并停止」也是停止：这一轮后面排着的别自动发（审查 #49 P2-3）
-    if (resp.interrupt) holdLane(run);
+    // 「拒绝并停止」必须留下中止身份，但不能在 interrupt 写入后立刻硬杀：CLI 还要按协议收尾。
     // 超时没答的和用户点了拒绝要分得开：界面上不能把「没人答」说成用户拒绝（FIND-043）
     const expired = !!a.expired;
+    if (resp.interrupt) {
+      run.stopRequested = true;   // 不提前置 aborted：onControl 还要收 CLI 在 interrupt 后的收尾事件
+      if (!expired) run.userStopped = true;
+      holdLane(run);
+    }
     log(`${resp.behavior === "allow" ? "✓ 允许" : expired ? "⌛ 超时未答，按拒绝处理" : "✗ 拒绝"} ${p.tool}${a.always && resp.updatedPermissions ? "（始终）" : ""}${a.interrupt ? "（并停止）" : ""}`);
     emit({ type: "perm_resolved", id, behavior: resp.behavior, always: !!resp.updatedPermissions, interrupt: !!a.interrupt, ...(expired ? { expired: true } : {}) });
     // 批准时顺带切模式，规则见 config.mjs permModeAction；"run" 只把这一轮从计划模式带回原模式，全局设置不动（项目默认可能和全局不同）
@@ -978,7 +982,7 @@ export async function startRun(item) {
       // 本来就要收尾的（没有插话、没有后台任务）让它正常结束，留下回复；还要接着干的当场停
       if (run.pendingInject.length || run.bgTasks) {
         log(`${runTag(run)} 💸 花费 $${run.costSeen.toFixed(4)} 超过单次上限 $${item.limitCost}，停止`);
-        abortRun(run);
+        abortRun(run, { keepQueue: true });   // 定时任务的费用上限是系统中止，不挂起同车道用户消息
         return;
       }
     }
@@ -1213,9 +1217,13 @@ export async function startRun(item) {
   // 收尾时把没送达的插话/斜杠命令退回队列。抽成函数，强制收尾路径（queue.abortRun）也要用，
   // 否则 5 秒兜底直接 endRun 会把已经写进 stdin 的消息静默丢掉（审查 11-05）
   const requeuePending = () => {
+    // 调用方明确要求清空时，未送达输入也一并丢弃，不能在收尾时悄悄加回来。
+    if (run.dropQueue) { run.pendingInject = []; run.slashFlight = []; return; }
     if (run.pendingInject.length) {
       log(`插话 ${run.pendingInject.length} 条没来得及送达，退回队首`);
-      QUEUE.unshift(...run.pendingInject.map((it) => ({ ...it, injected: false, held: !!((run.aborted && !run.retired) || run.laneHeld) })));
+      // 用户点停止才挂起退回的插话；定时任务的时长 / 费用上限只停当前轮，用户的下一条照常可跑。
+      // 若此前已经 holdLane，则 laneHeld 仍优先，后到的系统限额不能把用户主动停止解除掉。
+      QUEUE.unshift(...run.pendingInject.map((it) => ({ ...it, injected: false, held: !!(((run.aborted && !run.retired) && !run.keepQueue) || run.laneHeld) })));
       run.pendingInject = [];
     }
     // 没办完的斜杠命令也退回（复核 v067b-2）。可能已经办了一半（比如压缩完了没等到 result）：一律挂起，等用户点 ⚡ 再发
@@ -1242,6 +1250,7 @@ export async function startRun(item) {
     const ms = Date.now() - t0;
     // 定时任务已经花掉的（崩了、没出 result 也一样）：按 0 记会让它当作没花钱再重试（DeepSeek 复核 #1）
     const spent = () => (run.sched && run.costSeen ? { costRaw: run.costSeen } : {});
+    if (run.stopRequested) run.aborted = true;
     if (run.aborted) {
       log(`${runTag(run)} ⏹ 已中断 (${ms}ms)`);
       return endRun(run, { durationMs: ms, ...(run.retired ? { retired: true } : {}), ...(run.outTok ? { usage: { output_tokens: run.outTok } } : {}), ...(run.sched && run.costSeen ? { costRaw: run.costSeen } : {}) });
@@ -1377,7 +1386,7 @@ export async function routeRun(req, res, u, p) {
     if (!b) return;
     if (b.clearQueue) QUEUE.length = 0;
     // 带 id 只停那一轮；不带 id（旧前端）停掉全部
-    const stop = (run) => abortRun(run, { userStopped: true });
+    const stop = (run) => { if (run && b.clearQueue) run.dropQueue = true; return abortRun(run, { userStopped: true }); };
     const killed = b.id ? stop(RUNS.get(String(b.id))) : runList().map(stop).some(Boolean);
     if (b.clearQueue) publishState();
     return sendJson(res, 200, { ok: true, killed });
