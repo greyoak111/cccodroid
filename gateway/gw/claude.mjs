@@ -147,15 +147,24 @@ export function ensureShell() {
     const tx = process.env.CCAPP_BIONIC_PRELOAD || (PREFIX ? path.join(PREFIX, "lib", "libtermux-exec-ld-preload.so") : "");
     // loader 模式是 execshimb + termux-exec 的冒号分隔列表；整串 existsSync 会把两个真实库误判成不存在
     const pre = tx && tx.split(":").every((p) => p && fs.existsSync(p)) ? 'export LD_PRELOAD="' + tx + '"\n' : "";
-    // 只改 exec 调用，[ -x 加载器 ] 守卫保持原样。匹配里带上紧挨着的 -S/-G，修过的命令不会再次被匹配；
-    // 候选加载器路径有重复也不会重复插参数。bionic 的 LD_PRELOAD 不能带进 glibc，同 bin/rg 一样清掉，
-    // seccomp / exec-shim 仍由 --preload 交给目标。_cc_* 变量在 exec 前清掉，不然会被快照生成脚本抓进环境里。
+    // 只改 exec / ARGV0 调用，[ -x 加载器 ] 守卫保持原样。生产 bash 快照的加载器不带引号，
+    // zsh / msys 分支还会用 ARGV0=bfs；旧版可能带单引号，四种形态都要认。匹配里带上紧挨着的
+    // -S/-G，修过的命令不会再次被匹配；候选加载器路径有重复也不会重复插参数。
+    // bionic 的 LD_PRELOAD 不能带进 glibc，同 bin/rg 一样清掉；seccomp / exec-shim 仍由 --preload 交给目标。
+    // _cc_* 变量在 exec 前清掉，不然会被快照生成脚本抓进环境里。
     const sq = (s) => "'" + String(s).replace(/'/g, "'\\''") + "'";
     const ccPre = GLIBC_PRELOAD ? " --preload " + sq(GLIBC_PRELOAD) : "";
-    const ccB = "exec -a bfs '$_cc_l' -S";
-    const ccU = "exec -a ugrep '$_cc_l' -G";
-    const ccBNew = "unset LD_PRELOAD; exec -a bfs '$_cc_l' --library-path " + sq(PATHS.claudeLib) + ccPre + " --argv0 bfs '$_cc_cl' -S";
-    const ccUNew = "unset LD_PRELOAD; exec -a ugrep '$_cc_l' --library-path " + sq(PATHS.claudeLib) + ccPre + " --argv0 ugrep '$_cc_cl' -G";
+    const ccFixes = [];
+    for (const [name, flag] of [["bfs", "-S"], ["ugrep", "-G"]]) {
+      for (const prefix of ["exec -a " + name, "ARGV0=" + name]) {
+        for (const loader of ["'$_cc_l'", "$_cc_l"]) {
+          ccFixes.push([
+            prefix + " " + loader + " " + flag,
+            "unset LD_PRELOAD; " + prefix + " " + loader + " --library-path " + sq(PATHS.claudeLib) + ccPre + " --argv0 " + name + " '$_cc_cl' " + flag,
+          ]);
+        }
+      }
+    }
     const snapfix = [
       '_cc_cl=$CCAPP_CLAUDE',
       '[ -x "$_cc_cl" ] || _cc_cl=$HOME/.local/share/cccodroid/claude/current/claude',
@@ -167,17 +176,15 @@ export function ensureShell() {
       '      [ -f "$_cc_f" ] || continue',
       '      for _cc_l in "$CCAPP_LOADER" "$CCAPP_GW_LOADER" "$PREFIX/glibc/lib/ld-linux-aarch64.so.1" "$HOME/../gw/glibc/ld-linux-aarch64.so.1" ' + sq(PATHS.loader) + ' ' + sq(PATHS.claudeLoader) + '; do',
       '        [ -n "$_cc_l" ] && [ "$_cc_l" != "$_cc_cl" ] || continue',
-      "        _cc_b=\"" + ccB + "\"",
-      "        _cc_u=\"" + ccU + "\"",
-      '        if grep -qF "$_cc_b" "$_cc_f" 2>/dev/null || grep -qF "$_cc_u" "$_cc_f" 2>/dev/null; then',
-      '          sed -i -e "s#' + ccB + '#' + ccBNew + '#g" -e "s#' + ccU + '#' + ccUNew + '#g" "$_cc_f" 2>/dev/null',
+      '        if ' + ccFixes.map(([old]) => 'grep -qF "' + old + '" "$_cc_f" 2>/dev/null').join(' || ') + '; then',
+      '          sed -i ' + ccFixes.map(([old, replacement]) => '-e "s#' + old + '#' + replacement + '#g"').join(' ') + ' "$_cc_f" 2>/dev/null',
       '        fi',
       '      done',
       '    done',
       '    : > "$_cc_s" 2>/dev/null',
       '  fi',
       'fi',
-      'unset _cc_cl _cc_d _cc_s _cc_f _cc_l _cc_b _cc_u',
+      'unset _cc_cl _cc_d _cc_s _cc_f _cc_l',
     ].join('\n') + '\n';
     const body = '#!' + SYS_SH + '\nunset CLAUDE_CODE_EXECPATH\n' + pre + snapfix + 'exec "' + real + '" "$@"\n';
     let need = true;

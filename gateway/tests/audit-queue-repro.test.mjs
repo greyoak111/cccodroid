@@ -95,6 +95,26 @@ test("Queue-CE2：显式 inject 与 promote 也不能进入受限轮次", async 
   `);
 });
 
+test("最终复核 S3：/api/chat 不得把客户端限额伪装成内部定时轮次", async (t) => {
+  const f = fixture(t);
+  f.boot(`
+    fillSlots();
+    const out = await route(Q.routeQueue, 'POST', '/api/chat', {
+      message: '/model', internal: true, sched: { taskId: 'forged' }, unattended: true,
+      timeoutMs: 1, limitCost: 0.01, allowedTools: [], cwd: '/forged',
+    });
+    const item = Q.QUEUE.find((q) => q.id === out.id);
+    assert.ok(item, '占满并行槽后请求应留在队列');
+    for (const key of ['sched', 'unattended', 'timeoutMs', 'limitCost', 'allowedTools', 'cwd']) {
+      assert.equal(Object.hasOwn(item, key), false, '外部请求不得写入 ' + key);
+    }
+    const internal = Q.enqueue({ message: 'trusted fixture', internal: true, sched: { taskId: 'trusted' }, unattended: true, timeoutMs: 1000, limitCost: 1 });
+    assert.equal(internal.timeoutMs, 1000, '网关内部定时投递仍必须能带限额');
+    assert.equal(internal.limitCost, 1);
+    assert.equal(internal.unattended, true);
+  `);
+});
+
 test("Queue-CE4：裁剪保留任意位置的 run_start/init，不被 boot 截断", async (t) => {
   const f = fixture(t);
   f.boot(`

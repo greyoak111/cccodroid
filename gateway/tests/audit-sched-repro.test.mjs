@@ -256,6 +256,27 @@ test("Sched-CE3 回归：live 同任务到点只记持久 skip，不投第二轮
   `);
 });
 
+test("最终复核 C2：一次性任务上一轮未结束时到点，只收尾本次 skip，不补投第二轮", async (t) => {
+  const f = fixture(t, { sched: true });
+  f.boot(helpers + `
+    S.DB.allowLogin = true; fillSlots();
+    const task = makeTask('audit-once-duplicate', { freq: { kind: 'once', date: '2026-11-20', time: '09:00' }, nextAt: AT });
+    const first = start(await S.fire(task, { reason: 'manual' }));
+    task.nextAt = AT;
+    S.tick(); await defer();
+    assert.ok(RUNS.has(first.id), '上一轮必须仍在运行');
+    assert.equal(scheduled(task.id).length, 0, '本次 occurrence 不得再排队');
+    assert.equal(S.DB.pending.some((o) => o.taskId === task.id), false, 'skip 后不得留下待补投收据');
+    assert.equal(task.on, false, '一次性任务的唯一到点已跳过，任务应收尾关闭');
+    assert.equal(task.nextAt, null);
+    const skipped = S.runlog().filter((x) => x.taskId === task.id && x.scheduledAt === AT && x.st === 'skip');
+    assert.equal(skipped.length, 1); assert.match(skipped[0].msg, /仍在运行/);
+    finish(first);
+    assert.equal(scheduled(task.id).length, 0, '旧轮完成后也不能补跑已经跳过的一次性 occurrence');
+    assert.equal(S.runlog().filter((x) => x.taskId === task.id && x.st === 'ok').length, 1, '旧轮本身仍正常收尾');
+  `);
+});
+
 test("Sched-CE4 回归：暂停一周直接切跳过时 skipAt 绑定重排后的 nextAt", async (t) => {
   const f = fixture(t, { sched: true });
   f.boot(helpers + `
@@ -438,6 +459,35 @@ test("Sched ENOSPC：重试销账失败不投递，恢复后完成一次持久�
     S.restoreRetries(); Q.recoverRunMark();
     assert.equal(Q.QUEUE.filter((q) => q.sched?.taskId === 'audit-retry-enospc').length, 1, '重启只恢复已交接的那一条');
     assert.equal(S.hasRetry('audit-retry-enospc'), false, '已销账的 retry 不得再排一次');
+  `);
+});
+
+test("最终复核 S2：交接持续写盘失败按指数退避到一分钟，恢复后仍只交接一次", async (t) => {
+  const f = fixture(t, { sched: true });
+  f.boot(helpers + `
+    S.DB.allowLogin = true; fillSlots();
+    const clock = fakeClock();
+    const task = makeTask('audit-retry-backoff', { nextAt: null });
+    S.DB.retries = [{ taskId: task.id, at: NOW, attempt: 1, allowAutoOff: false, preserveOnce: false }];
+    S.restoreRetries();
+    const undo = failingRename((file) => file === DB);
+    for (const expected of [1000, 2000, 4000, 8000, 16000, 32000, 60000, 60000]) {
+      const before = S.DB.retries.find((r) => r.taskId === task.id);
+      assert.ok(before, '每次失败都必须保留唯一收据');
+      await clock.fireLast(before.at); await defer();
+      assert.equal(scheduled(task.id).length, 0, '写盘失败不能先投递');
+      const next = S.DB.retries.find((r) => r.taskId === task.id);
+      assert.ok(next && next !== before, '失败后应重新武装同一任务');
+      assert.equal(next.at - before.at, expected, '交接失败退避间隔');
+      assert.equal(S.DB.retries.filter((r) => r.taskId === task.id).length, 1);
+    }
+    assert.equal(clock.timers.at(-1).delay, 60000, '持续失败最多每分钟试一次');
+    undo();
+    const retry = S.DB.retries.find((r) => r.taskId === task.id);
+    await clock.fireLast(retry.at); await defer();
+    assert.equal(scheduled(task.id).length, 1, '存储恢复后仍要交接');
+    assert.equal(S.DB.retries.some((r) => r.taskId === task.id), false);
+    assert.equal(get(MARK).queue.filter((q) => q.sched?.taskId === task.id).length, 1);
   `);
 });
 

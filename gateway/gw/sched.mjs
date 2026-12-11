@@ -166,7 +166,9 @@ const sameRetryHandoff = (q, taskId, source, preserveOnce) => {
   if (!s || s.taskId !== taskId || s.trial || !isObj(s.origin) || !!s.preserveOnce !== !!preserveOnce) return false;
   return isDeepStrictEqual(s.origin.freq ?? null, source.freq ?? null) && (s.origin.nextAt ?? null) === (source.nextAt ?? null);
 };
-const scheduleRetry = (id, attempt, delayMs, { allowAutoOff = false, preserveOnce = false, origin } = {}) => {
+// 交接写盘失败仍保留同一张收据，但持续 ENOSPC / 权限错误不能每秒刷盘；进程内按 1、2、4…秒退避，最多一分钟。
+const handoffRetryDelay = (failures) => Math.min(60000, 1000 * 2 ** Math.min(6, Math.max(0, +failures || 0)));
+const scheduleRetry = (id, attempt, delayMs, { allowAutoOff = false, preserveOnce = false, origin, handoffAttempt = 0 } = {}) => {
   const cur = byId(id);
   if (!cur || (!cur.on && !allowAutoOff)) return;
   clearTimeout(RETRY.get(id));
@@ -191,7 +193,7 @@ const scheduleRetry = (id, attempt, delayMs, { allowAutoOff = false, preserveOnc
       if (!t) { dropPersistedRetry(id, receipt); return; }
       const again = () => {
         if (DB.retries.includes(receipt) && byId(id) === t)
-          scheduleRetry(id, attempt, 1000, { allowAutoOff, preserveOnce, origin: snapshot });
+          scheduleRetry(id, attempt, handoffRetryDelay(handoffAttempt), { allowAutoOff, preserveOnce, origin: snapshot, handoffAttempt: handoffAttempt + 1 });
       };
       // 队列 checkpoint 成功后才销重试收据；任一步 ENOSPC 都保留收据并稍后重试，不能先跑再让重启重放。
       fire(t, { reason: "retry", attempt, preserveOnce, origin: snapshot, retryReceipt: receipt }).then((item) => {

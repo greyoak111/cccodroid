@@ -193,8 +193,14 @@ public class MainActivity extends Activity {
     private BrowserPane pane;
     private volatile boolean paneCanBack;
     private ValueCallback<Uri[]> fileCb;
-    /** 网页点带 data-web-file 的导入框后、onShowFileChooser 前由带口令的桥置位；每次选择器打开时消费一次。 */
-    private volatile boolean webFileNext;
+    /** 文件选择默认交回网页；只有主框架用口令标出的聊天附件进入原生大文件分流。每次选择器打开时消费一次。 */
+    private final FilePickRoute filePickRoute = new FilePickRoute();
+    static final class FilePickRoute {
+        private boolean chat;
+        synchronized void chat() { chat = true; }
+        synchronized void web() { chat = false; }
+        synchronized boolean consumeWebFile() { boolean web = !chat; chat = false; return web; }
+    }
     /** 每次打开选择器分配一个批次号（BUG-A06）：后台拷贝完成时带回去，
      *  网页据此把迟到的大文件还给当初那次选择器打开的草稿，而不是当前（可能已经换过的）草稿 */
     private static final java.util.concurrent.atomic.AtomicLong PICK_SEQ = new java.util.concurrent.atomic.AtomicLong();
@@ -2224,10 +2230,12 @@ public class MainActivity extends Activity {
                 } catch (Exception e) { return false; }
             }
             /** 冻结脱困：WebView 偶发把这个文档的触摸滚动整个吞掉，同站重载不好，跨站跳一次再回来才好。见 bounce() */
-            /** 会话 / 自定义组件等网页导入：下一次 input[type=file] 直接回 File，不走聊天附件的大文件分流。 */
-            @android.webkit.JavascriptInterface public void webFile(String k) { if (Env.bridgeOk(k)) webFileNext = true; }
-            /** 预览 iframe 专用：只改变下一次选文件的交付方式，不给口令、网关或附件能力。 */
-            @android.webkit.JavascriptInterface public void webFilePreview() { webFileNext = true; }
+            /** 主框架的网页导入清掉可能未消费的旧聊天标记；旧壳仍用它选择网页直传。 */
+            @android.webkit.JavascriptInterface public void webFile(String k) { if (Env.bridgeOk(k)) filePickRoute.web(); }
+            /** 旧预览脚本的兼容入口：空操作，不能改变新壳的任何后续选择器。 */
+            @android.webkit.JavascriptInterface public void webFilePreview() {}
+            /** 只有能拿到主框架口令的聊天附件能置位；预览 iframe 无法把随后的聊天大文件改走网页直传。 */
+            @android.webkit.JavascriptInterface public void chatFile(String k) { if (Env.bridgeOk(k)) filePickRoute.chat(); }
             /** 更新卡片的「从本地文件安装」：弹系统文件选择器，选好后由 applyLocalDevkitUi 接手 */
             @android.webkit.JavascriptInterface public void pickDevkit(String k) { if (!Env.bridgeOk(k)) return;
                 ui.post(() -> { pickWait = null; try { startActivityForResult(devkitPickIntent(), REQ_DEVKIT); } catch (Exception ignored) {} });
@@ -2308,8 +2316,7 @@ public class MainActivity extends Activity {
         });
         web.setWebChromeClient(new WebChromeClient() {
             @Override public boolean onShowFileChooser(WebView v, ValueCallback<Uri[]> cb, FileChooserParams p) {
-                final boolean webFile = webFileNext;
-                webFileNext = false;   // 一次性：普通附件之后仍走 REQ 7；相机等其它选择器也会把旧标记吃掉
+                final boolean webFile = filePickRoute.consumeWebFile();
                 if (fileCb != null) fileCb.onReceiveValue(null);
                 fileCb = cb;
                 // ＋ 面板「拍照」：<input capture> 直接开系统相机，不弹文件选择器

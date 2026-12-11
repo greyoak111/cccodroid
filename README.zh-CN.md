@@ -83,7 +83,7 @@ cccodroid 让执行回到你自己的设备上：云端只负责模型推理，�
   - 端侧小模型：装上 llama.cpp 组件，就能用本机跑的小模型聊天，不联网、不花钱。手机算力有限，干活还是交给云端模型。
   - **每个对话各用各的**：设置里的接口、型号、思考强度是默认值；在对话里单独选过的，只改这个对话。好几个对话可以同时跑，比如一个用 Claude 账户、一个用 DeepSeek，互不影响。
   - 进阶配置可为主会话和子代理分别透传 `promptCacheTtl` / `subagentPromptCacheTtl`（`5m` / `1h`）；这是配置字段，不是图形设置项。
-- **完整的开发工具链**（取自 [Termux](https://termux.dev) 官方仓库，版本与完整清单见 [devkit.lock.json](devkit.lock.json)）：
+- **完整的开发工具链**（取自 [Termux](https://termux.dev) 官方仓库，构建方式与锁文件格式见 [devkit/README.md](devkit/README.md)，逐包版本与完整清单见对应工具包 Release 的 `devkit.lock.json`）：
   - C/C++：clang 21 / lld、make / cmake / ninja、gdb / strace，另有 Autotools、Perl、bison / flex、libtool、ccache 等构建工具。
   - 语言：Python 3.14（pip、venv、uv / ruff）、Node 26（npm、npx）；Go、Rust（rust-analyzer）、PHP、Ruby、Lua、Erlang / Elixir、Haskell（GHC / cabal）等按模块安装。
   - 安卓构建：OpenJDK 21、aapt2 / d8 / apksigner，可以在手机上打 APK。
@@ -231,6 +231,7 @@ cccodroid.apk（Java 外壳：安装器 + 前台服务 + WebView）
 | 用途 | 默认状态与关闭方式 | 目标地址 | 校验锚点与对应源码 |
 |---|---|---|---|
 | 模型推理与账户登录 | 你发消息或登录时触发 | 你所选厂商官方接口或自行填写的第三方调用地址 | [`gateway/gw/claude.mjs`](gateway/gw/claude.mjs)、[`gateway/gw/providers.mjs`](gateway/gw/providers.mjs)、[`gateway/gw/login.mjs`](gateway/gw/login.mjs) |
+| Kimi Code Plan / MiniMax M Plan 套餐额度 | 查看接口额度时触发；每轮结束后还会按 30 秒、3 分钟、10 分钟补查，连续运行会重排而非叠加 | Kimi：`/coding/v1/usages`；MiniMax：`/backend/account/token_plan/remains_percent`（均使用所选预置的官方主机） | 只携带对应套餐 Key；[`gateway/gw/providers.mjs`](gateway/gw/providers.mjs) `billingInfo`、`billAfterRun` |
 | 自动检查更新与问题版本记录 | 默认开（更新每 6 小时、兼容记录每 3 小时）；**设置 → 更新 → 自动更新** 可一并关 | `api.github.com`、`downloads.claude.ai`、`cccodroid.net`、`dl.cccodroid.net`、`raw.githubusercontent.com`、npm 镜像 | APK 验签名证书 + SHA-256；工具包验钉死 SHA-256 / `ed25519`；Claude Code 验 PGP 与 `ed25519` `.sig`（[`android/java/cc/codroid/Updater.java`](android/java/cc/codroid/Updater.java) `AUTO_EVERY`、[`gateway/gw/ccverified.mjs`](gateway/gw/ccverified.mjs) `refreshVerified`） |
 | 维护者签名公告（每 3 小时） | 默认开；**设置 → 更新 → 接收维护公告** 可彻底关闭 | `cccodroid.net`、`raw.githubusercontent.com`（纯静态 `GET`，无设备参数） | 强制核验内置 `ed25519` 公钥分离签名 `.sig`（[`gateway/gw/notices.mjs`](gateway/gw/notices.mjs) `refreshNotices`） |
 | GitHub 第三方代理兜底 | **默认关闭**；仅主动开启 **设置 → 更新 → GitHub 第三方代理兜底** 且官方与镜像均失败时启用 | `gh-proxy.com`（外部公共代理，开启后对方可见你的公网 IP 与目标 URL） | 下载字节仍强制核对钉死 SHA-256 与签名（[`android/java/cc/codroid/Installer.java`](android/java/cc/codroid/Installer.java) `ghProxyEnabled`、[`gateway/gw/pget.mjs`](gateway/gw/pget.mjs) `ghProxy`） |

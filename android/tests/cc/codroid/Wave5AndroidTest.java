@@ -64,8 +64,21 @@ public class Wave5AndroidTest {
         check("网页导入把所选 URI 原样交回 WebView", webBranch.contains("cb.onReceiveValue(all)"));
         check("网页导入不做 BIG_ATTACH 大小分流", !webBranch.contains("sizeOf") && !webBranch.contains("attachBig"));
         check("Activity 重建后网页导入也不转成附件", webBranch.contains("界面已重载，请重新选择文件"));
-        check("预览 iframe 有不要求主口令的文件分流桥", mainSrc.contains("JavascriptInterface public void webFilePreview()"));
-        check("预览文件桥只标记下一次网页选择器", mainSrc.contains("webFilePreview() { webFileNext = true; }"));
+        check("聊天附件分流桥要求主框架口令", mainSrc.contains("chatFile(String k) { if (Env.bridgeOk(k)) filePickRoute.chat(); }"));
+        check("预览兼容桥不再改变后续选择器", mainSrc.contains("webFilePreview() {}"));
+        check("选择器从一次性聊天标记计算路由", mainSrc.contains("filePickRoute.consumeWebFile()"));
+        MainActivity.FilePickRoute route = new MainActivity.FilePickRoute();
+        eq("未标记选择器默认网页直传", route.consumeWebFile(), true);
+        route.chat();
+        eq("聊天附件进入原生大文件分流", route.consumeWebFile(), false);
+        eq("聊天标记消费后不会污染下一次网页导入", route.consumeWebFile(), true);
+        route.chat();
+        route.chat();
+        eq("重复点击通知仍只消费一次聊天标记", route.consumeWebFile(), false);
+        eq("随后的预览或聊天外选择器不受旧标记影响", route.consumeWebFile(), true);
+        route.chat();
+        route.web();
+        eq("网页导入会清掉未消费的旧聊天标记", route.consumeWebFile(), true);
 
         // ── 9.5 MainActivity.isLoopbackHost ──
         eq("isLoopbackHost 放行 localhost", MainActivity.isLoopbackHost("localhost"), true);
