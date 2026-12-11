@@ -100,3 +100,15 @@ test("mkdict：@ 行不合规就拒绝生成；现有的复数函数照常生成
   assert.match(r.stderr, /不合规/);
   assert.ok(!fs.existsSync(path.join(d, "bad.js")));
 });
+
+test("workflow_run 避开公开仓库的 pull_request_target 限制，仍不执行 PR 代码", () => {
+  const wf = fs.readFileSync(path.resolve(path.dirname(SCRIPT), "../.github/workflows/pr-guard.yml"), "utf8");
+  assert.doesNotMatch(wf, /^\s*pull_request_target:/m);
+  assert.match(wf, /^\s*workflow_run:\s*\n\s*workflows: \[apk\]\s*\n\s*types: \[completed\]/m);
+  assert.match(wf, /if: github\.event\.workflow_run\.event == 'pull_request'/);
+  assert.match(wf, /select\(\.head\.sha == env\.RUN_SHA\)/, "fork 的 pull_requests 为空时也要核对完整 head SHA");
+  assert.match(wf, /ref: \$\{\{ steps\.pr\.outputs\.base \}\}/, "checkout 只能是 API 核过的 PR 基线");
+  assert.match(wf, /git fetch --no-tags .*refs\/pull\/\$PR\/head:refs\/pr-head/, "PR head 只作为 diff 数据取回");
+  const executable = wf.split("\n").filter((line) => !line.trimStart().startsWith("#")).join("\n");
+  assert.doesNotMatch(executable, /download-artifact|actions\/cache|npm install|refs\/pr-head.*checkout/i);
+});

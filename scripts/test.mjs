@@ -59,14 +59,15 @@ if (poolCount > 1) console.error(`分 ${poolCount} 池并行（CCAPP_TEST_POOLS 
 // 在应用里跑时环境里有二十几个 CCAPP_* 指着真数据：一个不留全删，再只设测试要的（审查 L18）。
 // 网关给 claude 注入的 CLAUDE_CODE_* / ANTHROPIC_*（上下文窗口、接口地址…）也会漏进被测的 claudeEnv，一并去掉（11-01 独立审查）
 // 沙箱 egress 代理变量（HTTP_PROXY/HTTPS_PROXY/ALL_PROXY 及小写）也会透进测试子进程：claudeEnv 判 viaProxy 为真就跳过
-// streamfix，U.6 因此挂。只在测试子进程环境里过滤，不动生产代码 viaProxy 判定本身。
-const PROXY_VARS = new Set(["HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "http_proxy", "https_proxy", "all_proxy"]);
+// streamfix，U.6 因此挂。API_TIMEOUT_MS 同样会从正在运行的自定义接口会话继承，污染预置厂商的超时断言。
+// 只在测试子进程环境里过滤，不动生产代码 viaProxy / 超时判定本身。
+const INHERITED_RUN_VARS = new Set(["HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "http_proxy", "https_proxy", "all_proxy", "API_TIMEOUT_MS"]);
 // targetSdk ≥ 29 (W^X) 下 LD_PRELOAD 里的 exec-shim 依赖这 4 个只读 APK 加载器变量重写可写目录下的脚本/二进制 execve；
 // 它们不指向任何用户数据目录，仅在宿主本身处于 loader 模式时保留，以免测试里的假脚本与 git hook 被 SELinux 拒执行。
 const LOADER_SHIM_VARS = process.env.CCAPP_EXEC === "loader"
   ? new Set(["CCAPP_LD", "CCAPP_BIONIC_PRELOAD", "CCAPP_GLIBC_LIB", "CCAPP_GLIBC_PRELOAD"])
   : new Set();
-const clean = Object.fromEntries(Object.entries(process.env).filter(([k]) => (LOADER_SHIM_VARS.has(k) || !/^(CCAPP_|CLAUDE_CODE_|ANTHROPIC_)/.test(k)) && !PROXY_VARS.has(k)));
+const clean = Object.fromEntries(Object.entries(process.env).filter(([k]) => (LOADER_SHIM_VARS.has(k) || !/^(CCAPP_|CLAUDE_CODE_|ANTHROPIC_)/.test(k)) && !INHERITED_RUN_VARS.has(k)));
 const loaderBin = process.env.CCAPP_LOADER_BIN ? path.resolve(process.env.CCAPP_LOADER_BIN) : "";
 if (clean.PATH) {
   clean.PATH = clean.PATH.split(":").filter((d) => {

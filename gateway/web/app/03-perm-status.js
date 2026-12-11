@@ -886,6 +886,11 @@
     // 正在攒的步骤组（工具 + 中间的思考）；一出正文就收口
     const inGroup = () => last && last.kind === "tgroup";
     const groupThink = () => { const b = ThinkBlock(last.body); last.addThink(b); return b; };
+    // 思考接到哪里：紧挨着的上一块如果也是思考就并进去，不另起一张卡。
+    // 以前整段思考（thinking 事件）走的是 push(ThinkBlock())，每次都新建；逐字增量（thinking_delta）才会复用。
+    // 桥不吐增量时整段都走 thinking，于是「思考→工具→思考→思考→思考」这种节奏在屏幕上变成一排孤立的
+    // 「思考过程」卡片（群友截图：一轮里 9 张，中间没有一句正文，看着像卡死）。
+    // 两个入口走同一条路：能并就并，实在没得并才新建。
     const thinkB = () => {
       if (inGroup()) { const li = last.lastInner; return li && li.kind === "think" ? li : groupThink(); }
       return last && last.kind === "think" ? last : push(ThinkBlock(bubble));
@@ -898,7 +903,8 @@
       delta(t) { textB().append(t); },
       text(t, uuid) { const b = push(TextBlock(bubble, live)); b.set(t); if (uuid) b.el.dataset.uuid = uuid; },
       thinkDelta(t) { thinkB().append(t); },
-      thinking(t) { (inGroup() ? groupThink() : push(ThinkBlock(bubble))).set(t); },
+      // 整段思考（桥不给增量时）：和增量走同一条路，能并进上一块就并；段间留空行，别把首尾文字粘掉
+      thinking(t) { thinkB().append(t, true); },
       /** 流断了重来：删掉上一次请求逐字推出、却没进对话的半截（正文在最后一块，思考在它前面或步骤组里） */
       discard(nText, nThink) {
         const dropTop = (b, n) => { if (b.drop(n) > 0) return; b.remove(); blocks.splice(blocks.indexOf(b), 1); last = blocks[blocks.length - 1] || null; };
