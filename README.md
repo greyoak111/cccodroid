@@ -76,7 +76,7 @@ See **[Design philosophy](docs/design-philosophy.md)**.
   - Sign in with a Claude account inside the app; after authorizing in the browser you are brought back automatically. The account card shows your 5-hour and weekly usage limits with their reset times (taken from what Claude Code itself reports after each turn — the app never queries anything with your credentials).
   - Claude API key.
   - The official Anthropic-compatible endpoints of model makers: DeepSeek, Zhipu GLM, Qwen, Kimi, MiniMax, Volcengine Ark (Doubao), Xiaomi MiMo, StepFun, Baidu Qianfan, Tencent Hunyuan, Meituan LongCat, xAI Grok and Meta Muse.
-  - **Kimi Code Plan / MiniMax M Plan**: subscription plans have their own entries; bring your own API key. Kimi Code Plan can also read the plan's usage, while MiniMax M Plan uses its compatible endpoint and model list. The presets only provide connection details, not a subscription or paid quota.
+  - **Kimi Code Plan / MiniMax M Plan**: subscription plans have their own entries; bring your own API key and read the plan's usage in the app. The presets only provide connection details, not a subscription or paid quota.
   - Any other compatible third-party endpoint you add.
   - **OpenAI protocol** (only `/v1/chat/completions`): Extensions → Optional components → install the "OpenAI API local protocol bridge", then tap "Config" and fill in the API address, key and models. The bridge translates the protocol on the device; the model still runs remotely, on your own key and quota.
   - On-device model: with the llama.cpp component installed, chat with a small model running on the phone itself, offline and free. Phone hardware is limited, so leave real work to a cloud model.

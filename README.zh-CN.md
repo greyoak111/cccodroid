@@ -77,7 +77,7 @@ cccodroid 让执行回到你自己的设备上：云端只负责模型推理，�
   - Claude 账户登录：应用内完成，浏览器授权后自动回到应用。账户卡片显示 5 小时额度与每周额度的占用和重置时间（取自 Claude Code 每轮自己回报的数据，应用不拿你的凭据去查任何东西）。
   - Claude API Key。
   - 各家模型厂商的官方 Anthropic 兼容接口：DeepSeek、智谱 GLM、通义千问、Kimi、MiniMax、火山方舟（豆包）、小米 MiMo、阶跃星辰、百度千帆、腾讯混元、美团 LongCat、xAI Grok、Meta Muse。
-  - **Kimi Code Plan / MiniMax M Plan**：订阅套餐另有独立入口，填自己的 API Key；Kimi Code Plan 可读取套餐额度，MiniMax M Plan 使用兼容接口与模型清单。预置只保存地址和接入方式，不提供或代付订阅。
+  - **Kimi Code Plan / MiniMax M Plan**：订阅套餐另有独立入口，填自己的 API Key，两者都可读取套餐额度。预置只保存地址和接入方式，不提供或代付订阅。
   - 可以继续添加任意第三方兼容接口。
   - **OpenAI 协议**（只给 `/v1/chat/completions` 的服务）：扩展 → 可选组件 → 装「OpenAI API 本地协议桥」，装好点「配置」填 API 地址、Key、模型。桥在本机做协议翻译，模型仍在远端，额度和 Key 都是你自己的。
   - 端侧小模型：装上 llama.cpp 组件，就能用本机跑的小模型聊天，不联网、不花钱。手机算力有限，干活还是交给云端模型。
