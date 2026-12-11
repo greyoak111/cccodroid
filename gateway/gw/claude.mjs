@@ -1,5 +1,6 @@
 import http from "node:http";
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { spawn } from "node:child_process";
 import { CFG, GLIBC_PRELOAD, NO_BRIDGE, PATHS, PREFIX, glibcEnv, log, sleep, tz } from "./config.mjs";
@@ -21,6 +22,7 @@ import { sessionRetention } from "./retention.mjs";
 // 钩子不读盘上的文件：部署出来的网关用启动时核过、存在内存里的那份源码（appfiles.mjs），整段经 node -e 跑，
 // 跑着的时候盘上那份被改了也换不掉正在挂的这一层。开发时（没有 FILES）照旧现读仓库里的。
 const GUARD_CLI = fileURLToPath(new URL("../guard/cc-guard.mjs", import.meta.url));
+const REPEAT_CLI = fileURLToPath(new URL("./repeatmind.mjs", import.meta.url));
 const BREACH_SRC = fileURLToPath(new URL("./breach.mjs", import.meta.url));
 // 部署出来的（有 APP）只认核过的：快照里没有（启动时就对不上）就按清单现读现核，对不上返回 BAD，不回退读盘
 // （0.6.9 审计 200-14-05：以前快照缺了就读盘，核完到加载前被换的那份照样挂上）
@@ -63,6 +65,31 @@ export function guardNodeCmd(env = process.env) {
     return `${envAssign.join(" ")} /system/bin/linker64 ${q(gwNode)} --openssl-config=/dev/null`;
   }
   return `${envAssign.join(" ")} ${q(gwNode)} --openssl-config=/dev/null`;
+}
+
+/** 同一轮里反复调同一个东西时递一句提醒（gw/repeatmind.mjs，只提示不拦）。
+ *  钩子是独立进程：整段源码经 node -e 跑；轮次边界由源文件从 transcript 尾部判定（见 repeatmind.mjs）。
+ *  有 APP 时用核过的源码，避免盘上那份被换；开发 / 单测环境现读仓库里的。 */
+export function repeatHooks(app = APP, env = process.env) {
+  const src = appText(app, "gw/repeatmind.mjs", REPEAT_CLI);
+  if (src == null || src === BAD) return null;
+  const q = (x) => "'" + String(x).replace(/'/g, "'\\''") + "'";
+  const nodeCmd = guardNodeCmd(env);
+  // 状态目录放系统临时目录：开发布局下 CFG.runtime 正好落在仓库里，会把测试垃圾写进去
+  const dir = path.join(os.tmpdir(), "ccapp-repeatmind");
+  // 源文件的 import 行去掉（内联后没有模块上下文），但 fs 是它真用到的，补回来
+  const body = "import fs from 'node:fs';\n" +
+    src.replace(/^#!.*\n/, "").replace(/^export /gm, "").replace(/^import .*$/gm, "");
+  // 钩子入口：读 stdin、写 stdout
+  const main = "\n" +
+    "const __c = [];\n" +
+    "process.stdin.on('data', (c) => __c.push(c));\n" +
+    "process.stdin.on('end', () => {\n" +
+    "  const out = runHook({ input: Buffer.concat(__c).toString('utf8'), dir: " + JSON.stringify(dir) + " });\n" +
+    "  if (out) process.stdout.write(out);\n" +
+    "  process.exit(0);\n" +
+    "});\n";
+  return [{ matcher: "Bash|Read|Grep|Glob", hooks: [{ type: "command", command: nodeCmd + " --input-type=module -e " + q(body + main), timeout: 10 }] }];
 }
 
 export function guardHooks(app = APP, env = process.env) {
@@ -758,6 +785,13 @@ export function settingsArgs(p = PROVIDER) {
     // 用户级、项目级设置里的 disableAllHooks:true 会连这里挂的钩子一起关掉；这里显式写 false 压过它们（2.1.311 实测）。
     // 代价是用户在设置里关掉的钩子也会跑 —— 扩展页的「关闭全部钩子」因此改成把钩子挪进暂存键（见 extensions.mjs）
     if (g) { st.hooks.PreToolUse = g; st.disableAllHooks = false; }
+    // 同一轮里反复调同一个东西时递一句提醒（只提示不拦，见 repeatmind.mjs）。
+    // 和 guard 是两个独立的 PreToolUse 条目；guard 不在的构建里这层照样生效
+    const rm = repeatHooks();
+    if (rm) {
+      st.hooks.PreToolUse = [...(st.hooks.PreToolUse || []), ...rm];
+      st.disableAllHooks = false;
+    }
   }
   // 会话保留期：项目目录的 settings.json 写个小数字会压过用户级的，--settings 压得住它（D10，见 retention.mjs）
   st.cleanupPeriodDays = sessionRetention().days;
