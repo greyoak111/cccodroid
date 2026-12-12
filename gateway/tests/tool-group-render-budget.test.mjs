@@ -372,6 +372,7 @@ test("parked child ordinary success stays parked and explicit folding still hide
   child.result(false, "Late child failure"); assert.ok(child.el.isConnected && child.el.getClientRects().length);
   group.el.querySelector(".tg-head").click(); child.result(false, "Failure after explicit fold");
   assert.ok(group.el.classList.contains("shut")); assert.equal(child.el.getClientRects().length, 0);
+  assert.equal(rows(group), 0); assert.equal(child.el.isConnected, false, "explicit fold stashes late failures instead of retaining hidden DOM");
 });
 
 test("400 completed reveals remain bounded; pending permission stays visible then unpins", t => {
@@ -415,6 +416,138 @@ for (const count of [400, 760]) test("分页按钮能到达全部 " + count + " 
   while (!newer.hidden) { newer.click(); pageIds(group).forEach(id => back.add(id)); }   // 再翻回最后一页
   assert.equal(back.size, count);
   assert.deepEqual([...back].sort((a, b) => a - b), Array.from({ length: count }, (_, i) => i));
+});
+
+// 实时轮次（不是重放）：组自己摊开，每一步都看得见；用户收起就听用户的；这一轮结束收回成一行摘要
+test("live run shows every step, header names the running one, and folds back when the turn ends", t => {
+  const f = setup(t, { replay: false }), group = f.group(6, true);
+  assert.equal(group.el.classList.contains("live"), true, "live group is marked so the skin can style running rows");
+  assert.equal(group.el.classList.contains("open"), true, "live group opens itself instead of hiding behind the header");
+  assert.equal(rows(group), 6, "every live step is mounted, so each summary is readable while it runs");
+  assert.equal(status(group).classList.contains("run"), true);
+
+  // 组头写「还在跑的那一步」，不是写刚结束的最后一步
+  f.cards.get("t5").result(true, "Done");
+  const head = group.el.querySelector(".tg-head").textContent;
+  assert.match(head, /Read \/synthetic\/4/, "header follows the newest still-running step");
+  assert.doesNotMatch(head, /\/synthetic\/5/, "finished last step must not stay in the header");
+
+  // 这一轮结束：收回成一行摘要，页里的卡退回暂存
+  for (let i = 0; i < 6; i++) f.cards.get("t" + i).result(true, "Done");
+  group.finish();
+  assert.equal(group.el.classList.contains("live"), false);
+  assert.equal(group.el.classList.contains("open"), false);
+  assert.equal(rows(group), 0, "finishing the turn stashes the page again");
+  assert.equal(status(group).textContent, "完成");
+});
+
+test("live run keeps an already shown failure open after the automatic fold", t => {
+  const f = setup(t, { replay: false }), group = f.group(6, true);
+  f.cards.get("t1").result(false, "Synthetic live failure");
+  for (let i = 0; i < 6; i++) if (i !== 1) f.cards.get("t" + i).result(true, "Done");
+  group.finish();
+  const failed = f.cards.get("t1");
+  assert.equal(group.el.classList.contains("open"), false);
+  assert.equal(group.el.classList.contains("shut"), false, "automatic folding must not masquerade as an explicit user fold");
+  assert.ok(failed.el.isConnected && failed.el.getClientRects().length, "settleLive must not stash the visible failure");
+  assert.ok(failed.el.querySelector(".tool-body").textContent.includes("Synthetic live failure"));
+  assert.equal(rows(group), 1, "only the failed entry remains outside the folded summary");
+});
+
+test("queued failure attention is flushed before automatic settle", t => {
+  // 生产 rAF 尚未 flush 就结束轮次：先把失败 pin 住，再收回自动展开；顺序反了会重新 open。
+  const f = setup(t, { replay: false, defer: true }), group = f.group(6, true);
+  f.cards.get("t1").result(false, "Queued live failure");
+  for (let i = 0; i < 6; i++) if (i !== 1) f.cards.get("t" + i).result(true, "Done");
+  group.finish();
+  const failed = f.cards.get("t1");
+  assert.equal(group.el.classList.contains("open"), false);
+  assert.equal(group.el.classList.contains("shut"), false);
+  assert.equal(rows(group), 1);
+  assert.ok(failed.el.isConnected && failed.el.getClientRects().length);
+  assert.ok(failed.el.querySelector(".tool-body").textContent.includes("Queued live failure"));
+});
+
+test("permission auto-reveal does not become a user fold preference", t => {
+  const f = setup(t, { replay: false }), group = f.group(4, true);
+  // PermCard 用 reveal(false) 定位到工具；它不是用户点击组头或子代理导航。
+  const card = f.cards.get("t1").reveal(false), perm = f.document.createElement("div");
+  perm.className = "perm"; card.el.after(perm); perm.classList.add("done");
+  for (let i = 0; i < 4; i++) f.cards.get("t" + i).result(true, "Done");
+  group.finish();
+  assert.equal(group.el.classList.contains("open"), false, "handled permission must not keep the finished group expanded");
+  assert.equal(rows(group), 0);
+});
+
+for (const clicked of [false, true]) test("permission auto-reveal restores an explicit fold (" + (clicked ? "clicked live" : "saved") + ")", t => {
+  const f = setup(t, { replay: false, fold: clicked ? undefined : false }), group = f.group(4, true);
+  if (clicked) group.el.querySelector(".tg-head").click();
+  assert.ok(group.el.classList.contains("shut"));
+  const card = f.cards.get("t1").reveal(false), perm = f.document.createElement("div");
+  perm.className = "perm"; card.el.after(perm); perm.classList.add("done");
+  assert.ok(group.el.classList.contains("open"), "permission remains actionable even in a folded group");
+  for (let i = 0; i < 4; i++) f.cards.get("t" + i).result(false, "Late failure " + i);
+  group.finish();
+  assert.equal(group.el.classList.contains("open"), false);
+  assert.ok(group.el.classList.contains("shut"), "the explicit fold marker must survive permission auto-reveal");
+  assert.equal(rows(group), 0, "late failures must not leave invisible mounted cards");
+  for (let i = 0; i < 4; i++) assert.equal(f.cards.get("t" + i).el.isConnected, false);
+});
+
+test("a live group the user folded stays folded for the rest of the turn", t => {
+  const f = setup(t, { replay: false }), group = f.group(4, true);
+  group.el.querySelector(".tg-head").click();
+  assert.ok(group.el.classList.contains("shut"));
+  assert.equal(rows(group), 0);
+  group.tool("later", "Read", { file_path: "/synthetic/later" }, true);
+  assert.equal(rows(group), 0, "later steps must not reopen a group the user folded");
+  assert.ok(group.el.classList.contains("shut"));
+  group.finish();
+  assert.ok(group.el.classList.contains("shut"), "the turn ending must not undo the user's fold");
+  assert.equal(rows(group), 0);
+});
+
+test("replayed history keeps the folded summary instead of expanding every step", t => {
+  const f = setup(t, { replay: true }), group = f.group(9, true);
+  assert.equal(group.el.classList.contains("live"), false);
+  assert.equal(group.el.classList.contains("open"), false);
+  assert.equal(rows(group), 0, "replayed steps stay behind the one-line summary");
+  assert.equal(status(group).textContent, "运行中");
+});
+
+// 自动收尾只保留失败项；普通成功卡、终态失败和晚到后台失败都不能重新撑开整组。
+test("a user-expanded successful tool does not defeat automatic folding", t => {
+  const f = setup(t, { replay: false }), group = f.group(3, true);
+  const card = f.cards.get("t1");
+  card.el.querySelector(".tool-head").click();
+  assert.ok(card.el.classList.contains("open"));
+  for (let i = 0; i < 3; i++) f.cards.get("t" + i).result(true, "Done");
+  group.finish();
+  assert.equal(card.state, "ok");
+  assert.equal(group.el.classList.contains("open"), false);
+  assert.equal(rows(group), 0, "ordinary success must be stashed after automatic folding");
+});
+
+for (const method of ["fail", "stop"]) test(method + " after finish does not reopen the automatically settled group", t => {
+  const f = setup(t, { replay: false }), group = f.group(3, true);
+  const card = f.cards.get("t1");
+  card.el.querySelector(".tool-head").click();
+  group.finish();
+  group[method]();
+  assert.equal(card.state, "err");
+  assert.equal(group.el.classList.contains("open"), false);
+  assert.equal(rows(group), 1, "only the failure remains visible");
+});
+
+test("late background failure reveals only the failure after settling", t => {
+  const f = setup(t, { replay: false }), group = f.group(3, true, 1);
+  const card = f.cards.get("t1");
+  card.el.querySelector(".tool-head").click();
+  group.finish();
+  card.subDone("failed");
+  assert.equal(card.state, "err");
+  assert.equal(group.el.classList.contains("open"), false);
+  assert.equal(rows(group), 1, "late failure must not remount the whole page");
 });
 
 test("same-frame tool and thinking deltas never expose out-of-order DOM", t => {

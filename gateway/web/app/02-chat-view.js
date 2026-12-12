@@ -477,15 +477,19 @@
 
   // 匀速吐字：厂商常常一口吐一大段（几十上百字），原样贴上去就是一顿一顿地跳。
   // 收到的先进缓冲，每 STREAM_TICK 吐一截；积压越多吐得越快（约 STREAM_STEPS 步追平），不会越落越远。
-  // 只管显示，text 永远是收全了的；回复结束 / 切到后台时一次补齐
-  const STREAM_TICK = 33, STREAM_STEPS = 8;
+  // 只管显示，text 永远是收全了的；回复结束 / 切到后台时一次补齐。
+  // STREAM_STEPS 原来是 8：实测上游（Trae@38、万象）把 400 字在 1～3 秒内整段推完，8 步只能摊成 0.26 秒，
+  // 肉眼就是「啪一下全出来」，等于没有流式。调到 24：集中到达的一段正文约 0.8 秒追平，看得出来在往外冒。
+  // 步长按当前整块长度算，不能按不断缩小的剩余量算，否则尾部会退化成每次两字、再拖几十个 tick。
+  // 收尾时仍按 3 倍速追平，不会拖慢结束。
+  const STREAM_TICK = 33, STREAM_STEPS = 24, STREAM_END_STEPS = Math.max(1, Math.round(STREAM_STEPS / 3));
   function TextBlock(parent, live) {
     const el = document.createElement("div");
     el.className = "txt";
     const frozen = document.createElement("div"), tail = document.createElement("div");
     el.append(frozen, tail);
     parent.appendChild(el);
-    let text = "", fz = 0, timer = 0, shown = 0, ending = false, disposed = false;
+    let text = "", fz = 0, timer = 0, shown = 0, ending = false, disposed = false, burst = 0;
     el._src = () => text;   // 书签：没有 uuid 时按正文开头去文件里认领
 
     function paint(final) {
@@ -528,7 +532,9 @@
       timer = 0;
       const left = text.length - shown;
       if (document.hidden || left <= 0) { if (ending) return paint(true); shown = text.length; return paint(false); }
-      let n = Math.max(2, Math.ceil(left / (ending ? 3 : STREAM_STEPS)));
+      // 步长按当前突发 / 积压算：已经显示的历史前缀不能把下一小段 delta 一步放大到整段弹出。
+      // 追平后收到新的一段就重新起一份预算；还在追平时来了更大的积压则提速，避免越落越远。
+      let n = Math.max(2, Math.ceil((burst || left) / (ending ? STREAM_END_STEPS : STREAM_STEPS)));
       // 别把一个代理对（emoji、生僻字）劈成两半
       const c = text.charCodeAt(shown + n - 1); if (c >= 0xd800 && c <= 0xdbff) n++;
       shown = Math.min(text.length, shown + n);
@@ -543,12 +549,30 @@
     function dispose() { if (disposed) return; disposed = true; if (timer) { clearTimeout(timer); timer = 0; } if (typeof REPLAY_FLUSH !== "undefined") REPLAY_FLUSH.delete(flushNow); text = ""; shown = 0; CHAT_BLOCKS.delete(el); }
     return trackChatBlock({
       kind: "text",
-      append(t) { if (disposed) return; text += t; if (batch()) shown = text.length; kick(); },
+      append(t) {
+        if (disposed) return;
+        const caught = shown >= text.length;
+        text += t;
+        const left = text.length - shown;
+        burst = caught ? left : Math.max(burst, left);
+        if (batch()) shown = text.length;
+        kick();
+      },
       // 整段正文（没有逐字增量的厂商）重放时同样直接整段显示，不再从头吐一遍（审查 #48 06-06 / F8）
-      set(t) { if (disposed) return; text = t; if (live) { shown = batch() ? text.length : Math.min(shown, text.length); kick(); } else paint(true); },
+      set(t) {
+        if (disposed) return;
+        const caught = shown >= text.length;
+        text = t;
+        if (live) {
+          shown = batch() ? text.length : Math.min(shown, text.length);
+          const left = text.length - shown;
+          burst = caught ? left : Math.max(burst, left);
+          kick();
+        } else paint(true);
+      },
       finish() { if (disposed || !live) return; if (shown >= text.length) paint(true); else { ending = true; kick(); } },
       /** 从末尾删掉 n 个字（流断了、那半截不算数）；冻结的段落可能也在里面，整块重画 */
-      drop(n) { if (disposed) return 0; text = text.slice(0, Math.max(0, text.length - n)); shown = Math.min(shown, text.length); frozen.innerHTML = ""; fz = 0; paint(!live); return text.length; },
+      drop(n) { if (disposed) return 0; text = text.slice(0, Math.max(0, text.length - n)); shown = Math.min(shown, text.length); burst = Math.min(burst, text.length - shown); frozen.innerHTML = ""; fz = 0; paint(!live); return text.length; },
       remove() { dispose(); el.remove(); },
       dispose,
       get text() { return text; },
@@ -1050,10 +1074,37 @@
     const head = el.firstChild, body = el.lastChild, entries = [], members = [], pinned = new Set(), shown = new Set(), counts = { run: 0, err: 0, unknown: 0, ok: 0 };
     const older = document.createElement("button"), newer = document.createElement("button");
     for (const b of [older, newer]) { b.type = "button"; b.className = "ts-older tg-page"; b.hidden = true; body.appendChild(b); }
-    let key = "", disposed = false, start = 0, follow = true, drawing = false, batching = false, isLive = false, dirty = 0, raf = 0;
+    let key = "", disposed = false, start = 0, follow = true, drawing = false, batching = false, isLive = false, autoOpen = false, autoOpened = false, autoSettled = false, dirty = 0, raf = 0;
     const attention = new Set();
     const stash = document.createDocumentFragment();
-    const showing = () => members.length < 2 || el.classList.contains("open");
+    // 实时轮次（真在跑、不是重放）里步骤组自己摊开，每一步的名字、摘要、状态都看得见，不用点开；
+    // 用户亲手收起（shut）就听用户的。这一轮结束 settleLive() 收回，照旧折成一行「n 个步骤」。
+    // 重放 / 翻历史（busReplay）不摊开：那是已经说完的步骤，几十张卡全展开只会把屏幕刷满
+    const showing = () => members.length < 2 || el.classList.contains("open") || (autoOpen && !el.classList.contains("shut"));
+    const syncLiveOpen = () => {
+      el.classList.toggle("live", autoOpen);
+      if (!autoOpen || el.classList.contains("shut")) return;
+      if (!el.classList.contains("open")) { el.classList.add("open"); autoOpened = true; }
+    };
+    // 这一轮跑完：收回自己加的那次展开。用户手动展开过（foldGet 为 true）就保持，否则按原折叠状态收回。
+    // 收回要把页里的卡退回暂存，不然 40 张卡留在 DOM 里只靠 CSS 藏着
+    function settleLive() {
+      if (!autoOpen) return;
+      autoOpen = false;
+      el.classList.remove("live");
+      let folded = false;
+      const preference = foldGet(key);
+      if (autoOpened && preference !== true) {
+        el.classList.remove("open");
+        // 权限定位可能临时撤掉 shut；显式折叠的偏好在收尾时恢复，后续失败也不能再展开。
+        el.classList.toggle("shut", preference === false);
+        folded = true;
+      }
+      autoOpened = false;
+      // 只有这一轮自动摊开后又被自动收回，才压制晚到 attention 的二次展开；重放 / 手动展开不受影响。
+      if (folded) autoSettled = true;
+      if (folded) draw();
+    }
     const setText = (n, s) => { if (n._t !== s) { n.textContent = s; n._t = s; } };
     const deferPaint = () => isLive && !busReplay && typeof requestAnimationFrame === "function";
     function paint(f) {
@@ -1084,7 +1135,7 @@
         e.mounting = true; toolMoQuiet++;
         try { b = realize(e.block, e.box); } finally { e.mounting = false; toolMoQuiet--; }
         if (!b) return;
-        e.block = b; b.host = el; b.reveal = () => reveal(e); b.onChange = () => changed(e); b.quiet = quietDone;
+        e.block = b; b.host = el; b.reveal = (remember) => reveal(e, remember); b.onChange = () => changed(e); b.quiet = quietDone;
         if (b.state !== e.state) { counts[e.state]--; counts[b.state]++; e.state = b.state; if (!batching) paint(TG_SUM); }
       } else if (e.block.el?.parentNode !== e.box) e.box.appendChild(e.block.el);
       return e.box;
@@ -1098,7 +1149,10 @@
       const end = Math.min(entries.length, start + TOOL_GROUP_PAGE), visible = showing();
       for (const e of [...pinned]) {
         const box = e.box;
-        if (!box?.querySelector(".perm:not(.done), .tool-peek") && !(visible && box?.querySelector(".tool.open"))) pinned.delete(e);
+        // 自动收尾仍让失败正文可读；普通成功卡只在组仍展开时保留，折起后照常退回暂存。
+        // 用户显式折叠则连 DOM 也收回暂存，不挂隐形卡。
+        const openAttention = !el.classList.contains("shut") && box?.querySelector(".tool.open") && (visible || e.state === "err");
+        if (!box?.querySelector(".perm:not(.done), .tool-peek") && !openAttention) pinned.delete(e);
       }
       for (const e of shown) if (e.box?.querySelector(".perm:not(.done), .tool-peek")) pinned.add(e);
       const wanted = new Set(pinned);
@@ -1122,7 +1176,9 @@
       const n = members.length;
       el.classList.toggle("single", n < 2);
       if (n < 2) return;
-      const last = members[n - 1].block;
+      // 组头写「正在跑的那一步」，不是永远写最后一步：上一步的结果在等模型时，头里还显示着它为什么在等
+      let cur = members[n - 1].block;
+      if (counts.run) for (let i = n - 1; i >= 0; i--) if (members[i].state === "run") { cur = members[i].block; break; }
       const [cls, label] = counts.run ? ["run", t("运行中")] : counts.err ? ["err", t("有失败")] : counts.unknown ? ["unknown", t("状态未知")] : ["ok", t("完成")];
       if (!hd) {
         head.textContent = "";
@@ -1131,7 +1187,7 @@
         hd = { count: mk("tg-count"), arg: mk("tool-arg"), state: mk("tool-state") };
       }
       setText(hd.count, t("{n} 个步骤", { n }));
-      setText(hd.arg, last.name + (last.summary ? " " + last.summary : ""));
+      setText(hd.arg, cur.name + (cur.summary ? " " + cur.summary : ""));
       const sc = "tool-state " + cls;
       if (hd.state._c !== sc) { hd.state.className = sc; hd.state._c = sc; }
       setText(hd.state, label);
@@ -1149,15 +1205,19 @@
       if (!attention.size) return false;
       const pending = [...attention]; attention.clear();
       for (const e of pending) { pinned.add(e); mount(e); }
-      if (!el.classList.contains("shut")) el.classList.add("open");
+      // 实时轮次已经自动收尾：失败项由 draw() 单独 pin 出来，不再把整页重新撑开。
+      if (!autoSettled && !el.classList.contains("shut")) el.classList.add("open");
       draw();
       return true;
     }
-    function reveal(e) {
+    function reveal(e, remember = true) {
       if (disposed) return null;
       follow = false; start = Math.max(0, e.at - TOOL_GROUP_PAGE + 1);
+      const wasOpen = el.classList.contains("open");
       el.classList.add("open"); el.classList.remove("shut");
-      if (key) foldSet(key, true);   // 视觉已展开，偏好跟着记，重建后别又折回去
+      // 权限定位也可能临时打开一个已折叠的实时组；收尾要按原有偏好收回。
+      if (!remember && autoOpen && !wasOpen) autoOpened = true;
+      if (key && remember) foldSet(key, true);   // 用户导航才记偏好；权限卡自动定位传 false
       draw();
       return e.block;
     }
@@ -1201,8 +1261,8 @@
       entries.push(e); members.push(e); counts[m.state]++;
       const bind = (c, path = []) => {
         c.host = el;
-        c.reveal = () => {
-          let block = reveal(e);
+        c.reveal = (remember) => {
+          let block = reveal(e, remember);
           for (const id of path) { block?.openSub?.(); block?.realizeFor?.(id); block = TOOL_CARDS.get(id); }
           return block;
         };
@@ -1212,6 +1272,10 @@
       };
       bind(m);
       m.quiet = quietDone;
+      // 实时跑的这一轮把组摊开：每一步的名字、摘要、状态在屏上滚动，用户看得见 agent 在忙什么；
+      // 跑完 finish() 收回一行摘要（用户亲手收起过的组不摊开，也不在收尾时动它）。
+      // 重放 / 翻历史不摊开（busReplay），那是已经说完的步骤
+      if (m.live && !busReplay) { autoOpen = true; syncLiveOpen(); }
       paint(TG_SUM | (showing() || members.length <= 2 ? TG_DRAW : 0));
       return e;
     }
@@ -1238,9 +1302,9 @@
         const e = { block: b, box: null, at: entries.length }; entries.push(e);
         if (showing()) paint(TG_DRAW); else { mount(e); stash.appendChild(e.box); }
       },
-      finish() { if (disposed) return; batching = true; for (const e of entries) e.block.finish?.(); batching = false; flushAttention(); summary(); },
-      stop() { if (disposed) return; batching = true; for (const e of entries) if (e.block.kind === "think") e.block.finish(); for (const e of members) e.block.stop(); batching = false; flushAttention(); summary(); },
-      fail() { if (disposed) return; batching = true; for (const e of entries) if (e.block.kind === "think") e.block.finish(); for (const e of members) e.block.fail ? e.block.fail() : e.block.stop(); batching = false; flushAttention(); summary(); },
+      finish() { if (disposed) return; batching = true; for (const e of entries) e.block.finish?.(); batching = false; flushAttention(); settleLive(); summary(); },
+      stop() { if (disposed) return; batching = true; for (const e of entries) if (e.block.kind === "think") e.block.finish(); for (const e of members) e.block.stop(); batching = false; flushAttention(); settleLive(); summary(); },
+      fail() { if (disposed) return; batching = true; for (const e of entries) if (e.block.kind === "think") e.block.finish(); for (const e of members) e.block.fail ? e.block.fail() : e.block.stop(); batching = false; flushAttention(); settleLive(); summary(); },
       dispose,
       remove() { dispose(); el.remove(); },
     });

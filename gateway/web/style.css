@@ -299,6 +299,13 @@ td{color:var(--fg2)}
 /* 用户亲手收起的组：图片预览、展开着的卡都不再撑开它；只有待确认的权限卡还能把它摊开 */
 .tgroup.shut:not(.single):not(.has-perm) .tg-body{display:none}
 .tgroup.shut:not(.has-perm) .tg-head .chev{transform:none}
+/* 实时轮次里组是摊开的（ToolGroup 自己加的 open）：每一步一行，正在跑的那一步给一点强调，
+   扫一眼就知道 agent 此刻在干什么；跑完收成摘要，这套样式跟着 .live 一起撤掉 */
+.tgroup.live .tg-entry .tool-head{padding-block:6px}
+.tgroup.live .tg-entry:has(> .tool > .tool-head > .tool-state.run) > .tool{border-inline-start:2px solid var(--warn)}
+.tgroup.live .tg-entry:has(> .tool > .tool-head > .tool-state.run) .tool-name{color:var(--fg)}
+/* 组头在实时摊开时变矮一点，把屏幕让给步骤本身 */
+.tgroup.live.open .tg-head{padding-block:5px;background:transparent;border-color:transparent}
 .tg-body>.think,.tg-entry>.think{margin:6px 0}
 .tg-page[hidden]{display:none}
 .tg-page{display:block;width:100%;text-align:start}

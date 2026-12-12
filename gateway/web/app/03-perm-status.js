@@ -160,7 +160,8 @@
         </div>
       </div>`;
     let tc = p.toolUseId && TOOL_CARDS.get(p.toolUseId);
-    if (tc?.reveal) tc = tc.reveal();
+    // 权限卡自动定位到对应工具，不代表用户手动展开了整个步骤组；false 表示别写成持久的折叠偏好。
+    if (tc?.reveal) tc = tc.reveal(false);
     if (tc && tc.el && tc.el.isConnected) tc.el.after(el);
     else {
       const rv = runViews.get(runId);
