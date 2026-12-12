@@ -67,37 +67,51 @@ async function pluginState(withAvailable) {
   if (PLUGIN_STATE_FLIGHT && (!withAvailable || PLUGIN_STATE_FLIGHT.withAvailable)) return PLUGIN_STATE_FLIGHT.p;
   const p = withExtLock(async () => {
     const fresh = PLUGIN_CATALOG && Date.now() - PLUGIN_CATALOG.at < 600000;
-    const r = await extExecRaw(["plugin", "list", "--json", ...(withAvailable && !fresh ? ["--available"] : [])], 120000);
-    const j = lastJson(r.out);
-    if (!j) throw new Error(cliMsg(r) || "claude plugin list 没有输出");
-    const installed = Array.isArray(j) ? j : j.installed || [];
-    if (!Array.isArray(j) && j.available) PLUGIN_CATALOG = { at: Date.now(), list: j.available };
-    return installed;
+    const needAvailable = !!(withAvailable && !fresh);
+    const r = await extExecRaw(["plugin", "list", "--json", ...(needAvailable ? ["--available"] : [])], 120000);
+    const j = lastJson(r.out), jo = j && typeof j === "object" && !Array.isArray(j) ? j : null;
+    if (r.code !== 0) throw new Error(String(jo?.error || jo?.message || cliMsg(r) || tz("（没有输出，退出码 {c}）", { c: r.code })).slice(-600));
+    if (!j || typeof j !== "object") throw new Error(cliMsg(r) || "claude plugin list 没有输出");
+    // 官方普通 list 是裸数组；只有这次真的向 CLI 请求了目录，才要求 { installed, available } 的对象形状。
+    if (Array.isArray(j)) {
+      if (needAvailable) throw new Error("claude plugin list --available: available must be an array");
+      return j;
+    }
+    if (!Array.isArray(j.installed)) throw new Error("claude plugin list --json: installed must be an array");
+    if ((needAvailable || j.available !== undefined) && !Array.isArray(j.available))
+      throw new Error("claude plugin list --json: available must be an array");
+    if (Array.isArray(j.available)) PLUGIN_CATALOG = { at: Date.now(), list: j.available };
+    return j.installed;
   }).finally(() => { if (PLUGIN_STATE_FLIGHT && PLUGIN_STATE_FLIGHT.p === p) PLUGIN_STATE_FLIGHT = null; });
   PLUGIN_STATE_FLIGHT = { withAvailable: !!withAvailable, p };
   return p;
 }
 
 async function listPlugins(q, offset, withAvailable) {
-  const installed = await pluginState(withAvailable);
-  const ids = new Set(installed.map((p) => p.id));
-  const res = {
-    installed: installed.map((p) => ({ id: p.id, version: p.version, scope: p.scope, enabled: p.enabled !== false, installedAt: p.installedAt })),
-  };
-  if (withAvailable && PLUGIN_CATALOG) {
-    const words = String(q || "").toLowerCase().split(/\s+/).filter(Boolean);
-    const hit = PLUGIN_CATALOG.list.filter((p) => {
-      if (ids.has(p.pluginId)) return false;
-      const hay = (p.name + " " + (p.description || "") + " " + p.marketplaceName).toLowerCase();
-      return words.every((w) => hay.includes(w));
-    });
-    res.total = hit.length;
-    res.available = hit.slice(offset, offset + 40).map((p) => ({
-      id: p.pluginId, name: p.name, description: String(p.description || "").slice(0, 300),
-      marketplace: p.marketplaceName, version: p.version || null,
-    }));
+  try {
+    const installed = await pluginState(withAvailable);
+    const ids = new Set(installed.map((p) => p.id));
+    const res = {
+      installed: installed.map((p) => ({ id: p.id, version: p.version, scope: p.scope, enabled: p.enabled !== false, installedAt: p.installedAt })),
+    };
+    if (withAvailable && PLUGIN_CATALOG) {
+      const words = String(q || "").toLowerCase().split(/\s+/).filter(Boolean);
+      const hit = PLUGIN_CATALOG.list.filter((p) => {
+        if (ids.has(p.pluginId)) return false;
+        const hay = (p.name + " " + (p.description || "") + " " + p.marketplaceName).toLowerCase();
+        return words.every((w) => hay.includes(w));
+      });
+      res.total = hit.length;
+      res.available = hit.slice(offset, offset + 40).map((p) => ({
+        id: p.pluginId, name: p.name, description: String(p.description || "").slice(0, 300),
+        marketplace: p.marketplaceName, version: p.version || null,
+      }));
+    }
+    return res;
+  } catch (e) {
+    const msg = String(e?.message || e || "claude plugin list").slice(-600);
+    return { ok: false, message: `${tz("读取失败")}: ${msg}` };
   }
-  return res;
 }
 
 /** 安装：有的插件要靠执行一条命令装（或拉包时要跑 headersHelper）。claude 会先把这条命令亮出来，
@@ -859,7 +873,7 @@ async function importSkill(buf) {
   if (!dirs.length) throw new Error(skipped.map((x) => `${x.name}：${x.why}`).join("；"));
   return { ok: true, dir: dirs.join("、"), dirs, skipped };
 }
-export const _extForTest = { importSkill, zipEntryCount, setSkillMode, disableMcp, enableMcp, forgetMcp, setOff, listSkills, listMcp, mcpAddArgs };   // 只给测试用
+export const _extForTest = { importSkill, zipEntryCount, setSkillMode, disableMcp, enableMcp, forgetMcp, setOff, listSkills, listMcp, mcpAddArgs, listPlugins, resetPlugins: () => { PLUGIN_CATALOG = null; PLUGIN_STATE_FLIGHT = null; } };   // 只给测试用
 
 // ── 路由：/api/ext/ ──
 export async function routeExtensions(req, res, u, p) {
