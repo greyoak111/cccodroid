@@ -3194,4 +3194,8 @@ window.I18N_DICT["id"] = {
   "先完整解密、认证并在私有暂存区校验，再替换当前数据并重启应用；旧数据保留在 files/home/.ccapp-pre-restore。": "Mendekripsi, mengautentikasi, dan memverifikasi salinan staging pribadi sebelum mengganti data saat ini dan memulai ulang aplikasi; data lama disimpan di files/home/.ccapp-pre-restore.",
   "导入…": "Impor…",
   "有消息还没存进会话记录，请重新打开会话后再操作": "Beberapa pesan belum tersimpan dalam catatan sesi. Buka ulang sesi sebelum mencoba lagi.",
+  "Auto 的安全检查在本会话不可用，需要这项检查的工具没有执行。这不表示操作被判定为危险，也不表示 MCP 断开；MCP「已连接」只说明服务器连接状态。第三方兼容接口或桥接可能不支持这项服务端检查，但仅凭这条错误无法确定是哪一环。你可以切到「逐项确认」并审核后续请求；切换不会自动重放刚才的工具。": "Pemeriksaan keamanan Auto tidak tersedia dalam sesi ini, sehingga alat yang memerlukannya tidak dijalankan. Ini tidak berarti tindakan dinilai berbahaya atau MCP terputus; status MCP 'Terhubung' hanya menunjukkan koneksi ke server. Endpoint kompatibel pihak ketiga atau jembatan mungkin tidak mendukung pemeriksaan sisi server ini, tetapi pesan ini saja tidak dapat menentukan lapisan penyebabnya. Anda dapat beralih ke 'Tanya tiap kali' dan meninjau permintaan berikutnya; peralihan tidak akan menjalankan ulang alat yang baru saja diblokir secara otomatis.",
+  "切换为逐项确认": "Beralih ke Tanya tiap kali",
+  "已切换为逐项确认": "Tanya tiap kali telah aktif",
+  "查看说明": "Lihat penjelasan",
 };

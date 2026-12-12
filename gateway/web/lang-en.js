@@ -3194,4 +3194,8 @@ window.I18N_DICT.en = {
   "先完整解密、认证并在私有暂存区校验，再替换当前数据并重启应用；旧数据保留在 files/home/.ccapp-pre-restore。": "Decrypts, authenticates, and verifies a private staging copy before replacing current data and restarting the app; previous data is kept in files/home/.ccapp-pre-restore.",
   "导入…": "Import…",
   "有消息还没存进会话记录，请重新打开会话后再操作": "Some messages aren't saved in the session record yet. Reopen the session before retrying.",
+  "Auto 的安全检查在本会话不可用，需要这项检查的工具没有执行。这不表示操作被判定为危险，也不表示 MCP 断开；MCP「已连接」只说明服务器连接状态。第三方兼容接口或桥接可能不支持这项服务端检查，但仅凭这条错误无法确定是哪一环。你可以切到「逐项确认」并审核后续请求；切换不会自动重放刚才的工具。": "Auto's safety check is unavailable in this session, so tools that need it were not run. This does not mean the action was judged unsafe or that MCP disconnected; “Connected” only reports the MCP server connection. A third-party compatible endpoint or bridge may not support this server-side check, but this message alone cannot identify the responsible layer. You can switch to “Ask each time” and review subsequent requests; switching will not automatically replay the tool that was blocked.",
+  "切换为逐项确认": "Switch to Ask each time",
+  "已切换为逐项确认": "Switched to Ask each time",
+  "查看说明": "Learn more",
 };

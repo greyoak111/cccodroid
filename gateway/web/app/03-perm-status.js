@@ -589,11 +589,11 @@
 
   async function changePermMode(mode) {
     // 不能只看标签一样就不发：标签可能是旧的（重放过旧事件），用户要收紧时必须真送到网关（安全通告 GHSA-2w6p）
-    if (!mode || (mode === state.permissionMode && mode === "bypassPermissions")) return;
+    if (!mode || (mode === state.permissionMode && mode === "bypassPermissions")) return false;
     if (mode === "bypassPermissions" && !confirm(t("切到「全部放行」？\n\nClaude 将不再询问，可以直接改写、删除文件，运行任意命令，访问网络。只在你信任当前任务、且出了事能承受的时候用。"))) {
       // 取消：下拉框回到全局设置，不能被 chip 的运行模式带跑（0.6.9 审计 195-B.9）
       $("set-perm").value = state.settings.permissionMode || state.permissionMode;
-      return;
+      return false;
     }
     try {
       const r = await api("/api/perm/mode", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ mode }) });
@@ -610,10 +610,12 @@
       if (eff !== mode) toast(t("安全模式下不问人的几档不生效，现在是「逐项确认」"));
       else if (r.saved === false) toast(t("设置没保存上，重启后会回到原来的权限模式"), true);
       else toast(r.live ? t("已切到「{m}」，这一轮当场生效", { m: modeLabel(eff) }) : t("已切到「{m}」", { m: modeLabel(eff) }));
+      return true;
     } catch (err) {
       // 保存失败：下拉框回到全局设置，别停在新值让人以为切了（0.6.9 审计 196-显示.1）
       $("set-perm").value = state.settings.permissionMode || state.permissionMode;
       toast(err.message, true);
+      return false;
     }
   }
 
@@ -818,6 +820,36 @@
     });
   }
 
+  // #270：只给 Auto「服务端安全检查没有运行」的官方拒绝配的现场卡。
+  // 卡片本身没有任何副作用；唯一权限动作是用户亲手点按钮，且不替用户重放刚才的工具。
+  async function autoSafetySwitch(btn) {
+    if (btn.disabled) return false;
+    btn.disabled = true;
+    const ok = await changePermMode("default");
+    if (!ok) { btn.disabled = false; return false; }
+    btn.textContent = t("已切换为逐项确认");
+    return true;
+  }
+  function AutoSafetyCard() {
+    const el = document.createElement("div");
+    el.className = "auto-safety";
+    const text = document.createElement("p");
+    text.textContent = t("Auto 的安全检查在本会话不可用，需要这项检查的工具没有执行。这不表示操作被判定为危险，也不表示 MCP 断开；MCP「已连接」只说明服务器连接状态。第三方兼容接口或桥接可能不支持这项服务端检查，但仅凭这条错误无法确定是哪一环。你可以切到「逐项确认」并审核后续请求；切换不会自动重放刚才的工具。");
+    el.appendChild(text);
+    const acts = document.createElement("div");
+    acts.className = "it-acts";
+    const sw = document.createElement("button");
+    sw.type = "button"; sw.className = "btn primary sm"; sw.dataset.autoSwitch = "1";
+    sw.textContent = t("切换为逐项确认");
+    sw.addEventListener("click", async () => { await autoSafetySwitch(sw); });
+    const help = document.createElement("button");
+    help.type = "button"; help.className = "btn ghost sm"; help.dataset.autoHelp = "1";
+    help.textContent = t("查看说明");
+    help.addEventListener("click", () => openPage("help", "auto-safety"));
+    acts.appendChild(sw); acts.appendChild(help); el.appendChild(acts);
+    return el;
+  }
+
   /** 一条 Claude 回复：思考 / 正文 / 工具按真实顺序交错排列 */
   function AssistantView(parent, live) {
     const bubble = mkMsg("bot", null, parent);
@@ -956,6 +988,12 @@
       error(msg) {
         undot(); any = true; last = null;
         bubble.insertAdjacentHTML("beforeend", `<div class="err-box">${esc(msg)}</div>`);
+        keepTail();
+        scrollDown();
+      },
+      autoSafety() {
+        undot(); any = true; last = null;
+        bubble.appendChild(AutoSafetyCard());
         keepTail();
         scrollDown();
       },

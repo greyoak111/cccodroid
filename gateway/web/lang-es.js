@@ -3194,4 +3194,8 @@ window.I18N_DICT["es"] = {
   "先完整解密、认证并在私有暂存区校验，再替换当前数据并重启应用；旧数据保留在 files/home/.ccapp-pre-restore。": "Descifra, autentica y verifica una copia privada temporal antes de sustituir los datos actuales y reiniciar la aplicación; los datos anteriores se conservan en files/home/.ccapp-pre-restore.",
   "导入…": "Importar…",
   "有消息还没存进会话记录，请重新打开会话后再操作": "Algunos mensajes aún no están guardados en el historial. Vuelve a abrir la conversación antes de continuar.",
+  "Auto 的安全检查在本会话不可用，需要这项检查的工具没有执行。这不表示操作被判定为危险，也不表示 MCP 断开；MCP「已连接」只说明服务器连接状态。第三方兼容接口或桥接可能不支持这项服务端检查，但仅凭这条错误无法确定是哪一环。你可以切到「逐项确认」并审核后续请求；切换不会自动重放刚才的工具。": "La comprobación de seguridad de Auto no está disponible en esta sesión, por lo que las herramientas que la requieren no se ejecutaron. Esto no significa que la acción se haya considerado peligrosa ni que MCP se haya desconectado; «Conectado» solo indica el estado de la conexión con el servidor MCP. Un endpoint compatible de terceros o un puente podría no admitir esta comprobación del lado del servidor, pero este mensaje por sí solo no identifica la capa responsable. Puedes cambiar a «Preguntar cada vez» y revisar las solicitudes posteriores; el cambio no volverá a ejecutar automáticamente la herramienta bloqueada.",
+  "切换为逐项确认": "Cambiar a «Preguntar cada vez»",
+  "已切换为逐项确认": "Cambiado a «Preguntar cada vez»",
+  "查看说明": "Más información",
 };

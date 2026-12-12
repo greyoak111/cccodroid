@@ -89,6 +89,40 @@ test("带工具的多次请求：工具卡照常发出，不误删", () => {
   assert.equal(r.out.filter((e) => e.type === "tool_result").length, 1);
 });
 
+// Claude Code 2.1.332 的官方 Auto 拒绝全文；Issue #270 引用的是同一句的截短形式。
+const AUTO_DENIAL = "Auto mode is unavailable: its safety check does not run for this session, so mcp__tavily__search was not run. Other actions that need the check will be denied too, and retrying won't help. Finish what you can without them, then tell the user what is blocked and that they can switch to another permission mode.";
+const autoResult = (content, isError = true) => ({
+  type: "user", message: { role: "user", content: [{ type: "tool_result", tool_use_id: "toolu_auto", is_error: isError, content }] },
+});
+
+test("#270：Auto 服务端安全检查不可用时保留原错误，并在现场给一次专用诊断", () => {
+  const r = replay([autoResult(AUTO_DENIAL), autoResult(AUTO_DENIAL)]);
+  assert.equal(r.out.filter((e) => e.type === "tool_result").length, 2, "原始工具结果不丢、不改写");
+  assert.deepEqual(r.out.filter((e) => e.type === "auto_safety"), [{ type: "auto_safety" }], "同一轮连续拒绝只提示一次");
+  assert.ok(r.out.findIndex((e) => e.type === "auto_safety") > r.out.findIndex((e) => e.type === "tool_result"), "先画原错误，再画解释");
+});
+
+test("#270：只依赖官方稳定拒绝句，后续说明长短变化不漏判", () => {
+  const variant = AUTO_DENIAL.replace("Other actions that need the check will be denied too, and retrying won't help.", "This is not a judgment that the action is unsafe.");
+  const r = replay([autoResult(variant)]);
+  assert.equal(r.out.filter((e) => e.type === "auto_safety").length, 1);
+});
+
+test("#270：普通工具错误、近似句和非错误结果不触发 Auto 诊断", () => {
+  const nearMiss = "Auto mode is unavailable: its safety check does not run for this session, so please try another tool.";
+  for (const ev of [
+    autoResult("permission denied"),
+    autoResult("MCP server disconnected"),
+    autoResult(nearMiss),
+    autoResult("Auto mode is unavailable: the server returned no safety verdict for Bash"),
+    autoResult(AUTO_DENIAL, false),
+  ]) {
+    const r = replay([ev]);
+    assert.equal(r.out.filter((e) => e.type === "auto_safety").length, 0, String(ev.message.content[0].content).slice(0, 100));
+    assert.equal(r.out.filter((e) => e.type === "tool_result").length, 1);
+  }
+});
+
 test("逐字增量发过就不再补整段 assistant_text", () => {
   const r = replay(load("stream-plain.jsonl"));
   assert.equal(r.out.filter((e) => e.type === "assistant_text").length, 0);

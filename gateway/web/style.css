@@ -927,6 +927,9 @@ a.weblink{overflow-wrap:anywhere}
   background:var(--bg2);color:var(--fg2);font-size:12.5px;cursor:pointer}
 .note{max-width:900px;margin:0 auto 14px;text-align:center;font-size:12px;color:var(--fg3)}
 .run-note{color:var(--fg3);font-size:12px;margin:6px 0 0}
+.auto-safety{background:var(--bg2);border:1px solid var(--line);border-radius:10px;color:var(--fg2);font-size:12px;line-height:1.65;margin:8px 0;padding:9px 11px;overflow-wrap:anywhere}
+.auto-safety p{margin:0}
+.auto-safety .it-acts{margin-top:8px}
 .hook-ctx{max-width:900px;margin:0 auto 12px;text-align:center}
 .bubble .hook-ctx{margin:6px 0 0;text-align:left}
 .hook-ctx-h{background:none;border:0;padding:2px 0;font:inherit;font-size:12px;color:var(--fg3);cursor:pointer;text-decoration:underline dotted;text-underline-offset:3px}

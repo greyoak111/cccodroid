@@ -3191,3 +3191,7 @@
 3191	Descifra, autentica y verifica una copia privada temporal antes de sustituir los datos actuales y reiniciar la aplicación; los datos anteriores se conservan en files/home/.ccapp-pre-restore.
 3192	Importar…
 3193	Algunos mensajes aún no están guardados en el historial. Vuelve a abrir la conversación antes de continuar.
+3194	La comprobación de seguridad de Auto no está disponible en esta sesión, por lo que las herramientas que la requieren no se ejecutaron. Esto no significa que la acción se haya considerado peligrosa ni que MCP se haya desconectado; «Conectado» solo indica el estado de la conexión con el servidor MCP. Un endpoint compatible de terceros o un puente podría no admitir esta comprobación del lado del servidor, pero este mensaje por sí solo no identifica la capa responsable. Puedes cambiar a «Preguntar cada vez» y revisar las solicitudes posteriores; el cambio no volverá a ejecutar automáticamente la herramienta bloqueada.
+3195	Cambiar a «Preguntar cada vez»
+3196	Cambiado a «Preguntar cada vez»
+3197	Más información
