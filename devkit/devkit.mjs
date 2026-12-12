@@ -16,7 +16,7 @@
 //
 //  为什么目标包名必须恰好 10 个字符：Termux 的前缀是编译期写死进二进制的，
 //  ELF 里是定长槽。"com.termux" 是 10 个字符，换成同样长的包名就是逐字节等长替换，
-//  RUNPATH、shebang、配置路径一次全对，不用打任何补丁。
+//  RUNPATH、shebang、配置路径一次全对。Go 例外：go-rebuild.mjs 修正 Android runtime argv 并补 exec 回退。
 //
 //  用法: node devkit.mjs build --target li.dsh.dkt [--groups core,build] [--out DIR]
 //        node devkit.mjs resolve [--groups ...]          只列闭包和体积
@@ -31,6 +31,7 @@ import zlib from "node:zlib";
 import crypto from "node:crypto";
 import { execFileSync, execFile, spawn } from "node:child_process";
 import * as xzNs from "./vendor/xz-decompress/dist/package/xz-decompress.js";
+import { loadGoOverlay } from "./go-overlay.mjs";
 const xz = xzNs.default ?? xzNs;
 
 const HERE = path.dirname(new URL(import.meta.url).pathname);
@@ -1046,6 +1047,9 @@ if (cmd === "resolve" || (COMP && args.includes("--dry"))) {
   process.exit(0);
 }
 
+const GO_OVERLAY = (cmd === "build" || cmd === "component") && names.includes("golang")
+  ? loadGoOverlay(opt("go-overlay"), idx.pkgs.get("golang"), path.join(HERE, "go-android-loader.patch")) : null;
+
 // ── 模块划分（见 devkit.json 的 modules）────────────────────────────────
 // 基础模块的闭包先算；其余模块只要超出基础的那部分。被两个以上模块用到、又不小于 sharedMinMB 的包
 // 提成共享层（连同它自己在基础之外的依赖），模块依赖共享层而不各带一份；更小的共用包各模块各带一份
@@ -1139,7 +1143,8 @@ if (cmd === "modules") {
   if (args.includes("--build")) for (const b of plan.blocks) {
     console.log(`\n━━ ${b.id}（${b.kind}，${b.packages.length} 包）`);
     execFileSync(process.execPath, [new URL(import.meta.url).pathname, "build", "--block", b.id, "--plan", planFile,
-      "--target", target, "--out", OUT, "--cache", CACHE], { stdio: "inherit" });
+      "--target", target, "--out", OUT, "--cache", CACHE,
+      ...(opt("go-overlay") ? ["--go-overlay", path.resolve(opt("go-overlay"))] : [])], { stdio: "inherit" });
   }
   // 合并：跨块同一路径内容必须相同（共用小包是同一份文件）；alternatives 同组不能两块各给一个
   const owner = new Map(), alt = new Map(), bad = [];
@@ -1256,6 +1261,8 @@ if (cmd === "build" || cmd === "component") {
         if (e.type === "2") { tw.add({ name: clean, type: "2", mode: 0o777, mtime: e.mtime, link: R.swap(Buffer.from(e.link))[0].toString() }); continue; }
         if (e.type === "1") { tw.add({ name: clean, type: "1", mode: e.mode, mtime: e.mtime, link: R.pathOf(e.link) || e.link }); continue; }
         if (e.type !== "0" && e.type !== "7") continue;
+        let input = e.data;
+        if (n === "golang") input = GO_OVERLAY.replace(clean, input);
         // 带签名的 phar（文件尾有 GBMB 签名魔数，composer 就是）：动任何字节 PHP 都会以「签名不符」拒跑
         // （首发 php 模块真机实测抓到）。可执行 CLI phar（带 shebang、非 .phar 扩展名）原样放成 .phar 并写绝对路径包装脚本；
         // 库类 .phar（被 PHP require 加载的）原样保留、跳过前缀替换以免破坏签名。
@@ -1285,7 +1292,7 @@ if (cmd === "build" || cmd === "component") {
           continue;
         }
         // zip 类归档要下潜到压缩条目内部再改一遍，flat 替换在里面找不到模式
-        const [data, k] = looksLikeZip(clean) ? rewriteZip(e.data, R.swap) : R.swap(e.data);
+        const [data, k] = looksLikeZip(clean) ? rewriteZip(input, R.swap) : R.swap(input);
         if (k) { hit += k; patchedFiles++; }
         if (/\/ensurepip\/__init__\.py$/.test(clean)) ensurepipVer = (/^_PIP_VERSION = "([^"]+)"/m.exec(data.toString("utf8")) || [])[1] || null;
         if (!COMP && !BLOCK && /^usr\/(?:glibc\/)?lib\/[^/]+\.so(?:\.[\d.]+)?$/.test(clean)) {
@@ -1294,6 +1301,10 @@ if (cmd === "build" || cmd === "component") {
         }
         tw.add({ name: clean, type: "0", mode: e.mode, mtime: e.mtime, data });
         files++;
+      }
+      if (n === "golang") {
+        GO_OVERLAY.finish();
+        console.log(`\n  Go overlay 已替换 ${GO_OVERLAY.count} 个文件（runtime argv 修正 + EACCES loader 回退）`);
       }
       if (pkgSonames.size) abiSonames[n] = [...pkgSonames].sort();
       patchedHits += hit;
@@ -1304,6 +1315,7 @@ if (cmd === "build" || cmd === "component") {
         name: n, repo: p.repo.name || "main", version: p.version, license: p.license || "-", source: p.source, file: p.file, sha256: p.sha256, size: p.size,
         homepage: p.homepage,
         recipe: `https://github.com/termux/termux-packages/tree/master/packages/${p.source}`,
+        ...(n === "golang" ? { rebuild: GO_OVERLAY.info } : {}),
       });
       console.log(` ${String(files).padStart(5)} 文件  改写 ${hit}`);
     } finally {

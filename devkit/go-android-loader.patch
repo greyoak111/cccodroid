@@ -1,0 +1,198 @@
+Issue #272: Android loader argv correction and EACCES exec fallback.
+Hide /system/bin/linker64 from os.Args for internally linked android/arm64 binaries without changing the argc/argv used to locate envp.
+Only android/arm64 retries EACCES through /system/bin/linker64; other targets keep their original execve behavior.
+The linker supplies PROGRAM as argv[0]. If the fallback exec fails, its errno is returned.
+--- a/src/syscall/exec_unix.go
++++ b/src/syscall/exec_unix.go
+@@ -267,6 +267,41 @@
+ // avoids a build dependency for other platforms.
+ var execveLibc func(path *byte, argv **byte, envp **byte) error
+
++// Android applications targeting SDK 29+ cannot directly execute binaries in
++// their private data directory. The 64-bit loader path is only valid on arm64.
++const androidLinkerFallback = runtime.GOOS == "android" && runtime.GOARCH == "arm64"
++
++var androidLinkerPath = []byte("/system/bin/linker64\x00")
++
++// androidLinkerArgv constructs [linker64, PROGRAM, original argv[1:], nil].
++// The loader consumes PROGRAM and passes the remaining arguments to the binary.
++// Accept a missing terminator and always return exactly one terminal nil.
++func androidLinkerArgv(argv0 *byte, argv []*byte) []*byte {
++	args := argv
++	if len(args) > 0 {
++		args = args[1:]
++	}
++	for len(args) > 0 && args[len(args)-1] == nil {
++		args = args[:len(args)-1]
++	}
++	out := make([]*byte, len(args)+3)
++	out[0] = &androidLinkerPath[0]
++	out[1] = argv0
++	copy(out[2:], args)
++	return out
++}
++
++// androidExecveFallback is called by Exec, where allocation is still allowed.
++// The fork/exec child uses its preallocated androidLinkerArgv directly instead.
++func androidExecveFallback(argv0 *byte, argv, envv []*byte) Errno {
++	linkerArgv := androidLinkerArgv(argv0, argv)
++	_, _, err := RawSyscall(SYS_EXECVE,
++		uintptr(unsafe.Pointer(&androidLinkerPath[0])),
++		uintptr(unsafe.Pointer(&linkerArgv[0])),
++		uintptr(unsafe.Pointer(&envv[0])))
++	return err
++}
++
+ // Exec invokes the execve(2) system call.
+ func Exec(argv0 string, argv []string, envv []string) (err error) {
+ 	argv0p, err := BytePtrFromString(argv0)
+@@ -294,6 +329,15 @@
+ 		// RawSyscall should never be used on these platforms.
+ 		err1 = execveLibc(argv0p, &argvp[0], &envvp[0])
+
++	case "android":
++		_, _, err1 = RawSyscall(SYS_EXECVE,
++			uintptr(unsafe.Pointer(argv0p)),
++			uintptr(unsafe.Pointer(&argvp[0])),
++			uintptr(unsafe.Pointer(&envvp[0])))
++		if androidLinkerFallback && err1 == EACCES {
++			err1 = androidExecveFallback(argv0p, argvp, envvp)
++		}
++
+ 	default:
+ 		_, _, err1 = RawSyscall(SYS_EXECVE,
+ 			uintptr(unsafe.Pointer(argv0p)),
+--- a/src/syscall/exec_linux.go
++++ b/src/syscall/exec_linux.go
+@@ -255,6 +255,7 @@
+ 		c                         uintptr
+ 		rlim                      *Rlimit
+ 		lim                       Rlimit
++		linkerArgv                []*byte
+ 	)
+ 	pidfd = -1
+
+@@ -326,5 +327,10 @@
+ 	}
+
++	// Prepare the fallback before fork: the child must not allocate.
++	if androidLinkerFallback {
++		linkerArgv = androidLinkerArgv(argv0, argv)
++	}
++
+ 	// About to call fork.
+ 	// No more allocation or calls of non-assembly functions.
+ 	runtime_BeforeFork()
+@@ -675,6 +681,13 @@
+ 		uintptr(unsafe.Pointer(&argv[0])),
+ 		uintptr(unsafe.Pointer(&envv[0])))
+
++	if androidLinkerFallback && err1 == EACCES {
++		_, _, err1 = RawSyscall(SYS_EXECVE,
++			uintptr(unsafe.Pointer(&androidLinkerPath[0])),
++			uintptr(unsafe.Pointer(&linkerArgv[0])),
++			uintptr(unsafe.Pointer(&envv[0])))
++	}
++
+ childerror:
+ 	// send error code on pipe
+ 	RawSyscall(SYS_WRITE, uintptr(pipe), uintptr(unsafe.Pointer(&err1)), unsafe.Sizeof(err1))
+--- a/src/syscall/export_linux_test.go
++++ b/src/syscall/export_linux_test.go
+@@ -12,6 +12,7 @@
+ 	RawSyscallNoError = rawSyscallNoError
+ 	ForceClone3       = &forceClone3
+ 	Prlimit           = prlimit
++	AndroidLinkerArgv = androidLinkerArgv
+ )
+
+ const (
+--- /dev/null
++++ b/src/syscall/exec_android_test.go
+@@ -0,0 +1,64 @@
++// Copyright 2026 The Go Authors. All rights reserved.
++// Use of this source code is governed by a BSD-style
++// license that can be found in the LICENSE file.
++
++//go:build android && arm64
++
++package syscall_test
++
++import (
++	"syscall"
++	"testing"
++	"unsafe"
++)
++
++func TestAndroidLinkerArgv(t *testing.T) {
++	const program = "/data/data/com.termux/files/usr/lib/go/bin/go"
++	argv0, err := syscall.BytePtrFromString(program)
++	if err != nil {
++		t.Fatal(err)
++	}
++	original, err := syscall.SlicePtrFromStrings([]string{"custom-argv0", "one", "two"})
++	if err != nil {
++		t.Fatal(err)
++	}
++
++	tests := []struct {
++		name string
++		argv []*byte
++		args []string
++	}{
++		{name: "nil"},
++		{name: "empty", argv: []*byte{}},
++		{name: "null only", argv: []*byte{nil}},
++		{name: "unterminated argv0", argv: original[:1]},
++		{name: "terminated argv0", argv: []*byte{original[0], nil}},
++		{name: "unterminated args", argv: original[:len(original)-1], args: []string{"one", "two"}},
++		{name: "terminated args", argv: original, args: []string{"one", "two"}},
++		{name: "repeated terminators", argv: []*byte{original[0], original[1], nil, nil}, args: []string{"one"}},
++	}
++	for _, test := range tests {
++		t.Run(test.name, func(t *testing.T) {
++			want := append([]string{"/system/bin/linker64", program}, test.args...)
++			got := syscall.AndroidLinkerArgv(argv0, test.argv)
++			if len(got) != len(want)+1 {
++				t.Fatalf("len = %d, want %d (including one terminal nil)", len(got), len(want)+1)
++			}
++			if got[len(got)-1] != nil {
++				t.Fatal("last argument is not nil")
++			}
++			for i, s := range want {
++				p := got[i]
++				if p == nil {
++					t.Fatalf("argument %d is unexpectedly nil", i)
++				}
++				if actual := unsafe.String(p, len(s)); actual != s {
++					t.Errorf("argument %d = %q, want %q", i, actual, s)
++				}
++				if b := *(*byte)(unsafe.Add(unsafe.Pointer(p), len(s))); b != 0 {
++					t.Errorf("argument %d is not NUL-terminated after %q", i, s)
++				}
++			}
++		})
++	}
++}
+--- a/src/runtime/runtime1.go
++++ b/src/runtime/runtime1.go
+@@ -75,9 +75,16 @@
+ func goargs() {
+ 	if GOOS == "windows" {
+ 		return
+ 	}
+-	argslice = make([]string, argc)
+-	for i := int32(0); i < argc; i++ {
+-		argslice[i] = gostringnocopy(argv_index(argv, i))
++	// Android's loader presents internally linked binaries with
++	// [linker64, PROGRAM, ...]. Hide only linker64 from os.Args; keep
++	// argc/argv untouched so goenvs_unix still finds the environment.
++	first := int32(0)
++	if GOOS == "android" && GOARCH == "arm64" && argc > 1 && gostringnocopy(argv_index(argv, 0)) == "/system/bin/linker64" {
++		first = 1
++	}
++	argslice = make([]string, argc-first)
++	for i := int32(0); i < argc-first; i++ {
++		argslice[i] = gostringnocopy(argv_index(argv, i+first))
+ 	}
+ }
