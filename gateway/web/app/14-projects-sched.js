@@ -926,7 +926,7 @@
     if (name === "caps") { renderCaps(); loadCaps(); }
     if (name === "ext") loadExt();
     if (SUBNAVS[name]) paintSubnav(name);
-    if (name === "help") loadHelp();
+    if (name === "help") loadHelp(cat);
     if (name === "changelog") { loadChangelog(); loadChangelogVersion(); }
     if (name === "bookmarks") loadBookmarks();
     if (name === "usage") { loadQuota(); resumeUsage(); loadEnergy(); loadAcctCard(false); }

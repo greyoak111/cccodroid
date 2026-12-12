@@ -3191,3 +3191,7 @@
 3191	Déchiffre, authentifie et vérifie une copie privée intermédiaire avant de remplacer les données actuelles et de redémarrer l’application; les anciennes données restent dans files/home/.ccapp-pre-restore.
 3192	Importer…
 3193	Certains messages ne sont pas encore enregistrés dans l'historique. Rouvrez la conversation avant de réessayer.
+3194	Le contrôle de sécurité d’Auto est indisponible dans cette session, donc les outils qui l’exigent n’ont pas été exécutés. Cela ne signifie ni que l’action a été jugée dangereuse, ni que MCP s’est déconnecté ; « Connecté » indique uniquement l’état de la connexion au serveur MCP. Un point de terminaison compatible tiers ou un pont peut ne pas prendre en charge ce contrôle côté serveur, mais ce message seul ne permet pas d’identifier la couche responsable. Vous pouvez passer à « Demander à chaque fois » et examiner les demandes suivantes ; le changement ne relance pas automatiquement l’outil bloqué.
+3195	Passer à « Demander à chaque fois »
+3196	Mode « Demander à chaque fois » activé
+3197	En savoir plus

@@ -296,10 +296,23 @@
     const sv = $(id)?.querySelector("svg");
     return sv ? sv.outerHTML : "";
   }
-  async function loadHelp() {
+  function markHelpTopics(body) {
+    // Auto 的说明是「权限与安全」里的加粗标题段落，不是下面那批「状态 · 厂商」折叠卡。
+    for (const title of body.querySelectorAll("p > strong:first-child")) {
+      if (/^(?:Does Auto mode say its safety check|自动模式提示安全检查)/.test(title.textContent)) title.parentElement.id = "help-auto-safety";
+    }
+  }
+  function focusHelpTopic(topic) {
+    if (topic !== "auto-safety") return;
+    const el = $("help-auto-safety");
+    if (!el) return;
+    if (el.tagName === "DETAILS") el.open = true;
+    el.scrollIntoView({ block: "center", behavior: "smooth" });
+  }
+  async function loadHelp(topic) {
     // 只有简体有自己的一份；繁体（zh-Hant）没有译文就按注释回落英文，别再拉成简体（0.6.10 审计 195-L.1）
     const lang = ((window.I18N && I18N.lang) || "zh") === "zh" ? "zh" : "en";
-    if (helpLang === lang) return spyHelp();
+    if (helpLang === lang) { spyHelp(); focusHelpTopic(topic); return; }
     const ok = latest("help");
     const body = $("help-body"), toc = $("help-toc");
     body.innerHTML = `<p class="muted">${esc(t("加载中…"))}</p>`;
@@ -378,9 +391,11 @@
       li.remove();
       if (!ul.children.length) ul.remove();
     });
+    markHelpTopics(body);
     toc.innerHTML = secs.map((x) => `<button type="button" data-sec="${x.dataset.sec}">${esc(x.querySelector("h3").textContent)}</button>`).join("");
     $("help-q").value = "";
     spyHelp();
+    focusHelpTopic(topic);
   }
   // 帮助、更新日志共用：目录在哪、正文在哪
   const TOCS = { help: ["help-toc", "help-body"], changelog: ["cl-toc", "cl-body"] };

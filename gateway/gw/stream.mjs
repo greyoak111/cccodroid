@@ -104,6 +104,13 @@ export function apiErrorHint(raw) {
   return "";
 }
 
+// #270：官方 Auto 拒绝没有独立事件类型，只能认 tool_result 里的稳定固定句式。
+// 不依赖后面的版本相关解释长短；这里只产生界面诊断，不改权限、连接状态或工具结果。
+// 即使用户切换，是否重试也由用户决定，所以文本识别不参与任何安全判定或自动放行。
+function autoSafetyUnavailable(raw) {
+  return /^Auto mode is unavailable: its safety check does not run for this session, so .+ was not run\./.test(String(raw || ""));
+}
+
 export function effectiveAutoCompact() {
   if (SETTINGS.autoCompactWindow) return clampAutoCompact(SETTINGS.autoCompactWindow);
   try {
@@ -332,6 +339,10 @@ export function translate(ev, { sse, onInit, onResult, onReplay, flags, provider
           sse({ type: "tool_result", id: c.tool_use_id, ok: !c.is_error,
             text: full.length > 20000 ? full.slice(0, 20000) + "\n\n" + tr(LAST_LANG, tz("…（已截断）")) : full,
             ...(ev.parent_tool_use_id ? { parent: ev.parent_tool_use_id } : {}) });
+          if (c.is_error && !flags.autoSafetyNoted && autoSafetyUnavailable(full)) {
+            flags.autoSafetyNoted = true;
+            sse({ type: "auto_safety" });
+          }
         }
       }
       break;

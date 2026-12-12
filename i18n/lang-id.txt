@@ -3191,3 +3191,7 @@
 3191	Mendekripsi, mengautentikasi, dan memverifikasi salinan staging pribadi sebelum mengganti data saat ini dan memulai ulang aplikasi; data lama disimpan di files/home/.ccapp-pre-restore.
 3192	Impor…
 3193	Beberapa pesan belum tersimpan dalam catatan sesi. Buka ulang sesi sebelum mencoba lagi.
+3194	Pemeriksaan keamanan Auto tidak tersedia dalam sesi ini, sehingga alat yang memerlukannya tidak dijalankan. Ini tidak berarti tindakan dinilai berbahaya atau MCP terputus; status MCP 'Terhubung' hanya menunjukkan koneksi ke server. Endpoint kompatibel pihak ketiga atau jembatan mungkin tidak mendukung pemeriksaan sisi server ini, tetapi pesan ini saja tidak dapat menentukan lapisan penyebabnya. Anda dapat beralih ke 'Tanya tiap kali' dan meninjau permintaan berikutnya; peralihan tidak akan menjalankan ulang alat yang baru saja diblokir secara otomatis.
+3195	Beralih ke Tanya tiap kali
+3196	Tanya tiap kali telah aktif
+3197	Lihat penjelasan

@@ -80,13 +80,27 @@ test("权限 POST 回包按 runModes 更新；缺映射的旧回包不改各轮�
   };
   vm.runInNewContext(body + "\nglobalThis.f = changePermMode;", box);
   response = { mode: "bypassPermissions", wanted: "bypassPermissions", runModes: { r1: "default", r2: "bypassPermissions" }, saved: true, live: true };
-  await box.f("bypassPermissions");
+  assert.equal(await box.f("bypassPermissions"), true);
   assert.deepEqual(runs.map((r) => r.permMode), ["default", "bypassPermissions"]);
   assert.equal(chips.at(-1), "default"); assert.equal(select.value, "bypassPermissions");
   response = { mode: "auto", wanted: "auto", saved: true, live: true };
-  await box.f("auto");
+  assert.equal(await box.f("auto"), true);
   assert.deepEqual(runs.map((r) => r.permMode), ["default", "bypassPermissions"], "旧回包不改每轮快照");
   assert.equal(chips.at(-1), "default"); assert.equal(select.value, "auto");
+});
+
+test("#270：Auto 诊断依赖的权限 POST 失败会返回 false，界面可恢复按钮", async () => {
+  const body = take(src, "  async function changePermMode(", "  // 回复底下");
+  const select = { value: "auto" }, errors = [];
+  const box = {
+    state: { settings: { permissionMode: "auto" }, permissionMode: "auto" }, srv: { runs: [], run: null },
+    api: async () => { throw new Error("offline"); }, confirm: () => true, $: () => select,
+    setPermChip() {}, refreshPlanActs() {}, toast: (m, bad) => errors.push([m, bad]), t: T, modeLabel: (m) => m,
+  };
+  vm.runInNewContext(body + "\nglobalThis.f = changePermMode;", box);
+  assert.equal(await box.f("default"), false);
+  assert.equal(select.value, "auto");
+  assert.deepEqual(errors, [["offline", true]]);
 });
 
 test("权限卡已填的内容：读出来、重建后填回去", () => {
