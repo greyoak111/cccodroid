@@ -3195,3 +3195,127 @@
 3195	Beralih ke Tanya tiap kali
 3196	Tanya tiap kali telah aktif
 3197	Lihat penjelasan
+3198	Dihentikan; tidak ada perubahan.
+3199	Tidak dapat mengubahnya: pengaturan tidak dapat ditulis ke disk (penyimpanan mungkin penuh atau izin tidak tersedia).
+3200	Tidak dapat mengubahnya: saat menunggu daftar model, antarmuka, model, atau intensitas berpikir sesi ini diubah di tempat lain. Jalankan kembali dengan pengaturan saat ini.
+3201	(hanya mengubah sesi ini)
+3202	(mengubah default global)
+3203	,
+3204	Default {n} token (model pihak ketiga menggunakan 80% jendela)
+3205	Default (ditentukan Claude berdasarkan jendela model)
+3206	　(jendela model saat ini {n})
+3207	Ambang kompaksi otomatis: **{line}**{window}\n\nPenggunaan: `/autocompact 400k`, `/autocompact 1m`; kembali ke default: `/autocompact off`. Kolom "Kompaksi otomatis" di halaman Pengaturan adalah nilai yang sama.
+3208	`{arg}` tidak dikenali. Gunakan `400k`, `1m`, atau angka saja; gunakan `off` untuk kembali ke default.
+3209	{n} terlalu kecil; ambang kompaksi minimal 10k.
+3210	Ambang kompaksi otomatis telah diatur ke **{n} token** dan berlaku mulai giliran berikutnya.
+3211	Ambang kompaksi otomatis telah dikembalikan ke default (ditentukan Claude berdasarkan jendela model) dan berlaku mulai giliran berikutnya.
+3212	\n\n> **Catatan**: Nilai ini lebih besar daripada jendela model saat ini ({n}); batas jendela akan tercapai lebih dulu.
+3213	\n\n> **Catatan**: Pengaturan tidak dapat ditulis ke disk dan hanya berlaku selama proses ini berjalan; setelah mulai ulang, nilai sebelumnya akan dipulihkan.
+3214	Penyedia saat ini: **{provider}** (native Claude)\n\n> Penyedia ini membiarkan Claude menentukan model dan tidak menyediakan daftar model yang dapat diganti — `/model` tidak berlaku di sini.\n> Untuk menentukannya, tulis langsung ke `defaultModel` di `ccapp-providers.json`.
+3215	 · Mendukung gambar
+3216	{on}`{id}` — {name}\n　　Konteks {window}k{img} · effort {eff}
+3217	> Nama model diurai oleh Claude sendiri; kesalahan penulisan akan langsung menghasilkan error.
+3218	> Penyedia pihak ketiga **mungkin melakukan fallback diam-diam** untuk nama yang tidak dikenal, jadi nama dicek di sini agar kamu tidak mengira peralihan berhasil.
+3219	Penyedia saat ini: **{provider}**\nModel saat ini: **{model}**　(effort **{effort}**)\n\nModel tersedia:\n\n{lines}\n\nPenggunaan: `/model <id>`　Ubah intensitas berpikir: `/effort`\n\n{note}
+3220	Penyedia saat ini (**{provider}**) tidak menyediakan daftar model, sehingga `/model` tidak berlaku.\n> Penyedia native membiarkan Claude menentukan model; untuk menentukannya, ubah `defaultModel` di `ccapp-providers.json`.
+3221	Model `{arg}` tidak ada.\n\nTersedia: {models}\n\n({provider} mungkin melakukan fallback diam-diam saat menerima nama yang tidak dikenal, jadi dicegah di sini agar kamu tidak mengira peralihan berhasil)
+3222	Beralih ke **{model}**{name}\n\n- Jendela konteks: {window}k\n- Modalitas input: {modalities}\n- Level effort: {levels}\n{effortChange}\nBerlaku pada pesan berikutnya{scope}.
+3223	- **Catatan**: Model ini tidak mendukung effort sebelumnya; telah disesuaikan ke `{eff}`\n
+3224	　(default model)
+3225	Intensitas berpikir untuk model saat ini **{model}**: **{effort}**\n\n{lines}\n\nPenggunaan: `/effort <level>`\n\n> Semakin tinggi levelnya, semakin lama model berpikir dan biasanya semakin baik kualitasnya. Latensi karakter pertama yang terukur: `low` ≈ 0.9s, `max` ≈ 2.3s.
+3226	(belum diatur)
+3227	Intensitas berpikir telah diatur ke **{effort}** (model {model}).\n\nBerlaku pada pesan berikutnya{scope}.
+3228	`{arg}` bukan level untuk {model}; telah diatur ke level terdekat, **{alias}**.\n\nModel ini mendukung: {levels}
+3229	`{arg}` bukan level yang valid. **{model}** mendukung: {levels}
+3230	Perintah tidak dikenal /{name}
+3231	pkg: Toolkit belum terinstal sepenuhnya ($PREFIX/.devkit-ok tidak ditemukan)
+3232	pkg: Nama paket aplikasi ini harus tepat 10 karakter agar dapat ditulis ulang dengan panjang yang sama (saat ini {target})
+3233	Penggunaan: pkg <perintah> [argumen]\n  install <paket…>        Instal beserta dependensinya. Paket yang tidak ada dalam daftar putih memerlukan --unverified\n  uninstall <paket…>      Hapus paket yang diinstal dengan pkg (sinonim: remove); dependensi yang tidak lagi diperlukan juga dihapus\n  list                 Tampilkan paket yang diinstal dengan pkg\n  search <kata kunci>      Cari di repositori (nama dan deskripsi)\n  show <paket>            Info paket: versi, ukuran, dependensi, status instalasi, dan penginstalnya\n  files <paket>           Tampilkan file yang disertakan paket yang diinstal dengan pkg\n  update                 Unduh ulang indeks repositori (biasanya disegarkan otomatis sekali sehari)\n  upgrade [paket…]        Tingkatkan paket yang diinstal dengan pkg ke versi baru di repositori\n  restore                Setelah toolkit diperbarui, instal ulang paket yang sebelumnya diinstal dengan pkg\n  verified               Tampilkan paket yang telah diuji di perangkat ini (daftar putih)\nCatatan: Paket berasal dari repositori resmi Termux dan diinstal setelah path-nya disesuaikan dengan aplikasi ini. Paket bawaan toolkit (clang, python, node…)\ntidak ditingkatkan melalui pkg, tetapi diperbarui bersama toolkit.
+3234	pkg:
+3235	{url}: {error}
+3236	pkg lain (pid {pid}) sedang berjalan; coba lagi setelah selesai
+3237	\npkg: Terinterupsi (jalankan lagi perintah yang sama untuk melanjutkan)
+3238	{packages} berada di modul "{module}" pada toolkit
+3239	 dsb.
+3240	\nInstal dulu dari Ekstensi → Modul Toolkit, lalu jalankan pkg install (jangan instal salinan terpisah agar tidak bentrok dengan modul)
+3241	Tanda tangan Release tidak dapat diperoleh
+3242	{path} tidak ada di Release
+3243	Hash yang tercatat di Packages.gz dan Release tidak cocok
+3244	pkg: Gagal menyegarkan repositori {repo} ({error}); untuk sementara gunakan indeks lama
+3245	pkg: Indeks repositori {repo} tidak dapat diperoleh ({error}); repositori ini dilewati untuk saat ini
+3246	{name} memerlukan {op} {version}, sedangkan toolkit memiliki {have} (tunggu pembaruan toolkit)
+3247	{name} tidak ada di repositori{from}
+3248	(diperlukan oleh {from})
+3249	{dependency} (diperlukan oleh {name}) tidak ada di repositori
+3250	{name} memerlukan {dependency} {op} {version}, sedangkan repositori memiliki {have}
+3251	  Unduhan dari {host} bermasalah, beralih ke mirror…
+3252	{name} {version}: File ini sudah tidak ada di repositori (indeks kedaluwarsa)
+3253	{name}: Unduhan gagal atau checksum file tidak cocok
+3254	Bukan deb (arsip ar)
+3255	File deb terpotong
+3256	{name}: data.tar tidak ada dalam deb
+3257	{name}: Gagal mengekstrak paket: {error}
+3258	{path} mengarah ke luar prefiks melalui symlink ({real}); file tidak akan ditulis ke sana
+3259	  ({kind} {name} menghasilkan kode keluar {code}; lanjutkan)
+3260	{name} tidak ada di repositori{near}
+3261	. Yang mirip: {near}
+3262	{name} ditujukan untuk Termux App itu sendiri dan tidak berguna di cccodroid
+3263	{name} sudah tersedia di toolkit ({version}); tidak perlu diinstal
+3264	Versi tidak diketahui
+3265	Catatan menyatakan {name} telah terinstal, tetapi file-nya tidak lengkap; menginstal ulang
+3266	Instalasi {name} sebelumnya belum selesai; lanjutkan instalasi
+3267	{name} {version} sudah terinstal (sebelumnya diinstal sebagai dependensi; kini dicatat sebagai instalasi manual)
+3268	{name} {version} sudah terinstal
+3269	{name} belum diverifikasi di cccodroid. Jika kamu yakin ingin mencobanya, tambahkan --unverified: pkg install --unverified {name}\nTeruji di perangkat ini: {verified}
+3270	Ada masalah dependensi:
+3271	Tidak terinstal (tambahkan --unverified untuk memaksa instalasi dengan risiko sendiri)
+3272	Tidak ada yang perlu diinstal
+3273	Akan menginstal {count} paket: {packages}
+3274	Unduhan sekitar {download}; setelah terinstal menggunakan sekitar {installed}
+3275	Ruang penyimpanan tidak cukup: perlu sekitar {need}, tersisa {free}
+3276	Mengunduh [{current}/{total}] {name} {version} ({size})
+3277	{error}, menyegarkan indeks repositori lalu mencoba lagi…
+3278	Menginstal {name} …
+3279	{files} file{patched}{shared}
+3280	, {n} ditulis ulang
+3281	, {n} sudah ada dan dipertahankan
+3282	Mengonfigurasi {name}
+3283	⚠ {name} terinstal, tetapi "{command}" gagal: {error}
+3284	{name} disertakan dengan toolkit (atau komponen ekstensi) dan tidak dapat dihapus dengan pkg
+3285	{name} belum pernah diinstal dengan pkg
+3286	{name} memerlukan {dependencies}; hapus {name} terlebih dahulu (atau tambahkan --force)
+3287	Tidak ada yang perlu dihapus
+3288	Menghapus: {packages}
+3289	Tidak ada yang perlu diinstal ulang
+3290	Instal ulang setelah pembaruan toolkit: {packages}
+3291	Catatan: Versi toolkit telah berubah dan {packages} yang sebelumnya diinstal dengan pkg sudah tidak ada; jalankan pkg restore untuk menginstalnya kembali
+3292	Catatan: pkg restore sebelumnya belum selesai ({packages}); jalankan pkg restore sekali lagi untuk melanjutkan instalasi
+3293	Apa yang ingin diinstal? pkg install <paket>
+3294	Apa yang ingin dihapus? pkg uninstall <paket>
+3295	Belum ada paket yang diinstal dengan pkg (paket bawaan toolkit tidak dihitung)
+3296	(dependensi)
+3297	 ⚠ Instalasi belum selesai; instal ulang atau hapus
+3298	Apa yang ingin dicari? pkg search <kata kunci>
+3299	[terinstal]
+3300	[toolkit]
+3301	[teruji]
+3302	…Total {total}; hanya 60 pertama yang ditampilkan
+3303	Tidak ditemukan
+3304	{name} tidak ada di repositori
+3305	Paket: {name}
+3306	Versi repositori: {version} ({repo})\nUnduhan: {download}  Terinstal: {installed}\nDeskripsi: {description}\nBeranda: {homepage}\nDependensi: {dependencies}
+3307	Tidak ada
+3308	Status: {state}
+3309	{version} terinstal dengan pkg{dependency}
+3310	(sebagai dependensi)
+3311	Bawaan toolkit {version}
+3312	Belum terinstal
+3313	Teruji di perangkat ini: {verified}\n
+3314	Tidak (instalasi memerlukan --unverified)
+3315	Indeks repositori diperbarui sebagian{failed}{stale}
+3316	, tidak dapat diperoleh: {repos}
+3317	, untuk sementara menggunakan indeks lama: {repos}
+3318	Indeks repositori telah diperbarui
+3319	Semua paket yang diinstal dengan pkg sudah versi terbaru (paket bawaan toolkit diperbarui bersama toolkit)
+3320	Versi baru tersedia: {packages}
+3321	Perintah tidak dikenal {command}

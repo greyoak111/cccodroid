@@ -8,6 +8,7 @@ import path from "node:path";
 import { execFileSync, spawn } from "node:child_process";
 import { CFG } from "../gw/config.mjs";
 import { NEXT } from "../gw/http.mjs";
+import { L as cliL } from "../../android/assets/bin/cli-i18n.mjs";
 
 // CI 的 Linux 没有 /system/bin/sh（#113 同款）
 const SH = fs.existsSync("/system/bin/sh") ? "/system/bin/sh" : "/bin/sh";
@@ -118,10 +119,16 @@ test("pkg 落盘：目录经链接指到前缀外面就不往里放；指回前�
   fs.mkdirSync(path.join(PREFIX, "lib"), { recursive: true }); fs.mkdirSync(outside);
   fs.symlinkSync(outside, path.join(PREFIX, "share"));
   fs.symlinkSync("lib", path.join(PREFIX, "lib64"));
-  const mk = new Function("fs", "path", "PREFIX", src.slice(a, b) + "\nreturn mkdirInPrefix;")(fs, path, PREFIX);
-  assert.throws(() => mk(path.join(PREFIX, "share", "x")), /前缀外面/);
-  mk(path.join(PREFIX, "lib64", "y"));
-  assert.ok(fs.existsSync(path.join(PREFIX, "lib", "y")));
+  const previousLang = process.env.CCAPP_LANG;
+  process.env.CCAPP_LANG = "zh";
+  try {
+    const mk = new Function("fs", "path", "PREFIX", "L", src.slice(a, b) + "\nreturn mkdirInPrefix;")(fs, path, PREFIX, cliL);
+    assert.throws(() => mk(path.join(PREFIX, "share", "x")), /前缀外面/);
+    mk(path.join(PREFIX, "lib64", "y"));
+    assert.ok(fs.existsSync(path.join(PREFIX, "lib", "y")));
+  } finally {
+    if (previousLang === undefined) delete process.env.CCAPP_LANG; else process.env.CCAPP_LANG = previousLang;
+  }
 });
 
 test("自定义组件：解压按实际写入量封顶、只读目录删得掉、命令目录里的 FIFO 不卡死", async () => {
