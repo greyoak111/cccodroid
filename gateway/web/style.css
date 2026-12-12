@@ -3397,6 +3397,32 @@ html[data-motion="on"] .tool.mo-flash::after{content:"";position:absolute;inset:
 .tb-item .tb-nm{flex:1 1 6em;min-width:0;font-size:14px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .tb-item .tb-seg{flex:none;margin-inline-start:auto}
 
+/* ── 侧栏 Web 入口（#277）：列表顺序即侧栏顺序，窄屏整行铺开 ── */
+.side-web-tools{padding-top:0;padding-bottom:0;margin-bottom:0;border-bottom:0}
+#tab-settings .set-cat .srow.wt-row{flex-direction:column;align-items:stretch;flex-wrap:nowrap;gap:8px}
+#tab-settings .set-cat .srow.wt-row>.sc{margin-inline-start:auto;max-width:none}
+.wt-list{margin-top:8px;display:flex;flex-direction:column;border:1px solid var(--line);border-radius:10px;overflow:hidden;background:var(--panel)}
+.wt-list:empty{display:none}
+.wt-item{display:flex;flex-wrap:wrap;align-items:center;gap:8px;padding:7px 8px;border-bottom:1px solid var(--line)}
+.wt-item:last-child{border-bottom:0}
+.wt-ico{flex:none;width:22px;height:22px;display:grid;place-items:center;color:var(--fg2)}
+.wt-ico svg,.wt-actions svg{width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+.wt-meta{flex:1 1 12em;min-width:0}
+.wt-meta b,.wt-meta small{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.wt-meta b{font-size:14px;font-weight:500}
+.wt-meta small{font-size:12px;color:var(--fg3)}
+.wt-actions{display:flex;align-items:center;gap:1px;margin-inline-start:auto}
+.wt-actions .icon-btn{width:32px;height:32px;font-size:17px}
+.wt-empty{margin:0;padding:12px;color:var(--fg3);font-size:13px}
+.wt-form{margin-top:10px;padding:12px;display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:10px;border:1px solid var(--line);border-radius:10px;background:var(--panel)}
+.wt-form label{display:flex;flex-direction:column;gap:5px;min-width:0;font-size:12.5px;color:var(--fg2)}
+.wt-form label:nth-child(2){grid-column:1/-1}
+.wt-form input:not([type="checkbox"]),.wt-form select{width:100%;box-sizing:border-box;font:inherit;font-size:14px;color:var(--fg);background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:7px 9px}
+.wt-form .wt-enable{flex-direction:row;align-items:center;justify-content:flex-end;gap:8px}
+.wt-error{grid-column:1/-1;margin:0;color:var(--err);font-size:13px;white-space:pre-wrap}
+.wt-form-foot{grid-column:1/-1;display:flex;justify-content:flex-end;gap:8px}
+@media(max-width:480px){.wt-form{grid-template-columns:1fr}.wt-form label{grid-column:1/-1}.wt-form .wt-enable{justify-content:flex-start}}
+
 /* ── 强调色色块与消息按钮开关（0.4.20） ── */
 .ac-sw{display:flex;flex-wrap:wrap;gap:7px;justify-content:flex-end;max-width:360px}
 .ac-dot{width:26px;height:26px;border-radius:50%;border:0;padding:0;cursor:pointer;position:relative;flex:none;box-shadow:inset 0 0 0 1px rgba(0,0,0,.12)}

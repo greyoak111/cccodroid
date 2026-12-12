@@ -88,6 +88,15 @@
             android:resizeableActivity="true"
             android:windowSoftInputMode="adjustResize"
             android:configChanges="orientation|keyboardHidden|keyboard|screenSize|screenLayout|smallestScreenSize|uiMode|density|fontScale|navigation" />
+        <!-- 用户自定义 Web 入口：独立进程 + 独立 WebView 数据目录，绝不嵌回主界面 Cookie 分区 -->
+        <activity
+            android:name=".WebToolActivity"
+            android:process=":webtool"
+            android:exported="false"
+            android:launchMode="singleTop"
+            android:resizeableActivity="true"
+            android:windowSoftInputMode="adjustResize"
+            android:configChanges="orientation|keyboardHidden|keyboard|screenSize|screenLayout|smallestScreenSize|uiMode|density|fontScale|navigation" />
         <!-- 任务亲和性置空：别的应用声明同名 taskAffinity 也挤不进我们的任务栈冒充界面（StrandHogg 类，11-03 审查 L-21） -->
         <activity
             android:name=".MainActivity"

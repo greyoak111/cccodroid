@@ -3319,3 +3319,20 @@
 3319	Todos los paquetes instalados con pkg están actualizados (los incluidos en el kit de herramientas se actualizan con él)
 3320	Hay nuevas versiones: {packages}
 3321	Comando desconocido: {command}
+3322	Página web
+3323	Robot
+3324	Gráfico
+3325	Solo se permiten páginas HTTPS o páginas HTTP en 127.0.0.1 / localhost
+3326	Mostrar en la barra lateral
+3327	Aún no hay entradas web. Las que añadas aparecerán debajo de «Nueva conversación» en la barra lateral.
+3328	El nombre es obligatorio y no puede superar los 40 caracteres
+3329	Elige un icono integrado
+3330	Puedes añadir hasta {n} entradas en la barra lateral
+3331	¿Añadir la entrada «{name}» a la barra lateral?\nAbrir: {url}\n\nLa página se ejecuta en un navegador aislado y no hereda las cookies de sesión de cccodroid.
+3332	¿Eliminar la entrada «{name}» de la barra lateral?
+3333	Entradas web
+3334	Entradas web de la barra lateral
+3335	Abre una consola local o una página HTTPS debajo de «Nueva conversación»; el navegador aislado no hereda las cookies de sesión
+3336	Icono
+3337	Añadir entrada
+3338	La versión web no puede aislar las cookies de sesión. Abre esta entrada en la aplicación de Android

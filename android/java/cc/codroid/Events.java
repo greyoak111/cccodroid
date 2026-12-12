@@ -20,11 +20,16 @@ import android.util.Log;
 public class Events extends BroadcastReceiver {
     static final String ACTION_INSTALLED = "cc.codroid.INSTALLED";
     static final String ACTION_PAIR = "cc.codroid.PAIR";
+    static final String ACTION_WEBTOOL = "cc.codroid.WEBTOOL_FOREGROUND";
     static final String KEY_CODE = "code";
 
     @Override public void onReceive(Context c, Intent i) {
         Tr.init(c);
         String a = i.getAction();
+        if (ACTION_WEBTOOL.equals(a)) {
+            MainActivity.webToolHeartbeat(i.getBooleanExtra("on", false));
+            return;
+        }
         if (Notify.ACTION_DENY.equals(a)) {
             // 通知里点「拒绝」：网络请求不能在主线程，挂住广播直到转给网关
             PendingResult pr = goAsync();

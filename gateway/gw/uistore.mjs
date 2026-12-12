@@ -7,9 +7,10 @@ import { CFG, log } from "./config.mjs";
 import { NEXT, readJsonObj, sendJson } from "./http.mjs";
 import { readSmallFile } from "./saferead.mjs";
 import { writeAtomic } from "./statefile.mjs";
+import { normalizeWebTools } from "./webtools.mjs";
 
 const FILE = path.join(CFG.home, "ccapp-ui.json");
-export const UI_KEYS = ["topbar", "navPins", "accent", "msgActs", "extImg", "gcPaper"];
+export const UI_KEYS = ["topbar", "navPins", "accent", "msgActs", "extImg", "gcPaper", "webTools"];
 const MAX = 16 * 1024;
 
 export function readUi() {
@@ -20,7 +21,8 @@ export function patchUi(patch) {
   const cur = readUi();
   for (const [k, v] of Object.entries(patch || {})) {
     if (!UI_KEYS.includes(k)) continue;
-    if (v === null) delete cur[k]; else cur[k] = v;
+    if (v === null) delete cur[k];
+    else cur[k] = k === "webTools" ? normalizeWebTools(v) : v;
   }
   const s = JSON.stringify(cur);
   if (s.length > MAX) throw new Error("too large");

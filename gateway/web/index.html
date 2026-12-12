@@ -112,6 +112,7 @@
     <button id="side-new" class="side-new"><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg><span data-i18n>新对话</span></button>
     <!-- 导航和最近对话合成一段一起滚：平时和分开时一样，放不下时导航跟着往上走（#24） -->
     <div id="side-scroll" class="side-scroll">
+    <nav id="side-web-tools" class="side-nav side-web-tools hidden" aria-label="Web 入口" data-i18n-attr="aria-label"></nav>
     <nav id="side-nav" class="side-nav"></nav>
 
     <!-- 最近的对话：单行条目，按置顶 / 今天 / 昨天 / 更早分组；长按（右键）出菜单。搜索、多选、导入、回收站在「对话」整页 -->
@@ -531,6 +532,21 @@
           <div class="srow">
             <div class="sl"><b data-i18n>侧栏常驻项</b><p data-i18n>其余收在「更多」里</p></div>
             <div class="sc"><button class="btn sm ghost" id="set-navpins" data-i18n>编辑</button></div>
+          </div>
+          <!-- #277 用户级 Web 入口：只存固定字段；添加时前端校验，网关保存与原生导航各自复核 -->
+          <div class="srow wt-row">
+            <div class="sl"><b data-i18n>侧栏 Web 入口</b><p data-i18n>在「新对话」下方打开本机控制台或 HTTPS 页面；独立浏览器不继承会话 Cookie</p>
+              <div id="wt-list" class="wt-list"></div>
+              <form id="wt-form" class="wt-form hidden">
+                <label><span data-i18n>名称</span><input id="wt-name" maxlength="40" required placeholder="GrokBot"></label>
+                <label><span>URL</span><input id="wt-url" type="url" required placeholder="http://127.0.0.1:8790/"></label>
+                <label><span data-i18n>图标</span><select id="wt-icon"><option value="globe" data-i18n>网页</option><option value="bot" data-i18n>机器人</option><option value="terminal" data-i18n>终端</option><option value="chart" data-i18n>图表</option></select></label>
+                <label class="wt-enable"><input id="wt-enabled" type="checkbox" checked><span data-i18n>在侧栏显示</span></label>
+                <p id="wt-error" class="wt-error hidden" role="alert"></p>
+                <div class="wt-form-foot"><button id="wt-save" class="btn sm" type="submit" data-i18n>保存</button><button id="wt-cancel" class="btn sm ghost" type="button" data-i18n>取消</button></div>
+              </form>
+            </div>
+            <div class="sc"><button type="button" id="wt-add" class="btn sm ghost" data-i18n>添加入口</button></div>
           </div>
         </div>
   
