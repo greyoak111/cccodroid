@@ -36,17 +36,27 @@ jobs:
         with:
           node-version: '22'
 
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff   # v5
+        with:
+          go-version: '1.27.5'
+
       # 先出模块划分（冻结这一刻的包记录），整包和各块都按它打 —— 同一个 Release 一定出自同一份快照
       - name: 模块划分
         run: node devkit/devkit.mjs modules --out out
 
+      # Go 使用同一冻结 plan 的 Termux 源码包重建；Ubuntu 只交叉编译回归，Android/arm64 运行测试须在本机另行执行。
+      - name: 重建 Go android/arm64（runtime argv 修正 + loader 回退）
+        run: |
+          node devkit/go-rebuild.mjs --plan out/modules.plan.json --cache cache --out out/go-overlay --compile-only
+          cp out/go-overlay/rebuild-info.json out/go-rebuild-info.json
+
       - name: 构建整包（下载 .deb → 校验 → 等长改前缀 → tar → gzip）
-        run: node devkit/devkit.mjs build --target "$T" --plan out/modules.plan.json --out out --cache cache
+        run: node devkit/devkit.mjs build --target "$T" --plan out/modules.plan.json --out out --cache cache --go-overlay out/go-overlay
 
       # 0.3.9 起的 App 认 modules.json，按块装；旧 App 继续用上面的整包
       - name: 构建各模块（deb 已在缓存里）
         run: |
-          node devkit/devkit.mjs modules --plan out/modules.plan.json --build --target "$T" --out out/modules --cache cache
+          node devkit/devkit.mjs modules --plan out/modules.plan.json --build --target "$T" --out out/modules --cache cache --go-overlay out/go-overlay
           rm out/modules/*.tar
           cp out/modules.plan.json out/modules/
 
@@ -92,11 +102,12 @@ jobs:
           cat > notes.md <<NOTES
           **简体中文** · [English](#english)
 
-          cccodroid 开发工具包（$N 个组件），取自 Termux 官方仓库，仅做等长前缀改写（com.termux → $T）。
+          cccodroid 开发工具包（$N 个组件），取自 Termux 官方仓库；除 Go 按仓库内补丁从对应源码重建外，仅做等长前缀改写（com.termux → $T）。
 
           - 仓库快照：$SNAP
           - \`devkit-$T.tar.gz\` sha256：\`$GZ_SHA\`
           - 每个组件的版本、哈希、构建配方：\`devkit.lock.json\` / \`SBOM.tsv\`
+          - Go 重建的原 deb、补丁与逐文件哈希证明：\`go-rebuild-info.json\`
           - 模块化（cccodroid 0.3.9 起按需装）：\`modules.json\` 列出各模块与 sha256，各块 \`devkit-<模块>-$T.tar.gz\`
 
           **源码**：各组件按其自身许可证分发（含 GPL 等）。构建配方见 [termux-packages](https://github.com/termux/termux-packages)，
@@ -106,16 +117,17 @@ jobs:
 
           ## English
 
-          cccodroid toolchain ($N components) taken from the official Termux repositories, with only a same-length prefix relocation (com.termux → $T).
+          cccodroid toolchain ($N components) taken from the official Termux repositories. Go is rebuilt from the matching sources with the in-repository patch; all other components only receive same-length prefix relocation (com.termux → $T).
 
           - Repository snapshot: $SNAP
           - \`devkit-$T.tar.gz\` sha256: \`$GZ_SHA\`
           - Version, hash and build recipe of every component: \`devkit.lock.json\` / \`SBOM.tsv\`
+          - Go rebuild provenance (original deb, patch and per-file hashes): \`go-rebuild-info.json\`
           - Modular (cccodroid 0.3.9+ installs on demand): \`modules.json\` lists the modules and their sha256; one \`devkit-<module>-$T.tar.gz\` per module
 
           **Source**: each component is distributed under its own license (including GPL). Build recipes are in [termux-packages](https://github.com/termux/termux-packages),
           and each recipe's \`build.sh\` names the upstream source; if you need a copy of the source matching this release, ask in Issues.
           NOTES
           gh release create "$TAG" $PRE --target "$GITHUB_SHA" --title "$TAG" --notes-file notes.md \
-            out/devkit-$T.tar.gz out/devkit.lock.json out/devkit.lock.json.sig out/SBOM.tsv \
+            out/devkit-$T.tar.gz out/devkit.lock.json out/devkit.lock.json.sig out/SBOM.tsv out/go-rebuild-info.json \
             out/modules/*.tar.gz out/modules/module-*.lock.json out/modules/SBOM-*.tsv out/modules/modules.json out/modules/modules.json.sig out/glibc.deb

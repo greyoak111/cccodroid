@@ -7,7 +7,8 @@
 
 | 部分 | 来源 | 处理方式 |
 |---|---|---|
-| 273 个包：clang/lld/cmake/ninja/make、git/ssh、gdb/strace、python、node+npm、JDK 21、aapt2/d8/apksigner、bash/coreutils/grep/sed/awk、rg/fd/bat/delta/helix/yq/jq/sqlite… | [Termux 官方仓库](https://packages.termux.dev)，构建配方开源：[termux-packages](https://github.com/termux/termux-packages) | 构建时下载，校验哈希，**原样**打进 tar，只做前缀改写（见下） |
+| 其余 Termux 包：clang/lld/cmake/ninja/make、git/ssh、gdb/strace、python、node+npm、JDK 21、aapt2/d8/apksigner、bash/coreutils/grep/sed/awk、rg/fd/bat/delta/helix/yq/jq/sqlite… | [Termux 官方仓库](https://packages.termux.dev)，构建配方开源：[termux-packages](https://github.com/termux/termux-packages) | 构建时下载，校验哈希，**原样**打进 tar，只做前缀改写（见下） |
+| Go 语言模块 | 同一次 plan 冻结的 Termux `golang` 包（其中已含 Termux 的 Android 补丁） | 另应用 `go-android-loader.patch`，保留内部链接与 `CGO_ENABLED=0` 支持，修正 runtime 的用户参数并重建全部工具；替换项与原包逐项核哈希，见 `go-rebuild.mjs` / `go-overlay.mjs` |
 | `android.jar`（编译 APK 用的平台存根） | Google 官方 SDK 仓库 `platform-36_r02.zip` | **不入包**，许可协议不允许再分发。由用户在设备上自行下载并同意许可，与 Claude Code 本体同样处理 |
 
 **不再使用的：** C4droid 的 GCC 和原 `dshtc/prefix` 里的那批工具，全部被上表取代。
@@ -21,7 +22,7 @@ Termux 的程序在编译时把前缀 `/data/data/com.termux/` 写死了，ELF �
 /data/data/com.termux/  →  /data/data/li.dsh.dkt/
 ```
 
-RUNPATH、shebang、配置文件路径一次全部改对。**不需要 `LD_LIBRARY_PATH`、不需要包装脚本、不需要二进制补丁。**
+RUNPATH、shebang、配置文件路径一次全部改对。**不需要 `LD_LIBRARY_PATH`、不需要包装脚本。** Go 是唯一重建例外：显式经 `/system/bin/linker64` 启动时，内部链接入口会把 PROGRAM 留成普通参数，因此只在 `android/arm64` 的 `runtime.goargs()` 中对用户可见的 `os.Args` 隐藏 `linker64`，并给原始 `execve` 增加 EACCES loader 回退（Issue #272）。原始 `argc/argv` 仍用于环境变量定位，不改变平台链接策略，`CGO_ENABLED=0` 和内部链接照常可用。
 这一版改写了 1651 个文件里的 4977 处。
 
 > ⚠️ **所以发布版 App 的包名必须是 10 个字符。** 测试用的是 `li.dsh.dkt`。
@@ -76,6 +77,18 @@ node devkit.mjs modules [--out DIR]                      # 出划分 modules.pla
 node devkit.mjs build --target <包名> --plan <plan>       # 按冻结记录打整包（不再拉索引）
 node devkit.mjs modules --plan <plan> --build --target <包名> --out DIR   # 逐块打包，合并出 modules.json
 ```
+
+Go 块要先从同一 plan 重建，再把 overlay 传给所有 `build` / `modules --build` 调用；含 `golang` 而未传 `--go-overlay` 会直接失败。重建沿用原包的内部链接策略，不需要 NDK：
+
+```sh
+node devkit/go-rebuild.mjs --plan out/modules.plan.json --cache cache --out out/go-overlay
+node devkit/devkit.mjs build --target cc.codroid --plan out/modules.plan.json \
+  --out out --cache cache --go-overlay out/go-overlay
+node devkit/devkit.mjs modules --plan out/modules.plan.json --build --target cc.codroid \
+  --out out/modules --cache cache --go-overlay out/go-overlay
+```
+
+format 4 的 `rebuild-info.json` 记录原 deb、补丁、内部链接与 runtime argv 修正标记及每个替换文件的 SHA-256；打包器还会核对目标平台、原文件哈希、工具覆盖完整性、过期补丁和路径越界。重建保持原包默认 `CGO_ENABLED=1`、LDSO 和跨目标编译器表；另用 `CGO_ENABLED=0` 构建真实程序，对照直接启动与显式 `linker64` 启动的参数和环境变量。公开 CI 用 `--compile-only` 交叉编译这些测试，不把无法执行的 Android 测试冒充运行通过。公开 CI 用同一脚本重建，不上传手工预编译的 Go 本体。
 
 - 基础模块（`required`）必装；其余模块只含超出基础的包。被两个以上模块用到、又不小于 `sharedMinMB` 的包自动提成**共享层**（目前是 libllvm），跟着用它的模块自动装卸。更小的共用包各模块各带一份（装到手机上是同一份文件）。
 - 每块一个 `devkit-<id>-<包名>.tar.gz`，带自己的 `MANIFEST`（逐文件 sha256）、`FILES`（全部路径含软链，卸载按它删）、`first-run.sh`；基础块在 `libexec/devkit/`，其余在 `libexec/devkit/modules/<id>/`。
