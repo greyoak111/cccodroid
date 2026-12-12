@@ -98,6 +98,8 @@ public class MainActivity extends Activity {
     static final String ACTION_UPDATE = "cc.codroid.UPDATE";
     /** 设置页「恢复初始设置」：网关只能请求弹框（Priv 的 factory_reset），执行要用户在这里点 */
     static final String ACTION_FACTORY_RESET = "cc.codroid.FACTORY_RESET";
+    /** 整体私有备份也只允许网关请求原生界面；密码与认证不经过 /api/app。 */
+    static final String ACTION_PRIVATE_BACKUP = "cc.codroid.PRIVATE_BACKUP";
     static final String ACTION_SHIZUKU = "cc.codroid.SHIZUKU";
     static final String ACTION_A11Y_OK = "cc.codroid.A11Y_OK";
     static final String ACTION_PRIV_OK = "cc.codroid.PRIV_OK";
@@ -165,8 +167,11 @@ public class MainActivity extends Activity {
     static boolean appForeground() { return visible || BrowserActivity.visible; }
 
     private Env env;
+    private final PrivateBackup.Events backupEvents = value -> toPage("ccapp-backup", value);
     private volatile boolean booted;
     private Intent pending;
+    /** 恢复等待页也会收到正常生命周期回调；收口前不得让 Notify/Consent 等缓存半切换数据。 */
+    private boolean backupRecoveryInFlight, backupRecoveryResumed;
     private final Handler ui = new Handler(Looper.getMainLooper());
     private final Handler cookieUi = new Handler(Looper.getMainLooper());
     private FrameLayout root;
@@ -188,6 +193,14 @@ public class MainActivity extends Activity {
     private BrowserPane pane;
     private volatile boolean paneCanBack;
     private ValueCallback<Uri[]> fileCb;
+    /** 文件选择默认交回网页；只有主框架用口令标出的聊天附件进入原生大文件分流。每次选择器打开时消费一次。 */
+    private final FilePickRoute filePickRoute = new FilePickRoute();
+    static final class FilePickRoute {
+        private boolean chat;
+        synchronized void chat() { chat = true; }
+        synchronized void web() { chat = false; }
+        synchronized boolean consumeWebFile() { boolean web = !chat; chat = false; return web; }
+    }
     /** 每次打开选择器分配一个批次号（BUG-A06）：后台拷贝完成时带回去，
      *  网页据此把迟到的大文件还给当初那次选择器打开的草稿，而不是当前（可能已经换过的）草稿 */
     private static final java.util.concurrent.atomic.AtomicLong PICK_SEQ = new java.util.concurrent.atomic.AtomicLong();
@@ -202,23 +215,55 @@ public class MainActivity extends Activity {
     private ScrollView chooserScroll;
     static final int REQ_DEVKIT = 10;
     static final int REQ_CAMERA = 11;     // 7 网页选文件、8 保存到、9 浏览器窗格选文件、10 首装选工具包
+    static final int REQ_WEB_FILE = 12;
+    static int webFileRequest(boolean webFile) { return webFile ? REQ_WEB_FILE : 7; }
     /** 首装选本地文件时，boot 线程在这等系统文件选择器回来；null = 是更新卡片发起的 */
     private volatile CountDownLatch pickWait;
     private volatile Uri picked;
 
     @Override protected void onCreate(Bundle b) {
+        super.onCreate(b);
+        pending = getIntent();
+        // 有事务要收尾时先画原生等待页，在后台等跨进程锁；不能在 onCreate 主线程无限阻塞。
+        if (PrivateBackup.hasPending(this)) {
+            backupRecoveryInFlight = true;
+            TextView waiting = new TextView(this); waiting.setPadding(48, 96, 48, 48);
+            waiting.setText("cccodroid\n\n正在完成上次数据恢复，请稍候…");
+            setContentView(waiting);
+            new Thread(() -> {
+                boolean r = false; Exception failure = null;
+                try { r = PrivateBackup.recoverAtStartup(this); } catch (Exception e) { failure = e; }
+                final boolean retained = r; final Exception error = failure;
+                ui.post(() -> { if (!isDestroyed()) afterBackupRecovery(retained, error); });
+            }, "backup-startup-recovery").start();
+            return;
+        }
+        try { afterBackupRecovery(PrivateBackup.recoverAtStartup(this), null); }
+        catch (Exception e) { afterBackupRecovery(false, e); }
+    }
+
+    /** 必须在 Tr/uiDark/syncSplash 之前完成恢复：它们会缓存 SharedPreferences，不能让未提交数据回滚后再写回。 */
+    private void afterBackupRecovery(boolean retained, Exception failure) {
+        if (failure != null) {
+            backupRecoveryInFlight = true;   // 错误页也不能在后续 onResume/onStop 里启动数据组件
+            Tr.init(this);
+            android.util.Log.e("cccodroid-backup", "启动时恢复事务回滚失败（" + failure.getClass().getSimpleName() + "）");
+            TextView error = new TextView(this); error.setPadding(48, 96, 48, 48);
+            error.setText(Tr.t("上次私有备份恢复没有完成，自动回滚也失败了。为避免带着半新半旧的数据运行，应用已停止启动。请保留数据并导出诊断信息，不要反复尝试导入。"));
+            setContentView(error); return;
+        }
         Tr.init(this);
+        if (retained) PrivateBackup.retainedWarning(this);
         // 安装页、空白 WebView 都按界面里选的外观（浅 / 深 / 跟随系统）上色，别再"界面浅色、启动页深色"
         setTheme(uiDark() ? android.R.style.Theme_Material_NoActionBar : android.R.style.Theme_Material_Light_NoActionBar);
-        super.onCreate(b);
         // 启动画面结束就直接拿掉，不做淡出：淡出那半秒它压在安装页上，深浅不一致时就是一块颜色不对的区域
         if (Build.VERSION.SDK_INT >= 31) getSplashScreen().setOnExitAnimationListener(v -> v.remove());
         syncSplash();
+        PrivateBackup.events = backupEvents;
         env = new Env(this);
         buildSetupUi(env.devkitReady() && !secondaryUser(this));
         fold = new Fold(this, f -> pushFold());
         fold.start();
-        pending = getIntent();
         java.util.List<String> want = new java.util.ArrayList<>();
         // targetSdk ≥ 30 时这两个存储权限已经不管用（分区存储），改由 askAllFiles 要「所有文件访问」，不挡启动
         if (getApplicationInfo().targetSdkVersion < 30 && checkSelfPermission(Manifest.permission.WRITE_EXTERNAL_STORAGE) != PackageManager.PERMISSION_GRANTED) {
@@ -227,6 +272,11 @@ public class MainActivity extends Activity {
         }
         if (want.isEmpty()) boot();
         else requestPermissions(want.toArray(new String[0]), 1);
+        if (backupRecoveryInFlight) {
+            backupRecoveryInFlight = false;
+            // onCreate 返回后系统不会等恢复线程；若等待页已经 resume，在这里补走正常前台初始化。
+            if (backupRecoveryResumed) { backupRecoveryResumed = false; resumeAfterBackupRecovery(); }
+        }
     }
 
     @Override protected void onDestroy() {
@@ -240,6 +290,7 @@ public class MainActivity extends Activity {
         if (web != null) { try { ((android.view.ViewGroup) web.getParent()).removeView(web); } catch (Exception ignored) {} web.destroy(); web = null; }
         if (Env.onBoot == myOnBoot) Env.onBoot = null;
         if (GatewayService.onSquat == mySquat) GatewayService.onSquat = null;
+        if (PrivateBackup.events == backupEvents) PrivateBackup.events = null;
         super.onDestroy();
     }
     private java.util.function.Consumer<String> myOnBoot;
@@ -397,6 +448,7 @@ public class MainActivity extends Activity {
 
     @Override protected void onNewIntent(Intent i) {
         super.onNewIntent(i);
+        if (backupRecoveryInFlight) { pending = i; return; }   // 保留等待期间最新动作，不能被最初启动 Intent 覆盖
         if (booted || immediateWhileBooting(i == null ? null : i.getAction())) handle(i);
         else pending = i;
     }
@@ -438,7 +490,13 @@ public class MainActivity extends Activity {
         @Override public void run() { FrameRate.apply(MainActivity.this); ui.postDelayed(this, 30000); }
     };
 
-    @Override protected void onResume() { super.onResume(); foregroundOwner = new java.lang.ref.WeakReference<>(this); visible = true; PageConsent.onActivityResume(this); applyLandBars(); Battery.foreground(true); FrameRate.apply(this);
+    @Override protected void onResume() {
+        super.onResume();
+        if (backupRecoveryInFlight) { backupRecoveryResumed = true; return; }
+        resumeAfterBackupRecovery();
+    }
+    private void resumeAfterBackupRecovery() {
+        foregroundOwner = new java.lang.ref.WeakReference<>(this); visible = true; PageConsent.onActivityResume(this); applyLandBars(); Battery.foreground(true); FrameRate.apply(this);
         // 在后台从常驻通知点了「停止」、界面还活着：回来时把网关服务拉起来（审查 #105 06-007）。以前只有 boot 起服务，回来只能对着连不上的页面
         if (booted && !GatewayService.serviceUp()) GatewayService.start(this);
         Consent.runNext(this);   // 上次排着的锁屏签名（界面当时正在关、没问成）
@@ -446,13 +504,17 @@ public class MainActivity extends Activity {
         if (pane != null) pane.resume();
         pushWall();
         getSystemService(android.app.NotificationManager.class).cancel(41);    // Priv.toFront 的「点此回来」
-        Notify.get(this).onForeground(); }                                    // 确认卡就在眼前，通知撤掉
-    @Override protected void onPause() { ui.removeCallbacks(fpsBeat); Battery.foreground(false); super.onPause();
+        Notify.get(this).onForeground();                                       // 确认卡就在眼前，通知撤掉
+    }
+    @Override protected void onPause() {
+        if (backupRecoveryInFlight) { backupRecoveryResumed = false; super.onPause(); return; }
+        ui.removeCallbacks(fpsBeat); Battery.foreground(false); super.onPause();
         if (pane != null) pane.pause();
         // 分屏 / 自由窗口里换个窗口点一下也会走到 onPause，可聊天还看得见：不算到后台，也不补发通知
         // （0.6.10 审计 200-13-07）。真正看不见了由 onStop 收尾。
         if (!isInMultiWindowMode()) { visible = false; Notify.get(this).onBackground(); } }
     @Override protected void onStop() {
+        if (backupRecoveryInFlight) { backupRecoveryResumed = false; super.onStop(); return; }
         PageConsent.onLeaveOrStop(this);
         super.onStop();
         if (foregroundOwner != null && foregroundOwner.get() == this) foregroundOwner = null;
@@ -600,6 +662,8 @@ public class MainActivity extends Activity {
         try { d.show(); } catch (RuntimeException ex) { if (!gone[0]) { gone[0] = true; GUARDED.decrementAndGet(); } android.util.Log.w("cccodroid", "确认框弹不出来", ex); return false; }
         return true;
     }
+
+    boolean guardBackup(android.app.AlertDialog d) { return guard(d, android.content.DialogInterface.BUTTON_POSITIVE); }
 
     /** 预览页想跳到外站：没开「联网」时先问一句，地址原样摆出来给用户看 */
     private void confirmExternal(String url) {
@@ -778,6 +842,7 @@ public class MainActivity extends Activity {
         else if (SplitPairingNotice.ACTION_ACK.equals(a)) SplitPairingNotice.dismiss(this);
         else if (ACTION_SHIZUKU.equals(a)) ShizukuSetup.get(this).activate();
         else if (ACTION_FACTORY_RESET.equals(a)) askFactoryReset();
+        else if (ACTION_PRIVATE_BACKUP.equals(a)) PrivateBackup.request(this, i.getStringExtra("mode"));
         else if (ACTION_A11Y_OK.equals(a)) confirmA11y(i.getStringExtra("mode"), i.getBooleanExtra("on", false), i.getStringExtra("pageVisit"));
         else if (ACTION_CONSENT.equals(a)) Consent.runNext(this);
         else if (ACTION_PRIV_OK.equals(a)) confirmPriv(i.getStringExtra("id"), i.getStringExtra("cmd"), i.getStringExtra("who"), i.getBooleanExtra("trust", false), i.getBooleanExtra("sess", false), i.getStringExtra("kind"), "noask".equals(i.getStringExtra("kind")), "apk".equals(i.getStringExtra("kind")));
@@ -2165,6 +2230,12 @@ public class MainActivity extends Activity {
                 } catch (Exception e) { return false; }
             }
             /** 冻结脱困：WebView 偶发把这个文档的触摸滚动整个吞掉，同站重载不好，跨站跳一次再回来才好。见 bounce() */
+            /** 主框架的网页导入清掉可能未消费的旧聊天标记；旧壳仍用它选择网页直传。 */
+            @android.webkit.JavascriptInterface public void webFile(String k) { if (Env.bridgeOk(k)) filePickRoute.web(); }
+            /** 旧预览脚本的兼容入口：空操作，不能改变新壳的任何后续选择器。 */
+            @android.webkit.JavascriptInterface public void webFilePreview() {}
+            /** 只有能拿到主框架口令的聊天附件能置位；预览 iframe 无法把随后的聊天大文件改走网页直传。 */
+            @android.webkit.JavascriptInterface public void chatFile(String k) { if (Env.bridgeOk(k)) filePickRoute.chat(); }
             /** 更新卡片的「从本地文件安装」：弹系统文件选择器，选好后由 applyLocalDevkitUi 接手 */
             @android.webkit.JavascriptInterface public void pickDevkit(String k) { if (!Env.bridgeOk(k)) return;
                 ui.post(() -> { pickWait = null; try { startActivityForResult(devkitPickIntent(), REQ_DEVKIT); } catch (Exception ignored) {} });
@@ -2245,6 +2316,7 @@ public class MainActivity extends Activity {
         });
         web.setWebChromeClient(new WebChromeClient() {
             @Override public boolean onShowFileChooser(WebView v, ValueCallback<Uri[]> cb, FileChooserParams p) {
+                final boolean webFile = filePickRoute.consumeWebFile();
                 if (fileCb != null) fileCb.onReceiveValue(null);
                 fileCb = cb;
                 // ＋ 面板「拍照」：<input capture> 直接开系统相机，不弹文件选择器
@@ -2262,9 +2334,11 @@ public class MainActivity extends Activity {
                 }
                 long pid = PICK_SEQ.incrementAndGet();
                 pickId = pid;
-                try { startActivityForResult(chooserIntent(p), 7); } catch (Exception e) { fileCb = null; return false; }
-                // 先把这次选择器的批次号交给网页：之后后台拷完的大文件按它归位，不会记到之后打开的选择器上（BUG-A06）
-                toPage("ccapp-attach-pick-start", String.valueOf(pid));
+                try { startActivityForResult(chooserIntent(p), webFileRequest(webFile)); } catch (Exception e) { fileCb = null; return false; }
+                if (!webFile) {
+                    // 先把这次附件选择器的批次号交给网页：之后后台拷完的大文件按它归位，不会记到之后打开的选择器上（BUG-A06）
+                    toPage("ccapp-attach-pick-start", String.valueOf(pid));
+                }
                 return true;
             }
             // 页面里的 alert / confirm / prompt：系统默认的对话框标题是「网址为 http://127.0.0.1 的网页显示」，
@@ -2805,6 +2879,7 @@ public class MainActivity extends Activity {
     }
 
     @Override protected void onActivityResult(int req, int res, Intent data) {
+        if (req == PrivateBackup.REQ_EXPORT || req == PrivateBackup.REQ_IMPORT) { PrivateBackup.onResult(this, req, res, data); return; }
         if (req == 9) { if (pane != null) pane.onResult(res, data); return; }
         if (req == REQ_DEVKIT) {
             Uri u = res == RESULT_OK && data != null ? data.getData() : null;
@@ -2846,6 +2921,18 @@ public class MainActivity extends Activity {
                     if (f.renameTo(out) || copyQuiet(f, out)) toPage("ccapp-attach", out.getPath());
                 });
             }).start();
+            return;
+        }
+        if (req == REQ_WEB_FILE) {
+            // 网页自己的导入：不论大小都交回原来的 input，由现有 fetch → 网关流式接口处理；绝不发 ccapp-attach-*。
+            Uri[] all = chooserResult(this, res, data);
+            ValueCallback<Uri[]> cb = fileCb;
+            fileCb = null;
+            if (cb != null) cb.onReceiveValue(all);
+            else if (all != null) {
+                // 选择期间 Activity 被重建，旧 WebView 的回调已不存在。请求码仍能识别用途，不能退回附件兜底误当聊天附件。
+                android.widget.Toast.makeText(this, Tr.t("界面已重载，请重新选择文件"), android.widget.Toast.LENGTH_LONG).show();
+            }
             return;
         }
         if (req == 7 && fileCb == null) {

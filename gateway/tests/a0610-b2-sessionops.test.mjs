@@ -346,6 +346,35 @@ test("彻底删除各处状态：写盘失败可在同一进程重试，不把�
   for (const d of keep) { assert.equal(fs.existsSync(d), true, d); fs.rmSync(d, { recursive: true, force: true }); }
 });
 
+test("显式彻底删除可处理复制回迁的新 inode；默认清理仍严格", async () => {
+  const replaced = withSide(makeSession()), appended = makeSession(), missingSide = withSide(makeSession());
+  for (const s of [replaced, appended, missingSide]) assert(ops.trashSession(s.sid).ok);
+
+  const main = insideOf(replaced.sid), tmp = main + ".replacement";
+  const oldMain = fs.lstatSync(main, { bigint: true }).ino;
+  fs.copyFileSync(main, tmp);
+  fs.renameSync(tmp, main);             // 内容相同，但换成复制回迁后的新 inode
+  assert.notEqual(fs.lstatSync(main, { bigint: true }).ino, oldMain);
+  const side = path.join(slotOf(replaced.sid), "dir"), sideTmp = side + ".replacement";
+  const oldSide = fs.lstatSync(side, { bigint: true }).ino;
+  fs.cpSync(side, sideTmp, { recursive: true });
+  fs.rmSync(side, { recursive: true });
+  fs.renameSync(sideTmp, side);
+  assert.notEqual(fs.lstatSync(side, { bigint: true }).ino, oldSide);
+  fs.appendFileSync(insideOf(appended.sid), "\n"); // 追加改变 size/mtime，但不改变 inode
+  fs.rmSync(path.join(slotOf(missingSide.sid), "dir"), { recursive: true }); // 已缺附件不该让明确清空永远卡住
+
+  const before = readJson(metaOf(replaced.sid));
+  await assert.rejects(ops.purgeTrash([replaced.sid]), /Trash files changed/);
+  assert.equal(readJson(metaOf(replaced.sid)).tx.file, before.tx.file, "默认内部路径不得重基线");
+  assert(fs.existsSync(slotOf(replaced.sid)));
+
+  const r = await request(routeSessions, "POST", "/api/trash/purge", { ids: [replaced.sid, appended.sid, missingSide.sid] });
+  assert.equal(r.code, 200, JSON.stringify(r));
+  assert.equal(r.purged, 3);
+  for (const s of [replaced, appended, missingSide]) assert(!fs.existsSync(slotOf(s.sid)));
+});
+
 test("已经删掉正文但还未收口的条目仍可重试，不用等满 30 天", async (t) => {
   const pending = makeSession(), other = makeSession();
   assert(ops.trashSession(pending.sid).ok);
@@ -427,6 +456,56 @@ test("同号槽位不能覆盖；旧版槽位彻底删除不碰同号活副本�
   assert.equal(fs.readFileSync(path.join(hist, "new"), "utf8"), "新检查点");
   assert.equal(archiveDb().sessions[s.sid].title, "新档案");
   assert.equal(readJson(PATHS.names)[s.sid], "新标题");
+});
+
+test("purging 重试：目录根没变也不能带走后来写入的检查点", async (t) => {
+  const s = makeSession();
+  const hist = path.join(CFG.home, ".claude", "file-history", s.sid);
+  fs.mkdirSync(hist, { recursive: true });
+  fs.writeFileSync(path.join(hist, "old.json"), "旧检查点");
+  assert(ops.trashSession(s.sid).ok);
+  const rootIno = fs.lstatSync(hist, { bigint: true }).ino;
+  const rm = fs.rmSync;
+  let fail = true;
+  t.mock.method(fs, "rmSync", (f, o) => { if (f === hist && fail) throw diskError(); return rm(f, o); });
+  await assert.rejects(ops.purgeTrash([s.sid]), /磁盘 I\/O/);
+  assert.equal(readJson(metaOf(s.sid)).tx.phase, "purging");
+  fail = false;
+  const fresh = path.join(hist, "nested", "new.json");
+  fs.mkdirSync(path.dirname(fresh), { recursive: true });
+  fs.writeFileSync(fresh, "后来写入的新检查点");
+  assert.equal(fs.lstatSync(hist, { bigint: true }).ino, rootIno, "夹具必须保持目录根身份不变");
+  await ops.expireTrash();
+  assert.equal(fs.existsSync(fresh), true, "重试递归删除吞掉了事务落盘后的新数据");
+  assert.equal(fs.readFileSync(fresh, "utf8"), "后来写入的新检查点");
+});
+
+test("撤销删消息：等长、同 mtime 的原子替换也不能被旧备份覆盖", () => {
+  const s = makeSession();
+  const del = ops.deleteMessage(s.sid, s.q, 0, "user");
+  assert.equal(del.ok, true);
+  const before = fs.statSync(s.file), beforeNs = fs.statSync(s.file, { bigint: true }).mtimeNs;
+  const oldIno = fs.lstatSync(s.file, { bigint: true }).ino;
+  const current = fs.readFileSync(s.file, "utf8");
+  const replacement = current.replace("回答", "新答");
+  assert.equal(Buffer.byteLength(replacement), Buffer.byteLength(current), "夹具必须等长");
+  const tmp = s.file + ".atomic-replacement";
+  fs.writeFileSync(tmp, replacement);
+  // 生产守卫比较 mtimeNs。mtimeMs / 1000 再交给 utimes 会经过两次浮点舍入，Linux CI 上可能差几百纳秒；
+  // 用 @秒.九位纳秒精确落盘，不能把生产断言放宽成容差。
+  const sec = beforeNs / 1000000000n, ns = String(beforeNs % 1000000000n).padStart(9, "0");
+  const touch = spawnSync("touch", ["-m", "-d", `@${sec}.${ns}`, tmp], { encoding: "utf8" });
+  assert.equal(touch.status, 0, `夹具必须精确设置 mtimeNs：${touch.error || touch.stderr}`);
+  fs.renameSync(tmp, s.file);
+  const after = fs.statSync(s.file);
+  assert.equal(after.size, before.size);
+  assert.equal(after.mtimeMs, before.mtimeMs, "夹具必须保持 mtime");
+  assert.equal(fs.statSync(s.file, { bigint: true }).mtimeNs, beforeNs, "夹具必须保持纳秒 mtime");
+  assert.notEqual(fs.lstatSync(s.file, { bigint: true }).ino, oldIno);
+  const undo = ops.undoDelete(s.sid, del.undo);
+  assert.equal(fs.readFileSync(s.file, "utf8"), replacement, "旧备份覆盖了原子替换后的新正文");
+  assert.equal(undo.ok, false);
+  assert.equal(undo.status, 409);
 });
 
 // ── 导出 / 导入 / 分叉 ──

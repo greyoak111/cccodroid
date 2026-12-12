@@ -40,6 +40,14 @@ test("HEAD 静态资源：与 GET 同头、不带正文；回收站清理登记�
   assert.equal(h.headers.get("content-type"), g.headers.get("content-type"), "头和 GET 一样");
   assert.equal(await h.text(), "", "HEAD 不带正文");
 
+  // 协议相对目标必须原样送到网关：new URL('//host', base) 会换掉 authority，不能当本站首页。
+  const wire = await new Promise((resolve, reject) => {
+    const s = net.connect(port, "127.0.0.1"); let raw = "";
+    s.on("connect", () => s.end(`GET //example.invalid/ HTTP/1.1\r\nHost: 127.0.0.1:${port}\r\nConnection: close\r\n\r\n`));
+    s.on("data", (d) => { raw += d; }); s.on("end", () => resolve(raw)); s.on("error", reject);
+  });
+  assert.match(wire, /^HTTP\/1\.1 400 /, "协议相对 //host 应直接 400，不得改写到本站路由");
+
   // 让它走正常退出（SIGTERM），预载的 exit 钩子把定时器 ref 状态写下来
   await new Promise((res) => { const t = setTimeout(res, 15000); child.on("exit", () => { clearTimeout(t); res(); }); child.kill("SIGTERM"); });
   const lines = fs.readFileSync(probe, "utf8");

@@ -240,6 +240,19 @@ SWALLOW_HOOKS.push((sid, msg, kind) => {
     runEmit(run, { type: "note", key: "sfx-swallow", text: tz("上游在回答结尾报了错（{msg}），已按说完处理；如果回答不完整，发一句「继续」", { msg }) });
 });
 
+function bindRunSession(run) {
+  if (!run.sessionId) return;
+  RUN_SESSIONS.set(run.id, run.sessionId);
+  // follow 链沿用第一条的 n:<root>。首条没建会话、后续轮次才拿到 sid 时，也必须回填根，
+  // 否则根失效后 n:<root> 与 s:<sid> 会漏看彼此的占用，停止和撤销中间项也会失去会话归属。
+  if (run.lane?.startsWith("n:")) {
+    const root = run.lane.slice(2);
+    // 既有根也刷新到新近一端；否则满 500 时循环淘汰可能立刻删掉当前车道根。
+    RUN_SESSIONS.delete(root);
+    RUN_SESSIONS.set(root, run.sessionId);
+  }
+}
+
 export async function startRun(item) {
   const { sid0, pdef0, P } = pickProvider(item);
   const KEY = keyOf(P);
@@ -273,7 +286,7 @@ export async function startRun(item) {
   // 在被中断的那个会话里又跑起来了（点了「继续」或者直接接着聊）：等这一轮真答出来再撤中断提示。
   // 以前一开跑就撤，「继续」起不来、空完成时卡片已经没了，用户不知道没跑（0.6.9 审计 195-R.1）。跑着时界面本来就不显示这张卡
   run.intrPending = !!run.sessionId && INTERRUPTED.some((e) => e.sessionId === run.sessionId);
-  if (run.sessionId) { RUN_SESSIONS.set(run.id, run.sessionId); idleDisarm(run.sessionId); }
+  if (run.sessionId) { bindRunSession(run); idleDisarm(run.sessionId); }
   if (run.sessionId) markIncomplete(run.sessionId, run.id);   // 这一轮开跑：先记上，拿到结果再清（FIND-040）
   const emit = (ev) => runEmit(run, ev);
   emit({ type: "run_start", text: run.text, sessionId: run.sessionId, follow: run.follow, cid: run.cid, startedAt: run.startedAt, ...(run.auto ? { auto: run.auto } : {}) });
@@ -609,7 +622,7 @@ export async function startRun(item) {
   run.childStart = procStart(child.pid) ?? nowTicks();
   // 核过之后、真正执行之前程序被换掉了（含双跳 TOCTOU）：这一轮停掉（DeepSeek 复核建议 2）
   checkSpawnedSeal(wrapped ? run.claudePid : child.pid);
-  if (item.timeoutMs > 0) run.limitTimer = setTimeout(() => { run.timedOut = true; log(`${runTag(run)} ⏱ 超过时长上限 ${Math.round(item.timeoutMs / 60000)} 分钟，停止`); abortRun(run); }, item.timeoutMs);
+  if (item.timeoutMs > 0) run.limitTimer = setTimeout(() => { run.timedOut = true; log(`${runTag(run)} ⏱ 超过时长上限 ${Math.round(item.timeoutMs / 60000)} 分钟，停止`); abortRun(run, { keepQueue: true }); }, item.timeoutMs);
   child.stdin.on("error", () => {});
   const writeUser = (content) => child.stdin.write(JSON.stringify({ type: "user", message: { role: "user", content } }) + "\n");
   // 该建档时，提醒作为本轮消息的第二段跟进去：读用户消息的地方只认第一段、或跳过 <…> 开头的段，历史 / 搜索 / 分叉比对都看不见它。斜杠命令不带（包成两段 claude 就不认它是命令了）
@@ -774,10 +787,14 @@ export async function startRun(item) {
     if (!writeCtl({ type: "control_response", response: { subtype: "success", request_id: id, response: resp } })) return false;
     run.perms.delete(id);
     armIdleClose();
-    // 「拒绝并停止」也是停止：这一轮后面排着的别自动发（审查 #49 P2-3）
-    if (resp.interrupt) holdLane(run);
+    // 「拒绝并停止」必须留下中止身份，但不能在 interrupt 写入后立刻硬杀：CLI 还要按协议收尾。
     // 超时没答的和用户点了拒绝要分得开：界面上不能把「没人答」说成用户拒绝（FIND-043）
     const expired = !!a.expired;
+    if (resp.interrupt) {
+      run.stopRequested = true;   // 不提前置 aborted：onControl 还要收 CLI 在 interrupt 后的收尾事件
+      if (!expired) run.userStopped = true;
+      holdLane(run);
+    }
     log(`${resp.behavior === "allow" ? "✓ 允许" : expired ? "⌛ 超时未答，按拒绝处理" : "✗ 拒绝"} ${p.tool}${a.always && resp.updatedPermissions ? "（始终）" : ""}${a.interrupt ? "（并停止）" : ""}`);
     emit({ type: "perm_resolved", id, behavior: resp.behavior, always: !!resp.updatedPermissions, interrupt: !!a.interrupt, ...(expired ? { expired: true } : {}) });
     // 批准时顺带切模式，规则见 config.mjs permModeAction；"run" 只把这一轮从计划模式带回原模式，全局设置不动（项目默认可能和全局不同）
@@ -890,9 +907,9 @@ export async function startRun(item) {
     run.usageModel = init.model || run.usageModel;
     // 新会话的 run_start 发出时还没有会话号：回填进日志，别的视图切过来、整轮重放时才认得出这是它的
     for (const e of run.log || []) if (e.type === "run_start" && !e.sessionId) e.sessionId = run.sessionId;
-    RUN_SESSIONS.set(run.id, run.sessionId);
+    bindRunSession(run);
     if (run.privTok && !PRIV_TOK.has(run.sessionId)) PRIV_TOK.set(run.sessionId, run.privTok);   // 新会话：有了会话号才挂上
-    if (RUN_SESSIONS.size > 500) RUN_SESSIONS.delete(RUN_SESSIONS.keys().next().value);
+    while (RUN_SESSIONS.size > 500) RUN_SESSIONS.delete(RUN_SESSIONS.keys().next().value);
     rememberSession(run.sessionId);
     if (item.pin) setSessModel(run.sessionId, item.pin, item.projectId);   // 新会话首条带来的选择：有了会话号就记上
     if (item.mergeFrom && !item.sessionId) { recordExtra(run.sessionId, item.mergeFrom); item.mergeFrom = null; }   // 汇合：当场记来源（事后推断不出来）
@@ -967,7 +984,7 @@ export async function startRun(item) {
       // 本来就要收尾的（没有插话、没有后台任务）让它正常结束，留下回复；还要接着干的当场停
       if (run.pendingInject.length || run.bgTasks) {
         log(`${runTag(run)} 💸 花费 $${run.costSeen.toFixed(4)} 超过单次上限 $${item.limitCost}，停止`);
-        abortRun(run);
+        abortRun(run, { keepQueue: true });   // 定时任务的费用上限是系统中止，不挂起同车道用户消息
         return;
       }
     }
@@ -1202,9 +1219,13 @@ export async function startRun(item) {
   // 收尾时把没送达的插话/斜杠命令退回队列。抽成函数，强制收尾路径（queue.abortRun）也要用，
   // 否则 5 秒兜底直接 endRun 会把已经写进 stdin 的消息静默丢掉（审查 11-05）
   const requeuePending = () => {
+    // 调用方明确要求清空时，未送达输入也一并丢弃，不能在收尾时悄悄加回来。
+    if (run.dropQueue) { run.pendingInject = []; run.slashFlight = []; return; }
     if (run.pendingInject.length) {
       log(`插话 ${run.pendingInject.length} 条没来得及送达，退回队首`);
-      QUEUE.unshift(...run.pendingInject.map((it) => ({ ...it, injected: false, held: !!((run.aborted && !run.retired) || run.laneHeld) })));
+      // 用户点停止才挂起退回的插话；定时任务的时长 / 费用上限只停当前轮，用户的下一条照常可跑。
+      // 若此前已经 holdLane，则 laneHeld 仍优先，后到的系统限额不能把用户主动停止解除掉。
+      QUEUE.unshift(...run.pendingInject.map((it) => ({ ...it, injected: false, held: !!(((run.aborted && !run.retired) && !run.keepQueue) || run.laneHeld) })));
       run.pendingInject = [];
     }
     // 没办完的斜杠命令也退回（复核 v067b-2）。可能已经办了一半（比如压缩完了没等到 result）：一律挂起，等用户点 ⚡ 再发
@@ -1231,6 +1252,7 @@ export async function startRun(item) {
     const ms = Date.now() - t0;
     // 定时任务已经花掉的（崩了、没出 result 也一样）：按 0 记会让它当作没花钱再重试（DeepSeek 复核 #1）
     const spent = () => (run.sched && run.costSeen ? { costRaw: run.costSeen } : {});
+    if (run.stopRequested) run.aborted = true;
     if (run.aborted) {
       log(`${runTag(run)} ⏹ 已中断 (${ms}ms)`);
       return endRun(run, { durationMs: ms, ...(run.retired ? { retired: true } : {}), ...(run.outTok ? { usage: { output_tokens: run.outTok } } : {}), ...(run.sched && run.costSeen ? { costRaw: run.costSeen } : {}) });
@@ -1345,7 +1367,7 @@ export async function routeRun(req, res, u, p) {
     const r = setPermMode(String(b.mode || ""));
     if (!r) return sendJson(res, 400, { error: "bad mode" });
     // mode 是实际生效的（安全模式下可能被退回 default），wanted 是用户选的；saved=false 时这次切换重启后会丢（195-A.6）
-    return sendJson(res, 200, { ok: true, mode: r.mode, wanted: SETTINGS.permissionMode, saved: r.saved, live: RUNS.size > 0 });
+    return sendJson(res, 200, { ok: true, mode: r.mode, wanted: SETTINGS.permissionMode, saved: r.saved, runModes: r.runModes, live: RUNS.size > 0 });
   }
   if (req.method === "POST" && p === "/api/task/stop") {
     const b = await readJsonObj(req, res);
@@ -1366,7 +1388,7 @@ export async function routeRun(req, res, u, p) {
     if (!b) return;
     if (b.clearQueue) QUEUE.length = 0;
     // 带 id 只停那一轮；不带 id（旧前端）停掉全部
-    const stop = (run) => abortRun(run, { userStopped: true });
+    const stop = (run) => { if (run && b.clearQueue) run.dropQueue = true; return abortRun(run, { userStopped: true }); };
     const killed = b.id ? stop(RUNS.get(String(b.id))) : runList().map(stop).some(Boolean);
     if (b.clearQueue) publishState();
     return sendJson(res, 200, { ok: true, killed });

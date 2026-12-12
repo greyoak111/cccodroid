@@ -600,9 +600,12 @@
       // 网关回的是实际生效的 mode（安全模式下会自动退回 default）和用户选的 wanted（0.6.9 审计 195-A.6 / P1-12）
       const eff = r.mode || r.wanted || mode;
       state.settings.permissionMode = r.wanted || r.mode || mode;   // 全局设置记用户选的；chip / 下拉显示实际生效的
-      setPermChip(eff);
+      const runModes = r.runModes && typeof r.runModes === "object" && !Array.isArray(r.runModes) ? r.runModes : null;
+      if (runModes) for (const x of srv.runs) if (x && Object.hasOwn(runModes, x.id) && typeof runModes[x.id] === "string" && runModes[x.id]) x.permMode = runModes[x.id];
+      // POST 与 perm_mode 事件同口径：正看的轮次显示自己的实际模式；旧回包没有 runModes 时不碰各轮快照。
+      const mapped = srv.run && runModes && Object.hasOwn(runModes, srv.run.id) ? runModes[srv.run.id] : null;
+      setPermChip(srv.run ? (typeof mapped === "string" && mapped ? mapped : srv.run.permMode) : eff);
       $("set-perm").value = eff;
-      for (const x of srv.runs) if (x.permMode) x.permMode = eff;   // 同 perm_mode 事件：等着的计划卡跟着重排（#175-2）
       refreshPlanActs();
       if (eff !== mode) toast(t("安全模式下不问人的几档不生效，现在是「逐项确认」"));
       else if (r.saved === false) toast(t("设置没保存上，重启后会回到原来的权限模式"), true);
@@ -641,6 +644,18 @@
     msgEl.appendChild(acts);
   }
 
+  // 实时气泡起初没有 uuid。只要还有在跑 / 失败 / 被停的轮次，DOM 里的 after 就不能证明它对应记录里的第几条同文消息。
+  // 有 uuid 的历史消息不受影响；无 uuid 且全部落盘时仍保留原来的即时操作。
+  function liveTurnUnsure(msgEl) {
+    if (msgEl?.dataset.uuid) return false;
+    return [...chatEl.querySelectorAll(".msg")].some((m) => m.dataset.run && m.dataset.done !== "ok");
+  }
+  function liveTurnUnsureToast(msgEl) {
+    if (!liveTurnUnsure(msgEl)) return false;
+    toast(t("有消息还没存进会话记录，请重新打开会话后再操作"), true);
+    return true;
+  }
+
   // 删一条消息：提问只删这一条；回复删整条（连同它的工具调用和结果）。改的是会话记录本身，Claude 下一轮就看不到了。
   // 删完直接从界面上拿掉（不重载，滚动位置不跳）；提示条上能撤销最近一次
   async function deleteMsg(msgEl, which) {
@@ -654,7 +669,9 @@
     let turn = which === "user" ? msgEl : null;
     if (!turn) for (const u of users) if (u.compareDocumentPosition(msgEl) & Node.DOCUMENT_POSITION_FOLLOWING) turn = u;
     const after = users.length - 1 - users.indexOf(turn);
-    if (!turn) return toast(t("这条回复前面没有你的消息，没法单独删"), true);
+    const replyUuid = which === "user" ? "" : (msgEl.querySelector("[data-uuid]")?.dataset.uuid || msgEl.dataset.uuid || "");
+    if (!turn && (which === "user" || !replyUuid)) return toast(t("这条回复前面没有你的消息，没法单独删"), true);
+    if (turn && liveTurnUnsureToast(turn)) return;
     // 记录是原地重写的，删点之后的字节偏移都会挪：把手里的游标交给网关一起换算（#153-1）
     const pages = [...histPages()], gen = view.gen;
     const offs = [view.next, view.cursor, ...pages.flatMap((p) => [p.dataset.from, p.dataset.to])].filter((x) => x != null && x !== "").map(Number);
@@ -664,8 +681,8 @@
       const r = await api("/api/session/" + encodeURIComponent(sid) + "/delmsg", {
         method: "POST", headers: { "content-type": "application/json" },
         // 回复自己的 uuid 一起带上：网关核对它确实在要删的那一轮里，对不上就拒绝，绝不删错
-        body: JSON.stringify({ userText: userTextOf.get(turn), after, which, uuid: turn.dataset.uuid || "",
-          replyUuid: which === "user" ? "" : (msgEl.querySelector("[data-uuid]")?.dataset.uuid || ""), offs }),
+        body: JSON.stringify(turn ? { userText: userTextOf.get(turn), after, which, uuid: turn.dataset.uuid || "", replyUuid, offs }
+          : { userText: "", after: 0, which, uuid: "", replyUuid, offs }),
       });
       // 回执到时已经切走（或重连重画过）：眼前的节点不是那个会话的，什么都别改，只说删好了（#174-3）
       const here = gen === view.gen;
@@ -707,11 +724,16 @@
     for (const u of users) {
       if (u.compareDocumentPosition(msgEl) & Node.DOCUMENT_POSITION_FOLLOWING) prev = u; else after++;
     }
-    if (!prev) return toast(t("这条回复前面没有你的消息，没法从这里分叉"), true);
+    // 只加载了最近一页时，前面的提问不在 DOM：把回复自己的 uuid 交给网关精确认轮；两边都没有才没法定位
+    const replyUuid = msgEl.querySelector("[data-uuid]")?.dataset.uuid || msgEl.dataset.uuid || "";
+    if (!prev && !replyUuid) return toast(t("这条回复前面没有你的消息，没法从这里分叉"), true);
+    if (prev && liveTurnUnsureToast(prev)) return;
     try {
       const r = await api("/api/session/" + encodeURIComponent(sid) + "/fork", {
         method: "POST", headers: { "content-type": "application/json" },
-        body: JSON.stringify({ userText: userTextOf.get(prev), after, uuid: prev.dataset.uuid || "" }),
+        body: JSON.stringify(prev
+          ? { userText: userTextOf.get(prev), after, uuid: prev.dataset.uuid || "" }
+          : { userText: "", after: 0, uuid: "", replyUuid }),
       });
       loadSessions();
       // 等回执的工夫切到了别的会话：别把人从那边拉走，给个入口（#174-4）。按会话号认：重连也会让 gen 变
@@ -730,6 +752,7 @@
     const users = [...chatEl.querySelectorAll(".msg.user")].filter((u) => userTextOf.has(u));
     const idx = users.indexOf(msgEl);
     if (idx < 0) return;
+    if (liveTurnUnsureToast(msgEl)) return;
     const userText = userTextOf.get(msgEl), after = users.length - 1 - idx;
     const post = (extra) => api("/api/session/" + encodeURIComponent(sid) + "/rewind", {
       method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ userText, after, uuid: msgEl.dataset.uuid || "", ...extra }),
@@ -887,6 +910,11 @@
     // 正在攒的步骤组（工具 + 中间的思考）；一出正文就收口
     const inGroup = () => last && last.kind === "tgroup";
     const groupThink = () => { const b = ThinkBlock(last.body); last.addThink(b); return b; };
+    // 思考接到哪里：紧挨着的上一块如果也是思考就并进去，不另起一张卡。
+    // 以前整段思考（thinking 事件）走的是 push(ThinkBlock())，每次都新建；逐字增量（thinking_delta）才会复用。
+    // 桥不吐增量时整段都走 thinking，于是「思考→工具→思考→思考→思考」这种节奏在屏幕上变成一排孤立的
+    // 「思考过程」卡片（群友截图：一轮里 9 张，中间没有一句正文，看着像卡死）。
+    // 两个入口走同一条路：能并就并，实在没得并才新建。
     const thinkB = () => {
       if (inGroup()) { const li = last.lastInner; return li && li.kind === "think" ? li : groupThink(); }
       return last && last.kind === "think" ? last : push(ThinkBlock(bubble));
@@ -899,7 +927,8 @@
       delta(t) { textB().append(t); },
       text(t, uuid) { const b = push(TextBlock(bubble, live)); b.set(t); if (uuid) b.el.dataset.uuid = uuid; },
       thinkDelta(t) { thinkB().append(t); },
-      thinking(t) { (inGroup() ? groupThink() : push(ThinkBlock(bubble))).set(t); },
+      // 整段思考（桥不给增量时）：和增量走同一条路，能并进上一块就并；段间留空行，别把首尾文字粘掉
+      thinking(t) { thinkB().append(t, true); },
       /** 流断了重来：删掉上一次请求逐字推出、却没进对话的半截（正文在最后一块，思考在它前面或步骤组里） */
       discard(nText, nThink) {
         const dropTop = (b, n) => { if (b.drop(n) > 0) return; b.remove(); blocks.splice(blocks.indexOf(b), 1); last = blocks[blocks.length - 1] || null; };

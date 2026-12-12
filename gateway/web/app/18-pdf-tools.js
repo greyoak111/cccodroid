@@ -101,7 +101,7 @@
       <div class="field"><label for="pdf-operation">${esc(t("操作"))}</label><select id="pdf-operation" name="operation">${options(PT_OPS())}</select></div>
       <div class="pdf-requirements tiny" role="status"></div><div class="row-actions"><button type="button" class="btn ghost sm" data-pdf="components" hidden>${esc(t("打开可选组件"))}</button><button type="button" class="btn ghost sm" data-pdf="reprobe" hidden>${esc(t("重试"))}</button></div>
       <div class="row-actions"><button type="button" class="btn ghost sm" data-pdf="files">${esc(t("从文件面板添加"))}</button><button type="button" class="btn ghost sm" data-pdf="choose">${esc(t("选择 PDF…"))}</button><button type="button" class="btn ghost sm" data-pdf="clear">${esc(t("清空"))}</button></div>
-      <input type="file" accept="application/pdf,.pdf" multiple hidden id="pdf-pick"><ol class="pdf-inputs"></ol>
+      <input type="file" accept="application/pdf,.pdf" multiple hidden id="pdf-pick" data-web-file><ol class="pdf-inputs"></ol>
       <p class="tiny">${esc(t("一次最多合并 20 份 PDF，其他操作只选一份。"))}</p>
       <div class="field" data-options="extract split rotate images"><label for="pdf-pages">${esc(t("页码"))}</label><input id="pdf-pages" name="pages" type="text" inputmode="text" placeholder="1-3,5" aria-describedby="pdf-pages-help"><span id="pdf-pages-help" class="tiny">${esc(t("页码格式：1-3,5；留空选择全部。"))}</span></div>
       <div class="field" data-options="rotate"><label for="pdf-angle">${esc(t("旋转角度"))}</label><select id="pdf-angle" name="angle"><option value="90">90°</option><option value="180">180°</option><option value="270">270°</option></select></div>

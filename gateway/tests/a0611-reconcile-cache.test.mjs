@@ -9,9 +9,9 @@ import path from "node:path";
 const STATE = path.join(CFG.home, ".cache", "cccodroid", "reconcile.json");
 fs.mkdirSync(path.dirname(STATE), { recursive: true });
 fs.writeFileSync(STATE, JSON.stringify({ at: 1, ms: 1, findings: [
-  { key: "comp-files:a", level: "error", k: "坏了", v: null, fix: "", act: { t: "comp", id: "a" } },
-  { key: "comp-files:b", level: "error", k: "坏了", v: null, fix: "", act: { t: "comp", id: "../../x" } },
-  { key: "z", level: "error", k: "坏了", v: null, fix: "", act: { t: "sh", id: "a" } },
+  { key: "comp-files:a", level: "error", k: "坏了", v: null, fix: "", samples: { bad: true }, act: { t: "comp", id: "a" } },
+  { key: "comp-files:b", level: "error", k: "坏了", v: null, fix: "", samples: ["shown", 42], act: { t: "comp", id: "../../x" } },
+  { key: "z", level: "error", k: "坏了", v: null, fix: "", samples: "bad", act: { t: "sh", id: "a" } },
 ] }));
 const { fixPlan } = await import("../gw/reconcile.mjs");
 
@@ -24,4 +24,16 @@ test("带动作的缓存能读回；形状不对的动作丢掉、条目留着",
   });
   assert.deepEqual(body.findings.map((f) => [f.key, f.act]), [["comp-files:a", "comp"], ["comp-files:b", ""], ["z", ""]]);
   assert.equal(typeof fixPlan, "function");
+});
+
+test("缓存 samples 不是数组也能输出 selftest，只保留字符串样本", { skip: !PREFIX && "没有工具包前缀：对账不跑" }, async () => {
+  const { routeReconcile } = await import("../gw/reconcile.mjs");
+  const text = await new Promise((done, reject) => {
+    const req = { method: "GET", headers: {} };
+    const res = { req, writeHead() {}, end(b) { done(String(b)); } };
+    routeReconcile(req, res, new URL("http://x/api/reconcile?format=selftest"), "/api/reconcile").catch(reject);
+  });
+  assert.match(text, /shown/);
+  assert.doesNotMatch(text, /TypeError|\[object Object\]/);
+  assert.equal((text.match(/：/g) || []).length, 1, "只有一条含有效样本的 finding 带样本后缀");
 });

@@ -59,7 +59,7 @@ test("A4 195-K.4：新建项目指令没写进去要提示", () => {
 });
 
 test("A4 195-N.1：改 / 删项目失败显示网关回的 message，不当成功", () => {
-  assert.ok(src14.includes("catch (err) { e.target.value = p[k] || \"\"; toast(err.message, true); }"), "PATCH 失败显示 message 并回退下拉");
+  assert.ok(src14.includes('if (seq === w.seq) { target.value = p[k] || ""; toast(err.message, true); }'), "最新 PATCH 失败显示 message 并回退下拉；旧失败不覆盖新选择");
 });
 
 test("A6 195-G.3：顶栏登录态用 /api/status 的 auth，退出后立即刷新", () => {

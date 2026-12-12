@@ -62,6 +62,8 @@ export const tokenOk = (t) => same(t, TOKEN);
 // 一并签进去的还有：这次启动的编号 BOOT（随机数表在内存里，重启就清空；崩溃空档里被冒牌的截走的签名到了重启后的网关不认）、
 // 连接进的监听地址（App 只连 127.0.0.2，冒牌的占住它再转发到 127.0.0.1 就对不上）、方法、请求体的 sha256（X-CC-Body，读体时核，见 http.mjs）
 const SIG_SEEN = new Map();
+const SIG_SEEN_MAX = 2000;
+const SIG_SEEN_TTL = 120e3;
 export const EMPTY_SHA = crypto.createHash("sha256").update("").digest("hex");
 export function sigOk(v, pathAndQuery, { method = "GET", local = UI_HOST, body = EMPTY_SHA } = {}) {
   const m = /^(\d{10,16})\.([0-9a-f]{32})\.([0-9a-f]{64})$/.exec(String(v || ""));
@@ -70,8 +72,12 @@ export function sigOk(v, pathAndQuery, { method = "GET", local = UI_HOST, body =
   if (Math.abs(now - ts) > 60e3) return false;
   if (!same(m[3], crypto.createHmac("sha256", TOKEN).update(`sig2:${BOOT}:${local}:${method}:${m[1]}:${m[2]}:${body}:${pathAndQuery}`).digest("hex"))) return false;
   if (SIG_SEEN.has(m[2])) return false;
+  if (SIG_SEEN.size >= SIG_SEEN_MAX) {
+    // 只清已过期项；容量仍满就拒绝新签名，绝不通过淘汰新鲜 nonce 让旧签名重新可用。
+    for (const [k, t] of SIG_SEEN) if (now - t > SIG_SEEN_TTL) SIG_SEEN.delete(k);
+    if (SIG_SEEN.size >= SIG_SEEN_MAX) return false;
+  }
   SIG_SEEN.set(m[2], now);
-  if (SIG_SEEN.size > 2000) for (const [k, t] of SIG_SEEN) if (now - t > 120e3 || SIG_SEEN.size > 2000) SIG_SEEN.delete(k); else break;
   return true;
 }
 
@@ -153,8 +159,9 @@ const sessionOk = (t) => same(t, SESSION);
 function cookieOk(req) {
   const re = new RegExp(`(?:^|;\\s*)${COOKIE}=([0-9a-f]{64})(?=;|$)`, "g");
   const c = String(req.headers.cookie || "");
-  let m, n = 0;
-  while ((m = re.exec(c)) && n++ < 8) if (sessionOk(m[1])) return true;
+  let m;
+  // 不设应用内条数截断：Node 的请求头总大小上限是外边界，第 9 个及之后的正确 Cookie 也不能被漏掉。
+  while ((m = re.exec(c))) if (sessionOk(m[1])) return true;
   return false;
 }
 export const denyLog = { at: 0, n: 0 };
@@ -182,9 +189,13 @@ export function denyReason(req, u) {
   }
   // 凭 Cookie 的：浏览器标明是别的源发起的就不认。SameSite 不看端口，内置浏览器里开的本机页面（127.0.0.1:3000 之类）
   // 发的 <img> / no-cors 请求不带 Origin、却会带上 Cookie（审查 H7）。界面自己的请求是 same-origin；
-  // 地址栏直接打开是 none；claude、curl 这类不发这个头
+  // 地址栏直接打开是 none；claude、curl 这类不发这个头。写请求不能与读请求一样在两个来源头都缺失时放行。
   const site = req.headers["sec-fetch-site"];
   if (site && site !== "same-origin" && site !== "none") return 403;
+  const method = req.method || "GET";
+  const cookieWrite = method !== "GET" && method !== "HEAD" && method !== "OPTIONS";
+  // 正常 UI 写请求带 same-origin Fetch Metadata；兼容只带已验证同源 Origin 的客户端。两者都没有就 fail-closed。
+  if (cookieWrite && origin === undefined && site !== "same-origin") return 403;
   if (cookieHostOk(req) && cookieOk(req)) { req.ccAuthed = 1; return null; }
   return 403;
 }

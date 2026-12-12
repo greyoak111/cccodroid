@@ -33,8 +33,9 @@ const previousPaths = { claude: PATHS.claude, loader: PATHS.loader, claudeLoader
 PATHS.claude = process.execPath;
 PATHS.loader = PATHS.claudeLoader = cli;
 const { startRun, routeRun } = await import("../gw/run.mjs");
-const { enqueue, abortRun, routeQueue, QUEUE } = await import("../gw/queue.mjs");
+const { enqueue, abortRun, routeQueue, QUEUE, START_GUARDS, forceEnd } = await import("../gw/queue.mjs");
 const { RUNS } = await import("../gw/runs.mjs");
+const { PROVIDER } = await import("../gw/providers.mjs");
 const { NEXT } = await import("../gw/http.mjs");
 const { onPublish } = await import("../gw/bus.mjs");
 const events = [];
@@ -304,4 +305,117 @@ test("复核 v067c 中-2：没动静的命令自己起又停了后台任务，�
   assert.equal(run.inputOpen, true);
   abortRun(run);
   await until(() => endOf("rslash-yield"));
+});
+
+async function schedLimitSnapshot(kind) {
+  const s = crypto.randomUUID(), id = "r-sched-" + kind;
+  script(kind === "cost"
+    ? [init(s), bg(1, "server"), result(), { sleep: 1 }, { ...result(), total_cost_usd: 2 }, { sleep: 30 }]
+    : [init(s), bg(1, "server"), result(), { sleep: 30 }]);
+  let first = null, second = null, snap = null;
+  const oldNative = PROVIDER.nativeModels;
+  if (kind === "cost") PROVIDER.nativeModels = true;   // 自定义 fixture 默认不计价；这条专门走原生费用上限
+  const offSnap = onPublish((ev) => {
+    if (ev.type !== "run_end" || ev.runId !== id) return;
+    const a = first && QUEUE.find((q) => q.id === first.id);
+    const b = second && QUEUE.find((q) => q.id === second.id);
+    snap = { aborted: ev.aborted, retired: ev.retired, firstHeld: !!a?.held, secondHeld: !!b?.held,
+      firstInQueue: !!a, secondInQueue: !!b };
+    // endRun 接下来才 setImmediate(pump)：在同步事件边界收走夹具，别让测试又发起下一轮。
+    for (const q of [first, second]) { const i = q && QUEUE.findIndex((x) => x.id === q.id); if (i >= 0) QUEUE.splice(i, 1); }
+  });
+  try {
+    await startRun({ id, message: "fixture", cwd: root, sched: { taskId: "t-" + kind, runKey: "k-" + kind }, unattended: true,
+      timeoutMs: kind === "timeout" ? 2500 : 0, limitCost: kind === "cost" ? 1 : 0 });
+    const run = RUNS.get(id);
+    await until(() => run.idle && run.bgTasks === 1);
+    first = enqueue({ message: "用户插话", sessionId: s });
+    assert.equal(!!first.injected, false, "普通用户消息不能进入定时 / 无人值守轮次");
+    assert.ok(QUEUE.includes(first), "插话应留在队列，等受限轮次结束");
+    second = enqueue({ message: "用户随后排队", sessionId: s });
+    assert.equal(!!second.injected, false);
+    assert.ok(QUEUE.includes(second));
+    await until(() => snap, 15000);
+    assert.equal(snap.aborted, true, "限额中止仍是中断，不能冒充正常答完");
+    assert.equal(snap.retired, undefined);
+    assert.equal(snap.firstInQueue, true, "受限轮次结束时用户插话仍在队列");
+    assert.equal(snap.secondInQueue, true);
+    assert.equal(snap.firstHeld, false, `系统限额不该挂起用户消息：${JSON.stringify(snap)}`);
+    assert.equal(snap.secondHeld, false, `同车道后续消息也不该挂起：${JSON.stringify(snap)}`);
+  } finally { offSnap(); PROVIDER.nativeModels = oldNative; }
+}
+
+test("P0-2a：定时任务时长上限只停当前轮，用户消息留在队列且不挂起", () => schedLimitSnapshot("timeout"));
+test("P0-2a：定时任务费用上限也只停当前轮，不挂起用户消息", () => schedLimitSnapshot("cost"));
+
+test("定时任务收尾最后一段事件抛错，已经发生的成本仍保留", async () => {
+  const s = crypto.randomUUID(), id = "r-sched-finish-crash";
+  script([init(s), { ...result(), total_cost_usd: 2 }, { sleep: 1 }, mainStart, { sleep: 1 }, { raw: "printf 'null'" }]);
+  const oldNative = PROVIDER.nativeModels;
+  PROVIDER.nativeModels = true;
+  try {
+    await startRun({ id, message: "fixture", cwd: root, sched: { taskId: "t-sched-finish-crash", runKey: "k-sched-finish-crash" }, unattended: true });
+    await until(() => endOf(id));
+    assert.equal(endOf(id).failed, true);
+    assert.equal(endOf(id).costRaw, 2, "异常收尾把已经发生的定时成本丢了");
+  } finally { PROVIDER.nativeModels = oldNative; }
+});
+
+test("普通轮次收尾最后一段事件抛错：未送达插话仍回队列并进恢复标记", async () => {
+  const s = crypto.randomUUID(), id = "r-finish-crash";
+  script([init(s), bg(1, "server"), { ...result(), total_cost_usd: 2 }, { sleep: 1 }, mainStart, { sleep: 1 }, { raw: "printf 'null'" }]);
+  const oldNative = PROVIDER.nativeModels;
+  PROVIDER.nativeModels = true;
+  const guard = (q) => { if (q.message === "crash-pending") throw new Error("测试：只挂起，不自动起跑"); };
+  START_GUARDS.push(guard);
+  try {
+    await startRun({ id, message: "fixture", cwd: root });
+    const run = RUNS.get(id);
+    await until(() => run.idle && run.bgTasks === 1 && run.costSeen === 2);
+    const it = enqueue({ message: "crash-pending", sessionId: s });
+    assert.equal(it.injected, true);
+    assert.equal(run.pendingInject.length, 1);
+    await until(() => endOf(id));
+    assert.equal(endOf(id).failed, true);
+    const back = QUEUE.find((q) => q.id === it.id);
+    assert.ok(back, "pendingInject 随失效的 run 一起丢了");
+    assert.equal(back.injected, false);
+    const mark = JSON.parse(fs.readFileSync(path.join(home, "ccapp-run-mark.json"), "utf8"));
+    assert.ok(mark.queue.some((q) => q.id === it.id), "恢复标记没有这条未送达插话");
+    QUEUE.splice(QUEUE.indexOf(back), 1);
+  } finally {
+    START_GUARDS.splice(START_GUARDS.indexOf(guard), 1);
+    PROVIDER.nativeModels = oldNative;
+    const i = QUEUE.findIndex((q) => q.message === "crash-pending"); if (i >= 0) QUEUE.splice(i, 1);
+  }
+});
+
+test("强制兜底保留 retired：完整回答不被改报成中断", async () => {
+  const id = "r-force-retired";
+  const run = { id, sessionId: crypto.randomUUID(), aborted: true, retired: true, log: [], logBytes: 0,
+    forceFinish: () => new Promise(() => {}) };
+  RUNS.set(id, run);
+  assert.equal(forceEnd(run), true);
+  await until(() => endOf(id), 5000);
+  assert.equal(endOf(id).aborted, true);
+  assert.equal(endOf(id).retired, true, JSON.stringify(endOf(id)));
+});
+
+test("abort clearQueue：pendingInject 和 slashFlight 都不得在收尾时加回队列", async () => {
+  const s = crypto.randomUUID(), id = "r-clear-all-input";
+  script([init(s), echo("fixture"), bg(1, "server"), result(), { sleep: 30 }]);
+  await startRun({ id, message: "fixture", cwd: root });
+  const run = RUNS.get(id);
+  await until(() => run.idle && run.bgTasks === 1);
+  const slash = enqueue({ message: "/compact", sessionId: s });
+  const pending = enqueue({ message: "clear-pending", sessionId: s, mode: "inject" });
+  assert.equal(slash.injected, true); assert.equal(pending.injected, true);
+  assert.equal(run.slashFlight.length, 1); assert.equal(run.pendingInject.length, 1);
+  const r = await post("/api/abort", { id, clearQueue: true });
+  assert.equal(r.status, 200); assert.equal(r.body.killed, true);
+  await until(() => endOf(id));
+  assert.equal(QUEUE.some((q) => q.id === slash.id || q.id === pending.id), false, "清空的输入又复活了");
+  const markFile = path.join(home, "ccapp-run-mark.json");
+  const mark = fs.existsSync(markFile) ? JSON.parse(fs.readFileSync(markFile, "utf8")) : { queue: [] };
+  assert.equal(mark.queue.some((q) => q.id === slash.id || q.id === pending.id), false);
 });

@@ -84,6 +84,19 @@ test("联网的网页里点链接跳到同目录别的网页：那一页照离�
   await api({ path: path.join(site, "index.html"), net: false });
 });
 
+test("预览 iframe 的文件输入有独立分流脚本，不接触主框架口令", async () => {
+  const r = await (await fetch(`http://127.0.0.1:${gw.address().port}/api/preview`, { method: "POST", body: JSON.stringify({ path: path.join(site, "index.html") }) })).json();
+  const cap = r.url.match(/\/([0-9a-f]{24})\//)[1];
+  const body = await new Promise((ok, no) => http.get(r.url, { headers: { "sec-fetch-mode": "navigate" } }, (res) => {
+    let s = ""; res.setEncoding("utf8"); res.on("data", (c) => { s += c; }); res.on("end", () => ok(s));
+  }).on("error", no));
+  assert.ok(body.includes(`<script src="/__cc/${cap}/file.js"></script>`), body);
+  assert.ok(body.includes("<p>hi</p>"), "注入不能丢掉网页正文");
+  const js = await (await fetch(`http://localhost:${new URL(r.url).port}/__cc/${cap}/file.js`)).text();
+  assert.ok(js.includes("webFilePreview"), js);
+  assert.ok(!js.includes("cc.bk") && !js.includes("bridgeOk"), "预览脚本不能接触主框架桥口令");
+});
+
 test("预览页不许注册 Service Worker：取 worker 脚本的请求一律拒（#131）", async () => {
   for (const net of [false, true]) {
     const r = await (await fetch(`http://127.0.0.1:${gw.address().port}/api/preview`, { method: "POST", body: JSON.stringify({ path: path.join(site, "index.html"), net }) })).json();

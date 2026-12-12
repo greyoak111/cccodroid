@@ -86,6 +86,8 @@
       if (!tg) return;
       const user = isUserMsg(msg), uuid = boxUuid(msg, tg.box);
       const src = user ? userTextOf.get(msg) || "" : tg.box._src ? tg.box._src() : "";
+      // 目标自己也可能属于失败且未落盘的一轮；只检查后方同文消息不够，不能认领到前一条已落盘消息。
+      if (!uuid && liveTurnUnsureToast(msg)) return;
       // 没有 uuid 时网关从尾部按开头认领：同样的话后面又出现过几次，就跳过几次，免得认成后一条（审查 #50 S2-02）
       const head = src.trim().slice(0, 200);
       let nth = 0, unsure = false;

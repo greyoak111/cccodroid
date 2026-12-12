@@ -78,7 +78,7 @@ import { routeBookmarks } from "./gw/bookmarks.mjs";
 import { routeFonts } from "./gw/fonts.mjs";
 import { commandRoutes } from "./gw/commands.mjs";
 import { routeUi } from "./gw/uistore.mjs";
-import { routeSched } from "./gw/sched.mjs";
+import { routeSched, startSched } from "./gw/sched.mjs";
 import { routeSessModel } from "./gw/sessmodel.mjs";
 import { routeLineage } from "./gw/lineage.mjs";
 import { routeMerge } from "./gw/merge.mjs";
@@ -86,7 +86,7 @@ import { routeProfile } from "./gw/profile.mjs";
 import { routeBackfill } from "./gw/backfill.mjs";
 import { routeArchive } from "./gw/archive.mjs";
 import { guarded, installCrashGuard, runShutdown } from "./gw/crashguard.mjs";
-import { RUNS } from "./gw/runs.mjs";
+import { RUNS, isGatewayReady, markGatewayReady } from "./gw/runs.mjs";
 import { syncGitSafe } from "./gw/gitsafe.mjs";
 import { routeArc } from "./gw/archiver.mjs";
 import { routeStorage, startAutoClean } from "./gw/storage.mjs";
@@ -101,8 +101,11 @@ const server = http.createServer(async (req, res) => {
   // 请求目标畸形（如 "//["）时 new URL 会抛；这一步在鉴权之前，不兜住的话本机任何应用发一个请求就能让网关退出
   let u;
   try {
-    if (!String(req.url || "").startsWith("/")) throw new Error("bad target");
-    u = new URL(req.url, `http://127.0.0.1:${CFG.port}`);
+    const raw = String(req.url || ""), base = new URL(`http://127.0.0.1:${CFG.port}`);
+    // 协议相对目标（含被 WHATWG 当作反斜杠分隔的变体）会替换 authority，绝不能当本站路径路由。
+    if (!raw.startsWith("/") || raw.startsWith("//")) throw new Error("bad target");
+    u = new URL(raw, base);
+    if (u.origin !== base.origin) throw new Error("bad target");
   } catch {
     req.resume();
     return sendJson(res, 400, { error: "bad request" });
@@ -129,16 +132,15 @@ const server = http.createServer(async (req, res) => {
     res.writeHead(200, { "content-type": "text/plain", "cache-control": "no-store" });
     return res.end(r);
   }
-  // 宿主 WebView 首次加载首页时带 ?t=令牌：种 Cookie，之后同源请求自动带上
-  // cccodroid 里只在界面专用地址上种（见 access.mjs 的 UI_HOST）；App 现在直接用 CookieManager 种，这条留给开发端
-  if (req.method === "GET" && (p === "/" || p === "/index.html") && cookieHostOk(req) && tokenOk(u.searchParams.get("t") || "")) {
+  // 开发端首次加载首页时可带 ?t=令牌种 Cookie；生产 App 已在核身份后直接写 CookieManager，关闭 URL 令牌入口。
+  if (!PREFIX && req.method === "GET" && (p === "/" || p === "/index.html") && cookieHostOk(req) && tokenOk(u.searchParams.get("t") || "")) {
     res.setHeader("Set-Cookie", `${COOKIE}=${SESSION}; Path=/; HttpOnly; SameSite=Strict`);
   }
 
   // 界面请求都带 X-CC-Lang，但以前只有 /api/reconcile、/api/issue-draft 和带 message 的错误响应会读它：
   // 普通聊天、会话列表从不更新，LAST_LANG 会一直是进程启动时的 "zh"；英文 / 西语界面下自动起名、
-  // 建档提示、后台通知也跟着按中文走（#211）。过了来源校验的每个请求都记一下，没带头的保留上一次。
-  reqLang(req);
+  // 建档提示、后台通知也跟着按中文走（#211）。只有带凭据并通过来源校验的请求才能更新；公共静态/未知路径不能改全局语言。
+  if (req.ccAuthed) reqLang(req);
 
   try {
     for (const r of ROUTES) if ((await r(req, res, u, p)) !== NEXT) return;
@@ -193,6 +195,8 @@ guardSlots(server); guardSlots(uiServer);
 // 主地址被占（EADDRINUSE 之类）：记一笔再退出，GatewayService 会重拉；以前没挂监听，直接抛成未捕获异常、日志里什么都没有（审查 v0513b 低-9）
 server.on("error", (e) => { log(`⚠️ 主地址 127.0.0.1:${CFG.port} 监听失败：${e.code || e.message}，退出等重拉`); setTimeout(() => process.exit(1), 200); });
 server.listen(CFG.port, "127.0.0.1", () => {
+  markGatewayReady();
+  startSched();
   // 上一任留下的运行标记：等所有模块都求值完再收（放在 queue.mjs 顶层会撞循环引用——sessionops 的 SID_RE 还没初始化，带会话的排队消息一恢复网关就崩，11-02 群友日志）。
   // 端口拿到了才收：以前在 listen 之前，旧网关还在跑时重复拉起的这个先改了它的恢复记录，再因 EADDRINUSE 退出（0.6.9 审计 195-T.2）。
   // 'listening' 先于任何连接派发，界面的第一个请求照样看得到恢复出来的队列
@@ -249,8 +253,14 @@ setTimeout(async () => {
     if (PROVIDER.nativeModels) return;
     // 清单要拉几秒：这期间用户切了厂商或选了别的型号，结果就作废（不能拿 A 家清单改 B 家的型号，审查 B27）
     const P0 = PROVIDER, m0 = SETTINGS.model;
-    const ms = await fetchModels(true, P0);
+    const r = await fetchModels(true, P0, { withSource: true });
     if (PROVIDER !== P0 || PROVIDER.id !== P0.id || SETTINGS.model !== m0) return;
+    // 网络失败 / 静态兜底清单不能当成上游事实，更不能据此改写并保存用户选过的模型。
+    if (r.source !== "remote" && r.source !== "inline" && r.source !== "local") {
+      log(`模型校验跳过：[${P0.id}] 本次没拿到真实清单（来源 ${r.source}），保持用户设置不变`);
+      return;
+    }
+    const ms = r.list;
     if (!ms.length || !SETTINGS.model) return;
     if (!ms.some((m) => m.id === SETTINGS.model)) {
       const old = SETTINGS.model;
@@ -266,6 +276,8 @@ setTimeout(async () => {
 // 正在跑的 claude 一并带走（整个进程组）：以前只收终端，claude 成了孤儿继续写文件、继续计费（0.6.9 审计 P1-3）。
 // 中断记录（run mark）是随时落盘的，重启后照常给「继续」卡
 const shutdown = (sig) => {
+  // listen 之前的重复实例没有任何自己的运行/终端可清理；共享文件和 WorkIsland 都属于仍活着的实例。
+  if (!isGatewayReady()) { process.exit(0); return; }
   for (const r of RUNS.values()) if (r.child && !r.ended) { try { killTree(r.child); } catch {} }
   if (sig === "SIGTERM") for (const t of TERMS.values()) if (t.alive) { try { killTree(t.child); } catch {} }
   try { bridgeProc?.kill(); } catch {}

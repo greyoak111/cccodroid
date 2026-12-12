@@ -127,6 +127,19 @@ int main(int argc, char **argv) {
   });
 });
 
+test("第二轮 Android/C 边界探针：常规 runner 编译，arm64 本机执行且 0 failures", async () => {
+  await withTempDir(async (dir) => {
+    const bin = path.join(dir, "second-round-boundaries");
+    // 探针在非 aarch64 主机自动略过 exec-shim 的 ARM 寄存器部分，仍至少完成其余生产源码的零警告编译。
+    compile("android/tests/native/second-round-boundaries.c", bin);
+    if (process.arch !== "arm64") return;
+    const r = spawnSync(bin, [], { encoding: "utf8", timeout: 10000 });
+    assert.equal(r.status, 0, `第二轮 C 边界探针执行失败: status=${r.status}, signal=${r.signal}, error=${r.error || ""}, stderr=${r.stderr}, stdout=${r.stdout}`);
+    assert.match(r.stdout, /second-round native boundaries: [1-9]\d* checks, 0 failures/,
+      `必须实际执行探针并明确报告 0 failures，实际 stdout=${r.stdout}`);
+  });
+});
+
 test("seccomp-enosys-run.c: 源码关键修复点 + clang -Wall -Wextra -Werror 零警告编译 + 真机拉起子进程放行与真实 SIGSYS 拦截", async () => {
   const src = read("android/native/seccomp-enosys-run.c");
   assert.match(src, /wait_eintr\(/, "应使用 EINTR 重试封装 wait_eintr");

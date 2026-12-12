@@ -16,6 +16,10 @@ javac -encoding UTF-8 -nowarn -d "$OUT" "$ROOT/android/java/cc/codroid/KeyAttest
 java -cp "$OUT" cc.codroid.KeyAttestTest
 javac -encoding UTF-8 -nowarn -d "$OUT" "$ROOT/android/java/cc/codroid/SplitPairing.java" "$ROOT/android/tests/cc/codroid/SplitPairingTest.java"
 java -cp "$OUT" cc.codroid.SplitPairingTest
+javac -encoding UTF-8 -nowarn -d "$OUT" "$ROOT/android/java/cc/codroid/PrivateBackupStore.java" "$ROOT/android/tests/cc/codroid/PrivateBackupStoreTest.java" "$ROOT/android/tests/cc/codroid/PrivateBackupStoreMemoryTest.java" "$ROOT/android/tests/cc/codroid/PrivateBackupStoreLockTest.java"
+java -cp "$OUT" cc.codroid.PrivateBackupStoreTest
+java -Xmx32m -cp "$OUT" cc.codroid.PrivateBackupStoreMemoryTest
+java -cp "$OUT" cc.codroid.PrivateBackupStoreLockTest
 # 更新说明挑版本：WhatsNew 引了安卓类，编译要 android.jar（平板 ~/.bldtools，或 ANDROID_JAR）；pick 本身不碰安卓接口
 # 若调用方显式指定了 ANDROID_JAR，则不再回退扫描系统默认 SDK 目录，避免错误路径被静默吞掉
 AJAR=${ANDROID_JAR:-$HOME/.bldtools/android.jar}

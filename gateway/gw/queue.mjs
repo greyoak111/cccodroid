@@ -15,7 +15,7 @@ import { findSessionFile, sessionPresence } from "./sessions.mjs";
 import { sealSession } from "./integrity.mjs";
 import { killRunProcs, killTree, onSafeModeChange, safeModePerm } from "./claude.mjs";
 import { forgetTasksSeen, goalCheck, goalCheckAsync, tasksCheck } from "./goal.mjs";
-import { LAST_SESSION, RUNS, SESSIONS, TRASH_HOOKS, latestRun, maxParallel, runFlag, runList } from "./runs.mjs";
+import { LAST_SESSION, RUNS, SESSIONS, TRASH_HOOKS, isGatewayReady, latestRun, maxParallel, runFlag, runList } from "./runs.mjs";
 import { NEXT, readJsonObj, sendJson } from "./http.mjs";
 import { BOOT, publish } from "./bus.mjs";
 import { execIntent, forgetRunSessionState, lostProvider, pickProvider, startRun } from "./run.mjs";
@@ -23,6 +23,9 @@ import { cleanMergeFrom } from "./merge.mjs";
 import { LOCAL_CMD_RE } from "./modelcmd.mjs";
 import { tamperPending } from "./tamper.mjs";
 import { RATE_LIMITS } from "./stream.mjs";
+
+// 全局权限事件也必须带每轮真实模式：受限轮次不会被全局提权，重放旧事件时不能把它们误写成全局值。
+const permRunModes = () => Object.fromEntries([...RUNS].flatMap(([id, r]) => typeof r?.permMode === "string" && r.permMode ? [[id, r.permMode]] : []));
 
 // 安全模式切换：开启时立即降权所有在跑轮次（含项目覆盖）
 onSafeModeChange((on) => {
@@ -38,7 +41,7 @@ onSafeModeChange((on) => {
       }
     }
   }
-  publish({ type: "perm_mode", mode: eff });
+  publish({ type: "perm_mode", mode: eff, runModes: permRunModes() });
 });
 
 // ── 生成与排队 ────────────────────────────────────────────────────────
@@ -59,7 +62,15 @@ function laneOf(item) {
   return item.sessionId ? "s:" + item.sessionId : "n:" + (item.follow || item.id);
 }
 export const laneOfItem = (q) => q.lane || (q.lane = laneOf(q));
-const sidOfLane = (lane) => lane.startsWith("s:") ? lane.slice(2) : (RUN_SESSIONS.get(lane.slice(2)) || null);
+function sidOfLane(lane) {
+  if (lane.startsWith("s:")) return lane.slice(2);
+  const direct = RUN_SESSIONS.get(lane.slice(2));
+  if (direct) return direct;
+  // 兼容根 run 没建会话、后续 run 才拿到会话号的旧车道：根没被回填时，沿同车道的 run 映射找回。
+  // 新轮次会在 init 时回填根（run.mjs bindRunSession），所以这里只需兜住旧状态与故障窗口。
+  for (const [rid, sid] of RUN_SESSIONS) if (RUN_LANE.get(rid) === lane) return sid;
+  return null;
+}
 /** 这条消息真正该续的会话：明确给了 → 跟着的那条已经跑出了会话号 → 车道上记着的会话号（#120-1：
  *  跟的那条被撤销、从没启动时 RUN_SESSIONS 里没有它，但车道 n:<首条 runId> 还记着首条跑出来的会话，别因此另起一个会话） */
 export const sidForItem = (item) => item.sessionId || (item.follow && RUN_SESSIONS.get(item.follow)) || sidOfLane(laneOfItem(item)) || null;
@@ -121,8 +132,9 @@ export function setPermMode(mode, { persist = true } = {}) {
     // 重放（切回会话、断线重连）时 init 里还是起跑时的模式，会把界面改回去，用户想收紧也发不出去（安全通告 GHSA-2w6p）
     for (const e of r.log || []) if (e.type === "init") e.permissionMode = eff;
   }
-  publish({ type: "perm_mode", mode: eff });
-  return { mode: eff, saved };
+  const runModes = permRunModes();
+  publish({ type: "perm_mode", mode: eff, runModes });
+  return { mode: eff, saved, runModes };
 }
 // 恢复失败得让用户看见（FIND-041）：以前只写进 gateway.log，界面上既没有中断卡、也没有任何提示。
 // 存中文键 + 变量，界面用同一份词典翻（状态经 SSE 下发，不经过 sendJson 的按请求翻译）
@@ -165,7 +177,11 @@ let recoveryHandoffs = [];   // 调度账本暂时写不了时，从旧运行标
 export function forgetRecoveryHandoff(taskId, at) {
   recoveryHandoffs = recoveryHandoffs.filter((s) => s.taskId !== taskId || s.scheduledAt !== at);
 }
-onShutdown("运行标记", () => { STOPPING = true; if (RUNS.size || INTERRUPTED !== savedInterrupted) saveRunMark(); });
+onShutdown("运行标记", () => {
+  // 主端口都没拿到的重复网关没有自己的运行状态；退出时绝不能替活跃网关提交/删除恢复记录。
+  if (!isGatewayReady()) return;
+  STOPPING = true; if (RUNS.size || INTERRUPTED !== savedInterrupted) saveRunMark();
+});
 export function saveRunMark() {
   // 「有任务」标记跟着同步：在跑的，加上排着、会自己发出去的（挂起等 ⚡ 的不算）。外壳据此判断划掉时能不能停服务（审查 0601b）
   runFlag(RUNS.size > 0 || QUEUE.some((q) => !q.held));
@@ -251,10 +267,17 @@ function dropInterrupted(sid) {
   return true;
 }
 export function clearInterrupted(sid) {
-  const prev = INTERRUPTED;
+  const prev = INTERRUPTED, prevMarked = markedInterrupted;
   if (!dropInterrupted(sid)) return true;
   if (!persistInterrupted()) {
     INTERRUPTED = prev;
+    // MARK 已先写成功、INTR 后写失败时，两份权威不能只回滚其中一份。
+    // 按进入时的快照补写 MARK；markedInterrupted 只随成功补写恢复，否则崩溃后会按半套状态恢复。
+    if (markedInterrupted !== prevMarked) {
+      // writeRunMark 只在成功时推进 markedInterrupted；补写也失败就保留 MARK(B) 对应的标记，
+      // 让下一次 persistInterrupted 仍能看出 A 尚未写回，而不是谎称回滚已完成。
+      if (!writeRunMark(prevMarked)) warnRunMarkWrite();
+    }
     return false;
   }
   return true;
@@ -429,17 +452,22 @@ function rebuildLogIndexes(run) {
 function trimRunLogIfNeeded(run) {
   if ((run.logBytes || 0) <= RUN_LOG_MAX_BYTES) return;
   const target = (RUN_LOG_MAX_BYTES * 3) >> 2;
-  // 保留开头的 run_start / init，裁剪最早的中间流式日志，避免超长工具流把内存撑爆（P1-11）
-  let keepHead = 0;
-  while (keepHead < run.log.length && (run.log[keepHead]?.type === "run_start" || run.log[keepHead]?.type === "init")) keepHead++;
-  let drop = 0;
+  // run_start / init 无论在什么位置都保留；phase("boot") 常插在二者之间，不能只保留连续前缀。
+  // 原地双指针压缩，保持 run.log 的引用不变；只丢最早的非固定帧，且永远留下最后一条。
+  let read = 0, write = 0, drop = 0;
   let bytes = run.logBytes || 0;
-  while (keepHead + drop < run.log.length - 1 && bytes > target) {
-    bytes -= approxBytes(run.log[keepHead + drop]);
-    drop++;
+  const originalLength = run.log.length;
+  while (read < originalLength) {
+    const ev = run.log[read];
+    const pinned = ev?.type === "run_start" || ev?.type === "init";
+    if (!pinned && read < originalLength - 1 && bytes > target) {
+      bytes -= approxBytes(ev);
+      drop++;
+    } else run.log[write++] = ev;
+    read++;
   }
   if (drop > 0) {
-    run.log.splice(keepHead, drop);
+    run.log.length = write;
     rebuildLogIndexes(run);
   }
 }
@@ -522,9 +550,10 @@ export const runTag = (run) => `[${run?.id ?? "?"}${run?.sessionId ? " " + Strin
 /** 开跑前的最后一道核对（定时任务：入队后任务被删 / 被关就不跑）。返回 "ok" / "drop" / "hold"（异常 Fail-Closed 挂起防误跑，P1-19） */
 export const START_GUARDS = [];
 function checkStartable(q, mutate = true) {
+  const options = { dryRun: !mutate };
   for (const g of START_GUARDS) {
     try {
-      if (g(q) === false) return "drop";
+      if (g(q, options) === false) return "drop";
     } catch (e) {
       log("开跑核对出错（已挂起，防误发）: " + e.message);
       if (mutate) q.held = true;
@@ -537,6 +566,12 @@ function checkStartable(q, mutate = true) {
 export const END_HOOKS = [];
 export function endRun(run, fields = {}) {
   if (run.ended) return;
+  if (run.stopRequested) run.aborted = true;
+  // 所有收尾出口都不能丢未送达输入；正常 finish / forceEnd 已调用过时这里是空操作。
+  try { run.requeuePending?.(); } catch (e) { log("退回未送达消息失败: " + e.message); }
+  // finishSafe.catch、forceEnd fallback 等异常出口也保留完整回答和已发生成本的身份。
+  fields = { ...(run.retired ? { retired: true } : {}),
+    ...(run.sched && run.costSeen && fields.costRaw === undefined ? { costRaw: run.costSeen } : {}), ...fields };
   if (run.limitTimer) clearTimeout(run.limitTimer);
   flushPend(run);
   run.ended = true;
@@ -582,16 +617,19 @@ export function forceEnd(run) {
   return true;
 }
 
-export function abortRun(run, { hold = true, userStopped = false } = {}) {
+export function abortRun(run, { hold = true, userStopped = false, keepQueue = false } = {}) {
   if (!run || run.ended) return false;
   if (userStopped) run.userStopped = true;   // 起进程前可能同步收尾，必须先记下停止意图
+  if (keepQueue) run.keepQueue = true;        // 收尾退回 pendingInject 时也要知道：这不是用户点停止
   run.aborted = true;
   run.readyAbort?.abort();
   // 停止要和排队的消息严格隔开：此刻排着的一律挂起，不许这一轮一结束就自动发出去
   // （以前点停止反而是"立刻发下一条"）。用户点 ⚡ 才发；停止之后新发的消息不受影响，照常先跑
   // 并行时只挂起这个会话自己排着的，别的会话不受影响。
+  // keepQueue 只给定时任务的系统性限额：停当前轮，但排着的用户消息和未送达插话都应继续。
   // hold:false 只给「答完了、只剩后台任务、输入已关」的那种：用户要的是让排着的消息发出去，不是停对话
-  if (hold) holdLane(run); else run.retired = true;   // retired：这一轮的回答早就完整了，收尾别报成「已中断」
+  if (keepQueue) { /* 不 holdLane，也不 retired：当前轮仍按中断收尾 */ }
+  else if (hold) holdLane(run); else run.retired = true;   // retired：这一轮的回答早就完整了，收尾别报成「已中断」
   // 还没起进程（在等桥、拉模型清单、起端侧模型、核验程序…）：这些等待不全能中断，等它们回来才收尾的话，
   // 这段时间槽一直占着、界面一直「生成中」。现在就收尾；等待回来后 startRun 看到 aborted / ended 不再起进程（0.6.9 审计 200-7-07）
   if (!run.child && run.preSpawn) { log(`${runTag(run)} ⏹ 起进程前停止，立即收尾`); endRun(run, { durationMs: 0 }); return true; }
@@ -712,6 +750,12 @@ export function pump() {
       if (r) {
         runEmit(r, { type: "error", message: tr(LAST_LANG, tz("内部错误：{err}", { err: e.message })) });
         endRun(r, { failed: true });
+      } else if (!RUN_LANE.has(item.id)) {
+        // RUNS.set 之前就失败：item 已从数组摘下，不能静默丢。放回队首并挂起整条车道，
+        // 防止后续 follow 项在下一次 pump 越过失败项、以错误会话另起一轮；由用户显式重试。
+        QUEUE.unshift(item);
+        holdLane({ lane, sessionId: qsid });
+        publishState();
       }
     });
   }
@@ -721,7 +765,7 @@ const MSG_MAX = 2000000;                        // 字（UTF-16 码元）：两�
 const SID_OK = /^[A-Za-z0-9_-]{1,80}$/;
 /** 字符串数组：只留字符串，条数、每条长度、总长都有上限（总长见 settings-store 的 capList） */
 export const strList = (a, n, len, total) => capList(a, n, len, total);
-export function enqueue(body, commitHandoff) {
+export function enqueue(body, commitHandoff, { requireDurable = false } = {}) {
   const item = {
     id: newRunId(),
     message: String(body.message || ""),
@@ -742,11 +786,13 @@ export function enqueue(body, commitHandoff) {
       allowedTools: body.allowedTools || null, disallowedTools: body.disallowedTools || null, timeoutMs: body.timeoutMs || 0, limitCost: +body.limitCost || 0 } : {}),
     ...(body.auto ? { auto: body.auto } : {}),
   };
-  // 定时计划的交接：先把待发项落盘，再销掉计划收据。两步都成功之前不广播、不运行。
-  if (commitHandoff) {
+  // 定时计划等自动投递必须先有崩溃恢复副本；有人工重试入口的普通聊天仍保持原来的尽力落盘语义。
+  // 有交接回调时先把待发项落盘，再销掉计划收据。两步都成功之前不广播、不运行。
+  if (commitHandoff || requireDurable) {
     QUEUE.push(item);
-    if (!saveRunMark() || !commitHandoff(item)) {
-      QUEUE.pop();
+    if (!saveRunMark() || (commitHandoff && !commitHandoff(item))) {
+      const at = QUEUE.lastIndexOf(item);
+      if (at >= 0) QUEUE.splice(at, 1);
       saveRunMark();
       return null;
     }
@@ -778,11 +824,12 @@ function tryInject(run, item) {
   // 定时任务 / 无人值守的条目只能自己单跑一轮：塞进别人的轮次，它的工具限制、预算、时长上限、收尾钩子全不生效（审查 B05；
   // ⚡ 插队走 promote 也到这里，以前只在 enqueue 拦了，0.6.9 审计 199-7-02）
   if (item.sched || item.unattended) return false;
+  // 反向同样要拦：普通用户消息也不能进入定时 / 无人值守 / 自动轮次，否则会共享其预算、权限和日志。
+  if (run.sched || run.unattended || run.auto) return false;
   // 斜杠命令：这一轮答完、只剩后台任务在跑时直接送进 claude（stdin 上照样认 /compact /context 这类，11-05 实测：
   // 就地压缩、后台任务不受影响）。还在生成时照旧排队等这一轮结束；网关自己处理的（/model 等）得自己单跑一轮
   const msg = item.message.trim();
-  // 定时任务 / 无人值守的那一轮不收用户的命令：花费会记到任务头上、超预算还会把任务打断（复核 v067b-6）
-  if (msg.startsWith("/") && (!run.idle || LOCAL_CMD_RE.test(msg) || run.sched || run.unattended || run.auto)) return false;
+  if (msg.startsWith("/") && (!run.idle || LOCAL_CMD_RE.test(msg))) return false;
   const same = item.sessionId ? item.sessionId === run.sessionId : (!!item.follow && (item.follow === run.id || laneOfItem(item) === run.lane));
   if (!same) return false;
   return run.inject(item);
@@ -805,7 +852,25 @@ function sameExec(run, item) {
 const IDEM_TTL = 10 * 60 * 1000;
 const IDEM_MAX = 200;
 export const IDEM = new Map();      // 键 → { at, hash, res }（导出给测试看）
-const idemHash = (m) => crypto.createHash("sha256").update(String(m)).digest("hex").slice(0, 32);
+const idemStable = (v) => Array.isArray(v) ? v.map(idemStable)
+  : v && typeof v === "object" ? Object.fromEntries(Object.keys(v).sort().map((k) => [k, idemStable(v[k])])) : v;
+// 同一把键换任何会改变执行语义的字段都算冲突，不能只比正文。递归排键保证正常重试不受 JSON 字段顺序影响；
+// cid / idem 本身只是回执关联，不参与哈希。alias interrupt 与 inject 同义，缺省 mode 与 auto 同义。
+const idemHash = (b) => {
+  const sessionId = b.sessionId ? String(b.sessionId) : null, follow = b.follow ? String(b.follow) : null;
+  const pin = !sessionId && b.pin && typeof b.pin === "object" ? Object.fromEntries(["model", "effort", "provider"]
+    .filter((k) => typeof b.pin[k] === "string").map((k) => [k, b.pin[k].slice(0, 200)])) : null;
+  const request = {
+    message: String(b.message), sessionId, follow,
+    projectId: b.projectId ? String(b.projectId).slice(0, 100) : null,
+    mode: b.mode === "interrupt" ? "inject" : typeof b.mode === "string" && b.mode ? b.mode : "auto",
+    model: typeof b.model === "string" ? b.model.slice(0, 200) : null,
+    permissionMode: typeof b.permissionMode === "string" ? b.permissionMode.slice(0, 40) : null,
+    addDirs: strList(b.addDirs, 64, 4096, 16384), pin,
+    mergeFrom: !sessionId && !follow ? cleanMergeFrom(b.mergeFrom) : null,
+  };
+  return crypto.createHash("sha256").update(JSON.stringify(idemStable(request))).digest("hex").slice(0, 32);
+};
 const idemKey = (v) => (typeof v === "string" && /^[A-Za-z0-9_-]{8,64}$/.test(v) ? v : null);
 function idemPrune() {
   const now = Date.now();
@@ -820,13 +885,13 @@ export async function routeQueue(req, res, u, p) {
     if (!b) return;
     if (!String(b.message || "").trim()) return sendJson(res, 400, { error: "empty message" });
     // 幂等放在最前：第一次已经受理过了就直接回原来那条，别让「期间改了接口 / 队列满了 / Provider 没了」把重发拦成另一个错误
-    const message = String(b.message), idem = idemKey(b.idem);
+    const idem = idemKey(b.idem), fingerprint = idem ? idemHash(b) : null;
     if (idem) {
       idemPrune();
       const prev = IDEM.get(idem);
       if (prev) {
-        // 同一把键换了正文：客户端把键用串了。回 409，别把新消息悄悄吞掉
-        if (prev.hash !== idemHash(message)) return sendJson(res, 409, { error: "idem_conflict", message: tz("发送状态冲突，请重发。") });
+        // 同一把键换了正文或执行上下文：客户端把键用串了。回 409，别把新消息悄悄吞掉
+        if (prev.hash !== fingerprint) return sendJson(res, 409, { error: "idem_conflict", message: tz("发送状态冲突，请重发。") });
         return sendJson(res, 200, { ...prev.res, duplicate: true });
       }
     }
@@ -849,7 +914,7 @@ export async function routeQueue(req, res, u, p) {
     for (const k of ["sessionId", "follow"]) if (b[k] != null && b[k] !== "" && !SID_OK.test(String(b[k]))) return sendJson(res, 400, { error: "bad " + k });
     const item = enqueue({ ...b, internal: false, auto: undefined });   // auto（空闲压缩轮）也只许网关自己设（审查 10-30 第九份 后端低8）
     const out = { ok: true, id: item.id, injected: !!item.injected, started: RUNS.has(item.id) };
-    if (idem) { idemPrune(); IDEM.set(idem, { at: Date.now(), hash: idemHash(message), res: out }); }
+    if (idem) { IDEM.set(idem, { at: Date.now(), hash: fingerprint, res: out }); idemPrune(); }
     return sendJson(res, 200, out);
   }
   if (req.method === "POST" && p === "/api/interrupted/dismiss") {

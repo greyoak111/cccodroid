@@ -22,7 +22,7 @@ import { saveState } from "./statefile.mjs";
 
 const STATE = PREFIX ? path.join(CFG.home, ".cache", "cccodroid", "reconcile.json") : "";
 const CUSTOM_DIR = PREFIX ? path.join(CFG.home, ".cccodroid", "custom") : "";
-let last = null, busy = null;
+let last = null, busy = null, scanning = null;
 // 「修补」动作（act）：comp / mod 在网关里重装并等它做完；devkit / claude 交给应用（「设置 → 更新」里那两个按钮做的事）。
 // 没有 act 的（路径格式不对、清单前缀不对、自定义组件）没法自动修，照旧只给文字建议
 const ACTS = ["comp", "mod", "devkit", "claude"];
@@ -33,7 +33,12 @@ try { last = JSON.parse(fs.readFileSync(STATE, "utf8")); } catch {}
 if (!last || typeof last !== "object" || !Array.isArray(last.findings)) last = null;
 else last.findings = last.findings.filter((f) => f && typeof f === "object" && typeof f.k === "string"
   && (f.v == null || typeof f.v === "object") && (f.fix == null || typeof f.fix === "string"))
-  .map((f) => (f.act == null || actOk(f.act) ? f : { ...f, act: null }));
+  .map((f) => {
+    const out = { ...f, act: f.act == null || actOk(f.act) ? f.act || null : null };
+    const samples = Array.isArray(f.samples) ? f.samples.filter((s) => typeof s === "string").slice(0, 8) : [];
+    if (samples.length) out.samples = samples; else delete out.samples;
+    return out;
+  });
 /** 拼进系统提示的：压成一行、限长 —— 字段来自组件 / 模块记录和上面那份缓存，别让换行把「## 新规则」带进去 */
 const one = (x, n = 260) => String(x == null ? "" : x).replace(/[\u0000-\u001f\u007f\u2028\u2029]+/g, " ").slice(0, n);
 
@@ -95,7 +100,7 @@ const OWN = PREFIX ? (/\/data\/(?:data|user\/\d+|user_de\/\d+)\/([^/]+)\/files\/
 const comp = (id) => ({ t: "comp", id }), mod = (id) => ({ t: "mod", id }), DEVKIT = { t: "devkit" }, CLAUDE = { t: "claude" };
 
 /** 核一遍，返回 { at, findings:[{key, level:error|warn|info, k, v, fix, samples, act}] }。k/v 是 tz 的原句和变量，出门时再翻 */
-export async function reconcileNow() {
+async function reconcileScan() {
   const F = [];
   OWNED = new Set();
   GONE_CACHE = new Map();
@@ -244,13 +249,31 @@ export async function reconcileNow() {
   }
 }
 
+// 最内层扫描也单飞：直接调用 reconcileNow 的模块不能互替 OWNED / GONE_CACHE，
+// 更不能在前一个扫描仍运行时由另一个 finally 把全局上下文清掉。
+export function reconcileNow() {
+  if (scanning) return scanning;
+  scanning = reconcileScan().finally(() => { scanning = null; });
+  return scanning;
+}
+
 const levelRank = { error: 0, warn: 1, info: 2 };
 const keysOf = (r) => (r ? r.findings.filter((f) => f.level !== "info").map((f) => f.key).sort().join("\n") : "");
 
 /** 核一遍并落盘；error / warn 这一组变了才记账（每次启动都记同样的问题会把账本刷满） */
-export async function reconcileRun() {
+export async function reconcileRun({ forceFresh = false } = {}) {
   if (!PREFIX) return null;
-  if (busy) return busy;
+  // 普通调用沿用旧语义，直接共享 busy。修补收尾则先等旧扫描落地，再独占一轮真正的新扫描；
+  // 循环覆盖等待期间另一个调用方抢先开扫的情况，不能把那轮又当成修补后的 fresh 结果。
+  while (busy || (forceFresh && scanning)) {
+    if (busy) {
+      const pending = busy, r = await pending;
+      if (!forceFresh) return r;
+    } else {
+      // 直接调用方可能只持有内层 scanning；fresh 不能把这次旧扫描当成修补后的结果。
+      try { await scanning; } catch { /* 失败后仍继续尝试一轮 fresh */ }
+    }
+  }
   busy = (async () => {
     try {
       const t0 = Date.now(), r = await reconcileNow(), prev = last;
@@ -326,7 +349,7 @@ async function fixRun(steps) {
   ledger("repair", steps.every((s) => s.state !== "fail"), `核对记录修补：${steps.map((s) => `${stepKey(s.act)} ${s.state}`).join("，")}`);
   // 交给应用的（工具包修复、重装 Claude Code）这时才刚开始：马上再核只会核出旧结果，看着像「修完还是坏的」（0.6.11 真机）。
   // 工具包修复装完网关会重启，启动 1 分钟后自动再核；界面提示做完后再点「核对记录」
-  if (!steps.some((s) => s.state === "handed")) await reconcileRun();
+  if (!steps.some((s) => s.state === "handed")) await reconcileRun({ forceFresh: true });
   fixJob.running = false; fixJob.end = Date.now();
 }
 const fixView = (lang) => !fixJob ? { running: false, steps: [] } : {

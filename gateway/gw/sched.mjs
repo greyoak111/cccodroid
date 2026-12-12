@@ -7,6 +7,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { execFile, execFileSync } from "node:child_process";
+import { isDeepStrictEqual } from "node:util";
 import { CFG, LIVE, log, tz } from "./config.mjs";
 import { isObj, loadState, saveState, writeAtomic } from "./statefile.mjs";
 import { guarded } from "./crashguard.mjs";
@@ -68,7 +69,7 @@ const schedShape = (j) => {
   d.spent = isObj(j.spent) ? j.spent : {};
   d.monthly = isObj(j.monthly) ? j.monthly : {};
   d.dailyBudget = Number.isFinite(+j.dailyBudget) ? Math.max(0, +j.dailyBudget) : 0;
-  d.retries = Array.isArray(j.retries) ? j.retries.filter((r) => isObj(r) && typeof r.taskId === "string" && Number.isFinite(+r.at)) : [];
+  d.retries = Array.isArray(j.retries) ? j.retries.filter((r) => isObj(r) && typeof r.taskId === "string" && Number.isFinite(+r.at) && +r.at > 0) : [];
   d.lastTick = Number.isFinite(+j.lastTick) ? +j.lastTick : 0;
   d.allowLogin = !!j.allowLogin;
   d.monthlySeeded = !!j.monthlySeeded;
@@ -99,7 +100,14 @@ const NEXT_FILE = path.join(CFG.home, "ccapp-sched-next");
 let lastNext = -1;   // 上一次真正写进文件的值
 let lastPub = -1;    // 上一次报给外壳的值（写失败也照报：在线的外壳先定上，落盘下次 save 再试）
 function pushNext() {
-  const at = DB.tasks.reduce((m, t) => (t.on && t.nextAt && (!m || t.nextAt < m) ? t.nextAt : m), 0);
+  // 自动关停的 once / count 最后一轮仍可能等一次收尾重试：这条重试也是有效闹钟，不能因 t.on=false 报 0。
+  // 已经取消的 retry 会同步从 DB.retries 删除；这里再按任务存在及 allowAutoOff 过滤重启后恢复时同样允许的条目。
+  const retryAt = (DB.retries || []).reduce((m, r) => {
+    const task = byId(r.taskId), at = Number(r.at);
+    const valid = task && Number.isFinite(at) && at > 0 && (task.on || r.allowAutoOff);
+    return valid && (!m || at < m) ? at : m;
+  }, 0);
+  const at = DB.tasks.reduce((m, t) => (t.on && t.nextAt && (!m || t.nextAt < m) ? t.nextAt : m), retryAt);
   if (at !== lastNext) {
     // 写失败不记账：tick 每 30 秒 save 一次，下次接着试。以前先记账后写，一次失败以后这个值就再也不写了，
     // 下次启动读到的还是旧时刻（0.6.9 审计 13-11）
@@ -113,13 +121,23 @@ const byId = (id) => DB.tasks.find((t) => t.id === id) || null;
 // F-7：待执行重试同时落盘到 DB.retries（ccapp-sched.json），网关重启后启动恢复重新排上，
 // 不再只活在内存 RETRY Map 里。
 const RETRY = new Map();
-const persistRetry = (id, at, attempt, allowAutoOff = false) => {
+const persistRetry = (id, at, attempt, allowAutoOff = false, preserveOnce = false, origin = {}) => {
   DB.retries = (DB.retries || []).filter((r) => r.taskId !== id);
-  DB.retries.push({ taskId: id, at, attempt, allowAutoOff: !!allowAutoOff });
+  const record = { taskId: id, at, attempt, allowAutoOff: !!allowAutoOff, preserveOnce: !!preserveOnce, freq: origin.freq, nextAt: origin.nextAt };
+  DB.retries.push(record);
   save();
+  return record;
 };
-const dropPersistedRetry = (id) => {
-  if ((DB.retries || []).some((r) => r.taskId === id)) { DB.retries = DB.retries.filter((r) => r.taskId !== id); save(); }
+const dropPersistedRetry = (id, expected = null) => {
+  const before = DB.retries || [];
+  if (expected && !before.includes(expected)) return false;
+  const next = before.filter((r) => r.taskId !== id || (expected && r !== expected));
+  if (next.length === before.length) return true;
+  DB.retries = next;
+  if (save()) return true;
+  // 交接销账失败必须恢复收据；用户取消（无 expected）仍在内存里保持取消，不能因写盘失败当场复活。
+  if (expected) { DB.retries = before; pushNext(); }
+  return false;
 };
 const cancelRetry = (id) => { clearTimeout(RETRY.get(id)); RETRY.delete(id); dropPersistedRetry(id); };
 // 只在用户成功关掉或暂停时换代，重新启用不会复活旧投递。重启后队列仍挂起，未交接的计划随关停一起从盘上撤掉。
@@ -138,17 +156,55 @@ function skipBeforeStart(t, ctx) {
   if (ctx.epoch !== cancelEpoch(t)) return tz("按设置跳过这一次");
   return null;
 }
-const scheduleRetry = (id, attempt, delayMs, { allowAutoOff = false } = {}) => {
+const TIMER_MAX = 0x7fffffff;
+// 只有 retry timer 内部可见：与 fire() 既有的 null（WAITING 去重）/ undefined（起跑前 skip）严格区分。
+const RETRY_HANDOFF_FAILED = Symbol("retry-handoff-failed");
+// RETRY 与 DB.retries 都按 taskId 保持单例；旧格式队列项没有 attempt，不能只凭任务号销账。
+// 用来源轮快照和 preserveOnce 识别已经写进 MARK 的同一次 retry；普通轮、试跑和改出来源的另一轮不匹配。
+const sameRetryHandoff = (q, taskId, source, preserveOnce) => {
+  const s = q.sched;
+  if (!s || s.taskId !== taskId || s.trial || !isObj(s.origin) || !!s.preserveOnce !== !!preserveOnce) return false;
+  return isDeepStrictEqual(s.origin.freq ?? null, source.freq ?? null) && (s.origin.nextAt ?? null) === (source.nextAt ?? null);
+};
+// 交接写盘失败仍保留同一张收据，但持续 ENOSPC / 权限错误不能每秒刷盘；进程内按 1、2、4…秒退避，最多一分钟。
+const handoffRetryDelay = (failures) => Math.min(60000, 1000 * 2 ** Math.min(6, Math.max(0, +failures || 0)));
+const scheduleRetry = (id, attempt, delayMs, { allowAutoOff = false, preserveOnce = false, origin, handoffAttempt = 0 } = {}) => {
   const cur = byId(id);
   if (!cur || (!cur.on && !allowAutoOff)) return;
   clearTimeout(RETRY.get(id));
-  const at = Date.now() + delayMs;
-  persistRetry(id, at, attempt, !!allowAutoOff);
-  RETRY.set(id, setTimeout(guarded("sched 重试", () => {
-    RETRY.delete(id); dropPersistedRetry(id);
-    const t = byId(id);
-    if (t) fire(t, { reason: "retry", attempt }).catch((e) => log("定时任务重试出错：" + e.message));
-  }), delayMs));
+  // 来源轮的 freq/nextAt 一并落盘：等待期间保存的新计划，不能被旧轮恢复后的重试收尾关掉。
+  const source = origin || { freq: cur.freq, nextAt: cur.nextAt };
+  const snapshot = { freq: isObj(source.freq) ? { ...source.freq } : source.freq, nextAt: source.nextAt };
+  // 盘上只认绝对目标；超长恢复定时器每段封顶 signed int32，段尾按当前墙钟重算剩余量，溢出或回拨都不会立刻误投。
+  // 普通两分钟重试本来就是单个 monotonic timeout，不另加墙钟二次确认（也保持测试定时器与既有收尾语义）。
+  const delay = Math.max(0, Number(delayMs) || 0), segmented = delay > TIMER_MAX;
+  const at = Date.now() + delay;
+  const receipt = persistRetry(id, at, attempt, !!allowAutoOff, !!preserveOnce, snapshot);
+  const arm = () => {
+    const remaining = Math.max(0, at - Date.now());
+    const wait = Math.min(remaining, TIMER_MAX);
+    let timer = null;
+    timer = setTimeout(guarded("sched 重试", () => {
+      if (RETRY.get(id) !== timer) return;   // 已被更新/取消的旧回调不能销掉新收据
+      if (segmented && Date.now() < at) return arm();
+      RETRY.delete(id);
+      const t = byId(id);
+      if (!DB.retries.includes(receipt)) return;
+      if (!t) { dropPersistedRetry(id, receipt); return; }
+      const again = () => {
+        if (DB.retries.includes(receipt) && byId(id) === t)
+          scheduleRetry(id, attempt, handoffRetryDelay(handoffAttempt), { allowAutoOff, preserveOnce, origin: snapshot, handoffAttempt: handoffAttempt + 1 });
+      };
+      // 队列 checkpoint 成功后才销重试收据；任一步 ENOSPC 都保留收据并稍后重试，不能先跑再让重启重放。
+      fire(t, { reason: "retry", attempt, preserveOnce, origin: snapshot, retryReceipt: receipt }).then((item) => {
+        if (item === RETRY_HANDOFF_FAILED) return again();
+        // WAITING 去重（null）与起跑前条件变化（undefined）都不是写盘失败：没有队列项，按原语义销掉本次收据。
+        if (item == null && DB.retries.includes(receipt) && !dropPersistedRetry(id, receipt)) again();
+      }).catch((e) => { log("定时任务重试出错：" + e.message); again(); });
+    }), wait);
+    RETRY.set(id, timer);
+  };
+  arm();
 };
 
 // ── 下次什么时候跑 ──
@@ -161,10 +217,30 @@ const hmParse = (s) => {
 const hm = (s, d = "09:00") => hmParse(s) || hmParse(d) || [9, 0];
 const hmOk = (s) => hmParse(s) !== null;
 const at = (base, h, mi) => { const d = new Date(base); d.setHours(h, mi, 0, 0); return d; };
+// 只认真实存在的本地 YYYY-MM-DD：Date 的自动进位不能把 2 月 31 日变成 3 月，非法日期也不能留成 NaN 永不过期。
+function localDate(s) {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(s || ""));
+  if (!m) return null;
+  const y = +m[1], mon = +m[2], day = +m[3], d = new Date(0);
+  d.setFullYear(y, mon - 1, day); d.setHours(0, 0, 0, 0);
+  return d.getFullYear() === y && d.getMonth() === mon - 1 && d.getDate() === day ? d : null;
+}
+const dateOk = (s) => localDate(s) !== null;
+// 秋季回拨时同一本地分钟可能有两个绝对时刻。生产排程只认第一次；导出的 nextAt 保留 #132 的原始搜索语义。
+function repeatedLocalMinute(d) {
+  for (let back = 1; back <= 120; back++) {
+    const p = new Date(d.getTime() - back * 60000);
+    if (p.getFullYear() === d.getFullYear() && p.getMonth() === d.getMonth() && p.getDate() === d.getDate()
+      && p.getHours() === d.getHours() && p.getMinutes() === d.getMinutes()) return true;
+  }
+  return false;
+}
 function cronField(spec, lo, hi) {
   const set = new Set();
   for (const part of String(spec).split(",")) {
-    const [rng, stepS] = part.split("/");
+    const pieces = part.split("/");
+    if (pieces.length > 2) throw new Error(tz("cron 的字段值不对：{f}", { f: String(part) }));
+    const [rng, stepS] = pieces;
     // 步长非法时以前 Math.max(1, +stepS || 1) 静默改成 1：*/0 保存后变成每分钟跑一次（199-16-01）
     if (stepS !== undefined && (!/^\d+$/.test(stepS) || +stepS < 1)) throw new Error(tz("cron 的步长不对：{f}", { f: String(part) }));
     if (!/^(\*|\d+)(-\d+)?$/.test(rng)) throw new Error(tz("cron 的字段值不对：{f}", { f: String(part) }));
@@ -187,25 +263,31 @@ export function parseCron(expr) {
   const dow = new Set([...cronField(f[4], 0, 7)].map((d) => (d === 7 ? 0 : d)));
   return { min: cronField(f[0], 0, 59), hour: cronField(f[1], 0, 23), dom: cronField(f[2], 1, 31), mon: cronField(f[3], 1, 12), dow, domAny: f[2] === "*", dowAny: f[4] === "*" };
 }
-export function nextAt(task, from = Date.now()) {
+function nextAtWithPolicy(task, from, firstRepeatedOnly) {
   const fq = task.freq || {}, now = new Date(from);
   const after = (d) => d.getTime() > from;
   if (fq.kind === "once") {
-    const [h, mi] = hm(fq.time, "09:00"); const d = new Date((fq.date || "") + "T00:00:00"); if (isNaN(d)) return null;   // 缺省与界面 freqText 的 09:00 对齐（200-16-07）
+    const [h, mi] = hm(fq.time, "09:00"), d = localDate(fq.date);   // 缺省与界面 freqText 的 09:00 对齐（200-16-07）
+    if (!d) return null;
     d.setHours(h, mi, 0, 0); return after(d) ? d.getTime() : null;
   }
   if (fq.kind === "cron") {
     let c; try { c = parseCron(fq.cron); } catch { return null; }
     // 分、时按绝对毫秒往前走：本地时间的 setter 在秋季回拨的重复那一小时里会选到第一次的 02:00，
-    // 算出来的「下次」反而比 from 早，下一次 tick 就当成错过了（#132）。跨天才用本地 setter，结果再核一遍晚于 from
+    // 算出来的「下次」反而比 from 早，下一次 tick 就当成错过了（#132）。跨天才用本地 setter，结果再核一遍晚于 from。
+    // 搜索以真实时间的 8 年绝对截止为预算；日/小时跳转不按虚构的 1440/60 分钟记账，否则闰日跨四年会被提前耗尽。
+    const endDay = new Date(from); endDay.setFullYear(endDay.getFullYear() + 8);
+    const deadline = endDay.getTime();
     let d = new Date(Math.floor(from / 60000) * 60000 + 60000);
-    for (let i = 0; i < 366 * 24 * 60; ) {
+    while (d.getTime() <= deadline) {
       const domOk = c.dom.has(d.getDate()), dowOk = c.dow.has(d.getDay());
       const dayOk = c.mon.has(d.getMonth() + 1) && (c.domAny && c.dowAny ? true : c.domAny ? dowOk : c.dowAny ? domOk : domOk || dowOk);
-      if (!dayOk) { const n = new Date(d); n.setDate(n.getDate() + 1); n.setHours(0, 0, 0, 0); d = n > d ? n : new Date(d.getTime() + 3600e3); i += 1440; continue; }
-      if (!c.hour.has(d.getHours())) { d = new Date(d.getTime() + (60 - d.getMinutes()) * 60000); i += 60; continue; }
-      if (c.min.has(d.getMinutes()) && after(d)) return d.getTime();
-      d = new Date(d.getTime() + 60000); i++;
+      if (!dayOk) { const n = new Date(d); n.setDate(n.getDate() + 1); n.setHours(0, 0, 0, 0); d = n > d ? n : new Date(d.getTime() + 3600e3); continue; }
+      if (!c.hour.has(d.getHours())) { d = new Date(d.getTime() + (60 - d.getMinutes()) * 60000); continue; }
+      if (c.min.has(d.getMinutes()) && after(d)) {
+        if (!firstRepeatedOnly || !repeatedLocalMinute(d)) return d.getTime();
+      }
+      d = new Date(d.getTime() + 60000);
     }
     return null;
   }
@@ -219,7 +301,13 @@ export function nextAt(task, from = Date.now()) {
     const [h, mi] = hm(fq.time);
     const d = at(day, h, mi);
     if (!after(d)) continue;
-    if (fq.kind === "weekly") { const wd = ((d.getDay() + 6) % 7) + 1; if (!(fq.days || [1]).includes(wd)) continue; }
+    if (fq.kind === "weekly") {
+      const wd = ((d.getDay() + 6) % 7) + 1;
+      // 缺省沿用旧版周一；磁盘损坏成数字/对象/字符串时失败关闭，不能 TypeError 或靠字符串 includes 误跑。
+      const days = fq.days === undefined ? [1] : fq.days;
+      if (!Array.isArray(days)) return null;
+      if (!days.includes(wd)) continue;
+    }
     if (fq.kind === "monthly") {
       const last = new Date(d.getFullYear(), d.getMonth() + 1, 0).getDate();
       const want = fq.day === "last" ? last : Math.min(+fq.day || 1, last);
@@ -229,8 +317,11 @@ export function nextAt(task, from = Date.now()) {
   }
   return null;
 }
+export function nextAt(task, from = Date.now()) { return nextAtWithPolicy(task, from, false); }
 function refreshNext(t, from = Date.now()) {
-  t.nextAt = t.on ? nextAt(t, Math.max(from, t.pausedUntil || 0)) : null;
+  // 墙钟回拨 / 启动重排也不能把下一次拉回已经发射过的时刻之前；正常时区跟随仍走同一个本地日历算法。
+  const floor = Math.max(from, t.lastFiredAt || 0);
+  t.nextAt = t.on ? nextAtWithPolicy(t, Math.max(floor, t.pausedUntil || 0), true) : null;
 }
 // 盘上的 nextAt 可能是旧时区算的：启动时按当前时区把未来的时刻重新排一遍（197-5.3）。
 // 已经到点的不动，交给 tick 按「错过了」处理
@@ -375,17 +466,25 @@ function runningNow() {
   return out;
 }
 const WAITING = new Set();   // 到点了、正排队等别的对话跑完的任务 id：计时别把它当成「没排上 / 时间已过」（审查 B17）
-async function fire(t, { reason = "due", attempt = 0, trial = false, occurrence } = {}) {
-  if (trial) return fireNow(t, { reason, attempt, trial });
+async function fire(t, { reason = "due", attempt = 0, trial = false, occurrence, origin, retryReceipt,
+  preserveOnce = reason === "manual" && !trial && t.freq?.kind === "once" && Number.isFinite(t.nextAt) && t.nextAt > Date.now() } = {}) {
+  if (trial) return fireNow(t, { reason, attempt, trial, preserveOnce, origin, retryReceipt });
   // 同一个任务已经有一个到点等待者时不再叠一个：排期间隔 ≤30 分钟时，每个新计划时刻都会进 fireNow 的忙等，
   // 阻塞结束后同一任务会被连续执行多次（审查 11-05）
   // F-6：去重本身是对的，但这次计划不能静默丢掉：记一条 skip 运行记录，用户才能查到为什么没跑。
   if (WAITING.has(t.id)) { log(`⏭ 定时任务「${t.name}」已在排队，跳过这次重复入队`); addRun({ taskId: t.id, at: Date.now(), st: "skip", msg: tz("已在排队，跳过这次重复执行") }); return null; }
   WAITING.add(t.id);
-  try { return await fireNow(t, { reason, attempt, trial, occurrence }); } finally { WAITING.delete(t.id); }
+  try { return await fireNow(t, { reason, attempt, trial, occurrence, preserveOnce, origin, retryReceipt }); } finally { WAITING.delete(t.id); }
 }
-async function fireNow(t, { reason, attempt, trial, occurrence }) {
-  const ctx = { taskId: t.id, reason, attempt, trial, epoch: cancelEpoch(t) };   // 在第一次 await 之前拍下
+async function fireNow(t, { reason, attempt, trial, occurrence, preserveOnce, origin, retryReceipt }) {
+  // preserveOnce 随 RUNNING、队列项和 DB.retries 传递：未来 once 的手动轮及其每次重试都只是额外投递，不消费原计划。
+  // freq/nextAt 快照另用于识别运行中或重试等待中改期；旧轮不能关掉刚保存的新 once 计划。
+  const source = origin || { freq: t.freq, nextAt: t.nextAt };
+  const ctx = { taskId: t.id, reason, attempt, trial, preserveOnce: !!preserveOnce,
+    freq: isObj(source.freq) ? { ...source.freq } : source.freq, nextAt: source.nextAt, epoch: cancelEpoch(t) };   // 在第一次 await 之前拍下
+  // MARK 已写入、retry 销账前崩溃时，恢复收据和恢复队列可能同时存在。无论二者恢复顺序如何，
+  // 已在队列里的同一来源轮就是持久交接证据；返回正常去重 null，由调用方销收据，失败仍会重排而不是再投一条。
+  if (retryReceipt && QUEUE.some((q) => sameRetryHandoff(q, t.id, source, preserveOnce))) return null;
   const skip = (msg, consumeSkip = false) => {
     log(`⏭ 定时任务「${t.name}」跳过：${msg}`);
     if (occurrence) skipOccurrence(t, occurrence, msg, consumeSkip);
@@ -418,7 +517,13 @@ async function fireNow(t, { reason, attempt, trial, occurrence }) {
     return;
   }
   if (!trial) {
-    if (t.until?.kind === "date" && t.until.date && Date.now() > new Date(t.until.date + "T23:59:59").getTime()) { t.on = false; refreshNext(t); save(); return skip(tz("已过有效期，任务已关")); }
+    if (t.until?.kind === "date") {
+      const end = localDate(t.until.date);
+      // 兼容旧盘上已经存在的非法日期：失败关闭，不允许 Invalid Date 的比较结果让任务永不过期。
+      if (!end) { t.on = false; refreshNext(t); save(); return skip(tz("到期日无效，任务已关")); }
+      end.setHours(23, 59, 59, 999);
+      if (Date.now() > end.getTime()) { t.on = false; refreshNext(t); save(); return skip(tz("已过有效期，任务已关")); }
+    }
     if (t.skipNext && reason === "due" && (!t.skipAt || t.skipAt <= (occurrence?.at ?? t.nextAt))) {
       if (!occurrence) { t.skipNext = false; t.skipAt = 0; save(); }
       return skip(tz("按设置跳过这一次"), true);
@@ -496,52 +601,53 @@ async function fireNow(t, { reason, attempt, trial, occurrence }) {
     sessionId: !trial && t.session === "same" && t.lastSid ? t.lastSid : null,
     model: t.model || null, effort: t.effort || null, provider: t.provider || null, ...perm,
     unattended: true, timeoutMs: Math.max(1, +t.limitMin || 15) * 60000, limitCost: +t.limitCost || 0,
-    sched: { taskId: t.id, key, ...(trial ? { trial: true } : {}), ...(occurrence ? { scheduledAt: occurrence.at } : {}) },
-  }, occurrence && (() => retireOccurrence(occurrence)));
-  if (!item) { RUNNING.delete(key); return; }   // 持久交接失败：下一次 tick 按未投递项处理
+    sched: { taskId: t.id, key, ...(trial ? { trial: true } : {}), ...(preserveOnce ? { preserveOnce: true } : {}),
+      ...(reason === "retry" ? { origin: { freq: isObj(ctx.freq) ? { ...ctx.freq } : ctx.freq, nextAt: ctx.nextAt } } : {}),
+      ...(occurrence ? { scheduledAt: occurrence.at } : {}) },
+  }, occurrence ? (() => retireOccurrence(occurrence)) : retryReceipt ? (() => dropPersistedRetry(retryReceipt.taskId, retryReceipt)) : null,
+  { requireDurable: !trial });
+  if (!item) { RUNNING.delete(key); return retryReceipt ? RETRY_HANDOFF_FAILED : null; }   // 持久交接失败：保留计划/重试收据，由 timer 或下一次 tick 重试
   log(`⏰ 定时任务「${t.name}」开跑（${reason}${trial ? "，试跑" : ""}）`);
   if (!trial) { t.lastFiredAt = Date.now(); save(); }
   return item;
 }
 
 // 入队之后、真开跑之前任务被删 / 被关：不跑了，记一笔跳过（DeepSeek 复核 中-2；入队前那道见 fireNow）
-START_GUARDS.push((q) => {
+START_GUARDS.push((q, { dryRun = false } = {}) => {
   if (!q.sched) return true;
   const t = byId(q.sched.taskId);
   let ctx = RUNNING.get(q.sched.key);
   // 重启恢复的队列全挂起，不会自动到达这里。用户点放行时按独立投递重建上下文（#132），不当成旧 due。
   if (!ctx && t) {
-    ctx = { taskId: t.id, startedAt: Date.now(), attempt: 0, trial: !!q.sched.trial, reason: "recovered", epoch: cancelEpoch(t) };
-    RUNNING.set(q.sched.key, ctx);
+    // retry 已入队后重启也能从 q.sched.origin 还原来源轮；不能拿恢复时的 current 计划冒充旧轮快照。
+    const origin = isObj(q.sched.origin) ? q.sched.origin : { freq: t.freq, nextAt: t.nextAt };
+    ctx = { taskId: t.id, startedAt: Date.now(), attempt: 0, trial: !!q.sched.trial, preserveOnce: !!q.sched.preserveOnce, reason: "recovered",
+      freq: isObj(origin.freq) ? { ...origin.freq } : origin.freq, nextAt: origin.nextAt, epoch: cancelEpoch(t) };
+    if (!dryRun) RUNNING.set(q.sched.key, ctx);
   } else if (ctx && wasResumed(q)) {
-    // 用户明确放行了一个挂起项；普通提到队首不算新的手动投递。
-    ctx.reason = "manual";
+    // 用户明确放行了一个挂起项；普通提到队首不算新的手动投递。只读计数用副本得到同一判定，不改实际上下文。
+    if (dryRun) ctx = { ...ctx, reason: "manual" }; else ctx.reason = "manual";
   }
-  const why = skipBeforeStart(t, ctx);
-  if (why) {
+  const reject = (why, notification = null) => {
+    if (dryRun) return false;
     RUNNING.delete(q.sched.key);
     log(`⏭ 定时任务${t ? "「" + t.name + "」" : ""}跳过：${why}`);
     if (t) addRun({ taskId: t.id, at: Date.now(), st: "skip", msg: why });
+    if (notification) note(t, tz("定时任务已跳过"), notification, null, false);
     return false;
-  }
+  };
+  const why = skipBeforeStart(t, ctx);
+  if (why) return reject(why);
   if (ctx.trial) return true;
   // 排队期间会话可能被改钉到官方账户：真开跑前按这一条实际会用的那家再核一次订阅许可
   if (!DB.allowLogin && (() => { try { return isLoginMode(pickProvider(q).P); } catch { return false; } })()) {
-    RUNNING.delete(q.sched.key);
     const msg = tz("用订阅账户跑定时任务默认关闭");
-    log(`⏭ 定时任务「${t.name}」跳过：${msg}`);
-    addRun({ taskId: t.id, at: Date.now(), st: "skip", msg });
-    note(t, tz("定时任务已跳过"), tz("「{n}」要用订阅账户跑：到定时任务页底部「订阅账户」里打开（无人值守使用以 Anthropic 条款为准），或给任务换一个用 API Key 的接口", { n: t.name }), null, false);
-    return false;
+    return reject(msg, tz("「{n}」要用订阅账户跑：到定时任务页底部「订阅账户」里打开（无人值守使用以 Anthropic 条款为准），或给任务换一个用 API Key 的接口", { n: t.name }));
   }
   // 排队期间别的任务可能把当天预算花完了：真开跑前再核一次（#119-2）
   if (DB.dailyBudget > 0 && costToday() >= DB.dailyBudget) {
-    RUNNING.delete(q.sched.key);
     const msg = tz("今天的花费已到上限");
-    log(`⏭ 定时任务「${t.name}」跳过：${msg}`);
-    addRun({ taskId: t.id, at: Date.now(), st: "skip", msg });
-    note(t, tz("定时任务已跳过"), tz("「{n}」：今天的花费已到上限", { n: t.name }), null, false);
-    return false;
+    return reject(msg, tz("「{n}」：今天的花费已到上限", { n: t.name }));
   }
   return true;
 });
@@ -630,7 +736,7 @@ END_HOOKS.push((run, f) => {
   if (userStopped) { cancelPending(t); dropPending(t); }
   else if (st === "ok") cancelRetry(t.id);
   // 在 once / count 的自动关停前区分「本就关着的任务」和「因 once/count 自动关停、仍允许收尾重试的最后一轮」（C-06）。
-  const autoOffRetry = ctx.reason === "retry" && ((t.freq?.kind === "once") || (t.until?.kind === "count" && (t.runsDone || 0) >= (+t.until.count || 1)));
+  const autoOffRetry = ctx.reason === "retry" && !ctx.preserveOnce && ((t.freq?.kind === "once") || (t.until?.kind === "count" && (t.runsDone || 0) >= (+t.until.count || 1)));
   const wasOn = !!t.on;
   const mayRetry = !userStopped && ctx.epoch === cancelEpoch(t) && !paused(t) && (wasOn || autoOffRetry);
   // 不存成对话：这次的会话随后进回收站。运行记录和通知就别再指向它了（点了只会 404，#173-1）；完整结果看 full（#173-2）。
@@ -640,9 +746,15 @@ END_HOOKS.push((run, f) => {
   addRun({ taskId: t.id, at: ctx.startedAt, st, msg: msg.slice(0, 300), full: text.slice(0, 2000), cost, dur, sid: drop ? null : sid, attempt: ctx.attempt });
   t.runsDone = (t.runsDone || 0) + 1;
   if (t.until?.kind === "count" && t.runsDone >= (+t.until.count || 1)) t.on = false;
-  if (t.freq?.kind === "once") t.on = false;
+  // 未来 once 的手动轮及其重试不消费原计划。非保留轮若运行中换了 freq / 排出新的未来时刻，也只收尾旧轮，不关新计划。
+  const onceRescheduled = t.freq?.kind === "once" && (ctx.freq?.kind !== "once" || ctx.freq.date !== t.freq.date || ctx.freq.time !== t.freq.time
+    || (t.nextAt != null && t.nextAt !== ctx.nextAt && t.nextAt > ctx.startedAt));
+  if (t.freq?.kind === "once" && !ctx.preserveOnce && !onceRescheduled) t.on = false;
   const turnedOffNow = wasOn && !t.on;
-  refreshNext(t); save();
+  // 正常 due 已在 tick 中推进 nextAt；手动轮收尾绝不能替尚未交接的旧 occurrence 再推进一次。
+  // 只有自动关停或确实没有下次时刻时才需要重算（once/count 的收尾重试语义保持不变）。
+  if (!t.on || t.nextAt == null) refreshNext(t);
+  save();
   if (drop) { try { trashSession(sid); } catch {} }
   // 通知：每次 / 只在失败时 / 只在有发现时（回复不是那句固定的话）/ 不通知
   const found = !t.quiet || text.replace(/[\s。.!！]/g, "") !== String(t.quiet).replace(/[\s。.!！]/g, "");
@@ -650,7 +762,8 @@ END_HOOKS.push((run, f) => {
   if (want) note(t, st === "ok" ? tz("定时任务完成：{n}", { n: t.name }) : tz("定时任务没成：{n}", { n: t.name }), msg, drop ? null : sid, st === "ok");
   // 超了花费上限不重试：重试就是再花一遍（#98 03-010）；已停用任务（非本轮 once/count 自动关停）绝不排重试（C-06）
   if (st === "err" && mayRetry && !over && ctx.attempt < (+t.retry || 0) && (t.on || turnedOffNow || autoOffRetry)) {
-    scheduleRetry(t.id, ctx.attempt + 1, 2 * 60000, { allowAutoOff: turnedOffNow || autoOffRetry });
+    scheduleRetry(t.id, ctx.attempt + 1, 2 * 60000, { allowAutoOff: turnedOffNow || autoOffRetry, preserveOnce: !!ctx.preserveOnce,
+      origin: { freq: ctx.freq, nextAt: ctx.nextAt } });
   }
 });
 
@@ -673,7 +786,7 @@ function tick(alarmAt = 0) {
   const gap = DB.lastTick ? now - DB.lastTick : 0;
   let occurrenceWriteFailed = false;
   // 启动恢复的挂起队列没有 RUNNING 上下文，仍算已交接，别把一次性任务误报成过期。
-  const live = new Set([...runningNow().map((x) => x.taskId), ...QUEUE.map((q) => q.sched?.taskId)]);
+  const live = new Set([...runningNow().map((x) => x.taskId), ...QUEUE.map((q) => q.sched?.taskId), ...[...RUNS.values()].map((r) => r.sched?.taskId)]);
   const carried = new Set(DB.pending.map((o) => o.taskId));
   for (const o of DB.pending) {
     if (WAITING.has(o.taskId)) continue;
@@ -682,6 +795,7 @@ function tick(alarmAt = 0) {
     const didStart = HANDED_OFF.get(o) || [...RUNS.values(), ...INTERRUPTED].some((x) => matchesOccurrence(o, x.sched));
     if (didStart || HANDED_OFF.has(o) || QUEUE.some((q) => matchesOccurrence(o, q.sched))) settleHandoff(o, t, didStart);
     else if (RUNLOG.some((r) => r.taskId === o.taskId && r.scheduledAt === o.at)) settleOccurrence(t, o, { consumeSkip: skipsOccurrence(t, o) });
+    else if (o.duplicate) skipOccurrence(t, o, tz("上一轮仍在运行，跳过这次重复执行"));
     else if (!t.on || paused(t)) retireOccurrence(o);
     else dispatchOccurrence(t, o, OBSERVED.get(o) ?? true);
   }
@@ -715,7 +829,7 @@ function tick(alarmAt = 0) {
     if (byAlarm && late > 3 * 60000) log(`⏰ 定时任务「${t.name}」的闹钟被系统推迟了 ${Math.round(late / 60000)} 分钟，仍按到点执行`);
     // 晚了 3 分钟以上：应用没在跑 / 机器睡死了 —— 按「错过了」的设置来，不默默补跑
     const missed = !byAlarm && (late > 3 * 60000 && gap > 3 * 60000 || late > 15 * 60000);
-    const o = { taskId: t.id, at: t.nextAt };
+    const o = { taskId: t.id, at: t.nextAt, ...(live.has(t.id) ? { duplicate: true } : {}) };
     refreshNext(t, now);
     // 已在排队等上一轮（手动跑起的火、还没建收据）：这次到点同样不叠加新计划，
     // 但要留一条 skip 记录（F-6），不能静默丢掉；nextAt 已推到未来，每到点只记一条。
@@ -723,6 +837,9 @@ function tick(alarmAt = 0) {
     // 新计划收据和 nextAt 在同一次原子写中提交，失败不推进、不投递，也不报新的闹钟时刻。
     DB.pending.push(o);
     if (!store()) { DB.pending.pop(); t.nextAt = o.at; occurrenceWriteFailed = true; continue; }
+    // RUNNING/RUNS 中同任务的上一轮也算 live，不能只看 WAITING。duplicate 随 occurrence 一并持久化：
+    // 即使 skip 日志暂时写不进去，下一拍/重启后也只能补记 skip，不能把这次重复计划再投出去。
+    if (o.duplicate) { skipOccurrence(t, o, tz("上一轮仍在运行，跳过这次重复执行")); continue; }
     OBSERVED.set(o, missed);
     dispatchOccurrence(t, o, missed);
   }
@@ -731,21 +848,27 @@ function tick(alarmAt = 0) {
   save();
 }
 // F-7 启动恢复：把盘上待执行的失败重试重新排上（任务已删的丢弃；已过期的立即排）。
-// 只在模块加载时跑一次；内存里已有同任务定时器时不重复排。
+// 主端口就绪后由 startSched 调一次；内存里已有同任务定时器时保留其收据，不重复排也不误销账。
 function restoreRetries() {
   if (!DB.retries?.length) return;
   const list = [...DB.retries];
-  DB.retries = [];
   for (const r of list) {
-    if (RETRY.has(r.taskId)) continue;
+    if (RETRY.has(r.taskId) || !DB.retries.includes(r)) continue;
     const t = byId(r.taskId);
-    if (!t) continue;
-    scheduleRetry(r.taskId, +r.attempt || 1, Math.max(0, +r.at - Date.now()), { allowAutoOff: !!r.allowAutoOff });
+    if (!t) { DB.retries = DB.retries.filter((x) => x !== r); continue; }
+    const origin = Object.hasOwn(r, "freq") || Object.hasOwn(r, "nextAt") ? { freq: r.freq, nextAt: r.nextAt } : undefined;
+    scheduleRetry(r.taskId, +r.attempt || 1, Math.max(0, +r.at - Date.now()), { allowAutoOff: !!r.allowAutoOff, preserveOnce: !!r.preserveOnce, origin });
   }
   save();
 }
-restoreRetries();
-if (LIVE) setTimeout(guarded("sched 首次 tick", () => { tick(); setInterval(guarded("sched tick", tick), 30000); }), 5000);
+let schedStarted = false;
+/** 只在主端口 listening 后启动：重复网关的 import/退出不能恢复重试、投递队列或改写另一实例的闹钟。 */
+export function startSched() {
+  if (schedStarted) return;
+  schedStarted = true;
+  restoreRetries();
+  if (LIVE) setTimeout(guarded("sched 首次 tick", () => { tick(); setInterval(guarded("sched tick", tick), 30000); }), 5000);
+}
 
 // ── 校验 / 整理前端交来的任务 ──
 const KINDS = ["daily", "weekly", "monthly", "every", "once", "cron"];
@@ -777,9 +900,9 @@ function clean(b, old = {}) {
       if (a * 60 + b > c * 60 + d) throw new Error(tz("「每隔几小时」的开始时间要早于结束时间；跨午夜请拆成两个任务"));
     }
     if (f.kind === "once") {
-      if (!/^\d{4}-\d{2}-\d{2}$/.test(f.date || "") || isNaN(new Date(f.date + "T00:00:00"))) throw new Error(tz("只跑一次要填一个日期"));
+      if (!dateOk(f.date)) throw new Error(tz("只跑一次要填一个真实有效的日期"));
       o.date = f.date;
-    } else if ("date" in f) { if (!/^\d{4}-\d{2}-\d{2}$/.test(f.date || "")) throw new Error(tz("日期格式是 YYYY-MM-DD")); o.date = f.date; }
+    } else if ("date" in f) { if (!dateOk(f.date)) throw new Error(tz("日期格式是真实有效的 YYYY-MM-DD")); o.date = f.date; }
     if (f.kind === "cron") {
       if (typeof f.cron !== "string" || !f.cron.trim()) throw new Error(tz("cron 表达式要填五段：分 时 日 月 周"));
       parseCron(f.cron); o.cron = f.cron.trim();
@@ -796,8 +919,8 @@ function clean(b, old = {}) {
   if ("retry" in b) t.retry = Math.max(0, Math.min(3, +b.retry || 0));
   // 直接调接口也不收 0 次 / 没日期：不然 clean 后 count 成 undefined，详情显示「跑满 undefined 次」（审查 E10）
   if (b.until?.kind === "count" && !(Number.isInteger(+b.until.count) && +b.until.count >= 1)) throw new Error(tz("次数至少填 1"));
-  if (b.until?.kind === "date" && !/^\d{4}-\d{2}-\d{2}$/.test(b.until.date || "")) throw new Error(tz("到期日要填一个日期"));
-  if (b.until && ["ever", "date", "count"].includes(b.until.kind)) t.until = { kind: b.until.kind, date: /^\d{4}-\d{2}-\d{2}$/.test(b.until.date || "") ? b.until.date : undefined, count: +b.until.count || undefined };
+  if (isObj(b.until) && (b.until.kind === "date" || b.until.date) && !dateOk(b.until.date)) throw new Error(tz("到期日要填一个真实有效的日期"));
+  if (b.until && ["ever", "date", "count"].includes(b.until.kind)) t.until = { kind: b.until.kind, date: dateOk(b.until.date) ? b.until.date : undefined, count: +b.until.count || undefined };
   return t;
 }
 const DEFAULTS = { on: true, session: "new", perm: "ro", busy: "queue", missed: "ask", notify: "all", saveSession: true, carryLast: false,
@@ -884,7 +1007,7 @@ export async function routeSched(req, res, u, p) {
     // 表单里实时显示「下次 …」：不保存，只算
     const b = await readJsonObj(req, res);
     if (!b) return;
-    try { const t = clean(b, { ...DEFAULTS }); const n1 = nextAt(t); const n2 = n1 && nextAt(t, n1); return sendJson(res, 200, { next: [n1, n2].filter(Boolean) }); }
+    try { const t = clean(b, { ...DEFAULTS }); const from = Date.now(), n1 = nextAtWithPolicy(t, from, true), n2 = n1 && nextAtWithPolicy(t, n1, true); return sendJson(res, 200, { next: [n1, n2].filter(Boolean) }); }
     catch (e) { return sendJson(res, 200, { next: [], error: e.message }); }
   }
   const m = p.match(/^\/api\/sched\/([^/]+)(\/[a-z]+)?$/);
@@ -938,14 +1061,15 @@ export async function routeSched(req, res, u, p) {
     if (!b) return;
     const before = { ...t }, pending = DB.pending;
     t.skipNext = b.mode === "skip";
-    t.skipAt = t.skipNext ? (t.nextAt || Date.now()) : 0;   // 绑定到下一次计划，不让之前的未交接项消费它
     t.pausedUntil = b.mode === "1d" ? Date.now() + 864e5 : b.mode === "1w" ? 7 * 864e5 + Date.now() : 0;
     if (t.pausedUntil) dropPending(t);
+    // 从暂停直接切「跳过下一次」时先清暂停并重排，再把 skipAt 绑到新的下一次；不能绑到暂停前的旧 nextAt。
     refreshNext(t);
+    t.skipAt = t.skipNext ? (t.nextAt || Date.now()) : 0;
     if (!save()) { DB.pending = pending; for (const k of Object.keys(t)) delete t[k]; Object.assign(t, before); pushNext(); return sendJson(res, 500, { ok: false, error: "write_failed", message: tz("没保存上：存储满了或没有权限") }); }
     if (t.pausedUntil) cancelPending(t);
     return sendJson(res, 200, { ok: true, task: summary(t) });
   }
   return NEXT;
 }
-export const _schedForTest = { fire, tick, clean, DB, runlog: () => RUNLOG, running: () => runningNow(), costToday, hasRetry: (id) => RETRY.has(id) };   // 只给测试用
+export const _schedForTest = { fire, tick, clean, refreshNext, restoreRetries, DB, runlog: () => RUNLOG, running: () => runningNow(), costToday, hasRetry: (id) => RETRY.has(id) };   // 只给测试用

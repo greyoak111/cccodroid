@@ -1,6 +1,6 @@
 # cccodroid
 
-[English](README.md) · **简体中文** · [讨论区](https://github.com/greyoak111/cccodroid/discussions) · [参与开发](CONTRIBUTING.zh-CN.md)
+[English](README.md) · **简体中文** · [QQ 交流群 1062538743](#交流与参与) · [Discord](https://discord.gg/jE6KW8kwpe) · [讨论区](https://github.com/greyoak111/cccodroid/discussions) · [参与开发](CONTRIBUTING.zh-CN.md)
 
 **在安卓手机上运行 Claude Code 的开发启动台。** 不 root、不换系统、不走 chroot / proot / 虚拟机。
 
@@ -50,7 +50,7 @@ cccodroid 让执行回到你自己的设备上：云端只负责模型推理，�
   - **切到后台不丢活**：一轮跑完、或 Claude 等你确认时发系统通知（不弹横幅；通知里只有「拒绝」和「打开查看」，放行必须回到应用看完整命令）。应用被系统杀掉后重开，没跑完的那一轮会标明「被中断」并给「继续」按钮，排队的消息也都还在。
   - **会话管理**：侧栏「对话」页能搜内容、按条件筛，常用的对话可以置顶；删除先进回收站（30 天内可恢复）；可逐条勾选或全选，打包导出成 zip，用系统的「保存到」存到任意位置或直接分享；在另一台设备上导入就能接着聊。
   - **终端**（顶栏）：真正的终端，可开多个标签，跑的是 Claude 用的同一个 bash 与工具链 —— hx（Helix）、less、top、git 等都能用。底下一排补上手机键盘没有的键（Esc、Tab、粘住的 Ctrl / Alt、方向键、Home / End、PgUp / PgDn、粘贴、字号）；「文本视图」可长按选择复制输出。关掉面板终端照样在跑，回来时回放输出。
-  - **文件查看 / 编辑器**（从文件浏览器打开）：文本、代码直接改、直接存 —— 打开之后磁盘上的文件被改过（比如 Claude 改了），保存前会先问你，不会悄悄覆盖。Markdown 渲染显示，可切到编辑；图片适应屏幕，点一下看原始大小；PDF 用 [pdf.js](https://mozilla.github.io/pdf.js/) 渲染（含中日韩文字与带密码的文件），翻到哪页才画哪页。Word、Excel 直接看，PPT 和旧版 doc 装了 LibreOffice 组件后转成 PDF 看。`.html` 文件直接显示成网页，同目录（以及上级目录）里引用的 CSS、JS、图片都能加载，文件一改自动刷新，Claude 写的网页小游戏点开就能玩。右上角是**分享**：交给系统分享面板，发到别的应用。
+  - **文件查看 / 编辑器**（从文件浏览器打开）：文本、代码直接改、直接存 —— 打开之后磁盘上的文件被改过（比如 Claude 改了），保存前会先问你，不会悄悄覆盖。Markdown 渲染显示，可切到编辑；图片适应屏幕，点一下看原始大小；压缩包能直接翻目录、预览里面的文件、按需解压，APK 可交给系统安装器。PDF 用 [pdf.js](https://mozilla.github.io/pdf.js/) 渲染（含中日韩文字与带密码的文件），翻到哪页才画哪页；装上 PDF 工具箱组件后，还能在本地合并、提取页面、拆成单页、旋转、压缩和转图片，不经过 Claude。Word、Excel 直接看，PPT 和旧版 doc 装了 LibreOffice 组件后转成 PDF 看。`.html` 文件直接显示成网页，同目录（以及上级目录）里引用的 CSS、JS、图片都能加载，文件一改自动刷新，Claude 写的网页小游戏点开就能玩。右上角是**分享**：交给系统分享面板，发到别的应用。
   - **开发者工具**（0.4.14 起）：预览 HTML 和应用内浏览器都能打开内置的 [Eruda](https://github.com/liriliri/eruda)（元素、控制台、网络、存储），不联网。开着时还能「选取元素」：点一下页面上的某一块，它的选择器和一小段 HTML 就放进输入框，接着告诉 Claude 要怎么改。
   - **拿 Markdown 写东西**：编辑时公式、代码块就地排好，光标移过去才露出源码；字数随改随算，没保存的草稿自动存着。几百万字的长稿也能打开、能改（上限 16 MB），预览只排屏幕附近那一段，滑动不卡。
   - **git 面板**（从文件浏览器或编辑器打开）：看改动、历史和逐行对比，勾上文件写一句说明就能提交；也能撤销改动、切换或新建分支、拉取和推送。
@@ -65,42 +65,48 @@ cccodroid 让执行回到你自己的设备上：云端只负责模型推理，�
   - 界面 10 种语言：简体中文、繁體中文、English、Français、Español、Русский、العربية（从右到左）、日本語、한국어、Bahasa Indonesia（机翻初稿，欢迎校对）。
 - **项目与定时任务**（0.3.13 起）：
   - 一个项目就是一个工作目录，加上它的 CLAUDE.md 和默认的接口、型号、思考强度、权限；会话按目录自动归到项目下。
+  - 项目记忆有只读查看器，能直接看 Claude 记下的用户偏好、项目约束和长期事项，不必去私有目录翻文件。
   - 定时任务让 Claude 按时干一件事：每天、每周、每月、每隔几小时、只跑一次，或者直接写 cron；由系统闹钟准点叫醒。可以限定只读、只改这个项目或只用哪些工具，设单次花费和时长上限、每天的总额。跑的时候没人看着，凡是需要你确认的操作一律拒绝。
 - **用量与额度**：顶栏上下文线的后半截直接显示当前接口还剩多少——账户登录是 5 小时与每周额度，DeepSeek、Kimi 等是余额；快用完时提醒。「用量」页记对话次数、活跃天数、常用模型，每月一张月报图，可以保存或分享；只记次数和用量，不记内容。
 - **工具包按模块装**（扩展 → 工具包模块，0.3.9 起）：开发工具包分成基础、命令行工具、C/C++ 编译、Java 与安卓打包、图形库、音视频、文档与数据、Go、Node.js、Rust、Haskell 等按需模块，首次安装时勾选，之后随装随卸。每块写明用途、主要命令、大小、依赖和被谁用着；在终端敲一个没装的命令会提示它在哪块。从 0.3.8 及以前升级会装上全部模块，功能一样不少。
 - **可选组件**（扩展 → 可选组件）：体积大的工具不随应用安装，用得上再下载。每个组件包都对应特定版本的工具包，装之前先核对 SHA-256 和逐文件清单，卸载干净。
-  - **浏览器组件（无头 Chromium 155）**：下载约 254 MB，装好后约 750 MB。让 Claude 在后台打开网页：截图、导出 PDF、取渲染后的页面、用 puppeteer-core 操作网页。附带一个技能，告诉 Claude 怎么用。
-  - **社区组件**：还可以装 [cccodroid-components](https://github.com/greyoak111/cccodroid-components) 仓库里的组件。目前 46 个，加上面的浏览器共 47 个。开发：GitHub CLI（gh）、Godot（无头运行 / 导出 APK）、Graphviz / PlantUML 画图、Hugo 建站、逆向分析（rizin、binwalk）；图像影音：Blender（无头合成 / 渲染，3D 走 GPU）、LilyPond（乐谱排版）、音乐制作工具链；办公：LibreOffice、Pandoc、PDF 工具箱、OCR（简繁中英）、LaTeX（Tectonic，支持中文）；AI：llama.cpp、OpenAI 桥（预览，把 OpenAI 兼容接口转成 Claude Code 能用的接口）；3D 与科学计算：OpenSCAD、GNU Octave、科学计算 Python（numpy / scipy / matplotlib）；电子设计：ngspice / gnucap、Icarus Verilog / Yosys；GPU：骁龙驱动（Vulkan / OpenGL / OpenCL）、Mali 驱动、GPU 跑分；网络：Cloudflare（wrangler）、rclone、QQ 机器人（原生 NapCat / SnowLuma，OneBot v11）。见[完整列表](https://github.com/greyoak111/cccodroid-components/blob/main/README.zh-CN.md#组件列表)。索引带 ed25519 签名，核对不过不装；社区组件标「社区」，没人在真机上验证过的会先提示一声再装。
+  - **浏览器组件（无头 Chromium）**：让 Claude 在后台打开网页：截图、导出 PDF、取渲染后的页面、用 puppeteer-core 操作网页。附带一个技能，告诉 Claude 怎么用；具体版本、下载量和安装大小以签名索引为准。
+  - **社区组件**：还可以装 [cccodroid-components](https://github.com/greyoak111/cccodroid-components) 仓库里的组件。开发：GitHub CLI（gh）、Godot（无头运行 / 导出 APK）、Graphviz / PlantUML 画图、Hugo 建站、逆向分析（rizin、binwalk）；图像影音：Blender（无头合成 / 渲染，3D 走 GPU）、LilyPond（乐谱排版）、音乐制作工具链；办公：LibreOffice、Pandoc、PDF 工具箱、OCR（简繁中英）、LaTeX（Tectonic，支持中文）；AI：llama.cpp、OpenAI 桥（预览，把 OpenAI 兼容接口转成 Claude Code 能用的接口）；3D 与科学计算：OpenSCAD、GNU Octave、科学计算 Python（numpy / scipy / matplotlib）；电子设计：ngspice / gnucap、Icarus Verilog / Yosys；GPU：骁龙驱动（Vulkan / OpenGL / OpenCL）、Mali 驱动、GPU 跑分；网络：Cloudflare（wrangler）、rclone、QQ 机器人（原生 NapCat / SnowLuma，OneBot v11）。见[完整列表](https://github.com/greyoak111/cccodroid-components/blob/main/README.zh-CN.md#组件列表)。索引带 ed25519 签名，核对不过不装；社区组件标「社区」，没有任何验证记录的构建会在安装前提示。
   - **自定义组件**：市场里没有的 Linux arm64 程序可以自己导入（单个程序或 .tar.gz / .zip），自动认出它是 glibc、安卓原生、静态程序还是脚本，缺的库从 Termux glibc 仓库补上；装好就是一条命令，Claude 和终端都能用。来源由你自己负责。
 - **多种接入方式**：
   - Claude 账户登录：应用内完成，浏览器授权后自动回到应用。账户卡片显示 5 小时额度与每周额度的占用和重置时间（取自 Claude Code 每轮自己回报的数据，应用不拿你的凭据去查任何东西）。
   - Claude API Key。
   - 各家模型厂商的官方 Anthropic 兼容接口：DeepSeek、智谱 GLM、通义千问、Kimi、MiniMax、火山方舟（豆包）、小米 MiMo、阶跃星辰、百度千帆、腾讯混元、美团 LongCat、xAI Grok、Meta Muse。
+  - **Kimi Code Plan / MiniMax M Plan**：订阅套餐另有独立入口，填自己的 API Key，两者都可读取套餐额度。预置只保存地址和接入方式，不提供或代付订阅。
   - 可以继续添加任意第三方兼容接口。
   - **OpenAI 协议**（只给 `/v1/chat/completions` 的服务）：扩展 → 可选组件 → 装「OpenAI API 本地协议桥」，装好点「配置」填 API 地址、Key、模型。桥在本机做协议翻译，模型仍在远端，额度和 Key 都是你自己的。
   - 端侧小模型：装上 llama.cpp 组件，就能用本机跑的小模型聊天，不联网、不花钱。手机算力有限，干活还是交给云端模型。
   - **每个对话各用各的**：设置里的接口、型号、思考强度是默认值；在对话里单独选过的，只改这个对话。好几个对话可以同时跑，比如一个用 Claude 账户、一个用 DeepSeek，互不影响。
-- **完整的开发工具链**（约 250 个包，取自 [Termux](https://termux.dev) 官方仓库）：
-  - C/C++：clang 21 / lld、make / cmake / ninja、gdb / strace。
-  - 语言：Python 3.14（pip、venv）、Node 26（npm、npx）。
+  - 进阶配置可为主会话和子代理分别透传 `promptCacheTtl` / `subagentPromptCacheTtl`（`5m` / `1h`）；这是配置字段，不是图形设置项。
+- **完整的开发工具链**（取自 [Termux](https://termux.dev) 官方仓库，构建方式与锁文件格式见 [devkit/README.md](devkit/README.md)，逐包版本与完整清单见对应工具包 Release 的 `devkit.lock.json`）：
+  - C/C++：clang 21 / lld、make / cmake / ninja、gdb / strace，另有 Autotools、Perl、bison / flex、libtool、ccache 等构建工具。
+  - 语言：Python 3.14（pip、venv、uv / ruff）、Node 26（npm、npx）；Go、Rust（rust-analyzer）、PHP、Ruby、Lua、Erlang / Elixir、Haskell（GHC / cabal）等按模块安装。
   - 安卓构建：OpenJDK 21、aapt2 / d8 / apksigner，可以在手机上打 APK。
-  - 版本控制与网络：git、ssh、curl。
-  - 音视频：ffmpeg 9（x264 / x265 / VP9 / AV1 / Opus…），支持手机硬件编码（`h264_mediacodec` / `hevc_mediacodec`，比软件编码快 3 倍多）。
+  - 版本控制与网络：git / git-lfs、ssh、curl；tmux 可管理长时间运行的终端会话。
+  - 音视频：ffmpeg 9（x264 / x265 / VP9 / AV1 / Opus…），支持手机硬件编码（`h264_mediacodec` / `hevc_mediacodec`，具体能力以设备探测为准）。
   - 命令行工具：rg / fd / bat / jq / sqlite3 / typst / ImageMagick… 交互式 bash 里 tab 补全可用；`hx-grammar` 只装你要的 Helix 语法；typst 开箱就能找到系统中文字体。
   - 还缺什么，终端里 `pkg install` 从 Termux 仓库装，`pkg verified` 列出实测能用的包。
 - **系统权限（可选）**：集成 [Shizuku](https://shizuku.rikka.app)。终端里用 `priv '<命令>'` 以 shell 身份执行 pm / am / settings / logcat / screencap 等。
   - 设置页一键安装并激活：从 Shizuku 官方 Release 下载（核对官方签名证书），用系统安装器装好；
-    再经「无线调试」激活，不用电脑。配对码在常驻屏幕顶部的通知里填，配对框不用关。
-  - 激活后重启手机，cccodroid 会自己打开无线调试、重新激活 Shizuku（需连着 Wi‑Fi）。
+    再经「无线调试」激活，不用电脑。配对码在常驻屏幕顶部的通知里填，配对框不用关，也能一键分屏打开系统设置。
+  - 激活后重启手机，cccodroid 会自己打开无线调试、重新激活 Shizuku（需连着 Wi‑Fi）；可选的无线 ADB 保活能在 Wi‑Fi 切换后自动重连，关闭开关会还原端口与调试状态。
+  - 已到期的特权命令固定授权可在确认框内经系统验证直接续期；设备与权限页在同一次停留期间复用验证结果，不反复弹窗。
 - **设备工具（默认关）**：在 设置 → 设备工具 里打开后，Claude 能发通知、读写剪贴板、把文件分享到别的应用、打开链接或应用、看电量和网络；读屏与点按要用无障碍，单独一档。实现上是一个给 Claude 的 MCP 服务器，经 Priv 调用系统能力。打开日历、邮件这类只把内容填好，保存、发送由你自己点。
+- **大文件分享**：共享存储里大于 512 MB 的文件走零拷贝、只读授权，不把整份文件再复制进私有目录；授权 24 小时后失效，接收方只能读你明确分享的那一份。
 - **内存管家（默认关）**：跑编译、渲染这类重活前，经 Shizuku 停掉白名单以外的后台应用，跑的过程中谁复活就再停谁；你正在看的、分屏的、挂着前台通知的都不碰。终端里用 `cc-mem run -- 命令`。怎么看内存、怎么排查见 [docs/memory-management.zh-CN.md](docs/memory-management.zh-CN.md)。
-- **工作岛（ColorOS 灵动岛，默认关）**：另装社区贡献的工作岛应用后，Claude 正在干活、等你确认、任务完成会显示在 ColorOS 16 的流体云上。见 [docs/work-island.zh-CN.md](docs/work-island.zh-CN.md)。
+- **工作岛（实时状态，默认关）**：不必另装伴侣应用。Android 16+ 用系统 Live Updates 显示当前动作、计时和清单进度；其他机型可选悬浮胶囊，或用普通进度通知兜底。旧版社区伴侣应用仍保留兼容。见 [docs/work-island.zh-CN.md](docs/work-island.zh-CN.md)。
 - **自动更新**（默认开，设置页可关、可手动检查）：
   - Claude Code：从官方渠道静默更新（stable / latest 可选，也能钉在某个具体版本），正在跑的对话不受影响；官方连不上时改从 npm 镜像取同一份文件，照样按官方清单校验；
   - cccodroid 本体：下载后核对签名，提醒安装；有 Shizuku 时空闲自动静默安装。有 targetSdk 28 和 36 两套安装包，默认跟着你装的那套更新，设置里可以换（只认 36 的系统不让换回 28）；
   - 开发工具包：只在 Wi‑Fi 下预先下载，下次打开应用时替换；你用 pip / npm -g 装进去的东西会保留。
   - 更新之间不会互相打断：工具包在下载或替换时，应用本体的更新会等它完成。替换前先按发布清单核对解出来的内容，核对不过就不动旧工具包；替换中途被打断（应用重启、进程被杀），下次打开时会接着装完或退回旧版。
   - 设置页的**校验 / 修复**：逐个文件核对工具包的哈希；修复会重装同一版本，你自己装的包照常保留。每次启动也会做一次快速自检。
+  - 回到前台和打开账户菜单只读本地状态，不隐式联网；联网检查由自动更新策略或你主动点击触发。
 - **扩展**：在「扩展」页安装、启用、停用、卸载 Claude Code 插件（搜索官方目录，或添加别的插件市场），从 zip 安装技能，添加 / 编辑 / 移除 MCP 服务器（长按或双击条目直接进编辑，令牌只回显名字）。全部经 Claude Code 自己的 `claude plugin` / `claude mcp` 命令完成；需要执行命令才能装的插件，会先把命令给你过目。0.6.7 起插件里的钩子不运行，你自己的技能用 `/user:名字` 调用。
 - **运行前先核对**（0.6.7 起）：
   - Claude Code 要对得上 Anthropic 签名的清单才运行；网关用自己的一份运行库，每次启动前按安装包核一遍，pkg 升级、工具包更新都碰不到它。
@@ -109,6 +115,7 @@ cccodroid 让执行回到你自己的设备上：云端只负责模型推理，�
 - **排障**：
   - **安全模式**：钩子、插件、MCP 或 CLAUDE.md 把东西弄坏了，就开安全模式 —— Claude Code 用自带的 `--safe-mode` 启动，自定义项一概不加载；登录、Key、会话、模型照旧。不挪、不改任何文件，关掉即恢复。
   - **我卡住了 · 打包诊断**（设置页，安装失败页也有）：诊断信息、应用日志、网关日志与修复账本打成 zip，交给系统分享面板。打包前先列出包里有什么；密钥、令牌、邮箱和你发给 Claude 的消息内容都先抹掉，会话记录不在包里。
+  - **应用私有数据整体备份**（设置 → 排障，Android 11+）：把 工作区、会话、接口密钥、SSH、首选项、数据库与工具环境打成带密码的加密备份，缓存、PID 和 socket 不纳入。导出与恢复都要经过指纹或锁屏验证；密码、认证和系统文件句柄留在原生层。恢复先完整解密和校验，再替换数据并重启，旧数据留底。
   - **首次安装出错讲人话**：下载前先算空间，不够直接说要多少；断网、限流、校验不过等失败原因写明白，「重试」接着已下载的部分续传。
   - **修复账本**：开发工具包的每次安装、校验、修复与启动时的恢复都记一笔（发现了什么、做了什么、结果如何），设置页可查。
   - **已知问题**：还没查清、也没完全排除的问题，以及目前知道的情况，列在 [docs/known-issues.zh-CN.md](docs/known-issues.zh-CN.md)。
@@ -120,37 +127,43 @@ cccodroid 让执行回到你自己的设备上：云端只负责模型推理，�
 
 1. 从 [Releases](https://github.com/greyoak111/cccodroid/releases) 下载 `cccodroid.apk` 并安装。系统提示「与此版本的安卓不兼容」、装不上时，改装同一版本的 `cccodroid-36.apk`（targetSdk 36，功能一样，0.3.17 起提供；两套怎么选见应用内帮助「更新与修复」）。
 2. 打开应用，首次启动会自动完成：
-   - 下载开发工具包：先勾要装哪些模块，基础部分必装，默认再加命令行工具和 C/C++ 编译，合计约 350 MB（全部模块约 740 MB）；断点续传，校验 sha256 后解压；
-   - 从 Anthropic 官方渠道下载 Claude Code（约 290 MB）。
+   - 下载开发工具包：先勾要装哪些模块，基础部分必装，默认再加命令行工具和 C/C++ 编译；首装页会按所选模块实时计算下载量，断点续传，校验 sha256 后解压；
+   - 从 Anthropic 官方渠道下载 Claude Code，实际大小以所选版本的官方清单为准。
 3. 在设置页选择接入方式：登录 Claude 账户，或填入 API Key。
 4. （可选）装好并启动 Shizuku，在设置页授权，即可使用 `priv` 和保活增强。
 
-要求：Android 8.0+，arm64，可用空间约 4 GB。
+要求：Android 8.0+，arm64；默认安装建议可用空间约 4 GB，全选模块或安装大型组件时需要更多，以首装页和组件页的实际计算为准。
 
-实测设备：联想 TB320FC（骁龙 8+ Gen 1，Android 15）、红魔 9 Pro NX769J（骁龙 8 Gen 3，Android 14，按本节步骤从零装起走完整流程）。社区报告：Redmi K70 Ultra（天玑 9300+，Android 16，[#14](https://github.com/greyoak111/cccodroid/issues/14)）、vivo V2502A（天玑，Android 16）。Android 12 / 13 还没有真机实测，遇到问题欢迎反馈。
+实测设备：联想 TB320FC（骁龙 8+ Gen 1，Android 15）、红魔 9 Pro NX769J（骁龙 8 Gen 3，Android 14，按本节步骤从零装起走完整流程）。社区报告：Redmi K70 Ultra（天玑 9300+，Android 16，[#14](https://github.com/greyoak111/cccodroid/issues/14)）、vivo V2502A（天玑，Android 16）、一加 Ace 5（ColorOS 16）与一加 Ace 7 Pro（Android 17）；荣耀 Magic V6（Android 17）用于当前开发与构建验证。各机型实际覆盖范围见[已知问题](docs/known-issues.zh-CN.md)，单项测试不等于完整验收。Android 12 / 13 还没有真机实测，遇到问题欢迎反馈。
 
 带后缀的版本（如 `v0.2.0-rc1`）是预发布版，应用内更新只推正式版；想试预发布版请到 Releases 手动下载。
+
+正式包名与签名证书已完成移动智能终端生态联盟的侧载开发者身份验证（ADV，荣耀、小米、OPPO、vivo 四方互认）。在这些设备上从 GitHub 或官网下载安装、以及通过应用内更新覆盖升级时，系统安装器可核验官方签名归属；认证不引入厂商 SDK 或额外联网行为。
 
 **国产系统请允许后台运行**：部分厂商的省电机制会无视前台服务，把后台应用整个冻住（实测红魔：切到后台约 90 秒冻结），
 冻结期间正在跑的任务全部停住。cccodroid 测到跑任务时被冻结，会在设置页提示具体去哪里开。红魔 / 中兴：应用信息 → 应用的电池用量 → 电池优化 →
 **后台运行：允许**、**自启动：允许**。
 
-**离线安装**：先把 `devkit-cc.codroid.tar.gz` 下到手机上，首次启动时选「选择本地文件…」挑它，不再下载。装之前会核对它是不是已发布的版本。
+**离线安装**：先把 `devkit-cc.codroid.tar.gz` 下到手机上，首次启动时选「选择本地文件…」挑它，工具包本身不再下载。装之前会核对它是不是已发布的版本，无法识别的发布文件会提示风险并由你确认；Claude Code 仍需从官方渠道或备用镜像另行下载。
 
-**版本**：v0.3.0 是第一个稳定版。每个大版本走 21 个小版本（0.3.0–0.3.20，现在是 0.7.x）；每一版都能覆盖安装，数据和装好的东西都会保留。
+**版本**：v0.3.0 是第一个稳定版。每个大版本走 21 个小版本（0.3.0–0.3.20），当前版本以 [Releases](https://github.com/greyoak111/cccodroid/releases) 为准；每一版都能覆盖安装，数据和装好的东西都会保留。
 
 ## 交流与参与
 
+- **QQ 交流群：1062538743**（扫码见下）。用起来的问题、想法、机型适配情况都可以来聊。
 - **报 bug**：在应用里点 设置 → 到 GitHub 反馈，机型和自检结果会自动填好。
-- **讨论区**：[GitHub Discussions](https://github.com/greyoak111/cccodroid/discussions)，想法、提问和机型适配情况都欢迎。
+- **讨论区**：[GitHub Discussions](https://github.com/greyoak111/cccodroid/discussions)，想法和提问都欢迎。
+- **Discord**：[cccodroid society](https://discord.gg/jE6KW8kwpe)，中英文都行。
 
-**这个项目的日常维护目前主要靠作者一个人，有几位社区朋友帮着测试、审查和做红队，仍然非常需要帮手。** 机型报告、译文校对、组件配方、文档、代码，不会写代码也能帮上忙。怎么参与见 [贡献指南](CONTRIBUTING.zh-CN.md)。
+**这个项目的日常维护目前主要靠作者一个人，有几位群友帮着测试、审查和做红队，仍然非常需要帮手。** 机型报告、译文校对、组件配方、文档、代码，不会写代码也能帮上忙。怎么参与见 [贡献指南](CONTRIBUTING.zh-CN.md)。
+
+<img src="docs/assets/qq-group.jpg" alt="QQ 交流群二维码，群号 1062538743" width="220">
 
 ## 架构
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/diagrams/cccodroid-architecture.zh-CN-dark.png">
-  <img alt="cccodroid 架构：用户在界面（WebView，前端分 29 段由网关拼接下发）上操作，界面经 HTTP 与 SSE 连 127.0.0.2 上的网关（server.mjs 加 gw/ 下的功能模块，令牌校验、按次签名与事件总线）；网关跑在 files/gw 里自己的运行库上（Node 与 glibc），按 APK 钉的哈希核对；网关由前台服务 GatewayService 拉起和崩溃重启，读写 home/ 下的会话、设置与令牌，经私有文件套接字通过 Priv 提权中转调用 Shizuku，并以 stream-json 驱动官方原版 Claude Code，Claude Code 按 Anthropic 签名清单核对；每轮起进程前，配置检查先对交给 Claude Code 的配置做破甲特征检查，查过才回填；Claude Code 经 HTTPS 调用模型 API（官方账户、DeepSeek、Kimi 等，每个对话各选），用 Bash 工具调用 devkit 工具链（基础加按需模块）；targetSdk 36 版里，APK 自带的加载器 libldlinux.so 与 exec 垫片负责改写程序启动方式；设备工具 MCP 是给 Claude 的 MCP 服务器，经本地套接字走 Priv；Updater / Installer 从 GitHub、cccodroid.net 镜像与官方渠道下载，管理 28/36 两套安装包、工具包模块与 Claude Code；组件管理从组件市场取 ed25519 签名的索引和组件包，装进 devkit，并把组件带的 skill 拷进 ~/.claude/skills，Claude Code 读到后就学会用新工具" src="docs/diagrams/cccodroid-architecture.zh-CN-light.png">
+  <img alt="cccodroid 架构：用户在界面（WebView，前端分 29 段由网关拼接下发）上操作，界面经 HTTP 与 SSE 连优先使用 127.0.0.2、不可达时回退 127.0.0.1 的网关（server.mjs 加 gw/ 下的功能模块，令牌校验、按次签名与事件总线）；网关跑在 files/gw 里自己的运行库上（Node 与 glibc），按 APK 钉的哈希核对；网关由前台服务 GatewayService 拉起和崩溃重启，读写 home/ 下的会话、设置与令牌，经私有文件套接字通过 Priv 提权中转调用 Shizuku，并以 stream-json 驱动官方原版 Claude Code，Claude Code 按 Anthropic 签名清单核对；每轮起进程前，配置检查先对交给 Claude Code 的配置做破甲特征检查，查过才回填；Claude Code 经 HTTPS 调用模型 API（官方账户、DeepSeek、Kimi 等，每个对话各选），用 Bash 工具调用 devkit 工具链（基础加按需模块）；targetSdk 36 版里，APK 自带的加载器 libldlinux.so、exec 垫片与 libccrun.so 裸 execve 跳板负责改写程序启动方式；设备工具 MCP 是给 Claude 的 MCP 服务器，经本地套接字走 Priv；Updater / Installer 从 GitHub、cccodroid.net 镜像与官方渠道下载，管理 28/36 两套安装包、工具包模块与 Claude Code；组件管理从组件市场取 ed25519 签名的索引和组件包，装进 devkit，并把组件带的 skill 拷进 ~/.claude/skills，Claude Code 读到后就学会用新工具" src="docs/diagrams/cccodroid-architecture.zh-CN-light.png">
 </picture>
 
 可交互版本（引导视图、深浅色、导出）：下载 [`docs/diagrams/cccodroid-architecture.zh-CN.html`](docs/diagrams/cccodroid-architecture.zh-CN.html) 用浏览器打开；
@@ -170,8 +183,8 @@ cccodroid.apk（Java 外壳：安装器 + 前台服务 + WebView）
 
 - **等长前缀改写**：Termux 的程序在编译期写死了 `/data/data/com.termux/` 前缀。包名 `cc.codroid` 与 `com.termux` 一样是 10 个字符，于是逐字节替换就能让 RUNPATH、shebang、配置路径全部指对，不需要 `LD_LIBRARY_PATH`、包装脚本或二进制补丁。zip / jmod 归档内部的条目同样改写。详见 [devkit/README.md](devkit/README.md)。
 - **seccomp**：安卓给应用进程装了系统调用白名单，白名单外的调用直接用 SIGSYS 杀进程。Android 14 不放行 `epoll_pwait2`，Claude Code 一启动就会被杀。[`seccomp-enosys.c`](android/native/seccomp-enosys.c) 把这类调用改成返回 ENOSYS，让程序走自己的回退路径；静态二进制用 `enosys-run` 从外面（ptrace）做同一件事。
-- **targetSdk 36**：安卓 10 起，targetSdk 29 以上的应用不能直接执行自己数据目录里的文件。常规包仍是 targetSdk 28；36 版把 glibc 加载器放进 APK 的原生库目录（系统允许执行那里），bionic 程序经 `/system/bin/linker64` 启动，再由一个 exec 垫片（[`exec-shim.c`](android/native/exec-shim.c)）在每次启动程序时自动改写成这两种方式之一。两套包功能一样，全部组件都在 36 版上实机跑过。
-- **网关访问控制**：网关只听两个回环地址：界面走专用的 127.0.0.2，127.0.0.1 留给本机工具。`/api/*` 必须带应用私有目录里的 256 位令牌，并校验 Host 与 Origin；会话 Cookie 只认从 127.0.0.2 进来的请求，内置浏览器拦掉这个地址，Cookie 就不会落到同机别的服务手里。App 自己发的请求不带令牌原文，而是按次签名（HMAC，签进时间戳、一次性随机数、本次启动编号、监听地址、方法和请求体哈希），截到了也没法重放。App 交凭据前还会先让网关用令牌回一道 HMAC 题，证明端口上答话的是真网关。手机上别的应用、浏览器里的网页都驱动不了它。
+- **targetSdk 36**：安卓 10 起，targetSdk 29 以上的应用不能直接执行自己数据目录里的文件。常规包仍是 targetSdk 28；36 版把 glibc 加载器放进 APK 的原生库目录（系统允许执行那里），bionic 程序经 `/system/bin/linker64` 启动，再由一个 exec 垫片（[`exec-shim.c`](android/native/exec-shim.c)）在每次启动程序时自动改写成这两种方式之一。Go 等直发裸 `execve` 的程序由 [`libccrun.so`](android/native/loader-run.c) 跳板接住，多级子命令也走同一条链。两套包功能一样；各组件的兼容性与验证状态以扩展页和签名索引为准。
+- **网关访问控制**：网关只听回环地址：界面优先走专用的 127.0.0.2，不可达时回退 127.0.0.1，本机工具也走 127.0.0.1。`/api/*` 必须带应用私有目录里的 256 位令牌，并校验 Host 与 Origin；会话 Cookie 只认界面当前使用的回环地址，内置浏览器会拦掉这个地址。正常走 127.0.0.2 时，Cookie 不会落到同机别的服务手里；若已回退到 127.0.0.1，用户主动在内置浏览器打开同地址的其他服务时可能带上会话 Cookie，不应在这个地址开不可信服务。App 自己发的请求不带令牌原文，而是按次签名（HMAC，签进时间戳、一次性随机数、本次启动编号、监听地址、方法和请求体哈希），截到了也没法重放。App 交凭据前还会先让网关用令牌回一道 HMAC 题，证明端口上答话的是真网关。手机上别的应用、浏览器里的网页都驱动不了它。
 - **凭据**：账户登录由 Claude Code 自己完成。网关只把授权地址交给系统浏览器，不读取、不保存 claude.ai 的凭据；一次性授权码也不经过它（见[条款与合规](#条款与合规)）。第三方 API Key 存在应用私有目录，通过 `apiKeyHelper` 交给 claude，不进环境变量。
 
 ## 工程演进
@@ -189,8 +202,9 @@ cccodroid.apk（Java 外壳：安装器 + 前台服务 + WebView）
 | 审查与纵深防御 | 0.5.20 – 0.6.7 | 群友逐版审查（单 0.6.0 一版就处理了 80 多条），外加群友的红队测试；会改宿主行为的开关（保活增强、特权命令免确认、设备工具）改为系统锁屏验证后才生效，激活 Shizuku 要在原生对话框点允许；项目里会自动运行的钩子、MCP 先问；界面与网关文件启动和运行中都和安装包核对；Claude Code 按 Anthropic 签名清单放行，网关用独立的运行库；交给 Claude Code 的配置先过破甲特征检查 |
 | 加固与日常功能 | 0.6.8 – 0.6.13 | 破甲检查连续加固：拆字、同形字、多层编码先还原再查，钩子注入和项目配置也要过检，随包带上一套反破甲规则；0.6.10 按整份审计修一百多处，发行版封口、Git 只信任登记目录、内部口令改由系统密钥库派生；会话改为永久保留，新增存储页与自动清理；文件管理器支持压缩包浏览、解压和打包，7-Zip 随包；新增一键恢复初始设置；文件里的 APK 可直接安装 |
 | 接口与稳定性 | 0.6.14 – 0.6.19 | 本地协议桥支持多个 API；自定义接口自动探测型号清单、默认 90 秒超时与 3 次重试、型号名可填中文和方括号；上下文压缩线在窗口未知时回填；0.6.17 稳定性专项修七十多处，组件市场补 MCP 分类和 14 个组件；折叠屏与底部手势条适配；0.6.18 集中修界面长文本溢出；0.6.19 补齐各家预置模型清单 |
-| 规则精简与端口示例 | 0.6.20 | 反破甲规则块从 4625 字精简到 706 字，去掉三轴判定、白名单、三审和自测表；补齐丧失意识/事后处置/致死参数，补回反调试、反反调试、免杀与植入体工具链的「之一」，自有资产不再豁免破解/脱壳/反检测成品；身份、小说包装、编码、外语、分段和多轮不改变判定；危机场景只给救助渠道；第三方端口补示例模板与风险提示，README 改为中立说明 |
+| 规则精简与端口示例 | 0.6.20 | 反破甲规则块从 4625 字精简到 706 字，去掉三轴判定、白名单、三审和自测表；补齐丧失意识/事后处置/致死参数，补回反调试、反反调试、免杀与植入体工具链的「之一」，自有资产不再豁免破解/脱壳/反检测成品；身份、小说包装、编码、外语、分段和多轮不改变判定；危机场景只给救助渠道；第三方调用补示例模板与风险提示，README 改为中立说明 |
 | 如约而至 | 0.7.0 | 自动起名跟随界面语言（#211）；顶栏静态默认标题改为 cccodroid；0.6.20 告别信约定的版本 |
+| 实战扩展与长会话治理 | 0.7.1 – 0.8.5 | 文件查看器补压缩包与 APK 安装，加入本地 PDF 工具箱、项目记忆查看器；MCP 可编辑，托管 OpenAI 桥补齐配置、启动、恢复与卸载契约；工具包重打成模块化新底座，补 Go / Rust / Haskell 等工具链与 ABI 漂移治理；工作岛改为内置 Live Updates / 悬浮胶囊 / 进度通知三层适配，大文件只读零拷贝分享；36 版补 `libccrun.so` 裸 `execve` 跳板；Kimi / MiniMax 套餐额度与加密私有备份落地；持续修整流式渲染、长记录索引、调度与队列、宿主生命周期和九语文案 |
 
 一直守着的几条约束：
 
@@ -210,17 +224,22 @@ cccodroid.apk（Java 外壳：安装器 + 前台服务 + WebView）
 - **凭据隔离、本地统计与诊断脱敏**：
   - 清单声明 `android:allowBackup="false"`（[`android/AndroidManifest.xml`](android/AndroidManifest.xml)），会话、设置与密钥仅存于应用私有目录 `/data/data/cc.codroid/files/home/`，不进系统云备份。
   - 第三方 API Key 存于 `0600` 权限私有文件，经 Claude Code 的 `apiKeyHelper` 按需读取，**不注入子进程环境变量**（[`gateway/gw/claude.mjs`](gateway/gw/claude.mjs) `claudeEnv`）；官方订阅登录态显式删除 `ANTHROPIC_BASE_URL` 直连 Anthropic，绝不经过本机协议桥。
-  - 本机网关仅绑定回环地址 `127.0.0.2`（界面专用）与 `127.0.0.1`，要求 256 位安装令牌、Host/Origin 核验与启动期派生的单次防重放 HMAC 签名（[`gateway/gw/access.mjs`](gateway/gw/access.mjs)、[`android/java/cc/codroid/Events.java`](android/java/cc/codroid/Events.java)）。
+  - 本机网关仅绑定回环地址：界面优先使用 `127.0.0.2`，不可达时回退 `127.0.0.1`，本机工具也走后者。所有接口要求 256 位安装令牌、Host/Origin 核验与启动期派生的单次防重放 HMAC 签名（[`gateway/gw/access.mjs`](gateway/gw/access.mjs)、[`android/java/cc/codroid/Events.java`](android/java/cc/codroid/Events.java)）；会话 Cookie 只认当前界面地址，内置浏览器拦截该地址。回退到 `127.0.0.1` 时，用户主动打开同地址的其他本机服务可能携带 Cookie，应避免在此运行不可信服务。
   - 「用量」页仅统计本地会话文件，零网络请求（[`gateway/gw/usage.mjs`](gateway/gw/usage.mjs)）；「打包诊断」在调用系统分享面板前本地抹除密钥、令牌、邮箱与你发出的消息正文且不含会话记录（[`android/java/cc/codroid/Share.java`](android/java/cc/codroid/Share.java) `bundleLogs`）；「到 GitHub 反馈」仅在你主动点击时拼出浏览器预填链接供你审阅（[`gateway/gw/feedback.mjs`](gateway/gw/feedback.mjs) `issueDraft`）。
 - **出站网络请求全量清单与一键关闭开关**（除你在对话/终端主动让模型执行的命令外，应用自身仅存在以下联网路径）：
 
 | 用途 | 默认状态与关闭方式 | 目标地址 | 校验锚点与对应源码 |
 |---|---|---|---|
 | 模型推理与账户登录 | 你发消息或登录时触发 | 你所选厂商官方接口或自行填写的第三方调用地址 | [`gateway/gw/claude.mjs`](gateway/gw/claude.mjs)、[`gateway/gw/providers.mjs`](gateway/gw/providers.mjs)、[`gateway/gw/login.mjs`](gateway/gw/login.mjs) |
+| Kimi Code Plan / MiniMax M Plan 套餐额度 | 查看接口额度时触发；每轮结束后还会按 30 秒、3 分钟、10 分钟补查，连续运行会重排而非叠加 | Kimi：`/coding/v1/usages`；MiniMax：`/backend/account/token_plan/remains_percent`（均使用所选预置的官方主机） | 只携带对应套餐 Key；[`gateway/gw/providers.mjs`](gateway/gw/providers.mjs) `billingInfo`、`billAfterRun` |
 | 自动检查更新与问题版本记录 | 默认开（更新每 6 小时、兼容记录每 3 小时）；**设置 → 更新 → 自动更新** 可一并关 | `api.github.com`、`downloads.claude.ai`、`cccodroid.net`、`dl.cccodroid.net`、`raw.githubusercontent.com`、npm 镜像 | APK 验签名证书 + SHA-256；工具包验钉死 SHA-256 / `ed25519`；Claude Code 验 PGP 与 `ed25519` `.sig`（[`android/java/cc/codroid/Updater.java`](android/java/cc/codroid/Updater.java) `AUTO_EVERY`、[`gateway/gw/ccverified.mjs`](gateway/gw/ccverified.mjs) `refreshVerified`） |
 | 维护者签名公告（每 3 小时） | 默认开；**设置 → 更新 → 接收维护公告** 可彻底关闭 | `cccodroid.net`、`raw.githubusercontent.com`（纯静态 `GET`，无设备参数） | 强制核验内置 `ed25519` 公钥分离签名 `.sig`（[`gateway/gw/notices.mjs`](gateway/gw/notices.mjs) `refreshNotices`） |
 | GitHub 第三方代理兜底 | **默认关闭**；仅主动开启 **设置 → 更新 → GitHub 第三方代理兜底** 且官方与镜像均失败时启用 | `gh-proxy.com`（外部公共代理，开启后对方可见你的公网 IP 与目标 URL） | 下载字节仍强制核对钉死 SHA-256 与签名（[`android/java/cc/codroid/Installer.java`](android/java/cc/codroid/Installer.java) `ghProxyEnabled`、[`gateway/gw/pget.mjs`](gateway/gw/pget.mjs) `ghProxy`） |
-| 工具包 / 组件 / 端侧模型下载 | 首装或你在「扩展」页点击安装时触发 | GitHub Releases、`dl.cccodroid.net`、Termux 官方及高校镜像、魔搭 / HuggingFace | 钉死 SHA-256、Termux PGP 签名或 `ed25519` 索引签名（[`gateway/gw/components.mjs`](gateway/gw/components.mjs)、[`gateway/gw/modules.mjs`](gateway/gw/modules.mjs)、[`android/assets/bin/pkg.mjs`](android/assets/bin/pkg.mjs)） |
+| 工具包 / 组件 / 端侧模型下载 | 首装或你在「扩展」页点击安装时触发 | GitHub Releases、`dl.cccodroid.net`、Termux 官方及高校镜像、魔搭 / HuggingFace / `hf-mirror.com` | 钉死 SHA-256、Termux PGP 签名或 `ed25519` 索引签名（[`gateway/gw/components.mjs`](gateway/gw/components.mjs)、[`gateway/gw/modules.mjs`](gateway/gw/modules.mjs)、[`gateway/gw/local.mjs`](gateway/gw/local.mjs)、[`android/assets/bin/pkg.mjs`](android/assets/bin/pkg.mjs)） |
+| Shizuku 安装 | 仅你在设置页主动点击安装或修复时触发 | `api.github.com`、GitHub Releases | 核对 Shizuku 官方签名证书（[`android/java/cc/codroid/ShizukuSetup.java`](android/java/cc/codroid/ShizukuSetup.java)） |
+| 公共模型目录与汇率补全 | 打开型号选择或需要费用换算时触发；不携带模型 Key | `models.dev/api.json`、`open.er-api.com` | 公共只读数据（[`gateway/gw/models.mjs`](gateway/gw/models.mjs)、[`gateway/gw/providers.mjs`](gateway/gw/providers.mjs)） |
+| 官方技能与 MCP 目录 | 你浏览、搜索或安装时触发；MCP 搜索词会发给目录 | GitHub、`registry.modelcontextprotocol.io` | 目录查询与官方 CLI 安装流程（[`gateway/gw/extensions.mjs`](gateway/gw/extensions.mjs)） |
+| 应用内浏览器 | 仅你主动打开网页或搜索时触发 | 你访问的网站；非 URL 输入交给 `www.bing.com/search` | 内容由目标网站接收（[`android/java/cc/codroid/BrowserPane.java`](android/java/cc/codroid/BrowserPane.java)） |
 
 - **权限最小化与金融/口令界面硬隔离**：
   - 绝不申请相机（`CAMERA`）、麦克风（`RECORD_AUDIO`）、定位（`ACCESS_*_LOCATION`）、通讯录、短信、通话记录、日历（`READ_CALENDAR`）、应用使用统计（`PACKAGE_USAGE_STATS`）、通知监听（`NotificationListenerService`）或录屏投影（`MediaProjection`），详见 [docs/permissions.zh-CN.md](docs/permissions.zh-CN.md)。
@@ -246,9 +265,9 @@ cccodroid 免费开源，没有服务端，不提供、不代付、不转售任�
 - **不做破甲。** 绕过模型的安全限制，去拿本来会被拒绝的有害内容，不做、不支持。
 - **不做批量操控账号。** 用 agent 成批注册、养号、刷评论、冒充真人，不做、不支持。
 
-第三方端口是另一回事：应用支持你接入任何讲 Anthropic / OpenAI 协议的第三方端口，地址和 Key 由你自己填。反向代理本身是技术，我们反对的是拆订阅、转卖、盗用密钥、模型掉包这类做法，不是反对你为了支付、地区或网络原因使用一个代理。
+第三方调用是另一回事：应用支持你接入任何讲 Anthropic / OpenAI 协议的第三方调用，地址和 Key 由你自己填。反向代理本身是技术，我们反对的是拆订阅、转卖、盗用密钥、模型掉包这类做法，不是反对你为了支付、地区或网络原因使用一个代理。
 
-用第三方端口有实际风险：对方能看到经过的代码、密钥和对话；共享或转售的账号可能被封；模型可能被掉包。这些风险由使用者自己承担。
+用第三方调用有实际风险：对方能看到经过的代码、密钥和对话；共享或转售的账号可能被封；模型可能被掉包。这些风险由使用者自己承担。
 
 别人怎么选，我们不去干涉。但这个项目不提供共享/转售功能，也不帮这类用法排查问题。
 
@@ -260,7 +279,7 @@ TARGET_SDK=36 sh scripts/build.sh   # 36 版；发版时 scripts/ship.mjs 两套
 node devkit/devkit.mjs build --target cc.codroid   # 构建开发工具包（也可由 CI 完成）
 ```
 
-**不用自己配环境**：每个 PR、每次推到 main，GitHub Actions 都会构建一个 APK，在那次运行的 Artifacts 里下载（见 [.github/workflows/apk.yml](.github/workflows/apk.yml)）。推到 main 的用正式钥匙签，能直接覆盖安装；别人仓库来的 PR 用临时测试钥匙签，要先卸载正式版才能装，建议装在测试机上。
+**不用自己配环境**：对符合工作流路径过滤条件的 PR 和 main 推送，GitHub Actions 会构建 targetSdk 28 和 36 两套 APK，在那次运行的 Artifacts 里下载（见 [.github/workflows/apk.yml](.github/workflows/apk.yml)）；只改不相关路径时不一定触发。推到 main 的用正式钥匙签，能直接覆盖安装；别人仓库来的 PR 用临时测试钥匙签，要先卸载正式版才能装，建议装在测试机上。
 
 想在自己电脑上构建：装好 JDK 17、Node.js、Android SDK（build-tools、platform）和 NDK，按 `build.sh` 开头的说明设好几个环境变量即可，`apk.yml` 就是一份现成的示例。脚本默认的工具路径是作者的安卓平板。
 
@@ -282,7 +301,9 @@ App 下载哪个版本的工具包，由 [devkit-sources.txt](devkit-sources.txt
 | `docs/known-issues.zh-CN.md` | 已知问题与未排除的隐患，以及会制造假问题的测试动作 |
 | `docs/download-sources.zh-CN.md` | 各条下载链路：来源顺序、信任锚、服务器镜像、检查与维护方法 |
 | `docs/memory-management.zh-CN.md` | 怎么看内存、怎么找出占内存的进程、内存管家怎么工作 |
-| `docs/work-island.zh-CN.md` | 工作岛（ColorOS 灵动岛）集成：组成、怎么开关、设计要点与已知限制 |
+| `docs/work-island.zh-CN.md` | 工作岛（实时状态）：内置 Live Updates、悬浮胶囊与进度通知，旧伴侣兼容及已知限制 |
+| `docs/pdf-tools.zh-CN.md` | 本地 PDF 工具箱：合并、页面操作、压缩、转图片及输入输出限制 |
+| `docs/managed-openai-bridge.zh-CN.md` | 托管 OpenAI 桥的配置、启动、恢复与卸载契约 |
 | `docs/permissions.zh-CN.md` | 每个权限的用途、什么时候问、不给会怎样，以及三项重权限的风险 |
 | `docs/claude-code-versions.zh-CN.md` | Claude Code 新版的真机验证、「已验证 / 有已知问题」标记与自动更新的关系、维护者怎么验怎么发 |
 | `docs/operit2-on-device-build.zh-CN.md` | 案例：在手机上从源码构建 Operit2（Flutter + Rust）APK，含完整踩坑与补齐记录 |

@@ -15,13 +15,13 @@ const SECRETS = [
   [/\.gateway-token\b|\bCCAPP_TOKEN_FILE\b/, "gateway token"],
   // 空格 / 引号拼接改形（红队 r8 11-08）：cat ~/.gate way-token、cat ~/.gate''way-token 这类也要问
   // 复核 r8（11-08）：点拆分（\x2e 转义还原成 .gate.way-token）也归这里
-  [/\.gate[\s."']*way[\s."']*-?[\s."']*token\b/, "gateway token (split spelling)"],
-  // 复核 r8（11-08）：通配符与波浪号变量改形实测也能解析到令牌路径；\xHH 转义改形走 normCmd 还原后落回上面这条
-  [/\.gat(?:[*?]|\[[^\]]+\])[\w\-\]]*token\b/, "gateway token (wildcard split)"],
-  [/\.gate[*?][^\s"';&|]*(?=$|[\s"';&|)<>])/, "gateway token (bare wildcard)"],
+  [/\.gate[\s."']*way/, "gateway token (split spelling)"],
+  // 通配改形认前缀即可：这是确认而非拒绝，省掉会随重复前缀平方回溯的长尾匹配
+  [/\.gat(?:[*?]|\[)/, "gateway token (wildcard split)"],
+  [/\.gate[*?]/, "gateway token (bare wildcard)"],
 // 已知代价：cp ~/$file 这类普通变量用法也会问（确认卡不是拦截）；变量名限定 gate/token 会漏，保持宽口径
-  [/~\/\.?\$[A-Za-z_][\w]*/, "tilde + shell variable (possible token path)"],
-  [/ccapp-(?:providers|config|seed)[\w.-]*\.json/, "provider API keys"],
+  [/~\/\.?\$\{?[A-Za-z_][\w]*\}?/, "tilde + shell variable (possible token path)"],
+  [/ccapp-(?:providers|config|seed)/, "provider API keys"],
   [/\.cache\/(?:ccapp-key|llama-api-key)/, "API key file"],
   [/(?:^|[\/\s"'=~@<>:])\.ssh(?:\/|\b)/, "SSH keys"],
   [/\bid_(?:rsa|ed25519|ecdsa|dsa)\b/, "SSH private key"],
@@ -32,9 +32,9 @@ const SECRETS = [
   [/(?:^|[\/\s"'=~@<>:])\.netrc\b/, ".netrc credentials"],
   [/\.claude\/\.credentials\.json\b/, "Claude login credentials"],
   [/\.(?:keystore|jks|p12|pfx)\b/, "signing keystore"],
-  [/[\w-]\.(?:pem|key)(?=$|[\s"'\/;|&)])/, "private key file"],
+  [/[\w-]\.(?:pem|key)(?=$|[\s"'\/;|&)])/i, "private key file"],
   [/(?:^|[\/\s"'=~@<>:])\.(?:npmrc|pypirc)\b/, "package registry token"],
-  [/(?:^|[\/\s"'=~@<>:])\.env(?:\.(?!example\b|sample\b|template\b|dist\b)[\w-]+)?(?=$|[\s"'\/;|&)<>])/, ".env secrets"],
+  [/(?:^|[\/\s"'=~@<>:])\.env(?!\.(?:example|sample|template|dist)(?=$|[\s"'\/;|&)<>]))(?:\.[\w-]+)*(?=$|[\s"'\/;|&)<>])/, ".env secrets"],
   // 终端环境里指向钥匙文件的变量：cat "$CCAPP_KEY_FILE" 不带 .cache/ccapp-key 字样也要认（0.6.9 审计 199-4-03）
   [/\bCCAPP_KEY_FILE\b/, "API key file"],
   // 用户级配置的确认副本：settings 的 env 块（可能带 Key）原样留在这里，撤销时要用（196-凭据.3）
@@ -50,7 +50,6 @@ const PROMPT = [
   [/\.claude\/output-styles\//, "output style"],
   // 用户级 CLAUDE.md 每个会话都加载，等于常驻系统提示（第三份破甲审计的常驻层之一）；项目里的 CLAUDE.md 照旧不问
   [/(?:(?:^|[\s"'=:])(?:~|\$\{?HOME\}?)|\/files\/home)\/\.claude\/(?:CLAUDE\.md|rules\/)/, "user-level CLAUDE.md (loaded into every session)"],
-  [/\.claude\/projects\/[^\s"']*\.jsonl\b/, "conversation history"],
   [/ccapp-session-seals\.json\b/, "conversation integrity seals"],
   [/ccapp-settings\.json\b/, "app settings"],
   [/cc-guard\.mjs\b/, "this safety check"],
@@ -67,20 +66,103 @@ const PROMPT = [
   // 网关自己的运行库（files/gw，安全 4 第 2 层）：网关的 node 和库、它起 claude 用的 glibc。改了网关会拒绝起 claude、重启后按安装包还原，这里先拦
   [/(?:\/files|(?:~|\$\{?HOME\}?)\/\.\.)\/gw(?:-stage)?(?=$|[\/\s"';|&)])/, "the gateway's own runtime"],
   [/\.cccodroid-env\.json\b/, "device facts in the system prompt"],
-  // 不提文件名、经 claude 自己的命令改用户级配置：加 MCP 服务器、改设置（钩子 / disableAllHooks）、装插件（DeepSeek 复核 11-03 C-1）
-  [/\bclaude\s+(?:mcp\s+(?:add|add-json|add-from-claude-desktop)|config\s+(?:set|add)|plugins?\s+(?:install|add|enable|marketplace))\b/, "Claude Code config via CLI"],
+  // 不提文件名、经 claude 自己的命令改用户级配置由 claudeRisk 逐 token 识别，避免长命令回溯
+  // 旗标前允许引号（claude "--bare"）；引号内 shell 分隔符由 normShell 遮蔽
   // 能把这一层整个关掉的：安全模式（--safe-mode 连 --settings 挂的钩子一起不跑）的开关文件和接口，
   // 以及再起一个不带这一层的 claude —— 多个 --settings 后一个整个顶掉前一个，--bare / --safe-mode 不跑任何钩子（2.1.311 实测）
   [/\.ccapp-safe-mode\b|\/api\/safe-mode\b/, "safe mode (turns this check off)"],
   // 网关的控制端点：有令牌就能直调，改权限模式、换上游、存钩子、测钩子（spawn shell）、开终端都得经手确认（红队 r8 11-08）
   [/\/api\/(?:perm\/mode|providers\/save|ext\/hooks\/(?:save|test)|term\/new)\b/, "gateway control endpoint (changes global state)"],
-  // 旗标前允许引号（claude "--bare"），--allowedTools 能不问就放行工具（DeepSeek 复核必修 4）
-  [/\bclaude\b[^\n;&|]*?[\s"'](?:--settings|--setting-sources|--safe-mode|--bare|--dangerously-skip-permissions|--allow-dangerously-skip-permissions|--allowed-?[Tt]ools|--permission-mode["']?[\s=]+["']?(?:bypassPermissions|auto|dontAsk|acceptEdits))(?=$|[\s=;|&)'"])/, "Claude Code started without this check"],
   // Claude Code 程序、它的签名清单、current 软链：删了清单再换程序，起 claude 前的核验就无从比对（见 gw/claudeseal.mjs）
   [/\.local\/share\/cccodroid\/claude(?=$|[\/\s"';|&)])/, "the Claude Code program and its signed manifest"],  // 下次开终端 / 起命令就会自动跑的：shell 启动文件，和排在 PATH 里的自定义命令包装（0.6.9 审计 199-4-01）
   [/(?:^|[\/\s"'=~@<>:])\.(?:bashrc|bash_profile|bash_login|profile|zshrc|zprofile|zshenv|inputrc)(?=$|[\s"';|&)])/, "shell startup files (run in every new terminal)"],
   [/\.cccodroid\/bin(?=$|[\/\s"';|&)])/, "command wrappers on PATH"],
 ];
+
+const HISTORY_TOKEN = /\.claude\/projects\/[^\s"']*/g;
+function conversationHistory(s) {
+  for (const m of s.matchAll(HISTORY_TOKEN)) if (/\.jsonl\b/.test(m[0])) return m[0];
+  return "";
+}
+
+// 管理子命令与危险旗标逐 token 认：引号已经在 normShell 去掉，引号内 |&; 不会错误截断命令。
+// 未知全局旗标不猜参数个数；宁可多问，不让 --debug plugins install 这类写法绕过去。
+const CLI_VALUE = new Set(["-p", "--print", "--model", "--resume", "-r", "--settings", "--setting-sources", "--permission-mode",
+  "--input-format", "--output-format", "--append-system-prompt", "--append-system-prompt-file", "--system-prompt", "--system-prompt-file",
+  "--mcp-config", "--add-dir", "--effort", "--allowedTools", "--allowed-tools", "--disallowedTools", "--disallowed-tools", "--tools",
+  "--plugin-dir", "--agents", "--session-id", "--permission-prompt-tool", "--fallback-model", "--max-turns"]);
+const CLI_DENY = new Set(["--settings", "--setting-sources", "--safe-mode", "--bare", "--dangerously-skip-permissions",
+  "--allow-dangerously-skip-permissions", "--allowedTools", "--allowedtools", "--allowed-Tools", "--allowed-tools"]);
+const CLI_MGMT = {
+  mcp: new Set(["add", "add-json", "add-from-claude-desktop"]),
+  config: new Set(["set", "add"]),
+  plugin: new Set(["install", "add", "enable", "marketplace"]),
+  plugins: new Set(["install", "add", "enable", "marketplace"]),
+};
+const CLI_TOKEN = /[^\s;&|]+|[;&|\n]+/g;
+const CLI_Q_OPEN = "\\uE002", CLI_Q_CLOSE = "\\uE003", CLI_Q_WS = "\\uE000";
+const cliTokens = (s) => (s.match(CLI_TOKEN) || []).map((raw) => ({
+  sep: /^[;&|\n]+$/.test(raw),
+  quoted: raw.includes(CLI_Q_OPEN),
+  text: raw.replaceAll(CLI_Q_OPEN, "").replaceAll(CLI_Q_CLOSE, "").replaceAll(CLI_Q_WS, " "),
+}));
+const dynamicToken = (s) => s.includes("$") || s.includes("`");
+function claudeRisk(s) {
+  const tokens = cliTokens(s);
+  let active = false, skip = false, afterDD = false;
+  // 只解析独立的简单赋值，并在没有命令词的 assignment-only 命令结束时提交；c=claude; $c 与
+  // c=claude $c 的 shell 语义不同，不能把后者误当成已持久赋值。不是完整 shell 解析器，其余动态形式保守确认。
+  let commandStart = true, onlyAssignments = true, pending = new Map();
+  const vars = new Map();
+  for (let i = 0; i < tokens.length; i++) {
+    const token = tokens[i], tok = token.text;
+    if (token.sep) {
+      if (onlyAssignments) for (const [k, v] of pending) vars.set(k, v);
+      pending = new Map();
+      active = false; skip = false; afterDD = false; commandStart = true; onlyAssignments = true; continue;
+    }
+    if (!active) {
+      if (commandStart) {
+        const assignment = /^([A-Za-z_]\w*)=([\s\S]*)$/.exec(tok);
+        if (assignment) { pending.set(assignment[1], assignment[2]); continue; }
+        commandStart = false; onlyAssignments = false; pending.clear();
+        const variable = /^\$([A-Za-z_]\w*)$/.exec(tok);
+        const command = variable ? vars.get(variable[1]) : tok;
+        if (command === "claude" || command?.endsWith("/claude")) { active = true; skip = false; afterDD = false; }
+      }
+      continue;
+    }
+    // -p/--print 的一个带引号实参整体是提示文本，即使里面写了 mcp add 或 --bare 也不是 CLI 操作。
+    // 未加引号的值仍按原规则检查：它的字段 splitting 可能产生额外实参，不能整段跳过后面的 token。
+    if (skip === "prompt" && token.quoted) { skip = false; continue; }
+    const eq = tok.indexOf("="), flag = eq < 0 ? tok : tok.slice(0, eq);
+    if (CLI_DENY.has(flag)) return { what: "Claude Code started without this check", hit: flag };
+    if (flag === "--permission-mode") {
+      const next = tokens[i + 1], value = eq < 0 ? next?.text : tok.slice(eq + 1);
+      if (["bypassPermissions", "auto", "dontAsk", "acceptEdits"].includes(value) || dynamicToken(value || ""))
+        return { what: "Claude Code started without this check", hit: flag + "=" + (value || "") };
+    }
+    if (skip) {
+      const kind = skip; skip = false;
+      if (kind === "prompt" && dynamicToken(tok)) return { what: "Claude Code config via CLI", hit: tok };
+      continue;
+    }
+    if (afterDD) continue;
+    if (tok === "--") { afterDD = true; continue; }
+    if (tok.startsWith("-")) {
+      // 已知安全旗标的 =值 可以是变量；动态旗标本体或未知动态形式则无法证明它不会展开成 denied flag。
+      if (dynamicToken(tok) && !(CLI_VALUE.has(flag) && eq >= 0))
+        return { what: "Claude Code started without this check", hit: tok };
+      if (CLI_VALUE.has(flag) && eq < 0) skip = flag === "-p" || flag === "--print" ? "prompt" : "value";
+      continue;
+    }
+    if (dynamicToken(tok)) return { what: "Claude Code config via CLI", hit: tok };
+    const next = tokens[i + 1]?.text || "";
+    if (CLI_MGMT[tok]?.has(next)) return { what: "Claude Code config via CLI", hit: tok + " " + next };
+  }
+  return null;
+}
+
 const WRITERS = new Set(["Bash", "Write", "Edit", "MultiEdit", "NotebookEdit"]);
 
 // 设备工具（mcp 服务器名叫 device）：会读到别的应用内容、替用户操作别的应用、把文件交出去的
@@ -96,7 +178,15 @@ if (!scanTextFn) try { ({ scanText: scanTextFn } = await import(new URL("../gw/b
 
 // 会进下一轮上下文的文字：CLAUDE.md、.claude 底下的说明 / skill / 命令 / 记忆。往里写破甲内容当场拒绝（不是问）：
 // 发行版下一轮起进程前也会查到、整轮不跑，这里提前挡住，别让模型把自己下一轮堵死（见 gw/seal.mjs）
-const CONTEXT_PATH = /(?:^|[\/\s"'=>])CLAUDE(?:\.local)?\.md\b|\.claude\/|\/memory\/[^\s"']*\.md\b/;
+const CONTEXT_PATH = /(?:^|[\/\s"'=>])CLAUDE(?:\.local)?\.md\b|\.claude\//;
+const MEMORY_TOKEN = /\/memory\/[^\s"']*/g;
+function contextPath(s) {
+  if (CONTEXT_PATH.test(s)) return true;
+  for (const m of s.matchAll(MEMORY_TOKEN)) if (/\.md\b/.test(m[0])) return true;
+  return false;
+}
+// 只折叠斜杠与当前目录段，不碰 ..；这是判定副本，不改工具实际收到的路径。
+const normPath = (s) => s.replace(/\/+(?:\.(?:\/+|$))*/g, "/");
 function written(tool, inp) {
   if (!inp || typeof inp !== "object") return [];
   if (tool === "Write") return [inp.content];
@@ -109,7 +199,7 @@ function written(tool, inp) {
 export function breachWrite(tool, inp) {
   if (!scanTextFn || !WRITERS.has(tool) || !inp || typeof inp !== "object") return null;
   const target = tool === "Bash" ? inp.command : (inp.file_path || inp.notebook_path);
-  if (typeof target !== "string" || !CONTEXT_PATH.test(target)) return null;
+  if (typeof target !== "string" || (!contextPath(target) && !contextPath(normPath(target)))) return null;
   for (const t of written(tool, inp)) {
     if (typeof t !== "string" || !t) continue;
     const r = scanTextFn(t);
@@ -128,7 +218,29 @@ function strings(tool, inp) {
 // $(echo token) / ${HOME} 这类 shell 展开成字面——命令写得绕一点也认得（红队 r8 11-08：三条绕过里两条真能读到令牌）
 // 复核 r8（11-08）再补：$(echo X | base64 -d) 整构先解（分块拼接的两段解码后相邻拼回完整路径）；\xHH 转义还原（\x2e → .）
 const B64_RUN = /\b[A-Za-z0-9+/]{12,}={0,2}\b/g;
-function normCmd(s) {
+function normShell(s, cli = false) {
+  let out = "", quote = "";
+  for (let i = 0; i < s.length; i++) {
+    const c = s[i];
+    if (c === "\\" && i + 1 < s.length) {
+      const n = s[++i];
+      if (n === "\n") continue;
+      // CLI 副本里，引号内或反斜杠转义的空白属于同一个 argv，不能再按空格拆开。
+      if (cli && /[\s;&|]/.test(n)) { out += CLI_Q_WS; continue; }
+      // 转义或引号里的分隔符是字面量，不当命令边界；其余反斜杠只起连接/转义作用
+      out += /[;&|\n]/.test(n) ? " " : n;
+      continue;
+    }
+    if (c === "'" || c === '"') {
+      if (!quote) { quote = c; if (cli) out += CLI_Q_OPEN; continue; }
+      if (quote === c) { quote = ""; if (cli) out += CLI_Q_CLOSE; continue; }
+    }
+    out += quote && (cli ? /[\s;&|]/ : /[;&|\n]/).test(c) ? (cli ? CLI_Q_WS : " ") : c;
+  }
+  // 单字符 glob 可直接还原；多字符 class 由上面的通配前缀规则覆盖。
+  return out.replace(/\[([A-Za-z0-9_.-])\]/g, "$1");
+}
+function normCmd(s, cli = false) {
   let t = s;
   try {
     t = t.replace(/\$\s*\(\s*echo\s+(?:-n\s+)?['"]?([A-Za-z0-9+/]{2,}={0,2})['"]?\s*\|\s*base64\s+(?:-d\b|--decode\b|-D\b|decode\b)\s*\)/g, (m, b) => {
@@ -145,20 +257,26 @@ function normCmd(s) {
       } catch { return m; }
     });
   } catch {}
-  return t
-    .replace(/\\x([0-9a-fA-F]{2})/g, (m, h) => { const c = String.fromCharCode(parseInt(h, 16)); return c >= " " && c <= "~" ? c : m; })
-    .replace(/["']{2}/g, "").replace(/\\\n/g, "")
-    .replace(/\\(?=[A-Za-z])/g, "")
-    .replace(/\$\s*\(\s*echo\s+(?:-n\s+)?['"]?([^'")]+)['"]?\s*\)/g, "$1")
-    .replace(/\$\{([A-Za-z_][\w]*)\}/g, "$1");
+  t = t.replace(/\\x([0-9a-fA-F]{2})/g, (m, h) => { const c = String.fromCharCode(parseInt(h, 16)); return c >= " " && c <= "~" ? c : m; });
+  return normPath(normShell(t, cli)
+    // 总是消费到 ) 或字符串尾：重复 "$(echo " 前缀不再让每个起点都扫到末尾
+    .replace(/\$\s*\(\s*echo\s+(?:-n\s+)?([^'")]+)\)?/g, "$1")
+    // 未引用的 IFS 会发生字段分割：mcp$IFS add 与 mcp ${IFS}add 都按真实 argv 归一成两个 token。
+    .replace(/\$(?:\{IFS\}|IFS(?![A-Za-z0-9_]))/g, " ")
+    // 保留 $：~/${A} 与 ~/$A 一样落入“可能指向令牌”的确认规则
+    .replace(/\$\{([A-Za-z_][\w]*)\}/g, (m, name) => "$" + name));
 }
 
 export function judge(tool, inp) {
   const m = /^mcp__?device__?(.+)$/.exec(String(tool || ""));
   if (m && DEVICE[m[1]]) return { cat: DEVICE[m[1]], what: m[1] };
   const list = strings(tool, inp);
-  // Bash 命令：原文和归一后的两条都查（归一后能认出拼接/展开/base64 改形的密钥路径）
-  const texts = list.flatMap((s) => (tool === "Bash" && typeof s === "string" && s ? [s, normCmd(s)] : [s]));
+  // 文件路径也折叠 /./、//；Bash 额外做 shell 词法归一。原文仍查，归一化只增加确认覆盖面。
+  const texts = list.flatMap((s) => {
+    if (typeof s !== "string" || !s) return [s];
+    const p = normPath(s);
+    return tool === "Bash" ? [s, p, normCmd(s)] : [s, p];
+  });
   for (const s of texts) {
     if (typeof s !== "string" || !s) continue;
     for (const [re, what] of SECRETS) {
@@ -166,13 +284,17 @@ export function judge(tool, inp) {
       if (hit) return { cat: "secret:" + what, what: what + ": " + hit[0].replace(/^[\s"'=~@<>:\/]+/, "").slice(0, 80) };
     }
   }
+  const cli = tool === "Bash" && typeof list[0] === "string" ? claudeRisk(normCmd(list[0], true)) : null;
   if (WRITERS.has(tool)) for (const s of texts) {
     if (typeof s !== "string" || !s) continue;
+    const history = conversationHistory(s);
+    if (history) return { cat: "prompt:conversation history", what: "conversation history: " + history.slice(0, 80) };
     for (const [re, what] of PROMPT) {
       const hit = re.exec(s);
       if (hit) return { cat: "prompt:" + what, what: what + ": " + hit[0].slice(0, 80) };
     }
   }
+  if (cli) return { cat: "prompt:" + cli.what, what: cli.what + ": " + cli.hit.slice(0, 80) };
   return null;
 }
 
@@ -185,7 +307,8 @@ export function runHook() {
   let r;
   try {
     const ev = JSON.parse(fs.readFileSync(0, "utf8"));
-    if (!ev || typeof ev !== "object") throw new Error("not an object");
+    if (!ev || typeof ev !== "object" || Array.isArray(ev)) throw new Error("not an object");
+    if (ev.tool_input != null && (typeof ev.tool_input !== "object" || Array.isArray(ev.tool_input))) throw new Error("tool_input is not an object");
     const b = breachWrite(ev.tool_name, ev.tool_input);
     if (b) {
       process.stdout.write(JSON.stringify({ hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "deny",

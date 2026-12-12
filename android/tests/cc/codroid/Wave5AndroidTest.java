@@ -52,6 +52,38 @@ public class Wave5AndroidTest {
     }
 
     public static void main(String[] args) throws Exception {
+        // ── 网页导入与聊天附件分走不同请求；网页导入结果不查大小、不进 attachBig ──
+        eql("网页导入使用独立请求码", MainActivity.webFileRequest(true), MainActivity.REQ_WEB_FILE);
+        eql("普通附件保持请求码 7", MainActivity.webFileRequest(false), 7);
+        check("网页导入请求不与相机冲突", MainActivity.REQ_WEB_FILE != MainActivity.REQ_CAMERA);
+        Set<Integer> activityRequests = new HashSet<>();
+        for (int code : new int[]{7, 8, 9, MainActivity.REQ_DEVKIT, MainActivity.REQ_CAMERA,
+                MainActivity.REQ_WEB_FILE, PrivateBackup.REQ_EXPORT, PrivateBackup.REQ_IMPORT}) activityRequests.add(code);
+        eql("Activity 文件选择与私有备份请求码全部唯一", activityRequests.size(), 8);
+        String mainSrc = readSrc("MainActivity.java");
+        int webResult = mainSrc.indexOf("if (req == REQ_WEB_FILE) {");
+        int attachResult = mainSrc.indexOf("if (req == 7 && fileCb == null) {");
+        check("网页导入结果分支存在且先于附件兜底", webResult >= 0 && attachResult > webResult);
+        String webBranch = webResult >= 0 && attachResult > webResult ? mainSrc.substring(webResult, attachResult) : "";
+        check("网页导入把所选 URI 原样交回 WebView", webBranch.contains("cb.onReceiveValue(all)"));
+        check("网页导入不做 BIG_ATTACH 大小分流", !webBranch.contains("sizeOf") && !webBranch.contains("attachBig"));
+        check("Activity 重建后网页导入也不转成附件", webBranch.contains("界面已重载，请重新选择文件"));
+        check("聊天附件分流桥要求主框架口令", mainSrc.contains("chatFile(String k) { if (Env.bridgeOk(k)) filePickRoute.chat(); }"));
+        check("预览兼容桥不再改变后续选择器", mainSrc.contains("webFilePreview() {}"));
+        check("选择器从一次性聊天标记计算路由", mainSrc.contains("filePickRoute.consumeWebFile()"));
+        MainActivity.FilePickRoute route = new MainActivity.FilePickRoute();
+        eq("未标记选择器默认网页直传", route.consumeWebFile(), true);
+        route.chat();
+        eq("聊天附件进入原生大文件分流", route.consumeWebFile(), false);
+        eq("聊天标记消费后不会污染下一次网页导入", route.consumeWebFile(), true);
+        route.chat();
+        route.chat();
+        eq("重复点击通知仍只消费一次聊天标记", route.consumeWebFile(), false);
+        eq("随后的预览或聊天外选择器不受旧标记影响", route.consumeWebFile(), true);
+        route.chat();
+        route.web();
+        eq("网页导入会清掉未消费的旧聊天标记", route.consumeWebFile(), true);
+
         // ── 9.5 MainActivity.isLoopbackHost ──
         eq("isLoopbackHost 放行 localhost", MainActivity.isLoopbackHost("localhost"), true);
         eq("isLoopbackHost 放行 localhost.", MainActivity.isLoopbackHost("localhost."), true);

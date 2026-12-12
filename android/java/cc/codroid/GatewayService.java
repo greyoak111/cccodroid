@@ -145,7 +145,24 @@ public class GatewayService extends Service {
 
     @Override public void onCreate() {
         super.onCreate();
+        // 活动事务由 Activity 的后台线程持锁收口；仅状态 1 留底待迁移时，新数据已完整就位，
+        // 直接运行即可，不能在服务主线程等锁，也不能把 retained 误判成永久禁止启动。
+        boolean pending = PrivateBackup.hasPending(this);
+        if (pending && !PrivateBackup.committedOnly(this)) {
+            NotificationManager nm = getSystemService(NotificationManager.class);
+            nm.createNotificationChannel(new NotificationChannel(CH, "cccodroid", NotificationManager.IMPORTANCE_LOW));
+            Notification n = new Notification.Builder(this, CH).setSmallIcon(android.R.drawable.stat_sys_upload_done)
+                .setContentTitle("cccodroid").setContentText("cccodroid").setOngoing(true).build();
+            if (Build.VERSION.SDK_INT >= 34) startForeground(1, n, 0x40000000); else startForeground(1, n);
+            stopSelf(); return;
+        }
+        boolean retained = pending;
+        if (!pending) {
+            try { retained = PrivateBackup.recoverAtStartup(this); }
+            catch (Exception e) { Log.e(TAG, "私有备份恢复事务未收口，停止启动（" + e.getClass().getSimpleName() + "）"); stopSelf(); return; }
+        }
         Tr.init(this);
+        if (retained) PrivateBackup.retainedWarning(this);
         env = new Env(this);
         NotificationManager nm = getSystemService(NotificationManager.class);
         NotificationChannel ch = new NotificationChannel(CH, Tr.t("后台运行"), NotificationManager.IMPORTANCE_LOW);
@@ -234,6 +251,7 @@ public class GatewayService extends Service {
     }
 
     @Override public int onStartCommand(Intent i, int flags, int id) {
+        if (env == null) { stopSelf(); return START_NOT_STICKY; }   // onCreate 的恢复事务回滚失败
         // 又收到一次启动请求（用户回到界面、闹钟、粘性重建）：划掉后的空闲查询查到一半也要作废重判（BUG-A02）
         synchronized (life) { startSeq++; lastStartId = id; }
         // 只认自己通知里那个「停止」：服务是导出的，有跨用户权限的进程（shell、别的拿了 Shizuku 的应用）也能发；对不上就当普通启动（审查 v0.5.9 B5）
@@ -356,6 +374,7 @@ public class GatewayService extends Service {
     }
 
     @Override public void onDestroy() {
+        if (env == null) { if (self == this) self = null; super.onDestroy(); return; }  // 未过恢复门：不能构造会读首选项的单例
         if (self == this) self = null;
         gwBlocked = null;
         synchronized (life) { lifeGen++; stopping = true; foreground = false; }
@@ -864,6 +883,29 @@ public class GatewayService extends Service {
         } catch (Exception e) { return -1; }
     }
 
+    /** 未知启动时刻不能视为相等：否则 hidepid / 读取失败会重新打开 PID 复用窗口。 */
+    static boolean sameStartTime(long expected, long actual) {
+        return expected > 0 && expected == actual;
+    }
+
+    /** SIGKILL 前的纯身份判定；由下面的 /proc 包装喂入同一时刻的存活、UID 与启动时刻。 */
+    static boolean sameProcessAlive(boolean alive, int expectedUid, int actualUid, long expectedStart, long actualStart) {
+        return alive && expectedUid == actualUid && sameStartTime(expectedStart, actualStart);
+    }
+
+    private static int procUid(int pid) {
+        if (pid <= 0) return -1;
+        try { return android.system.Os.stat("/proc/" + pid).st_uid; } catch (Exception e) { return -1; }
+    }
+
+    /** 等 SIGTERM 收尾期间 PID 可能被复用。强杀前重新核 UID 与启动时刻；读不全时宁可不强杀。 */
+    private static boolean sameProcessAlive(int pid, int expectedUid, long expectedStart) {
+        boolean alive = alivePid(pid);   // kill(pid, 0) 同时挡住其它 UID；下面再用 /proc 的 st_uid 明核
+        int uid = alive ? procUid(pid) : -1;
+        long start = alive ? procStartTime(pid) : -1;
+        return sameProcessAlive(alive, expectedUid, uid, expectedStart, start);
+    }
+
     /** 原子落盘网关 pid:starttime（A-06）：App 重建后即使 PR_SET_DUMPABLE=0 阻断 /proc/cmdline/environ/fd 也能精准收割旧网关 */
     static void writeGatewayPid(File files, int pid, long startTime) {
         if (files == null || pid <= 0 || startTime < 0) return;
@@ -946,10 +988,24 @@ public class GatewayService extends Service {
         if (!gw.isEmpty()) {
             // 先礼后兵：SIGTERM 让网关自己收尾（它退出时会连带结束正在跑的 claude 进程树）。
             // 以前直接 SIGKILL：收尾没跑，claude 成了孤儿；而且这里就 return 了，下面的兜底清理也不做（0.6.9 审计 13-02）
-            for (int pid : gw) { Log.w(TAG, "端口上是本应用的残留网关 pid=" + pid + "，请它退出"); android.os.Process.sendSignal(pid, 15); }
+            // 在 SIGTERM 前逐个记下启动时刻；3 秒等待后不能只认 PID，必须排除已经复用的同名进程号。
+            java.util.Map<Integer, Long> termStart = new java.util.HashMap<>();
+            for (int pid : gw) {
+                termStart.put(pid, procStartTime(pid));
+                Log.w(TAG, "端口上是本应用的残留网关 pid=" + pid + "，请它退出");
+                android.os.Process.sendSignal(pid, 15);
+            }
             long until = android.os.SystemClock.elapsedRealtime() + 3000;
             while (android.os.SystemClock.elapsedRealtime() < until && anyAlive(gw)) sleep(100);
-            for (int pid : gw) if (alivePid(pid)) { Log.w(TAG, "残留网关没退出，强制结束 pid=" + pid); android.os.Process.sendSignal(pid, 9); }
+            for (int pid : gw) {
+                Long start = termStart.get(pid);
+                if (start != null && sameProcessAlive(pid, me, start)) {
+                    Log.w(TAG, "残留网关没退出，强制结束 pid=" + pid);
+                    android.os.Process.sendSignal(pid, 9);
+                } else if (alivePid(pid)) {
+                    Log.w(TAG, "pid=" + pid + " 的 UID / 启动时刻已变化或无法复核，跳过 SIGKILL");
+                }
+            }
             killed += gw.size();
             sleep(500);
         }

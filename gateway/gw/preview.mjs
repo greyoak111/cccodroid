@@ -123,11 +123,12 @@ function previewServe(req, res) {
   try { const u = new URL(req.url, "http://localhost"); pathname = decodeURIComponent(u.pathname); query = u.searchParams; } catch { return fail(400, "bad path"); }
   // 开发者工具（Eruda，MIT，随包内置）：本体从包里吐，不走网络。
   // 路径里必须带这张预览的能力令牌：同机别的应用也能连 127.0.0.1 上的预览端口，不能让它们凭空取到这些脚本（200-3-06）
-  const ccFile = /^\/__cc\/([0-9a-f]{24})\/(eruda\.js|pick\.js)$/.exec(pathname);
+  const ccFile = /^\/__cc\/([0-9a-f]{24})\/(eruda\.js|pick\.js|file\.js)$/.exec(pathname);
   if (ccFile) {
     const g0 = PREVIEW.caps.get(ccFile[1]);
     if (!g0 || g0.exp < Date.now()) return fail(404, "preview expired — reopen the file");
-    const full = ccFile[2] === "eruda.js" ? path.join(PATHS.web, "vendor", "eruda", "eruda.js") : path.join(PATHS.web, "vendor", "cc-pick.js");
+    const full = ccFile[2] === "file.js" ? path.join(PATHS.web, "vendor", "cc-file.js") :
+      ccFile[2] === "eruda.js" ? path.join(PATHS.web, "vendor", "eruda", "eruda.js") : path.join(PATHS.web, "vendor", "cc-pick.js");
     let buf; try { buf = fs.readFileSync(full); } catch { return fail(404, "no devtools"); }
     if (APP && !APP.served(path.relative(path.dirname(PATHS.web), full), buf, fs.statSync(full))) return fail(503, "app files modified");
     res.writeHead(200, { "content-type": "text/javascript; charset=utf-8", "cache-control": "max-age=86400", "content-length": buf.length });
@@ -164,8 +165,8 @@ function previewServe(req, res) {
     if (!t.error) r = t;
   }
   if (r.error) return fail(r.status || 404, r.error);
-  // 开着开发者工具：网页本身（带 ?cc_devtools=1 的那次请求）在 <head> 最前面插上 Eruda，好让控制台从第一行脚本起就记着。
-  // 只改这次吐出去的内容，磁盘上的文件不动；按字节插（latin1 来回不改任何字节），GBK 之类的网页也不会被转坏
+  // 整页导航都注入文件选择分流（含嵌套预览 iframe）；开发者工具再追加 Eruda。
+  // 只改吐出去的内容，磁盘上的文件不动；按字节插（latin1 来回不改任何字节），GBK 之类的网页也不会被转坏。
   // 开关记在这张凭证上：之后在预览里点链接跳到的网页（地址里没有我们的参数）照样带上；
   // 关掉开关时界面会带 _r 重新载入且不带 cc_devtools，那一次清掉。只给「整页导航」插（脚本、样式、图片请求不碰）
   const isHtml = /\.html?$/i.test(r.file), nav = !req.headers["sec-fetch-mode"] || req.headers["sec-fetch-mode"] === "navigate";
@@ -175,7 +176,7 @@ function previewServe(req, res) {
     if (query.get("cc_devtools") === "1") g.dt = { dark: query.get("cc_dark") === "1" };
     else if (query.has("_r")) g.dt = null;
   }
-  if (g.dt && isHtml && nav && req.method === "GET" && r.size <= 16 * 1024 * 1024) {
+  if (isHtml && nav && req.method === "GET" && r.size <= 16 * 1024 * 1024) {
     // 注入分支也要按 fd 读、不跟软链，并复核打开后的文件确实还是刚才核过的那一份（200-H-5）：
     // 核完到读之间被换成别的文件（甚至 FIFO），不能把别处的内容当这个网页吐出去
     let src, fd0 = null;
@@ -186,8 +187,9 @@ function previewServe(req, res) {
       src = fs.readFileSync(fd0).toString("latin1");
     } catch { return fail(404, "read failed"); }
     finally { if (fd0 != null) { try { fs.closeSync(fd0); } catch {} } }
-    const theme = g.dt.dark ? "Dark" : "Light";
-    const tag = `<script src="/__cc/${cap}/pick.js"></script><script src="/__cc/${cap}/eruda.js"></script><script>try{eruda.init({defaults:{displaySize:50,transparency:.97,theme:"${theme}"}})}catch(e){}</script>`;
+    const theme = g.dt?.dark ? "Dark" : "Light";
+    const tag = `<script src="/__cc/${cap}/file.js"></script>` + (g.dt ?
+      `<script src="/__cc/${cap}/pick.js"></script><script src="/__cc/${cap}/eruda.js"></script><script>try{eruda.init({defaults:{displaySize:50,transparency:.97,theme:"${theme}"}})}catch(e){}</script>` : "");
     const m = /<head\b[^>]*>/i.exec(src) || /<html\b[^>]*>/i.exec(src) || /<!doctype[^>]*>/i.exec(src);
     const at = m ? m.index + m[0].length : 0;
     const out = Buffer.from(src.slice(0, at) + tag + src.slice(at), "latin1");

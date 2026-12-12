@@ -12,12 +12,58 @@ import { CFG, PREFIX } from "./config.mjs";
 
 const ALIAS_RE = /^\/data\/(?:data|user(?:_de)?\/\d+)\/([^/]+)$/;
 
+/** realpath 要求整条路径存在；私有根/悬空软链又必须在目标不存在时也能归类。
+ *  这条回退逐段解析，绝不在解软链之前用 path.resolve 折叠 ..，并保持 Linux 的 sym/.. 顺序。 */
+function resolveBySegments(p) {
+  let current = p.startsWith("/") ? "/" : process.cwd();
+  let parts = p.split("/"), links = 0, missing = false;
+  for (let i = 0; i < parts.length; i++) {
+    const seg = parts[i];
+    if (!seg || seg === ".") continue;
+    if (seg === "..") { current = path.dirname(current); continue; }
+    const next = current === "/" ? "/" + seg : current + "/" + seg;
+    if (missing) { current = next; continue; }
+    let st;
+    try { st = fs.lstatSync(next); }
+    catch (e) {
+      if (e.code !== "ENOENT") throw e;
+      current = next; missing = true; continue;
+    }
+    if (!st.isSymbolicLink()) { current = next; continue; }
+    if (++links > 40) throw Object.assign(new Error("too many symbolic links"), { code: "ELOOP" });
+    const target = fs.readlinkSync(next);
+    if (target.startsWith("/")) current = "/";
+    // 相对软链从已经解析好的父目录继续；目标里的 .. 也必须在目标各段之后处理。
+    parts = [...target.split("/"), ...parts.slice(i + 1)];
+    i = -1;
+  }
+  return { path: current, missing };
+}
+
+/** 与 Linux 打开路径时的顺序一致：先逐段解软链，再处理后面的 ..。
+ *  优先 native realpath；路径不存在或 native 不可用时走同一顺序的逐段回退。
+ *  allowMissing 只供路径分类使用；文件读写仍默认要求目标存在，保留原来的错误与 trim 重试语义。 */
+export function resolveKernelPath(p, { allowMissing = false } = {}) {
+  const raw = String(p), native = fs.realpathSync.native;
+  let enoent = null;
+  if (typeof native === "function") {
+    try { return native(raw); }
+    catch (e) {
+      if (e.code !== "ENOENT") throw e;
+      enoent = e;
+    }
+  }
+  const r = resolveBySegments(raw);
+  if (r.missing && !allowMissing) throw enoent || Object.assign(new Error("ENOENT: no such file or directory"), { code: "ENOENT" });
+  return r.path;
+}
+
 /** 应用数据目录（/data/user/0/<包名>）及它的别名。外壳交 CCAPP_DATA_DIR；老外壳没交时按运行时目录（files/）的上一级推 */
 export function dataRoots() {
   const out = new Set();
   let d = process.env.CCAPP_DATA_DIR || (PREFIX && process.env.CCAPP_RUNTIME ? path.dirname(process.env.CCAPP_RUNTIME) : "");
   if (!d) return [];
-  try { d = fs.realpathSync(d); } catch {}
+  try { d = resolveKernelPath(d); } catch {}
   out.add(d);
   const m = ALIAS_RE.exec(d);
   if (m) {
@@ -50,18 +96,11 @@ function workspaceIds(priv) {
   return new Set([ws]);
 }
 
-/** 这个路径（不存在时先找到最深存在祖先并 realpathSync 再向上判定，防止软链指向私有目录被词法父级误判为 workspace）落在哪：
+/** 这个路径（包括不存在的目标与悬空软链）按内核顺序解析后落在哪；词法祖先另查一遍以覆盖绑定挂载和原路径保护：
  *  "workspace" 工作区里；"private" 应用私有目录里（工作区除外）；"public" 都不是 */
 export function zoneOf(p) {
   const priv = idSet(privateRoots());
   const ws = workspaceIds(priv);
-  let anchor = null;
-  for (const a of ancestors(p)) {
-    if (idOf(a)) { anchor = a; break; }
-  }
-  if (!anchor) return "public";
-  let realAnchor = anchor;
-  try { realAnchor = fs.realpathSync(anchor); } catch {}
   const check = (start) => {
     for (const a of ancestors(start)) {
       const id = idOf(a);
@@ -71,12 +110,14 @@ export function zoneOf(p) {
     }
     return "public";
   };
-  const z = check(realAnchor);
+  let real;
+  try { real = resolveKernelPath(p, { allowMissing: true }); } catch { real = path.resolve(p); }
+  const z = check(real);
   if (z === "private") return "private";
-  if (realAnchor !== anchor) {
-    // 兼顾绑定挂载路径（如 /data/data/<pkg>）与软链目标两边的祖先身份
-    const z2 = check(anchor);
-    if (z2 === "private") return "private";
+  const raw = path.resolve(p);
+  if (raw !== real) {
+    // 私有目录里的软链即使指向公共目标，原始写法仍是 private；合法工作区软链则由 ws 身份优先豁免。
+    if (check(raw) === "private") return "private";
   }
   return z;
 }
@@ -90,19 +131,21 @@ const SYS_TOP_RE = /^\/(?:|bin|boot|data|dev|etc|lib|lib64|mnt|odm|oem|proc|prod
 export function isProtectedRoot(dir, { allowCustomSharedSubdir = false } = {}) {
   if (!dir || typeof dir !== "string") return true;
   let r = path.resolve(dir);
-  try { r = fs.realpathSync(r); } catch {}
+  try { r = resolveKernelPath(dir); } catch {}
   const raw = path.resolve(dir);
-  for (const cand of (r === raw ? [r] : [r, raw])) {
+  const candidates = r === raw ? [r] : [r, raw];
+  for (const cand of candidates) {
     if (SYS_TOP_RE.test(cand)) return true;
     if (SHARED_ROOT_RE.test(cand)) return true;
     if (SHARED_TOP_SYS_RE.test(cand)) return true;
     if (!allowCustomSharedSubdir) {
       if (cand.split("/").length < 4) return true;
-      if (/^\/storage\/(emulated\/\d+|[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}|self\/primary)(\/[^/]+)?$/.test(cand)) return true;
-      if (/^\/sdcard(\/[^/]+)?$/.test(cand)) return true;
+      if (/^\/storage\/(emulated\/\d+|[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}|self\/primary)(\/[^/]+)?$/i.test(cand)) return true;
+      if (/^\/sdcard(\/[^/]+)?$/i.test(cand)) return true;
     }
   }
-  if (holdsPrivate(r) || isPrivate(r)) return true;
+  // realpath 后的目标与原始写法都要查：私有目录里的软链即使指向公共目标，也不能因此丢掉原路径的保护。
+  for (const cand of candidates) if (holdsPrivate(cand) || isPrivate(cand)) return true;
   return false;
 }
 
@@ -110,12 +153,19 @@ export function isProtectedRoot(dir, { allowCustomSharedSubdir = false } = {}) {
 export const isPrivate = (p) => zoneOf(p) === "private";
 
 /** dir 是某个私有根（或工作区）本身或它的上级：这种目录不能整个删、不能当项目、不能整个压缩或当附加目录。
- *  按身份比，别名也认得 */
+ *  按身份比，别名也认得；每个根同时走词法祖先与 realpath 后的真实祖先，软链根的真实父目录也不能漏。 */
 export function holdsPrivate(dir, { workspace = true } = {}) {
   const want = idOf(dir);
   if (!want) return false;
   const roots = [...privateRoots(), ...(workspace ? [CFG.workspace] : [])];
-  for (const r of roots) for (const a of ancestors(r)) if (idOf(a) === want) return true;
+  for (const r of roots) {
+    const raw = path.resolve(r), starts = [raw];
+    try {
+      const real = resolveKernelPath(r, { allowMissing: true });
+      if (real !== raw) starts.push(real);
+    } catch {}
+    for (const start of starts) for (const a of ancestors(start)) if (idOf(a) === want) return true;
+  }
   return false;
 }
 

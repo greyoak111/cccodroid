@@ -1,5 +1,6 @@
 import http from "node:http";
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { spawn } from "node:child_process";
 import { CFG, GLIBC_PRELOAD, NO_BRIDGE, PATHS, PREFIX, glibcEnv, log, sleep, tz } from "./config.mjs";
@@ -21,6 +22,7 @@ import { sessionRetention } from "./retention.mjs";
 // 钩子不读盘上的文件：部署出来的网关用启动时核过、存在内存里的那份源码（appfiles.mjs），整段经 node -e 跑，
 // 跑着的时候盘上那份被改了也换不掉正在挂的这一层。开发时（没有 FILES）照旧现读仓库里的。
 const GUARD_CLI = fileURLToPath(new URL("../guard/cc-guard.mjs", import.meta.url));
+const REPEAT_CLI = fileURLToPath(new URL("./repeatmind.mjs", import.meta.url));
 const BREACH_SRC = fileURLToPath(new URL("./breach.mjs", import.meta.url));
 // 部署出来的（有 APP）只认核过的：快照里没有（启动时就对不上）就按清单现读现核，对不上返回 BAD，不回退读盘
 // （0.6.9 审计 200-14-05：以前快照缺了就读盘，核完到加载前被换的那份照样挂上）
@@ -65,6 +67,31 @@ export function guardNodeCmd(env = process.env) {
   return `${envAssign.join(" ")} ${q(gwNode)} --openssl-config=/dev/null`;
 }
 
+/** 同一轮里反复调同一个东西时递一句提醒（gw/repeatmind.mjs，只提示不拦）。
+ *  钩子是独立进程：整段源码经 node -e 跑；轮次边界由源文件从 transcript 尾部判定（见 repeatmind.mjs）。
+ *  有 APP 时用核过的源码，避免盘上那份被换；开发 / 单测环境现读仓库里的。 */
+export function repeatHooks(app = APP, env = process.env) {
+  const src = appText(app, "gw/repeatmind.mjs", REPEAT_CLI);
+  if (src == null || src === BAD) return null;
+  const q = (x) => "'" + String(x).replace(/'/g, "'\\''") + "'";
+  const nodeCmd = guardNodeCmd(env);
+  // 状态目录放系统临时目录：开发布局下 CFG.runtime 正好落在仓库里，会把测试垃圾写进去
+  const dir = path.join(os.tmpdir(), "ccapp-repeatmind");
+  // 源文件的 import 行去掉（内联后没有模块上下文），但 fs 是它真用到的，补回来
+  const body = "import fs from 'node:fs';\n" +
+    src.replace(/^#!.*\n/, "").replace(/^export /gm, "").replace(/^import .*$/gm, "");
+  // 钩子入口：读 stdin、写 stdout
+  const main = "\n" +
+    "const __c = [];\n" +
+    "process.stdin.on('data', (c) => __c.push(c));\n" +
+    "process.stdin.on('end', () => {\n" +
+    "  const out = runHook({ input: Buffer.concat(__c).toString('utf8'), dir: " + JSON.stringify(dir) + " });\n" +
+    "  if (out) process.stdout.write(out);\n" +
+    "  process.exit(0);\n" +
+    "});\n";
+  return [{ matcher: "Bash|Read|Grep|Glob", hooks: [{ type: "command", command: nodeCmd + " --input-type=module -e " + q(body + main), timeout: 10 }] }];
+}
+
 export function guardHooks(app = APP, env = process.env) {
   const src = guardSource(app);
   if (!src) return null;
@@ -99,11 +126,14 @@ export function ensureShell() {
   const want = process.env.CCAPP_SHELL || (!PREFIX && fs.existsSync(cbash) ? cbash : "");
   const real = want && fs.existsSync(want) ? want : SYS_SH;
 
-  // 包一层再交给 claude，顺手卸掉 CLAUDE_CODE_EXECPATH：
-  // claude 的 shell 快照把 grep/find 换成内置 ugrep/bfs，调法是 exec -a ugrep "$CLAUDE_CODE_EXECPATH" -G …，
-  // 而这个变量 claude 填的是 process.execPath —— 我们经 glibc 加载器启动它，那就是 ld-linux-aarch64.so.1。
-  // 加载器把 -G 当成程序名，于是 grep/find 全挂（"-G: cannot open shared object file"），
-  // 模型就会退而用 env 之类的命令乱试。变量没了，快照里的函数自己会回落到 command grep / command find。
+  // 包一层再交给 claude，顺手卸掉 CLAUDE_CODE_EXECPATH（防宿主给的旧值继续往下传）。
+  // 快照修复：claude 的 shell 快照把 grep/find 换成内置 ugrep/bfs，调法是 exec -a ugrep '<路径>' -G …，
+  // 路径写死自 process.execPath —— 我们经 glibc 加载器启动它，那就是 libldlinux.so。
+  // 加载器把 -G/-S 当成程序名，grep/find 全挂（"-G: cannot open shared object file"），模型只好绕道。
+  // 真 claude 二进制里就编着 bfs/ugrep（按 argv0 分派）。direct 模式不能只把加载器路径换成真二进制：
+  // 没有 exec-shim 时它的 PT_INTERP=/lib/ld-linux-aarch64.so.1 不存在，会直接 127。保留原加载器，
+  // 按 claudeArgv/rg 的既有形式补 --library-path、--preload 和 --argv0，再让真 claude 分派。
+  // 快照每个会话新建一个，用目录 mtime 挡着，平时不扫。
   const dir = PREFIX ? path.join(CFG.home, ".cache", "ccapp-shell") : path.join(CFG.runtime, "bin");
   const sh = path.join(dir, "bash");
   try {
@@ -115,8 +145,48 @@ export function ensureShell() {
     // 代价：glibc 程序继承到它会起不来（claude 本体就是），所以 app/bin/claude 包装里会先清掉。
     // 经加载器时用 termux-exec 的 linker 版（Env.java 给的 CCAPP_BIONIC_PRELOAD）：数据目录里的程序都改成经 linker64 起
     const tx = process.env.CCAPP_BIONIC_PRELOAD || (PREFIX ? path.join(PREFIX, "lib", "libtermux-exec-ld-preload.so") : "");
-    const pre = tx && fs.existsSync(tx) ? 'export LD_PRELOAD="' + tx + '"\n' : "";
-    const body = '#!' + SYS_SH + '\nunset CLAUDE_CODE_EXECPATH\n' + pre + 'exec "' + real + '" "$@"\n';
+    // loader 模式是 execshimb + termux-exec 的冒号分隔列表；整串 existsSync 会把两个真实库误判成不存在
+    const pre = tx && tx.split(":").every((p) => p && fs.existsSync(p)) ? 'export LD_PRELOAD="' + tx + '"\n' : "";
+    // 只改 exec / ARGV0 调用，[ -x 加载器 ] 守卫保持原样。生产 bash 快照的加载器不带引号，
+    // zsh / msys 分支还会用 ARGV0=bfs；旧版可能带单引号，四种形态都要认。匹配里带上紧挨着的
+    // -S/-G，修过的命令不会再次被匹配；候选加载器路径有重复也不会重复插参数。
+    // bionic 的 LD_PRELOAD 不能带进 glibc，同 bin/rg 一样清掉；seccomp / exec-shim 仍由 --preload 交给目标。
+    // _cc_* 变量在 exec 前清掉，不然会被快照生成脚本抓进环境里。
+    const sq = (s) => "'" + String(s).replace(/'/g, "'\\''") + "'";
+    const ccPre = GLIBC_PRELOAD ? " --preload " + sq(GLIBC_PRELOAD) : "";
+    const ccFixes = [];
+    for (const [name, flag] of [["bfs", "-S"], ["ugrep", "-G"]]) {
+      for (const prefix of ["exec -a " + name, "ARGV0=" + name]) {
+        for (const loader of ["'$_cc_l'", "$_cc_l"]) {
+          ccFixes.push([
+            prefix + " " + loader + " " + flag,
+            "unset LD_PRELOAD; " + prefix + " " + loader + " --library-path " + sq(PATHS.claudeLib) + ccPre + " --argv0 " + name + " '$_cc_cl' " + flag,
+          ]);
+        }
+      }
+    }
+    const snapfix = [
+      '_cc_cl=$CCAPP_CLAUDE',
+      '[ -x "$_cc_cl" ] || _cc_cl=$HOME/.local/share/cccodroid/claude/current/claude',
+      'if [ -x "$_cc_cl" ]; then',
+      '  _cc_d=$HOME/.claude/shell-snapshots',
+      '  _cc_s=$HOME/.cache/ccapp-shell/.snapfix',
+      '  if [ -d "$_cc_d" ] && { [ ! -e "$_cc_s" ] || [ "$_cc_d" -nt "$_cc_s" ]; }; then',
+      '    for _cc_f in "$_cc_d"/*.sh; do',
+      '      [ -f "$_cc_f" ] || continue',
+      '      for _cc_l in "$CCAPP_LOADER" "$CCAPP_GW_LOADER" "$PREFIX/glibc/lib/ld-linux-aarch64.so.1" "$HOME/../gw/glibc/ld-linux-aarch64.so.1" ' + sq(PATHS.loader) + ' ' + sq(PATHS.claudeLoader) + '; do',
+      '        [ -n "$_cc_l" ] && [ "$_cc_l" != "$_cc_cl" ] || continue',
+      '        if ' + ccFixes.map(([old]) => 'grep -qF "' + old + '" "$_cc_f" 2>/dev/null').join(' || ') + '; then',
+      '          sed -i ' + ccFixes.map(([old, replacement]) => '-e "s#' + old + '#' + replacement + '#g"').join(' ') + ' "$_cc_f" 2>/dev/null',
+      '        fi',
+      '      done',
+      '    done',
+      '    : > "$_cc_s" 2>/dev/null',
+      '  fi',
+      'fi',
+      'unset _cc_cl _cc_d _cc_s _cc_f _cc_l',
+    ].join('\n') + '\n';
+    const body = '#!' + SYS_SH + '\nunset CLAUDE_CODE_EXECPATH\n' + pre + snapfix + 'exec "' + real + '" "$@"\n';
     let need = true;
     try { need = fs.readFileSync(sh, "utf8") !== body; } catch {}
     if (need) writeAtomic(sh, body, { mode: 0o755 });
@@ -478,6 +548,7 @@ export function claudeEnv(o = {}) {
   // 界面一直停在「连接中」（#203）。这里补一档默认（只约束等响应头，流开始后不掐），下面用户自己写的会盖掉它。
   // 不写进厂商对象：协议桥认领的条目要求 extraEnv 为空（bridge-config 的冲突判断）
   if (p.custom) { env.API_TIMEOUT_MS = "90000"; env.CLAUDE_CODE_MAX_RETRIES = "3"; }
+  else delete env.API_TIMEOUT_MS;   // 预置厂商不继承网关进程的值；下面只应用厂商自己的 extraEnv
   for (const [k, v] of Object.entries(p.extraEnv || {})) {
     if (/^[A-Z_][A-Z0-9_]*$/.test(k) && !EXTRA_ENV_DENY.test(k)) env[k] = String(v);
   }
@@ -621,8 +692,17 @@ export function reapOrphans() {
       if (!(env.includes("\0CCAPP_RUN=1\0") || cmd.includes(PATHS.claude))) continue;
       // 起它的网关还活着（setsid 脱出去的后台任务，或者测试里另起的网关碰上了真网关的运行）：不是孤儿，不收。
       // 那个 pid 若被别的进程复用，启动时刻会晚于它，照收
-      const gw = +(/\0CCAPP_GW_PID=(\d+)\0/.exec(env) || [])[1], t0 = gw && gw !== process.pid ? startTicks(gw) : null;
-      if (t0 != null && t0 <= startTicks(+n, st)) continue;
+      const gw = +(/\0CCAPP_GW_PID=(\d+)\0/.exec(env) || [])[1];
+      // 当前网关自己的脱出子进程绝不是「上一任孤儿」；不能把它自己的启动时间置 null 后照死网关处理。
+      if (gw === process.pid) continue;
+      const t0 = gw ? startTicks(gw) : null;
+      let gwAlive = false;
+      if (gw) try { process.kill(gw, 0); gwAlive = true; } catch (e) { gwAlive = e.code === "EPERM"; }
+      if (gwAlive) {
+        const childStart = startTicks(+n, st);
+        // 活网关的 stat 暂时读不到和子进程时刻读不到都必须留下；只有启动时刻证明 PID 已复用才照收。
+        if (t0 == null || childStart == null || t0 <= childStart) continue;
+      }
       victims.push([+n, cmd.replace(/\0/g, " ").trim().slice(0, 80)]);
     } catch {}
   }
@@ -732,6 +812,13 @@ export function settingsArgs(p = PROVIDER) {
     // 用户级、项目级设置里的 disableAllHooks:true 会连这里挂的钩子一起关掉；这里显式写 false 压过它们（2.1.311 实测）。
     // 代价是用户在设置里关掉的钩子也会跑 —— 扩展页的「关闭全部钩子」因此改成把钩子挪进暂存键（见 extensions.mjs）
     if (g) { st.hooks.PreToolUse = g; st.disableAllHooks = false; }
+    // 同一轮里反复调同一个东西时递一句提醒（只提示不拦，见 repeatmind.mjs）。
+    // 和 guard 是两个独立的 PreToolUse 条目；guard 不在的构建里这层照样生效
+    const rm = repeatHooks();
+    if (rm) {
+      st.hooks.PreToolUse = [...(st.hooks.PreToolUse || []), ...rm];
+      st.disableAllHooks = false;
+    }
   }
   // 会话保留期：项目目录的 settings.json 写个小数字会压过用户级的，--settings 压得住它（D10，见 retention.mjs）
   st.cleanupPeriodDays = sessionRetention().days;

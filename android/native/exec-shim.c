@@ -54,6 +54,8 @@ extern int *__errno_location(void);
 #define ENOEXEC_ 8
 #define ENOMEM_ 12
 #define EACCES_ 13
+#define EFAULT_ 14
+#define EBADF_ 9
 #define ENOTDIR_ 20
 #define ETXTBSY_ 26
 #define ELOOP_ 40
@@ -342,6 +344,7 @@ static ssize_t fakelink(const char *p, char *buf, size_t sz) {
     return (ssize_t)n;
 }
 ssize_t readlink(const char *p, char *buf, size_t sz) {
+    if (!p || !buf) { ERRNO = EFAULT_; return -1; }
     ssize_t n = fakelink(p, buf, sz);
     if (n >= 0) return n;
     long r = sc(NR_readlinkat, AT_FDCWD, (long)p, (long)buf, (long)sz);
@@ -349,7 +352,8 @@ ssize_t readlink(const char *p, char *buf, size_t sz) {
     return r;
 }
 ssize_t readlinkat(int fd, const char *p, char *buf, size_t sz) {
-    ssize_t n = p && p[0] == '/' ? fakelink(p, buf, sz) : -1;
+    if (!p || !buf) { ERRNO = EFAULT_; return -1; }
+    ssize_t n = p[0] == '/' ? fakelink(p, buf, sz) : -1;
     if (n >= 0) return n;
     long r = sc(NR_readlinkat, fd, (long)p, (long)buf, (long)sz);
     if (r < 0) { ERRNO = (int)-r; return -1; }
@@ -357,7 +361,8 @@ ssize_t readlinkat(int fd, const char *p, char *buf, size_t sz) {
 }
 
 int execve(const char *path, char *const argv[], char *const envp[]) {
-    if (path && streq(path, "/proc/self/exe")) { const char *e = realself(); if (e) path = e; }
+    if (!path) { ERRNO = EFAULT_; return -1; }
+    if (streq(path, "/proc/self/exe")) { const char *e = realself(); if (e) path = e; }
     PLAN_SPACE(argv, envp);
     int mr = mkplan(path, argv, envp, av_, ev_, &ar_, &pl_);
     if (mr < 0) { ERRNO = -mr; return -1; }
@@ -421,6 +426,12 @@ __attribute__((unused)) static const char *which(const char *f, char *out, size_
 static const char *sh_path(void) { return exists("/system/bin/sh") ? "/system/bin/sh" : "/bin/sh"; }
 
 /* targetSdk 36 W^X 下无 #! 脚本直调 execve 返回 EACCES 而非 ENOEXEC：仅对非系统目录、普通可执行且可读的非 ELF 非 #! 文件放行回退 sh */
+static int plain_script_header(long n, const unsigned char *h) {
+    if (n < 0 || !h) return 0;                       /* pread64 失败不是「纯文本脚本」：保持原 EACCES，别误走 sh */
+    if (n >= 4 && h[0] == 0x7f && h[1] == 'E' && h[2] == 'L' && h[3] == 'F') return 0;
+    if (n >= 2 && h[0] == '#' && h[1] == '!') return 0;
+    return 1;
+}
 static int is_plain_script(const char *p) {
     if (!p || !*p || sysdir(p) || !executable(p)) return 0;
     if (sc(NR_faccessat, AT_FDCWD, (long)p, 4 /* R_OK */, 0) != 0) return 0;
@@ -429,14 +440,13 @@ static int is_plain_script(const char *p) {
     unsigned char h[4];
     long n = sc(NR_pread64, fd, (long)h, 4, 0);
     sc(NR_close, fd, 0, 0, 0);
-    if (n >= 4 && h[0] == 0x7f && h[1] == 'E' && h[2] == 'L' && h[3] == 'F') return 0;
-    if (n >= 2 && h[0] == '#' && h[1] == '!') return 0;
-    return 1;
+    return plain_script_header(n, h);
 }
 
 int execvpe(const char *file, char *const argv[], char *const envp[]) {
     char tmp[1024];
-    if (!file || !*file) { ERRNO = ENOENT_; return -1; }
+    if (!file) { ERRNO = EFAULT_; return -1; }
+    if (!*file) { ERRNO = ENOENT_; return -1; }
     int eacces = 0;
     for (int i = 0; i < 256; i++) {
         const char *p = which_nth(file, tmp, sizeof tmp, i);
@@ -503,12 +513,14 @@ static char *fdpath(char *out, int fd) {
 }
 int fexecve(int fd, char *const argv[], char *const envp[]) {
     char p[32];
-    if (fd < 0) { ERRNO = 9 /* EBADF */; return -1; }
+    if (fd < 0) { ERRNO = EBADF_; return -1; }
     return execve(fdpath(p, fd), argv, envp);
 }
 int execveat(int dirfd, const char *path, char *const argv[], char *const envp[], int flags) {
-    if (path && !*path && (flags & AT_EMPTY_PATH_) && !(flags & ~AT_EMPTY_PATH_)) return fexecve(dirfd, argv, envp);
-    if (path && *path && !flags) {
+    if (!path) { ERRNO = EFAULT_; return -1; }
+    if (*path && path[0] != '/' && dirfd < 0 && dirfd != AT_FDCWD) { ERRNO = EBADF_; return -1; }
+    if (!*path && (flags & AT_EMPTY_PATH_) && !(flags & ~AT_EMPTY_PATH_)) return fexecve(dirfd, argv, envp);
+    if (*path && !flags) {
         if (path[0] == '/' || dirfd == AT_FDCWD) return execve(path, argv, envp);
         char p[1024]; fdpath(p, dirfd);
         size_t a = slen(p), b = slen(path);
@@ -525,8 +537,10 @@ typedef int (*spawn_fn)(int *, const char *, const void *, const void *, char *c
 static spawn_fn real_spawn, real_spawnp;
 
 int posix_spawn(int *pid, const char *path, const void *fa, const void *at, char *const argv[], char *const envp[]) {
+    /* POSIX 的 posix_spawn 直接返回错误号，不经过 -1/errno；fa / at 本来就允许 NULL。 */
+    if (!pid || !path || !argv || !envp) return EFAULT_;
     if (!real_spawn) real_spawn = (spawn_fn)dlsym(RTLD_NEXT, "posix_spawn");
-    if (path && streq(path, "/proc/self/exe")) { const char *e = realself(); if (e) path = e; }
+    if (streq(path, "/proc/self/exe")) { const char *e = realself(); if (e) path = e; }
     PLAN_SPACE(argv, envp);
     int mr = mkplan(path, argv, envp, av_, ev_, &ar_, &pl_);
     if (mr < 0) return -mr;
@@ -536,8 +550,9 @@ int posix_spawn(int *pid, const char *path, const void *fa, const void *at, char
 }
 
 int posix_spawnp(int *pid, const char *file, const void *fa, const void *at, char *const argv[], char *const envp[]) {
+    if (!pid || !file || !argv || !envp) return EFAULT_;
     if (!real_spawnp) real_spawnp = (spawn_fn)dlsym(RTLD_NEXT, "posix_spawnp");
-    if (!file || !*file) return ENOENT_;
+    if (!*file) return ENOENT_;
     int eacces = 0;
     char tmp[1024];
     for (int i = 0; i < 256; i++) {

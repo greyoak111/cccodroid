@@ -67,12 +67,16 @@ test("P1-4：权限确认一直没人答 → 到点按拒绝并停止处理，�
   const s = crypto.randomUUID();
   script([init(s), { type: "control_request", request_id: "perm-1", request: { subtype: "can_use_tool", tool_name: "Bash", input: { command: "echo hi" }, tool_use_id: "tu-1" } }, { sleep: 3 }, result], 0);
   await startRun({ id: "a0610-perm", message: "fixture", cwd: root, permissionMode: "default" });
+  const run = RUNS.get("a0610-perm");
   await until(() => events.some((e) => e.type === "perm_request" && e.id === "perm-1"));
   await until(() => events.some((e) => e.type === "perm_resolved" && e.id === "perm-1"), 5000);
   const r = events.find((e) => e.type === "perm_resolved" && e.id === "perm-1");
   assert.equal(r.behavior, "deny");
   assert.equal(r.interrupt, true);
   await until(() => endOf("a0610-perm"));
+  assert.equal(endOf("a0610-perm").aborted, true, `停止后却按正常完成上报：${JSON.stringify(endOf("a0610-perm"))}`);
+  assert.notEqual(endOf("a0610-perm").subtype, "success");
+  assert.notEqual(run.userStopped, true, "无人回答的超时不能冒充用户主动停止");
 });
 
 test("195-W.3：空闲轮次收尾定时器在跑时插话 → 定时器撤掉，stdin 不被关", async () => {
@@ -199,6 +203,42 @@ test("195-R.1：「继续」那轮没答出来 → 中断记录留着（卡片�
   await startRun({ id: "a0610-r1b", message: "fixture", cwd: root, sessionId: sid });
   await until(() => endOf("a0610-r1b"));
   assert.ok(!Q.INTERRUPTED.some((e) => e.id === "r1-intr"), "答出来了：撤掉");
+});
+
+test("RUN_SESSIONS 双新键从 499/500 增长都封顶 500，且根与自身保留", async () => {
+  const Q = await import("../gw/queue.mjs");
+  const saved = [...Q.RUN_SESSIONS];
+  try {
+    for (const count of [499, 500]) {
+      const a = `a0610-cap-root-${count}`, b = `a0610-cap-run-${count}`, sid = crypto.randomUUID();
+      Q.RUN_SESSIONS.clear();
+      for (let i = 0; i < count; i++) Q.RUN_SESSIONS.set("a0610-cap-old-" + i, "old-" + i);
+      script([init(sid), result], 0);
+      await startRun({ id: b, message: "fixture", cwd: root, follow: a });
+      await until(() => endOf(b));
+      assert.equal(Q.RUN_SESSIONS.size, 500);
+      assert.equal(Q.RUN_SESSIONS.get(a), sid, "车道根必须保留");
+      assert.equal(Q.RUN_SESSIONS.get(b), sid, "本轮自身必须保留");
+      assert.equal(Q.RUN_SESSIONS.has("a0610-cap-old-0"), false);
+      assert.equal(Q.RUN_SESSIONS.has("a0610-cap-old-1"), count === 499, "499 只淘汰一个，500 才淘汰两个");
+      Q.RUN_LANE.delete(b);
+    }
+    {
+      const a = "a0610-cap-existing-root", b = "a0610-cap-existing-run", sid = crypto.randomUUID();
+      Q.RUN_SESSIONS.clear(); Q.RUN_SESSIONS.set(a, sid);
+      for (let i = 0; i < 499; i++) Q.RUN_SESSIONS.set("a0610-cap-existing-old-" + i, "old-" + i);
+      script([init(sid), result], 0);
+      await startRun({ id: b, message: "fixture", cwd: root, follow: a });
+      await until(() => endOf(b));
+      assert.equal(Q.RUN_SESSIONS.size, 500);
+      assert.equal(Q.RUN_SESSIONS.get(a), sid, "已有根要刷新到新近一端，不能作为最旧项淘汰");
+      assert.equal(Q.RUN_SESSIONS.get(b), sid);
+      assert.equal(Q.RUN_SESSIONS.has("a0610-cap-existing-old-0"), false);
+      Q.RUN_LANE.delete(b);
+    }
+  } finally {
+    Q.RUN_SESSIONS.clear(); for (const [k, v] of saved) Q.RUN_SESSIONS.set(k, v);
+  }
 });
 
 // 放最后：它留下的后台 sleep 30 还活着时，后面的轮次会先弹「用户配置」确认卡

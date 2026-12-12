@@ -48,15 +48,18 @@ export function publishNotify(ev) {
 }
 
 export function publish(ev) {
+  // 先完成序列化再占序号：BigInt / 循环引用抛错时不能留下永久序号空洞。
+  const data = JSON.stringify(ev);
   const seq = ++BUS.seq;
   // 环里直接存字节：上限按字节算（以前按 UTF-16 字符数，中文一字三字节，32MB 的线实际放进去近百 MB，0.6.9 审计 200-H-3），推给各连接也不用每次再转
-  const line = Buffer.from(`id: ${BOOT}.${seq}\ndata: ${JSON.stringify(ev)}\n\n`);
+  const line = Buffer.from(`id: ${BOOT}.${seq}\ndata: ${data}\n\n`);
   BUS.ring.push({ seq, type: ev?.type || "", line }); BUS.bytes += line.length;
   let drop = 0;
   while (drop < BUS.ring.length - 1 && (BUS.ring.length - drop > RING_MAX || BUS.bytes > RING_BYTES)) BUS.bytes -= BUS.ring[drop++].line.length;
   if (drop) BUS.ring.splice(0, drop);
-  for (const fn of SUBSCRIBERS) { try { fn(ev); } catch {} }
+  // 先写客户端，再调可同步重入 publish 的订阅者：外层事件不会在客户端上变成 id2 → id1，顺序始终与环一致。
   if (BUS.clients.size) for (const c of BUS.clients) busWrite(c, line);
+  for (const fn of SUBSCRIBERS) { try { fn(ev); } catch {} }
 }
 function dropClient(res) {
   if (!res) return;
@@ -64,6 +67,7 @@ function dropClient(res) {
   if (res.__cid && BUS.byCid.get(res.__cid) === res) BUS.byCid.delete(res.__cid);
   res.__q = null;
   res.__qb = 0;
+  res.__inflightBytes = 0;
   res.__draining = false;
   res.__replaying = false;
 }
@@ -85,15 +89,22 @@ async function drainClientQueue(res, waitFirst = false) {
       if (w) await w;
     }
     while (!res.destroyed && !res.writableEnded && Array.isArray(res.__q) && res.__q.length) {
-      const q = res.__q; res.__q = []; res.__qb = 0;
-      for (const l of q) {
+      // 局部批仍在内存里，不能从账上提前抹掉：__qb 只算尚未开写的，__inflightBytes 算这批尚未写完的。
+      const q = res.__q, qBytes = res.__qb || 0;
+      res.__q = []; res.__qb = 0;
+      res.__inflightBytes = (res.__inflightBytes || 0) + qBytes;
+      for (let i = 0; i < q.length; i++) {
+        const l = q[i];
         if (res.destroyed || res.writableEnded) return;
         const w = writePaced(res, l);
         if (w) await w;
+        q[i] = null;             // 写完立即释放本批对 Buffer 的引用
+        res.__inflightBytes = Math.max(0, (res.__inflightBytes || 0) - l.length);
       }
     }
     res.__q = null;
     res.__qb = 0;
+    res.__inflightBytes = 0;
     res.__replaying = false;
   } finally {
     res.__draining = false;
@@ -105,13 +116,14 @@ function busWrite(res, line) {
     if (res.destroyed || res.writableEnded) { dropClient(res); return; }
     const buf = typeof line === "string" ? Buffer.from(line) : line;
     if (res.__q) {                    // 还在补发或背压排水：先排队；排太多说明对端根本不收，断掉让它重连
-      res.__q.push(buf); res.__qb = (res.__qb || 0) + buf.length;
       const cap = res.__replaying ? REPLAY_MAX : LIVE_MAX;
-      if (res.__qb > cap) { dropClient(res); res.destroy(); }
+      const total = (res.__qb || 0) + (res.__inflightBytes || 0) + buf.length;
+      if (total > cap) { dropClient(res); res.destroy(); return; }
+      res.__q.push(buf); res.__qb = (res.__qb || 0) + buf.length;
       return;
     }
     // 订阅者读得太慢（WebView 在后台被冻住）：别让它把网关内存撑爆，断掉让它重连续传
-    if (res.writableLength > LIVE_MAX) { dropClient(res); res.destroy(); return; }
+    if ((res.writableLength || 0) + buf.length > LIVE_MAX) { dropClient(res); res.destroy(); return; }
     if (!res.write(buf)) {
       res.__q = [];
       res.__qb = 0;
@@ -199,12 +211,14 @@ export async function routeBus(req, res, u, p) {
       const mine = (r) => (focus && r.sessionId === focus) || fRuns.has(r.id) ? 0 : 1;
       const logs = runList().sort((a, b) => mine(a) - mine(b) || a.startedAt - b.startedAt).map((r) => {
         const n = r.log.length;
-        return { log: r.log, n, last: n ? `data: ${JSON.stringify(r.log[n - 1])}\n\n` : null };
+        // 固定接收时的事件数组；之后 trimRunLogIfNeeded 对 run.log 原地 splice，也不能移动本次重放的下标。
+        // 只浅拷数组引用，不提前序列化；最后一条仍按此刻快照序列化，后续增量只走下方队列。
+        return { items: r.log.slice(0, Math.max(0, n - 1)), last: n ? `data: ${JSON.stringify(r.log[n - 1])}\n\n` : null };
       });
       lines = (function* () {
         yield head;
-        for (const { log, n, last } of logs) {
-          for (let i = 0; i < n - 1; i++) yield `data: ${JSON.stringify(log[i])}\n\n`;
+        for (const { items, last } of logs) {
+          for (const ev of items) yield `data: ${JSON.stringify(ev)}\n\n`;
           if (last) yield last;
         }
         yield tail;
@@ -251,7 +265,7 @@ export async function routeBus(req, res, u, p) {
     const n = Math.max(0, Math.min(Number.MAX_SAFE_INTEGER, Math.floor(Number(u.searchParams.get("n")) || 0)));
     if (wasAttached) busWrite(c, `data: {"type":"pong","n":${n}}\n\n`);
     const attached = !!c && BUS.clients.has(c) && !c.destroyed && !c.writableEnded;
-    return sendJson(res, 200, { attached, writable: attached ? c.writableLength : 0, queued: attached ? c.__qb || 0 : 0 });
+    return sendJson(res, 200, { attached, writable: attached ? c.writableLength : 0, queued: attached ? (c.__qb || 0) + (c.__inflightBytes || 0) : 0 });
   }
   if (req.method === "GET" && p === "/api/state") return sendJson(res, 200, { ...snapshot(), busBoot: BOOT, busSeq: BUS.seq });
   if (req.method === "POST" && p === "/api/tamper/ack") {

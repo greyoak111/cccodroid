@@ -1095,11 +1095,14 @@
           return;
         }
         state.settings.permissionMode = ev.mode;
-        setPermChip(ev.mode);
         if ($("set-perm")) $("set-perm").value = ev.mode;
-        // 网关把在跑的每一轮都当场切到了这个模式（gw/queue.mjs setPermMode）：手里的快照跟着改，
-        // 等着的计划卡按新模式重排按钮，别让旧按钮把刚切的模式改回去（#175-2）
-        for (const r of srv.runs) if (r.permMode) r.permMode = ev.mode;
+        // 全局值不等于每轮实际值：定时 / 无人值守等受限轮次可能拒绝提权。
+        // 只有本事件显式携带的逐 id 快照才能覆盖；旧事件没有 runModes 时一律不动各轮。
+        const runModes = ev.runModes && typeof ev.runModes === "object" && !Array.isArray(ev.runModes) ? ev.runModes : null;
+        if (runModes) for (const r of srv.runs) if (r && Object.hasOwn(runModes, r.id) && typeof runModes[r.id] === "string" && runModes[r.id]) r.permMode = runModes[r.id];
+        // 正在看某一轮时芯片照该轮，不得被迟到的全局事件改回去；没有当前轮才显示全局实际值。
+        const mapped = srv.run && runModes && Object.hasOwn(runModes, srv.run.id) ? runModes[srv.run.id] : null;
+        setPermChip(srv.run ? (typeof mapped === "string" && mapped ? mapped : srv.run.permMode) : ev.mode);
         refreshPlanActs();
         return;
       case "perm_request": {

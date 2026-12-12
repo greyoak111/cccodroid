@@ -10,7 +10,7 @@ import { NEXT, fileKind, mimeOf, rangeOf, readBodyBuf, readJsonObj, sendJson } f
 import { toFront } from "./local.mjs";
 import { bodyToFile } from "./bigfile.mjs";
 import { fixUploadedImage } from "./imgfix.mjs";
-import { holdsPrivate, isProtectedRoot, zoneOf } from "./pathguard.mjs";
+import { holdsPrivate, isProtectedRoot, resolveKernelPath, zoneOf } from "./pathguard.mjs";
 
 // ── 文件收发：读图 / 读文件 / 把东西递进来 ────────────────────────────
 // /api/file   把磁盘上的文件流给界面（消息里的图片靠它显示）
@@ -38,16 +38,18 @@ const SECRET_RE = /(^|\/)(\.ssh|\.gnupg|\.aws|\.config\/gcloud)(\/|$)/i;
 /** 读文件和列目录共用的路径政策：应用私有目录（home、运行时、工具链、整个应用数据目录；工作区除外）、种子文件和凭据目录一律不碰。
  *  私有目录按目录身份判（gw/pathguard.mjs）：/data/data/<包名> 与 /data/user/0/<包名> 这类别名一并认得（0.6.9 审计 P0-1） */
 export function pathBlocked(real) {
+  const normalized = path.resolve(real);
   if (zoneOf(real) === "private") return true;
   if (SEED_FILE) {
-    let rr; try { rr = fs.realpathSync(SEED_FILE); } catch { rr = SEED_FILE; }
-    if (real === rr) return true;
+    let rr; try { rr = resolveKernelPath(SEED_FILE); } catch { rr = SEED_FILE; }
+    if (normalized === path.resolve(rr)) return true;
     // /sdcard（FUSE）大小写不敏感，且可能有硬链/别名：按 dev+ino 比对同一文件
     try { const a = fs.lstatSync(real), b = fs.lstatSync(rr); if (a.dev === b.dev && a.ino === b.ino) return true; } catch {}
   }
   // /proc 底下的进程目录：同 uid 的进程（claude 子进程、网关自己）的 environ、cmdline、内存映射都读得到（审查 v0513b 低-14）
-  if (/^\/proc\/(self|thread-self|\d+)(\/|$)/.test(real)) return true;
-  return SECRET_RE.test(real);
+  // 先归一化：/proc/./self/environ 与 /proc/self/environ 是同一个入口。
+  if (/^\/proc\/(self|thread-self|\d+)(\/|$)/.test(normalized)) return true;
+  return SECRET_RE.test(normalized);
 }
 
 export function safeFilePath(p) {
@@ -58,7 +60,7 @@ export function safeFilePath(p) {
     let full = s;
     if (full.startsWith("file://")) { try { full = fileURLToPath(full); } catch {} }
     if (!path.isAbsolute(full)) full = path.join(CFG.workspace, full);
-    return fs.realpathSync(full);
+    return resolveKernelPath(full);
   };
   let real;
   try { real = resolve(String(p)); } catch (e) {
@@ -85,7 +87,7 @@ export function safeWritePath(p) {
   // 让 SECRET_NAMES 去检查 "."，从而绕过对目标文件名的检查（审查 11-05）
   if (!name || name === "." || name === "..") return { error: "bad path", status: 400 };
   let dir;
-  try { dir = fs.realpathSync(path.dirname(full)); } catch (e) { return { error: "no such directory", status: 400 }; }
+  try { dir = resolveKernelPath(path.dirname(full)); } catch (e) { return { error: "no such directory", status: 400 }; }
   // 目标按「解析后的目录 + 文件名」重新算：full 里可能带 /./ 之类的段，不能拿原始字符串判断存在性
   const dst = path.join(dir, name);
   let st = null; try { st = fs.lstatSync(dst); } catch (e) { if (e.code !== "ENOENT") return { error: e.message, status: 400 }; }
@@ -293,9 +295,9 @@ export async function routeFiles(req, res, u, p) {
     const raw = String(u.searchParams.get("path") || ""), q = raw.trim();
     if (!path.isAbsolute(q)) return sendJson(res, 400, { error: "absolute path required" });
     let real, why = "";
-    try { real = fs.realpathSync(path.isAbsolute(raw) ? raw : q); }
+    try { real = resolveKernelPath(path.isAbsolute(raw) ? raw : q); }
     catch (e) { real = null; why = (e && e.code) || (e && e.message) || ""; }
-    if (real == null && raw !== q) { try { real = fs.realpathSync(q); } catch (e) { why = (e && e.code) || (e && e.message) || why; } }
+    if (real == null && raw !== q) { try { real = resolveKernelPath(q); } catch (e) { why = (e && e.code) || (e && e.message) || why; } }
     // 没有权限和文件真的不在，回执要分开：界面对前者要提示去开「所有文件访问」（FIND-029）
     if (real == null) return deniedCode(why)
       ? sendJson(res, 403, { error: "forbidden", path: q, message: deniedMsg() })
@@ -361,7 +363,7 @@ export async function routeFiles(req, res, u, p) {
     const srcBase = path.basename(from);
     if (!srcBase || srcBase === "." || srcBase === "..") return sendJson(res, 400, { error: "bad path" });
     // 父目录按真实路径规整：与 /api/file/delete 同一口径，既保证 renameSync 同源不跨别名，也让目录软链 / 悬空软链可改名自身
-    let srcDir; try { srcDir = fs.realpathSync(path.dirname(from)); } catch { return sendJson(res, 404, { error: "not found" }); }
+    let srcDir; try { srcDir = resolveKernelPath(path.dirname(from)); } catch { return sendJson(res, 404, { error: "not found" }); }
     const srcPath = path.join(srcDir, srcBase);
     let st; try { st = fs.lstatSync(srcPath); } catch { return sendJson(res, 404, { error: "not found" }); }
     if (st.isSymbolicLink()) {
@@ -399,7 +401,7 @@ export async function routeFiles(req, res, u, p) {
     if (!path.isAbsolute(raw)) return sendJson(res, 400, { error: "absolute path required" });
     const name = path.basename(raw);
     if (!name || name === "." || name === "..") return sendJson(res, 400, { error: "bad path" });
-    let dir; try { dir = fs.realpathSync(path.dirname(raw)); } catch { return sendJson(res, 404, { error: "not found" }); }
+    let dir; try { dir = resolveKernelPath(path.dirname(raw)); } catch { return sendJson(res, 404, { error: "not found" }); }
     const target = path.join(dir, name);
     let st; try { st = fs.lstatSync(target); } catch { return sendJson(res, 404, { error: "not found" }); }
     if (path.dirname(target) === target || zoneOf(dir) === "private" || SECRET_NAMES.has(name.toLowerCase()) || SECRET_RE.test(target) ||
@@ -492,7 +494,7 @@ export async function routeFiles(req, res, u, p) {
     const showHidden = u.searchParams.get("hidden") === "1";
     const out = { path: dir, parent: path.dirname(dir), entries: [], roots: fileRoots(), truncated: false };
     try {
-      const real = fs.realpathSync(dir);
+      const real = resolveKernelPath(dir);
       out.path = real;
       if (real !== dir) out.parent = path.dirname(real);
       // 列目录也过同一套政策：之前只有读文件把关，列目录能看见 home 下全部文件名（审查 10-30 v0.5.12 低1）
@@ -508,7 +510,7 @@ export async function routeFiles(req, res, u, p) {
         try {
           const full = path.join(real, it.name), st = fs.statSync(full);
           // 软链指向被挡的地方（私有目录、令牌文件）：目标的类型、大小、时间都不报（DeepSeek 复核 低-1，旧代码就跟链取了 size/mtime）
-          const hid = it.isSymbolicLink() && (() => { const t = fs.realpathSync(full); return pathBlocked(t) || SECRET_NAMES.has(path.basename(t).toLowerCase()); })();
+          const hid = it.isSymbolicLink() && (() => { const t = resolveKernelPath(full); return pathBlocked(t) || SECRET_NAMES.has(path.basename(t).toLowerCase()); })();
           // 目录软链：Dirent 不跟链，按目标算，不然面板里点不进去（#106 07-007）；进去时 /api/files 照样过 realpath + pathBlocked
           if (!isDir && !hid && st.isDirectory()) isDir = true;
           if (!hid) { size = isDir ? 0 : st.size; mtime = st.mtimeMs; }

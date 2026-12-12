@@ -51,6 +51,18 @@ if (/[?&](t|k)=/.test(location.search) || /[#&]k=/.test(location.hash)) history.
   });
 
   const $ = (id) => document.getElementById(id);
+  // 新壳默认把选择交回网页，只有聊天附件用带口令的 chatFile 进入原生大文件分流；预览 iframe 拿不到口令，
+  // 因而不能污染随后的聊天附件。webFile / webFilePreview 仍通知旧壳，保证新版网页装进旧壳时沿用旧分流。
+  const webFilePick = (e) => {
+    const el = e.target;
+    if (!el || el.tagName !== "INPUT" || el.type !== "file") return;
+    try {
+      const attachment = el.id === "file-input" || el.id === "cam-input";
+      if (attachment && window.CCApp && window.CCApp.chatFile) { window.CCApp.chatFile(); return; }
+      if (el.hasAttribute("data-web-file") && window.CCApp && window.CCApp.webFile) window.CCApp.webFile();
+    } catch {}
+  };
+  document.addEventListener("click", webFilePick, true);
   // 复制到剪贴板：外壳的系统剪贴板优先（WebView 里 navigator.clipboard.writeText 常被拒，拒了还会变成顶栏的「界面脚本出错」），
   // 再试 Clipboard API，最后退回 execCommand。不抛错，结果是 true / false
   async function copyText(text) {

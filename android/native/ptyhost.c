@@ -48,9 +48,51 @@ static unsigned short parse_dim(const char *s, unsigned short def) {
   errno = 0;
   char *end = NULL;
   long v = strtol(s, &end, 10);
-  if (end == s) return def;
+  if (end == s || !end || *end != '\0') return def;
   if (errno == ERANGE) return v > 0 ? 65535 : def;
   return clamp_dim(v, def);
+}
+
+/* fd 3 的 "rows cols"：strtol 饱和到 LONG_{MIN,MAX} 后交 setsize 钳位，禁止溢出回绕与半截数字。 */
+static int parse_resize(const char *s, long *a, long *b) {
+  if (!s || !a || !b) return 0;
+  char *p = NULL;
+  errno = 0;
+  long x = strtol(s, &p, 10);
+  if (p == s || (*p != ' ' && *p != '\t' && *p != '\r')) return 0;
+  while (*p == ' ' || *p == '\t' || *p == '\r') p++;
+  if (!*p) return 0;
+  errno = 0;
+  char *end = NULL;
+  long y = strtol(p, &end, 10);
+  if (end == p) return 0;
+  while (*end == ' ' || *end == '\t' || *end == '\r') end++;
+  if (*end) return 0;
+  *a = x; *b = y;
+  return 1;
+}
+
+/* 一行最多 63 字节。超长行从首个装不下的字节起一直丢到换行，绝不能把截断前缀当有效尺寸。 */
+struct ctl_line { char data[64]; size_t len; int drop; };
+static int ctl_line_char(struct ctl_line *line, char ch, long *a, long *b) {
+  if (ch == '\n') {
+    int ok = 0;
+    if (!line->drop) {
+      line->data[line->len] = 0;
+      ok = parse_resize(line->data, a, b);
+    }
+    line->len = 0;
+    line->drop = 0;
+    return ok;
+  }
+  if (line->drop) return 0;
+  if (line->len >= sizeof line->data - 1) {
+    line->len = 0;
+    line->drop = 1;
+    return 0;
+  }
+  line->data[line->len++] = ch;
+  return 0;
 }
 
 static void setsize(int fd, long rows, long cols) {
@@ -101,8 +143,9 @@ int main(int argc, char **argv) {
   /* 非阻塞 PTY 主端 + 有界写缓冲 + POLLOUT：避免粘贴大段文本且子进程同时大量输出时双向缓冲满导致死锁（P2-07） */
   int mfl = fcntl(m, F_GETFL, 0);
   if (mfl >= 0) fcntl(m, F_SETFL, mfl | O_NONBLOCK);
-  char buf[16384], line[64], txbuf[65536];
-  size_t ll = 0, txoff = 0, txlen = 0;
+  char buf[16384], txbuf[65536];
+  struct ctl_line line = {0};
+  size_t txoff = 0, txlen = 0;
   for (;;) {
     struct pollfd p[3];
     int n = 0;
@@ -185,14 +228,11 @@ int main(int argc, char **argv) {
       if (r < 0 && errno == EINTR) continue;   /* 被信号打断不是管道关了，别从此不再调窗口大小（11-04 报告 二） */
       if (r <= 0) { ctl = -1; continue; }
       for (ssize_t i = 0; i < r; i++) {
-        if (buf[i] == '\n') {
-          line[ll] = 0; ll = 0;
-          long a = 0, b = 0;
-          if (sscanf(line, "%ld %ld", &a, &b) == 2) {
-            setsize(m, a, b);
-            kill(-pid, SIGWINCH);
-          }
-        } else if (ll < sizeof line - 1) line[ll++] = buf[i];
+        long a = 0, b = 0;
+        if (ctl_line_char(&line, buf[i], &a, &b)) {
+          setsize(m, a, b);
+          kill(-pid, SIGWINCH);
+        }
       }
     }
   }

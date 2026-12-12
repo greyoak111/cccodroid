@@ -508,7 +508,7 @@ export async function routeSessions(req, res, u, p) {
     if (!b) return;
     try {
       const ids = b.all ? listTrash({ strict: true }).map((m) => m.id) : [].concat(b.ids || []).map(String);
-      const n = await purgeTrash(ids);
+      const n = await purgeTrash(ids, { allowRebase: true });
       log(`回收站：彻底删除 ${n} 个会话`);
       return sendJson(res, 200, { ok: true, purged: n });
     } catch (e) {
@@ -721,7 +721,7 @@ export async function routeSessions(req, res, u, p) {
       const b = await readJsonObj(req, res);
       if (!b) return;
       let r;
-      try { r = forkSession(id, String(b.userText || ""), Number(b.after) || 0, { uuid: String(b.uuid || "").slice(0, 64), latest: b.latest === true }); }
+      try { r = forkSession(id, String(b.userText || ""), Number(b.after) || 0, { uuid: String(b.uuid || "").slice(0, 64), latest: b.latest === true, replyUuid: String(b.replyUuid || "").slice(0, 64) }); }
       catch (e) { r = { ok: false, status: 500, message: e.message }; }
       return sendJson(res, r.ok ? 200 : r.status, r.ok ? r : { ok: false, error: "fork", message: tr(LAST_LANG, r.message) });
     }

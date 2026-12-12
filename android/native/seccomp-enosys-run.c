@@ -56,6 +56,7 @@
 
 #include <errno.h>
 #include <fcntl.h>
+#include <limits.h>
 #include <linux/audit.h>
 #include <signal.h>
 #include <stdint.h>
@@ -184,15 +185,27 @@ static long get_syscall_nr(pid_t pid, siginfo_t *si) {
     return nr;
 }
 
+/* 有界字符串长度：/proc 截断或畸形直接调用都不能让 strlen/strcmp 越过调用方缓冲区。 */
+static size_t bounded_len(const char *s, size_t cap) {
+    size_t n = 0;
+    if (s) while (n < cap && s[n]) n++;
+    return n;
+}
+
 /* 跟进模式：exec 之后是不是自己要用 ptrace 的工具 —— 是就放手（连同它以后的子进程） */
 static int detach_name(const char *base) {
     static const char *builtin[] = { "gdb", "gdbserver", "strace", "ltrace", "lldb", "lldb-server",
                                      "valgrind", "proot", "seccomp-enosys-run", NULL };
-    for (int i = 0; builtin[i]; i++) if (strcmp(base, builtin[i]) == 0) return 1;
+    /* 调用方路径缓冲均为 512 字节；空名、无 NUL 的超长名都不是合法可执行文件名。 */
+    size_t bl = bounded_len(base, 512);
+    if (bl == 0 || bl == 512) return 0;
+    for (int i = 0; builtin[i]; i++) {
+        size_t l = bounded_len(builtin[i], 512);
+        if (l == bl && memcmp(base, builtin[i], bl) == 0) return 1;
+    }
     /* 版本号后缀（gdb-18.1、python3.13 这类）不算：只认完整程序名，宁可漏也别误放 */
     const char *extra = getenv("ENOSYS_RUN_DETACH");
     if (extra && *extra) {
-        size_t bl = strlen(base);
         for (const char *p = extra; *p; ) {
             const char *e = strchr(p, ':');
             size_t l = e ? (size_t)(e - p) : strlen(p);
@@ -214,6 +227,7 @@ static int ends_with(const char *s, const char *t) {
 /* 经加载器跑的（targetSdk 36：exec 垫片把 exec 改成 linker64 / APK 里的 glibc ld.so）：内核眼里的程序是加载器，
    真正的程序在命令行里 —— linker64 是第二个参数；glibc ld.so 跳过它自己的选项后第一个（审查 #108 09-006） */
 static int loader_target(pid_t pid, char *out, size_t cap) {
+    if (!out || cap == 0) return 0;
     char path[64], buf[4096];
     snprintf(path, sizeof path, "/proc/%d/cmdline", (int)pid);
     int fd = open(path, O_RDONLY | O_CLOEXEC);
@@ -225,13 +239,25 @@ static int loader_target(pid_t pid, char *out, size_t cap) {
     static const char *withval[] = { "--argv0", "--library-path", "--preload", "--audit", "--inhibit-rpath",
                                      "--glibc-hwcaps-prepend", "--glibc-hwcaps-mask", NULL };
     char *p = buf, *end = buf + n;
-    p += strlen(p) + 1;                              /* 跳过 argv[0]（加载器自己） */
+    /* argv[0]（加载器自己）与每个参数都必须在已读范围内完整 NUL 结尾，截断的尾巴不当目标。 */
+    size_t l = bounded_len(p, (size_t)(end - p));
+    if (l == (size_t)(end - p)) return 0;
+    p += l + 1;
     while (p < end) {
+        size_t left = (size_t)(end - p);
+        l = bounded_len(p, left);
+        if (l == left) return 0;
         if (strncmp(p, "--", 2) != 0) { snprintf(out, cap, "%s", p); return 1; }
         int skip = 0;
         for (int i = 0; withval[i]; i++) if (strcmp(p, withval[i]) == 0) skip = 1;
-        p += strlen(p) + 1;
-        if (skip && p < end) p += strlen(p) + 1;
+        p += l + 1;
+        if (skip) {
+            if (p >= end) return 0;
+            left = (size_t)(end - p);
+            l = bounded_len(p, left);
+            if (l == left) return 0;
+            p += l + 1;
+        }
     }
     return 0;
 }
@@ -382,7 +408,20 @@ static void usage(const char *argv0) {
         "  -f   跟进模式：它 fork / exec 出来的整棵进程树都罩住\n", argv0);
 }
 
+/* ENOSYS_RUN_PIDFD 只收纯十进制 int 范围内的 fd 3..INT_MAX；atoi 的溢出与 "3junk" 都不能写进别的 fd。 */
+static int parse_pidfd(const char *s) {
+    if (!s || *s < '0' || *s > '9') return -1;
+    errno = 0;
+    char *end = NULL;
+    long v = strtol(s, &end, 10);
+    if (errno == ERANGE || end == s || !end || *end != '\0' || v <= 2 || v > INT_MAX) return -1;
+    return (int)v;
+}
+
 int main(int argc, char **argv) {
+    /* 正常 CRT 总会满足；直接调用 / 畸形入口也不能在 usage、选项扫描或错误日志里解空指针。 */
+    if (argc < 1 || !argv || !argv[0] || !*argv[0]) return 127;
+    for (int i = 1; i < argc; i++) if (!argv[i]) return 127;
     int argi = 1;
     while (argi < argc && argv[argi][0] == '-' && argv[argi][1] != '\0') {
         if (strcmp(argv[argi], "-v") == 0 || strcmp(argv[argi], "--verbose") == 0) {
@@ -409,7 +448,7 @@ int main(int argc, char **argv) {
        /proc 里看不见，这台内核也没有 /proc/<pid>/task/<tid>/children 可查，见 gateway/gw/run.mjs privWitness）。
        子进程里关掉它、摘掉变量：claude 起的东西里再套一层监督器时别往一个不相干的 fd 里写 */
     int pidfd = -1;
-    { const char *pf = getenv("ENOSYS_RUN_PIDFD"); if (pf) { pidfd = atoi(pf); if (pidfd <= 2) pidfd = -1; } unsetenv("ENOSYS_RUN_PIDFD"); }
+    { const char *pf = getenv("ENOSYS_RUN_PIDFD"); if (pf) pidfd = parse_pidfd(pf); unsetenv("ENOSYS_RUN_PIDFD"); }
     /* 网关起的（带 ENOSYS_RUN_PIDFD）：网关没了就跟着走。claude 的 PDEATHSIG 指向的是这一层（nodump.c），
        这层不跟着走，网关崩了 claude 那棵树会一直跑到下次起网关才被清（DeepSeek 复核 v067 建议 5）。
        终端里用户自己套的监督器不设：nohup / 后台跑的程序不该因为启动它的 shell 退出而被杀 */

@@ -48,13 +48,19 @@ const EXT_KIND = {
 const KIND_OF = new Map();
 for (const [k, list] of Object.entries(EXT_KIND)) for (const e of list) KIND_OF.set(e, k);
 
+function extOf(name) {
+  // 所有调用方传的都是真实文件系统名，不是 URL：合法的 # / ? 字符不能当 query / fragment 截掉。
+  // 空值仍按未知类型处理，不抛 TypeError。
+  return path.extname(String(name ?? "")).toLowerCase();
+}
+
 export function fileKind(name, isDir) {
   if (isDir) return "dir";
-  const e = path.extname(name).toLowerCase();
+  const e = extOf(name);
   if (e === ".pdf") return "pdf";
   return KIND_OF.get(e) || "other";
 }
-export const mimeOf = (f) => MIME[path.extname(f).toLowerCase()] || "application/octet-stream";
+export const mimeOf = (f) => MIME[extOf(f)] || "application/octet-stream";
 
 /** 解析单段 Range（bytes=a-b / bytes=a- / bytes=-n）。看不清的按没有 Range 处理（回 200 全量，HTTP 允许）；
  *  范围越界返回 { bad:true }，调用方回 416。preview.mjs 的音视频出流一直用这套语义。 */
@@ -237,7 +243,7 @@ export function serveStatic(req, res, urlPath) {
   const data = fs.readFileSync(full);
   if (APP && !APP.served(path.relative(path.dirname(PATHS.web), full), data, fs.statSync(full))) return sendJson(res, 503, { error: "app files modified" });
   res.writeHead(200, {
-    "content-type": MIME[path.extname(full).toLowerCase()] || "application/octet-stream",
+    "content-type": mimeOf(full),
     "content-length": data.length,
     "cache-control": "no-store",
     ...STATIC_SAFE,
