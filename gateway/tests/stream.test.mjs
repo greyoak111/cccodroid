@@ -62,6 +62,27 @@ test("本地命令的 <synthetic> 正文在已流过增量后仍然发出（插�
   assert.deepEqual(texts, ["/cost 的结果"]);
 });
 
+test("#284：headless 不支持的本地命令要显示明确原因，不能只剩无输出", () => {
+  // Claude Code 2.1.332 对 /plugin install … 的原始事件。它的 result 没有 local_command，
+  // 所以这里若按普通 /cost /context 的合成正文去重，界面就再没有任何地方显示这句话。
+  const flags = { isCmd: true }, out = [];
+  translate({
+    type: "assistant",
+    message: { model: "<synthetic>", content: [{ type: "text", text: "/plugin isn't available in this environment." }] },
+    local_command_source: "<local-command-stdout>/plugin isn't available in this environment.</local-command-stdout>",
+    local_command_outcome: { kind: "unavailable_headless" },
+  }, { sse: (e) => out.push(e), flags, onInit() {}, onResult() {}, onReplay() {}, provider: {} });
+  assert.deepEqual(out.filter((e) => e.type === "assistant_text").map((e) => e.text),
+    ["/plugin isn't available in this environment."]);
+});
+
+test("首轮普通本地命令的合成正文仍由 result 统一画，不重复显示", () => {
+  const flags = { isCmd: true }, out = [];
+  translate({ type: "assistant", message: { model: "<synthetic>", content: [{ type: "text", text: "Total cost: $0" }] } },
+    { sse: (e) => out.push(e), flags, onInit() {}, onResult() {}, onReplay() {}, provider: {} });
+  assert.equal(out.filter((e) => e.type === "assistant_text").length, 0);
+});
+
 test("带工具的多次请求：工具卡照常发出，不误删", () => {
   const r = replay(load("stream-tool-call.jsonl"));
   assert.equal(r.out.filter((e) => e.type === "tool_use").length, 1);
