@@ -296,8 +296,10 @@ export function translate(ev, { sse, onInit, onResult, onReplay, flags, provider
       const lf = laneFlags(flags, ev);
       for (const c of content) {
         // 本地命令（/context /cost /compact …）的正文 claude 会发两遍：一条合成的 assistant 消息 + result。
-        // 界面拿 result 画命令卡片，这里再发就重复了（以前 /context 显示两次）
-        if (c.type === "text" && flags?.isCmd && ev.message?.model === "<synthetic>") continue;
+        // 界面拿 result 画命令卡片，这里再发就重复了（以前 /context 显示两次）。
+        // 例外是官方明确标记 unavailable_headless 的命令（如 /plugin）：result 没有 local_command，
+        // 这句「当前环境不支持」只在合成消息里，跳过就只剩「无输出」（#284）。
+        if (c.type === "text" && flags?.isCmd && ev.message?.model === "<synthetic>" && ev.local_command_outcome?.kind !== "unavailable_headless") continue;
         if (c.type === "text" && c.text) {
           // 逐字增量发过就不重复整段；没发过（增量没到）才补完整文本。
           // 本地命令的合成消息没有增量，且本轮前面正常回答时 gotDelta 已是 true，必须无条件发（审查 11-05）
