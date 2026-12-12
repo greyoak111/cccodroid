@@ -3319,3 +3319,20 @@
 3319	Semua paket yang diinstal dengan pkg sudah versi terbaru (paket bawaan toolkit diperbarui bersama toolkit)
 3320	Versi baru tersedia: {packages}
 3321	Perintah tidak dikenal {command}
+3322	Halaman web
+3323	Bot
+3324	Bagan
+3325	Hanya halaman HTTPS atau halaman HTTP di 127.0.0.1 / localhost yang diizinkan
+3326	Tampilkan di bilah sisi
+3327	Belum ada entri web. Entri yang ditambahkan akan muncul di bawah “Obrolan baru” di bilah sisi.
+3328	Nama wajib diisi dan maksimal 40 karakter
+3329	Pilih ikon bawaan
+3330	Anda dapat menambahkan hingga {n} entri bilah sisi
+3331	Tambahkan entri “{name}” ke bilah sisi?\nBuka: {url}\n\nHalaman berjalan di browser terpisah dan tidak mewarisi cookie sesi cccodroid.
+3332	Hapus entri “{name}” dari bilah sisi?
+3333	Entri web
+3334	Entri web bilah sisi
+3335	Buka konsol lokal atau halaman HTTPS di bawah “Obrolan baru”; browser terpisah tidak mewarisi cookie sesi
+3336	Ikon
+3337	Tambah entri
+3338	Versi web tidak dapat mengisolasi cookie sesi. Buka entri ini di aplikasi Android

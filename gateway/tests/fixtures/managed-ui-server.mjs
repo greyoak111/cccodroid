@@ -198,6 +198,7 @@ export async function startManagedUiServer() {
         "/api/fonts": { items: [] }, "/api/notices": { items: [] },
         "/api/devkit/modules": { supported: false }, "/api/custom": { supported: false },
         "/api/gh/auth": { installed: false }, "/api/ext/plugins": { installed: [], available: [], items: [], total: 0 },
+        "/api/ext/off": { comp: [], mod: [] },
         "/api/ext/skills": { items: [] }, "/api/ext/mcp": { items: [] }, "/api/ext/marketplaces": { items: [] },
         "/api/ext/hooks": { hooks: {}, scopes: [], user: {}, project: {}, workspace: "/synthetic/workspace" },
         "/api/commands": { scopes: [{ scope: "user", items: [] }, { scope: "project", items: [] }], workspace: "/synthetic/workspace" },

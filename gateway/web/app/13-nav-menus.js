@@ -151,6 +151,7 @@
   }
   function renderSideNav() {
     const nav = $("side-nav"); if (!nav) return;
+    renderWebToolNav();
     const pins = navPins(), more = localStorage.getItem("cc.navMore") === "1";
     const ico = (k) => `<svg viewBox="0 0 24 24">${PAGES[k].icon}</svg>`;
     const live = liveSessCount();

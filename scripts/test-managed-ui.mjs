@@ -179,6 +179,60 @@ try {
   await until(() => cdp.eval("document.querySelector('#set-ov').classList.contains('hidden')"), "desktop settings closes");
   ok("desktop settings", "category selection; keyboard focus stays in modal; Escape closes");
 
+  // #277 sidebar Web entries: real form controls and navigation, still against in-memory /api/ui only.
+  await cdp.eval("__cc.openPage('settings')");
+  await until(() => cdp.eval(visible("#wt-add")), "Web entry settings");
+  await click("#wt-add");
+  await fill("#wt-name", "GrokBot");
+  await fill("#wt-url", "javascript:alert(1)");
+  await click("#wt-save");
+  await until(() => cdp.eval(visible("#wt-error")), "unsafe Web entry rejected in form");
+  assert.equal(await cdp.eval("document.querySelector('#wt-list .wt-item')"), null, "unsafe entry never reaches the list");
+  assert.equal(fixture.state.ui.webTools, undefined, "unsafe entry never reaches the backend");
+  await fill("#wt-url", "http://127.0.0.1:8790/");
+  await click("#wt-save");
+  await until(() => fixture.state.ui.webTools?.length === 1, "valid Web entry saved");
+  assert.equal(fixture.state.ui.webTools[0].url, "http://127.0.0.1:8790/");
+  assert.equal(fixture.state.ui.webTools[0].name, "GrokBot");
+  await until(() => cdp.eval(visible('#side-web-tools [data-web-tool]')), "sidebar Web entry appears");
+  assert.ok(await cdp.eval("document.querySelector('#side-new').compareDocumentPosition(document.querySelector('#side-web-tools')) & Node.DOCUMENT_POSITION_FOLLOWING"), "entries sit below New chat");
+  await key("Escape");
+  await until(() => cdp.eval("document.querySelector('#set-ov').classList.contains('hidden')"), "settings closes before sidebar navigation");
+  await cdp.eval("window.__wtOpened=[]; window.CCApp={openWebTool:(u)=>__wtOpened.push(u)};");
+  await click('#side-web-tools [data-web-tool]');
+  assert.deepEqual(await cdp.eval("window.__wtOpened"), ["http://127.0.0.1:8790/"], "entry uses the isolated native opener");
+  await cdp.call("Page.addScriptToEvaluateOnNewDocument", { source: "window.__wtOpened=[];window.CCApp={openWebTool:(u)=>__wtOpened.push(u)};" });
+  await cdp.call("Page.reload", { ignoreCache: true });
+  await until(() => cdp.eval("!!(window.__cc && __cc.srv.connected && __cc.state.settings && __cc.state.sessions.length === 2)"), "Web entry reload boot");
+  await until(() => cdp.eval(visible('#side-web-tools [data-web-tool]')), "Web entry survives reload");
+  await cdp.eval("__cc.openPage('settings')");
+  await until(() => cdp.eval(visible("#wt-add")), "Web entry settings after reload");
+  await click("#wt-add");
+  await fill("#wt-name", "Status");
+  await fill("#wt-url", "https://example.com");
+  await click("#wt-save");
+  await until(() => fixture.state.ui.webTools?.length === 2, "second Web entry saved");
+  const firstId = fixture.state.ui.webTools[0].id, secondId = fixture.state.ui.webTools[1].id;
+  await click('.wt-item:nth-child(2) [data-wt-action="up"]');
+  await until(() => fixture.state.ui.webTools?.[0]?.id === secondId, "Web entry reorder saved");
+  assert.deepEqual(await cdp.eval("[...document.querySelectorAll('#side-web-tools [data-web-tool]')].map(b=>b.dataset.webTool)"), [secondId, firstId], "sidebar follows entry order");
+  await click('.wt-item:nth-child(1) [data-wt-action="edit"]');
+  await fill("#wt-name", "Status 2");
+  await fill("#wt-url", "https://example.org/console");
+  await click("#wt-save");
+  await until(() => fixture.state.ui.webTools?.[0]?.name === "Status 2", "Web entry edit saved");
+  assert.equal(fixture.state.ui.webTools[0].url, "https://example.org/console");
+  await click('.wt-item:nth-child(1) [data-wt-enabled]');
+  await until(() => fixture.state.ui.webTools?.[0]?.enabled === false, "Web entry disabled");
+  assert.deepEqual(await cdp.eval("[...document.querySelectorAll('#side-web-tools [data-web-tool]')].map(b=>b.dataset.webTool)"), [firstId], "disabled entry leaves sidebar");
+  await click('.wt-item:nth-child(1) [data-wt-action="del"]');
+  await until(() => fixture.state.ui.webTools?.length === 1, "Web entry deleted");
+  await click('.wt-item:nth-child(1) [data-wt-action="del"]');
+  await until(() => fixture.state.ui.webTools === null, "last Web entry deleted");
+  assert.equal(await cdp.eval("document.querySelector('#side-web-tools').classList.contains('hidden')"), true, "empty entry nav is hidden");
+  await key("Escape");
+  ok("sidebar Web entries", "unsafe URL rejected; isolated opener; add/edit/reorder/disable/delete and reload persistence");
+
   await openExt();
   fixture.resetComponent({ state: "removing" });
   await refreshComponents();
@@ -313,7 +367,7 @@ try {
   fixture.state.configDelay = 0;
   assert.equal(Object.hasOwn(fixture.state.configRequests.at(-1), "apiKey"), false, "blank key omits replacement secret");
   assert.equal(fixture.state.config.apiKey, FAKE_OLD_KEY, "same-origin blank key retains old secret only on server");
-  assert.match(await cdp.eval("document.querySelector('#bc-saved').innerText"), /not (?:been )?tested|未测试|未验证/i);
+  assert.match(await cdp.eval("document.querySelector('#bc-saved').innerText"), /not (?:been )?tested|untested|未测试|未验证/i);
   assert.equal(await cdp.eval("document.querySelector('#bc-key').value"), "");
   await unchanged();
   ok("bridge local-only save and unchanged session", "blank key retained server-side, duplicate controls disabled, remote untested, existing session unchanged");
@@ -511,7 +565,7 @@ try {
   await click('#bc-selected [data-bc="model-remove"][data-model="synthetic-new-model"]');
   await click("#bc-save");
   await until(() => cdp.eval(visible("#bc-saved")), "multi-model configuration saved");
-  assert.deepEqual(fixture.state.configRequests.at(-1).models, [{ id: "large-synthetic", contextWindow: 512000 }, { id: "small-synthetic", contextWindow: 128000 }, { id: "unknown-synthetic", contextWindow: 200000 }]);
+  assert.deepEqual(fixture.state.configRequests.at(-1).models, [{ id: "large-synthetic", contextWindow: 524288 }, { id: "small-synthetic", contextWindow: 128000 }, { id: "unknown-synthetic", contextWindow: 200000 }]);
   assert.equal(fixture.state.configRequests.at(-1).model, "small-synthetic");
   await unchanged();
   ok("bridge multiple models and windows", "add/edit/remove/default, exact API windows, 200000 fallback and manual override; no inference");
@@ -531,7 +585,7 @@ try {
   assert.equal(await cdp.eval("document.querySelector('#bc-ctx').value"), "128000");
   await fill("#bc-model", "");
   await click('#bc-model-list [data-value="large-synthetic"]');
-  assert.equal(await cdp.eval("document.querySelector('#bc-ctx').value"), "512000", "suggestion selection restores this model's manual window, not the previous model's");
+  assert.equal(await cdp.eval("document.querySelector('#bc-ctx').value"), "524288", "suggestion selection restores this model's manual window, not the previous model's");
   await click("#bc-save");
   await until(() => cdp.eval(visible("#bc-saved")), "reselected configured model saves without changing windows");
   assert.deepEqual(fixture.state.configRequests.at(-1).models, persistedModels);
@@ -552,7 +606,7 @@ try {
   assert.equal(await cdp.eval("__cc.state.sessions.length"), beforeConfig.count, "no persisted chat until user actually sends");
   assert.equal(fixture.state.requests.filter((r) => r.path === "/api/chat").length, 0);
   ok("bridge explicit new session", "only user action leaves current session and stages new provider/model; no chat or global switch");
-  for (const [model, window] of [["large-synthetic", 512000], ["unknown-synthetic", 200000], ["small-synthetic", 128000]]) {
+  for (const [model, window] of [["large-synthetic", 524288], ["unknown-synthetic", 200000], ["small-synthetic", 128000]]) {
     await click("#model-chip .chip");
     await until(() => cdp.eval(`!!document.querySelector('#model-pick .mp-item[data-id="${model}"]')`), "all configured models available in conversation picker");
     await click(`#model-pick .mp-item[data-id="${model}"]`);

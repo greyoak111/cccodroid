@@ -3319,3 +3319,20 @@
 3319	Tous les paquets installés avec pkg sont à jour (ceux fournis avec le kit d’outils sont mis à jour avec lui)
 3320	Nouvelles versions disponibles : {packages}
 3321	Commande inconnue : {command}
+3322	Page web
+3323	Robot
+3324	Graphique
+3325	Seules les pages HTTPS, ou les pages HTTP sur 127.0.0.1 / localhost, sont autorisées
+3326	Afficher dans la barre latérale
+3327	Aucune entrée web. Les entrées ajoutées apparaîtront sous « Nouvelle conversation » dans la barre latérale.
+3328	Le nom est obligatoire et ne doit pas dépasser 40 caractères
+3329	Choisissez une icône intégrée
+3330	Vous pouvez ajouter jusqu’à {n} entrées dans la barre latérale
+3331	Ajouter l’entrée « {name} » à la barre latérale ?\nOuvrir : {url}\n\nLa page s’exécute dans un navigateur isolé et n’hérite pas des cookies de session de cccodroid.
+3332	Supprimer l’entrée « {name} » de la barre latérale ?
+3333	Entrées web
+3334	Entrées web de la barre latérale
+3335	Ouvrir une console locale ou une page HTTPS sous « Nouvelle conversation » ; le navigateur isolé n’hérite pas des cookies de session
+3336	Icône
+3337	Ajouter une entrée
+3338	La version Web ne peut pas isoler les cookies de session. Ouvrez cette entrée dans l’application Android

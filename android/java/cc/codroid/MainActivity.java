@@ -164,7 +164,23 @@ public class MainActivity extends Activity {
     }
 
     /** 本应用有界面在前台吗（主界面或独立浏览器）：静默更新、读剪贴板这类按「用户在不在用本应用」判断（11-04 报告 A4） */
-    static boolean appForeground() { return visible || BrowserActivity.visible; }
+    private static long webToolUntil;
+    private static boolean webToolFg;
+    /** :webtool 进程经非导出 Events 广播心跳；进程被杀没有 onPause，6 秒无心跳自动失效。 */
+    static synchronized void webToolHeartbeat(boolean on) {
+        webToolUntil = on ? android.os.SystemClock.elapsedRealtime() + WebToolActivity.heartbeatTtl() : 0;
+        updateWebToolForeground();
+    }
+    private static void updateWebToolForeground() {
+        boolean now = WebToolActivity.heartbeatFresh(webToolUntil, android.os.SystemClock.elapsedRealtime());
+        if (now == webToolFg) return;
+        webToolFg = now;
+        Battery.foreground(now);
+    }
+    static boolean appForeground() {
+        synchronized (MainActivity.class) { updateWebToolForeground(); }
+        return visible || BrowserActivity.visible || webToolFg;
+    }
 
     private Env env;
     private final PrivateBackup.Events backupEvents = value -> toPage("ccapp-backup", value);
@@ -2213,6 +2229,11 @@ public class MainActivity extends Activity {
                 if (isGatewayUrl(url)) return;
                 if (url == null || url.isEmpty() || url.startsWith("https://") || url.startsWith("http://"))
                     ui.post(() -> BrowserActivity.open(MainActivity.this, url));
+            }
+            /** 用户级侧栏 Web 入口：无论宽窄屏都去独立进程，不能复用主进程的 Cookie 分区。 */
+            @android.webkit.JavascriptInterface public void openWebTool(String k, String url) { if (!Env.bridgeOk(k)) return;
+                if (!WebToolActivity.allowed(url)) return;
+                ui.post(() -> WebToolActivity.open(MainActivity.this, url));
             }
             /** 「截屏给 Claude」：用户点了才发一次性截屏码，网关拿它去 priv 截屏（见 Priv.armShot） */
             @android.webkit.JavascriptInterface public String privShot(String k, int delaySec) { if (!Env.bridgeOk(k)) return ""; return Priv.armShot(delaySec); }

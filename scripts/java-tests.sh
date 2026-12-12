@@ -50,6 +50,9 @@ if [ -f "$AJAR" ]; then
   java -cp "$OUT:$AJAR" cc.codroid.Wave3SecurityTest
   javac -encoding UTF-8 -nowarn -d "$OUT" -cp "$OUT:$AJAR" "$ROOT/android/tests/cc/codroid/Wave5AndroidTest.java"
   java -cp "$OUT:$AJAR" cc.codroid.Wave5AndroidTest
+  # #277 侧栏 Web 入口：严格 URL 白名单、独立进程与数据目录、逐次导航校验
+  javac -encoding UTF-8 -nowarn -d "$OUT" -cp "$OUT:$AJAR" "$ROOT/android/tests/cc/codroid/WebToolUrlTest.java"
+  java -cp "$OUT:$AJAR" cc.codroid.WebToolUrlTest
 else
   if [ "${ALLOW_NO_ANDROID_JAR:-0}" = "1" ] && [ "${CI:-}" != "true" ] && [ "${GITHUB_ACTIONS:-}" != "true" ]; then
     echo "⚠ 跳过依赖 android.jar 的 Java 测试（ALLOW_NO_ANDROID_JAR=1，仅限本机）" >&2
