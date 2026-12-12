@@ -3195,3 +3195,127 @@
 3195	Passer à « Demander à chaque fois »
 3196	Mode « Demander à chaque fois » activé
 3197	En savoir plus
+3198	Opération arrêtée ; aucune modification.
+3199	Modification non appliquée : impossible d’écrire la configuration sur le disque (le stockage est peut-être plein ou les permissions sont insuffisantes).
+3200	Modification non appliquée : pendant la récupération de la liste des modèles, l’API, le modèle ou l’effort de cette session ont été modifiés ailleurs. Relancez la commande avec la configuration actuelle.
+3201	(uniquement pour cette session)
+3202	(modifie la valeur par défaut globale)
+3203	,
+3204	Par défaut : {n} tokens (80 % de la fenêtre pour les modèles tiers)
+3205	Par défaut (déterminé par Claude selon la fenêtre du modèle)
+3206	　(fenêtre du modèle actuel : {n})
+3207	Seuil de compaction automatique : **{line}**{window}\n\nUtilisation : `/autocompact 400k`, `/autocompact 1m` ; rétablir la valeur par défaut : `/autocompact off`. Le paramètre « Compaction automatique » de la page des réglages correspond à la même valeur.
+3208	Impossible d’interpréter `{arg}`. Utilisez `400k`, `1m` ou un nombre seul ; utilisez `off` pour rétablir la valeur par défaut.
+3209	{n} est trop petit : le seuil de compaction doit être d’au moins 10k.
+3210	Le seuil de compaction automatique est défini sur **{n} tokens** ; il prendra effet à partir du prochain tour.
+3211	Le seuil de compaction automatique a été rétabli à sa valeur par défaut (déterminée par Claude selon la fenêtre du modèle) ; il prendra effet à partir du prochain tour.
+3212	\n\n> **Remarque** : il dépasse la fenêtre du modèle actuel ({n}) ; en pratique, la limite de la fenêtre sera atteinte en premier.
+3213	\n\n> **Remarque** : impossible d’écrire la configuration sur le disque ; elle ne s’appliquera que pendant cette exécution et la valeur précédente sera restaurée au redémarrage.
+3214	Fournisseur actuel : **{provider}** (natif de Claude)\n\n> Ce fournisseur laisse Claude choisir le modèle et ne propose aucune liste de modèles entre lesquels basculer ; `/model` ne s’applique pas ici.\n> Pour le spécifier, définissez `defaultModel` directement dans `ccapp-providers.json`.
+3215	 · images prises en charge
+3216	{on}`{id}` — {name}\n　　Contexte {window}k{img} · effort {eff}
+3217	> Claude résout lui-même le nom du modèle ; une erreur sera renvoyée directement si le nom est incorrect.
+3218	> Les fournisseurs tiers peuvent **revenir silencieusement à un autre modèle** lorsqu’ils ne reconnaissent pas le nom ; le changement est donc bloqué ici pour éviter de croire qu’il a réussi.
+3219	Fournisseur actuel : **{provider}**\nModèle actuel : **{model}**　(effort **{effort}**)\n\nModèles disponibles :\n\n{lines}\n\nUtilisation : `/model <id>`　Modifier l’effort : `/effort`\n\n{note}
+3220	Le fournisseur actuel (**{provider}**) ne propose aucune liste de modèles ; `/model` ne s’applique pas.\n> Avec un fournisseur natif, Claude choisit le modèle ; pour le spécifier, modifiez `defaultModel` dans `ccapp-providers.json`.
+3221	Modèle `{arg}` introuvable.\n\nDisponibles : {models}\n\n({provider} peut revenir silencieusement à un autre modèle s’il reçoit un nom inconnu ; le changement est donc bloqué ici pour éviter de croire qu’il a réussi)
+3222	Modèle changé pour **{model}**{name}\n\n- Fenêtre de contexte : {window}k\n- Modalités d’entrée : {modalities}\n- Niveaux d’effort : {levels}\n{effortChange}\nLe changement prendra effet au prochain message{scope}.
+3223	- **Remarque** : ce modèle ne prend pas en charge l’effort précédent ; il a été réglé sur `{eff}`\n
+3224	　(valeur par défaut du modèle)
+3225	Effort du modèle actuel **{model}** : **{effort}**\n\n{lines}\n\nUtilisation : `/effort <level>`\n\n> Plus le niveau est élevé, plus le raisonnement est long et la qualité généralement meilleure. Latence mesurée avant le premier token : `low` ≈ 0.9s, `max` ≈ 2.3s.
+3226	(non défini)
+3227	Effort défini sur **{effort}** (modèle {model}).\n\nLe changement prendra effet au prochain message{scope}.
+3228	`{arg}` n’est pas un niveau de {model} ; le niveau le plus proche a été choisi : **{alias}**.\n\nCe modèle prend en charge : {levels}
+3229	`{arg}` n’est pas un niveau valide. **{model}** prend en charge : {levels}
+3230	Commande inconnue : /{name}
+3231	pkg : le kit d’outils n’est pas encore installé ($PREFIX/.devkit-ok est introuvable)
+3232	pkg : le nom du package de cette application doit comporter exactement 10 caractères pour permettre une réécriture à longueur égale (actuellement : {target})
+3233	Utilisation : pkg <commande> [arguments]\n  install <paquet…>        Installe les paquets et leurs dépendances. Ajoutez --unverified pour les paquets absents de la liste blanche\n  uninstall <paquet…>      Désinstalle les paquets installés avec pkg (remove est un synonyme) ; supprime aussi les dépendances devenues inutiles\n  list                 Liste les paquets installés avec pkg\n  search <mot-clé>      Recherche dans les dépôts (nom et description)\n  show <paquet>            Informations sur le paquet : version, taille, dépendances, état d’installation et origine de l’installation\n  files <paquet>           Liste les fichiers installés par un paquet de pkg\n  update               Retélécharge les indices des dépôts (ils sont normalement actualisés automatiquement une fois par jour)\n  upgrade [paquet…]        Met à jour les paquets installés avec pkg vers les nouvelles versions des dépôts\n  restore              Après une mise à jour du kit d’outils, réinstalle les paquets précédemment installés avec pkg\n  verified             Liste les paquets testés sur cet appareil (liste blanche)\nRemarque : les paquets proviennent des dépôts officiels de Termux et sont installés après réécriture de leurs chemins pour cette application. Les paquets fournis avec le kit d’outils (clang, python, node…)\nne sont pas mis à jour avec pkg ; ils sont renouvelés en même temps que le kit d’outils.
+3234	pkg :
+3235	{url} : {error}
+3236	Un autre pkg (pid {pid}) est en cours d’exécution ; attendez sa fin puis réessayez
+3237	\npkg : interrompu (relancez la même commande pour reprendre)
+3238	{packages} se trouve dans le module « {module} » du kit d’outils
+3239	 etc.
+3240	\nInstallez-le d’abord dans Extensions → Modules du kit d’outils, puis exécutez pkg install (n’installez pas une autre copie afin d’éviter un conflit avec le module)
+3241	Impossible d’obtenir la signature de Release
+3242	Release ne contient pas {path}
+3243	Le hachage de Packages.gz ne correspond pas à celui indiqué dans Release
+3244	pkg : échec de l’actualisation du dépôt {repo} ({error}) ; l’ancien indice sera utilisé
+3245	pkg : impossible d’obtenir l’indice du dépôt {repo} ({error}) ; il sera ignoré cette fois
+3246	{name} requiert {op} {version}, mais le kit d’outils contient {have} (attendez une mise à jour du kit d’outils)
+3247	{name} est absent du dépôt{from}
+3248	(requis par {from})
+3249	{dependency} (requis par {name}) est absent du dépôt
+3250	{name} requiert {dependency} {op} {version}, mais le dépôt propose {have}
+3251	  Le téléchargement depuis {host} se passe mal ; essai d’un autre miroir…
+3252	{name} {version} : ce fichier n’est plus dans le dépôt (indice obsolète)
+3253	{name} : échec du téléchargement ou fichier non conforme à la somme de contrôle
+3254	Ce n’est pas un deb (archive ar)
+3255	deb tronqué
+3256	{name} : le deb ne contient pas data.tar
+3257	{name} : échec de l’extraction : {error}
+3258	{path} pointe via un lien en dehors du préfixe ({real}) ; aucun fichier n’y sera placé
+3259	  ({kind} de {name} s’est terminé avec le code {code} ; poursuite)
+3260	{name} est absent du dépôt{near}
+3261	. Résultats proches : {near}
+3262	{name} est destiné à l’application Termux elle-même et n’a aucune utilité dans cccodroid
+3263	{name} est déjà dans le kit d’outils ({version}) ; inutile de l’installer
+3264	Version inconnue
+3265	L’enregistrement de {name} indique qu’il est installé, mais des fichiers manquent ; il sera réinstallé
+3266	La précédente installation de {name} était incomplète ; reprise de l’installation
+3267	{name} {version} est déjà installé (auparavant comme dépendance ; désormais marqué comme installation manuelle)
+3268	{name} {version} est déjà installé
+3269	{name} n’a pas encore été vérifié dans cccodroid. Pour l’essayer, ajoutez --unverified : pkg install --unverified {name}\nTestés sur cet appareil : {verified}
+3270	Problèmes de dépendances :
+3271	Non installé (ajoutez --unverified pour forcer l’installation, à vos risques et périls)
+3272	Rien à installer
+3273	Installation de {count} paquets : {packages}
+3274	Téléchargement : environ {download} ; espace occupé après installation : environ {installed}
+3275	Espace de stockage insuffisant : environ {need} nécessaires, {free} disponibles
+3276	Téléchargement [{current}/{total}] {name} {version} ({size})
+3277	{error}, actualisation des indices des dépôts puis nouvelle tentative…
+3278	Installation de {name} …
+3279	{files} fichiers{patched}{shared}
+3280	, {n} réécrits
+3281	, {n} existaient déjà et sont conservés tels quels
+3282	Configuration de {name}
+3283	⚠ {name} est installé, mais « {command} » a échoué : {error}
+3284	{name} est fourni avec le kit d’outils (ou un composant d’extension) et ne peut pas être désinstallé avec pkg
+3285	{name} n’a pas été installé avec pkg
+3286	{name} nécessite {dependencies} ; désinstallez d’abord {name} (ou ajoutez --force)
+3287	Rien à désinstaller
+3288	Désinstallation : {packages}
+3289	Rien à réinstaller
+3290	À réinstaller après la mise à jour du kit d’outils : {packages}
+3291	Avis : le kit d’outils a changé de version et {packages}, précédemment installés avec pkg, ont disparu ; exécutez pkg restore pour les réinstaller
+3292	Avis : le dernier pkg restore ne s’est pas terminé ({packages}) ; relancez pkg restore pour reprendre l’installation
+3293	Que voulez-vous installer ? pkg install <paquet>
+3294	Que voulez-vous désinstaller ? pkg uninstall <paquet>
+3295	Aucun paquet n’a encore été installé avec pkg (sans compter ceux fournis avec le kit d’outils)
+3296	(dépendance)
+3297	 ⚠ Installation incomplète ; réinstallez-le ou désinstallez-le
+3298	Que voulez-vous rechercher ? pkg search <mot-clé>
+3299	[installé]
+3300	[kit d’outils]
+3301	[testé]
+3302	…{total} au total ; seuls les 60 premiers sont affichés
+3303	Aucun résultat
+3304	{name} est absent du dépôt
+3305	Paquet : {name}
+3306	Version du dépôt : {version} ({repo})\nTéléchargement : {download}  Taille installée : {installed}\nDescription : {description}\nPage d’accueil : {homepage}\nDépendances : {dependencies}
+3307	Aucune
+3308	État : {state}
+3309	Installé avec pkg : {version}{dependency}
+3310	(comme dépendance)
+3311	Fourni avec le kit d’outils : {version}
+3312	Non installé
+3313	Testé sur cet appareil : {verified}\n
+3314	Non (ajoutez --unverified pour l’installer)
+3315	Indices des dépôts partiellement mis à jour{failed}{stale}
+3316	, indisponibles : {repos}
+3317	, anciens indices utilisés pour le moment : {repos}
+3318	Indices des dépôts mis à jour
+3319	Tous les paquets installés avec pkg sont à jour (ceux fournis avec le kit d’outils sont mis à jour avec lui)
+3320	Nouvelles versions disponibles : {packages}
+3321	Commande inconnue : {command}

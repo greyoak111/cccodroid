@@ -207,6 +207,15 @@ for (const f of ["server.mjs", ...fs.readdirSync(path.join(WEB, "..", "gw")).fil
     if (!used.has(k)) used.set(k, f);
   }
 }
+// 独立 pkg CLI 用 L() 即时翻译（android/assets/bin/cli-i18n.mjs），与网关共用同一份词典。
+{
+  const rel = "android/assets/bin/pkg.mjs";
+  const src = fs.readFileSync(path.join(ROOT, rel), "utf8");
+  for (const m of src.matchAll(/(?:^|[^\w$.])L\(\s*"((?:[^"\\]|\\.)*)"/g)) {
+    const k = JSON.parse('"' + m[1] + '"');
+    if (!used.has(k)) used.set(k, rel);
+  }
+}
 const html = scanHtml(fs.readFileSync(path.join(WEB, "index.html"), "utf8"));
 for (const k of html.keys) if (!used.has(k.key)) used.set(k.key, `index.html:${k.line} ${k.from}`);
 

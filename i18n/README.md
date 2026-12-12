@@ -10,6 +10,7 @@
 | `i18n/lang-<语言>.txt` | 其他语言的译文，每行 `序号<TAB>译文` |
 | `gateway/web/lang-<语言>.js` | 由 txt 生成，**不要手改** |
 | `gateway/web/langs.js` | 语言注册表，加新语言时加一行 |
+| `android/assets/bin/cli-i18n.mjs` | `pkg` 等独立 CLI 复用同一词典；`L("…")` 即时翻译，机器输出不要经过它 |
 
 **改译文**（最欢迎的贡献之一，不用会写代码）：
 
@@ -39,6 +40,7 @@ The UI's source language is Simplified Chinese, written directly in code (`t("�
 | `i18n/lang-<code>.txt` | Translations, one `number<TAB>text` per line |
 | `gateway/web/lang-<code>.js` | Generated from the txt. **Don't edit by hand** |
 | `gateway/web/langs.js` | Language registry; add a line for a new language |
+| `android/assets/bin/cli-i18n.mjs` | Lets standalone CLIs such as `pkg` reuse these dictionaries via `L("…")`; keep machine-readable output out of translation |
 
 **Fixing a translation** (one of the most welcome contributions, no coding needed): find the Chinese source string in `lang-en.js` and note its position (the scan script can help), edit that line in `i18n/lang-<code>.txt`, then regenerate and check with the commands above. Keep placeholders such as `{n}` and `{name}`; you can move them where your language needs them. For English, edit the value in `lang-en.js` directly.
 

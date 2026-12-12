@@ -3,7 +3,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { spawn } from "node:child_process";
-import { CFG, GLIBC_PRELOAD, NO_BRIDGE, PATHS, PREFIX, glibcEnv, log, sleep, tz } from "./config.mjs";
+import { CFG, GLIBC_PRELOAD, LAST_LANG, NO_BRIDGE, PATHS, PREFIX, glibcEnv, log, sleep, tz } from "./config.mjs";
 import { SETTINGS, outputStyles } from "./settings-store.mjs";
 import { PROVIDER, keyOf } from "./providers.mjs";
 import { cachedModels, defaultCompactLine } from "./models.mjs";
@@ -427,6 +427,8 @@ export function claudeEnv(o = {}) {
     PATH: loaderBin ? (basePath ? `${loaderBin}:${basePath}` : loaderBin) : basePath,
     ...(loaderBin ? { CCAPP_LOADER_BIN: loaderBin } : {}),
     CCAPP_TOOLCHAIN: PATHS.toolchain,
+    // 应用自带 CLI（pkg 等）无论经应用内终端还是 Claude 的 Bash 启动，都跟随当前界面语言。
+    CCAPP_LANG: LAST_LANG,
     CCAPP_PROVIDER: p.id,
     // 标记：这棵进程树是网关拉起的 claude 运行（子孙都继承）。网关重启时据此认出上一任留下的孤儿，见 reapOrphans
     CCAPP_RUN: "1",

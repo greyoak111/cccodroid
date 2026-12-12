@@ -3195,3 +3195,127 @@
 3195	切換為逐項確認
 3196	已切換為逐項確認
 3197	查看說明
+3198	已停止，沒有改動。
+3199	未能變更：設定無法寫入磁碟（儲存空間可能已滿或沒有權限）。
+3200	未能變更：等待模型清單期間，這個工作階段的介面、模型或思考強度已在別處被修改。請依目前設定重新執行一次。
+3201	（僅變更此工作階段）
+3202	（變更的是全域預設值）
+3203	、
+3204	預設 {n} token（第三方模型使用視窗的 80%）
+3205	預設（由 Claude 依模型視窗決定）
+3206	　（目前模型視窗 {n}）
+3207	自動壓縮門檻：**{line}**{window}\n\n用法：`/autocompact 400k`、`/autocompact 1m`；恢復預設：`/autocompact off`。設定頁的「自動壓縮」欄位是同一個值。
+3208	看不懂 `{arg}`。請寫成 `400k`、`1m` 或純數字；恢復預設請用 `off`。
+3209	{n} 太小，壓縮門檻至少為 10k。
+3210	自動壓縮門檻已設為 **{n} token**，下一輪起生效。
+3211	自動壓縮門檻已恢復預設（由 Claude 依模型視窗決定），下一輪起生效。
+3212	\n\n> **注意**：高於目前模型的視窗（{n}），實際上會先達到視窗上限。
+3213	\n\n> **注意**：設定無法寫入磁碟，僅在本次執行中生效；重新啟動後會還原。
+3214	目前供應商：**{provider}**（Claude 原生）\n\n> 此供應商由 Claude 自行決定模型，未提供可切換的模型清單——`/model` 在此不適用。\n> 若要指定，可直接寫入 `ccapp-providers.json` 的 `defaultModel`。
+3215	 · 支援圖片
+3216	{on}`{id}` — {name}\n　　上下文 {window}k{img} · effort {eff}
+3217	> 模型名稱由 Claude 自行解析，寫錯會直接報錯。
+3218	> 第三方供應商收到不認識的名稱時**可能會悄悄改用其他模型**，因此在這裡先擋下，避免你以為切換成功。
+3219	目前供應商：**{provider}**\n目前模型：**{model}**　（effort **{effort}**）\n\n可用模型：\n\n{lines}\n\n用法：`/model <id>`　切換思考強度：`/effort`\n\n{note}
+3220	目前供應商（**{provider}**）未提供模型清單，`/model` 不適用。\n> 原生供應商由 Claude 自行決定模型；若要指定，請修改 `ccapp-providers.json` 的 `defaultModel`。
+3221	沒有模型 `{arg}`。\n\n可用：{models}\n\n（{provider} 收到不認識的名稱時可能會悄悄改用其他模型，因此在這裡擋下，避免你以為切換成功）
+3222	已切換至 **{model}**{name}\n\n- 上下文視窗：{window}k\n- 輸入模態：{modalities}\n- effort 檔位：{levels}\n{effortChange}\n下一則訊息生效{scope}。
+3223	- **注意**：此模型不支援原先的 effort，已調整為 `{eff}`\n
+3224	　（模型預設）
+3225	目前模型 **{model}** 的思考強度：**{effort}**\n\n{lines}\n\n用法：`/effort <level>`\n\n> 檔位越高，思考越久，通常品質越好。實測首字延遲：`low` ≈ 0.9s，`max` ≈ 2.3s。
+3226	(未設定)
+3227	思考強度已設為 **{effort}**（模型 {model}）。\n\n下一則訊息生效{scope}。
+3228	`{arg}` 不是 {model} 的檔位，已就近設為 **{alias}**。\n\n此模型支援：{levels}
+3229	`{arg}` 不是有效檔位。**{model}** 支援：{levels}
+3230	未知命令 /{name}
+3231	pkg：工具包尚未安裝完成（找不到 $PREFIX/.devkit-ok）
+3232	pkg：本應用程式的套件名稱必須恰好為 10 個字元，才能進行等長改寫（目前為 {target}）
+3233	用法：pkg <命令> [參數]\n  install <套件…>        安裝（連同依賴）。不在白名單中的套件需加上 --unverified\n  uninstall <套件…>      解除安裝以 pkg 安裝的套件（remove 同義）；不再需要的依賴也會一併移除\n  list                 列出以 pkg 安裝的套件\n  search <關鍵詞>      搜尋倉庫（名稱與簡介）\n  show <套件>            套件資訊：版本、大小、依賴、是否已安裝、由誰安裝\n  files <套件>           列出以 pkg 安裝的套件所包含的檔案\n  update               重新下載倉庫索引（平時每天自動重新整理一次）\n  upgrade [套件…]        將以 pkg 安裝的套件升級至倉庫中的新版本\n  restore              工具包更新後，重新安裝先前以 pkg 安裝的套件\n  verified             列出已在本機實測的套件（白名單）\n說明：套件來自 Termux 官方倉庫，依本應用程式的路徑改寫後安裝。工具包內建的套件（clang、python、node…）\n不經 pkg 升級，會在工具包更新時一併換新。
+3234	pkg：
+3235	{url}：{error}
+3236	另一個 pkg（pid {pid}）正在執行，請等它結束後再試
+3237	\npkg：已中斷（再次執行相同命令即可繼續）
+3238	{packages} 位於工具包的「{module}」模組中
+3239	 等
+3240	\n請先至 擴充功能 → 工具包模組 安裝，再執行 pkg install（不要另外安裝一份，以免與模組衝突）
+3241	無法取得 Release 的簽章
+3242	Release 中沒有 {path}
+3243	Packages.gz 與 Release 記錄的雜湊值不一致
+3244	pkg：倉庫 {repo} 重新整理失敗（{error}），先使用舊索引
+3245	pkg：無法取得倉庫 {repo} 的索引（{error}），這次先不使用它
+3246	{name} 需要 {op} {version}，工具包中為 {have}（請等待工具包更新）
+3247	倉庫中沒有 {name}{from}
+3248	（{from} 所需）
+3249	倉庫中沒有 {dependency}（{name} 所需）
+3250	{name} 需要 {dependency} {op} {version}，倉庫中為 {have}
+3251	  從 {host} 下載不順，切換鏡像站…
+3252	{name} {version}：倉庫中已沒有此檔案（索引過期）
+3253	{name}：下載失敗或檔案校驗不符
+3254	不是 deb（ar 封存檔）
+3255	deb 檔案被截斷
+3256	{name}：deb 中沒有 data.tar
+3257	{name}：解開套件失敗：{error}
+3258	{path} 經由符號連結指向前綴之外（{real}），不會將檔案放入其中
+3259	  （{name} 的 {kind} 結束碼為 {code}，繼續）
+3260	倉庫中沒有 {name}{near}
+3261	。相近的：{near}
+3262	{name} 是供 Termux App 本身使用的，在 cccodroid 中沒有意義
+3263	{name} 已內建於工具包（{version}），無需安裝
+3264	版本未知
+3265	{name} 的記錄顯示已安裝，但檔案不完整，將重新安裝一次
+3266	{name} 上次尚未安裝完成，繼續安裝
+3267	{name} {version} 已安裝（先前作為依賴安裝，現已記為手動安裝）
+3268	{name} {version} 已安裝
+3269	{name} 尚未在 cccodroid 上驗證。若確定要嘗試，請加上 --unverified：pkg install --unverified {name}\n已在本機實測：{verified}
+3270	依賴關係有問題：
+3271	未安裝（加上 --unverified 可強制安裝，後果自負）
+3272	沒有要安裝的套件
+3273	將安裝 {count} 個套件：{packages}
+3274	下載約 {download}，安裝後約佔用 {installed}
+3275	儲存空間不足：約需 {need}，剩餘 {free}
+3276	下載 [{current}/{total}] {name} {version}（{size}）
+3277	{error}，重新整理倉庫索引後重試…
+3278	安裝 {name} …
+3279	{files} 個檔案{patched}{shared}
+3280	，改寫 {n} 個
+3281	，{n} 個已存在，保留原樣
+3282	設定 {name}
+3283	⚠ {name} 已安裝，但「{command}」失敗：{error}
+3284	{name} 為工具包（或擴充元件）內建，無法使用 pkg 解除安裝
+3285	{name} 未曾使用 pkg 安裝
+3286	{name} 需要 {dependencies}，請先解除安裝 {name}（或加上 --force）
+3287	沒有要解除安裝的套件
+3288	解除安裝：{packages}
+3289	沒有要重新安裝的套件
+3290	工具包更新後要重新安裝：{packages}
+3291	提示：工具包已更換版本，先前使用 pkg 安裝的 {packages} 已不存在，請執行 pkg restore 重新安裝
+3292	提示：上次 pkg restore 尚未完成（{packages}），請再執行一次 pkg restore 繼續安裝
+3293	要安裝什麼？pkg install <套件>
+3294	要解除安裝什麼？pkg uninstall <套件>
+3295	尚未使用 pkg 安裝任何套件（工具包內建的不計）
+3296	（依賴）
+3297	 ⚠ 尚未安裝完成，請重新安裝或解除安裝
+3298	要搜尋什麼？pkg search <關鍵詞>
+3299	[已安裝]
+3300	[工具包]
+3301	[實測]
+3302	…共 {total} 個，僅列出前 60 個
+3303	找不到
+3304	倉庫中沒有 {name}
+3305	套件：{name}
+3306	倉庫版本：{version}（{repo}）\n下載：{download}  安裝後：{installed}\n簡介：{description}\n首頁：{homepage}\n依賴：{dependencies}
+3307	無
+3308	狀態：{state}
+3309	已使用 pkg 安裝 {version}{dependency}
+3310	（作為依賴）
+3311	工具包內建 {version}
+3312	未安裝
+3313	本機實測：{verified}\n
+3314	否（安裝時需加上 --unverified）
+3315	倉庫索引部分更新{failed}{stale}
+3316	，無法取得：{repos}
+3317	，先使用舊索引：{repos}
+3318	倉庫索引已更新
+3319	使用 pkg 安裝的套件皆為最新版本（工具包內建的套件隨工具包更新）
+3320	有新版本：{packages}
+3321	不認識的命令 {command}
