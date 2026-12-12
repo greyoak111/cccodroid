@@ -611,6 +611,7 @@
       if (!st || !st.ok) { built.classList.add("hidden"); return; }
       $("wi-sys-row").classList.toggle("hidden", !st.systemSupported);
       $("wi-sys").checked = !!st.systemIsland;
+      if ($("wi-icon-mode")) $("wi-icon-mode").value = st.iconMode || "action";
       $("wi-ov").checked = !!st.overlay;
       const hs = $("wi-host-st");
       const needNtf = !st.notifEnabled || !st.chEnabled;
@@ -650,6 +651,8 @@
     wiLater();
   });
   $("wi-sys")?.addEventListener("change", (e) => post("/api/app/island_set", { systemIsland: e.target.checked })
+    .then(() => loadWorkIsland(), (err) => { toast(err.message, true); loadWorkIsland(); }));
+  $("wi-icon-mode")?.addEventListener("change", (e) => post("/api/app/island_set", { iconMode: e.target.value })
     .then(() => loadWorkIsland(), (err) => { toast(err.message, true); loadWorkIsland(); }));
   $("wi-ov")?.addEventListener("change", (e) => post("/api/app/island_set", { overlay: e.target.checked })
     .then(() => loadWorkIsland(), (err) => { toast(err.message, true); loadWorkIsland(); }));

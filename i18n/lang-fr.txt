@@ -3336,3 +3336,7 @@
 3336	Icône
 3337	Ajouter une entrée
 3338	La version Web ne peut pas isoler les cookies de session. Ouvrez cette entrée dans l’application Android
+3339	Icône de l’îlot
+3340	Par action
+3341	Anneau
+3342	Classique

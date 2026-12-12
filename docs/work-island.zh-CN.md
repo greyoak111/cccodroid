@@ -3,6 +3,7 @@
 把 cccodroid 里 Claude 的实时工作状态，直接显示在系统 **灵动岛 / 实时通知（Android 16+ Live Updates）** 上，或用 **悬浮胶囊** 兜底。
 
 - **干活时**：实时显示当前动作（思考中 / 读文件 / 执行命令 / 整理清单 / 等你确认…）、实时计时和 TodoWrite 分段进度；
+- **专属动作图标与动态进度环**：内置 10 套 24dp 满框高对比纯白矢量图标随动作自动切换，设置页支持切 **专属图标**（默认）/ **进度圆环**（有清单进度时动态绘制纯白进度环）/ **经典星标**，展开卡片同步展示彩色微渐变状态大图标与分段里程碑；
 - **收工**：显示「任务完成」+ 用时，8 秒后自动收起；
 - **点击卡片**：直接回到对应会话。
 
@@ -12,7 +13,7 @@
 
 | 层级 | 适用系统 | 实现方式 | 说明 |
 |---|---|---|---|
-| **1. 系统实时通知 / 灵动岛** | **Android 16+（API ≥ 36）**（荣耀 MagicOS 10/11 灵动胶囊、OPPO/一加 ColorOS 16 流体云、小米 HyperOS 3+ 超级岛、Pixel / OneUI 等） | 标准 `POST_PROMOTED_NOTIFICATIONS` + `Notification.ProgressStyle` + `setRequestPromotedOngoing(true)` + `setShortCriticalText` | 零厂商白名单、零私有协议；未授权时设置页提供一键直达系统「实时通知」授权页 |
+| **1. 系统实时通知 / 灵动岛** | **Android 16+（API ≥ 36）**（荣耀 MagicOS 10/11 灵动胶囊、OPPO/一加 ColorOS 16 流体云、小米 HyperOS 3+ 超级岛、Pixel / OneUI 等） | 标准 `POST_PROMOTED_NOTIFICATIONS` + `Notification.ProgressStyle` + `setRequestPromotedOngoing(true)` + `setShortCriticalText` + 10 套语义专属纯白矢量图标 / 动态进度圆环与展开彩色徽标 | 零厂商白名单、零私有协议；未授权时设置页提供一键直达系统「实时通知」授权页 |
 | **2. 悬浮胶囊兜底（可选，默认关闭）** | 任意 Android 版本（尤其适合 Android 12–15 或系统未开放 Live Updates 推广的机型） | `TYPE_APPLICATION_OVERLAY` 轻量胶囊（`WorkIslandOverlay.java`） | 触摸完全穿透（`FLAG_NOT_TOUCHABLE` + alpha 遵守 Android 12+ 遮挡上限），应用在前台/锁屏/息屏时自动隐藏 |
 | **3. 同卡进度通知** | 全部 Android 版本 | 同一张静默持续进度通知 | 零额外权限兜底 |
 

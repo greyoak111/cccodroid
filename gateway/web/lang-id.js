@@ -3339,4 +3339,8 @@ window.I18N_DICT["id"] = {
   "图标": "Ikon",
   "添加入口": "Tambah entri",
   "网页版不能隔离会话 Cookie，请在 Android 应用中打开此入口": "Versi web tidak dapat mengisolasi cookie sesi. Buka entri ini di aplikasi Android",
+  "灵动岛图标": "Ikon pulau",
+  "专属图标": "Ikon aksi",
+  "进度圆环": "Cincin progres",
+  "经典星标": "Klasik",
 };

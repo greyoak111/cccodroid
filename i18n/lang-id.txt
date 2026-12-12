@@ -3336,3 +3336,7 @@
 3336	Ikon
 3337	Tambah entri
 3338	Versi web tidak dapat mengisolasi cookie sesi. Buka entri ini di aplikasi Android
+3339	Ikon pulau
+3340	Ikon aksi
+3341	Cincin progres
+3342	Klasik
