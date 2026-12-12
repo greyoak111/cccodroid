@@ -507,3 +507,38 @@ test("replayed history keeps the folded summary instead of expanding every step"
   assert.equal(rows(group), 0, "replayed steps stay behind the one-line summary");
   assert.equal(status(group).textContent, "运行中");
 });
+
+// 自动收尾只保留失败项；普通成功卡、终态失败和晚到后台失败都不能重新撑开整组。
+test("a user-expanded successful tool does not defeat automatic folding", t => {
+  const f = setup(t, { replay: false }), group = f.group(3, true);
+  const card = f.cards.get("t1");
+  card.el.querySelector(".tool-head").click();
+  assert.ok(card.el.classList.contains("open"));
+  for (let i = 0; i < 3; i++) f.cards.get("t" + i).result(true, "Done");
+  group.finish();
+  assert.equal(card.state, "ok");
+  assert.equal(group.el.classList.contains("open"), false);
+  assert.equal(rows(group), 0, "ordinary success must be stashed after automatic folding");
+});
+
+for (const method of ["fail", "stop"]) test(method + " after finish does not reopen the automatically settled group", t => {
+  const f = setup(t, { replay: false }), group = f.group(3, true);
+  const card = f.cards.get("t1");
+  card.el.querySelector(".tool-head").click();
+  group.finish();
+  group[method]();
+  assert.equal(card.state, "err");
+  assert.equal(group.el.classList.contains("open"), false);
+  assert.equal(rows(group), 1, "only the failure remains visible");
+});
+
+test("late background failure reveals only the failure after settling", t => {
+  const f = setup(t, { replay: false }), group = f.group(3, true, 1);
+  const card = f.cards.get("t1");
+  card.el.querySelector(".tool-head").click();
+  group.finish();
+  card.subDone("failed");
+  assert.equal(card.state, "err");
+  assert.equal(group.el.classList.contains("open"), false);
+  assert.equal(rows(group), 1, "late failure must not remount the whole page");
+});

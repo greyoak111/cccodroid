@@ -489,7 +489,7 @@
     const frozen = document.createElement("div"), tail = document.createElement("div");
     el.append(frozen, tail);
     parent.appendChild(el);
-    let text = "", fz = 0, timer = 0, shown = 0, ending = false, disposed = false;
+    let text = "", fz = 0, timer = 0, shown = 0, ending = false, disposed = false, burst = 0;
     el._src = () => text;   // 书签：没有 uuid 时按正文开头去文件里认领
 
     function paint(final) {
@@ -532,7 +532,9 @@
       timer = 0;
       const left = text.length - shown;
       if (document.hidden || left <= 0) { if (ending) return paint(true); shown = text.length; return paint(false); }
-      let n = Math.max(2, Math.ceil(text.length / (ending ? STREAM_END_STEPS : STREAM_STEPS)));
+      // 步长按当前突发 / 积压算：已经显示的历史前缀不能把下一小段 delta 一步放大到整段弹出。
+      // 追平后收到新的一段就重新起一份预算；还在追平时来了更大的积压则提速，避免越落越远。
+      let n = Math.max(2, Math.ceil((burst || left) / (ending ? STREAM_END_STEPS : STREAM_STEPS)));
       // 别把一个代理对（emoji、生僻字）劈成两半
       const c = text.charCodeAt(shown + n - 1); if (c >= 0xd800 && c <= 0xdbff) n++;
       shown = Math.min(text.length, shown + n);
@@ -547,12 +549,30 @@
     function dispose() { if (disposed) return; disposed = true; if (timer) { clearTimeout(timer); timer = 0; } if (typeof REPLAY_FLUSH !== "undefined") REPLAY_FLUSH.delete(flushNow); text = ""; shown = 0; CHAT_BLOCKS.delete(el); }
     return trackChatBlock({
       kind: "text",
-      append(t) { if (disposed) return; text += t; if (batch()) shown = text.length; kick(); },
+      append(t) {
+        if (disposed) return;
+        const caught = shown >= text.length;
+        text += t;
+        const left = text.length - shown;
+        burst = caught ? left : Math.max(burst, left);
+        if (batch()) shown = text.length;
+        kick();
+      },
       // 整段正文（没有逐字增量的厂商）重放时同样直接整段显示，不再从头吐一遍（审查 #48 06-06 / F8）
-      set(t) { if (disposed) return; text = t; if (live) { shown = batch() ? text.length : Math.min(shown, text.length); kick(); } else paint(true); },
+      set(t) {
+        if (disposed) return;
+        const caught = shown >= text.length;
+        text = t;
+        if (live) {
+          shown = batch() ? text.length : Math.min(shown, text.length);
+          const left = text.length - shown;
+          burst = caught ? left : Math.max(burst, left);
+          kick();
+        } else paint(true);
+      },
       finish() { if (disposed || !live) return; if (shown >= text.length) paint(true); else { ending = true; kick(); } },
       /** 从末尾删掉 n 个字（流断了、那半截不算数）；冻结的段落可能也在里面，整块重画 */
-      drop(n) { if (disposed) return 0; text = text.slice(0, Math.max(0, text.length - n)); shown = Math.min(shown, text.length); frozen.innerHTML = ""; fz = 0; paint(!live); return text.length; },
+      drop(n) { if (disposed) return 0; text = text.slice(0, Math.max(0, text.length - n)); shown = Math.min(shown, text.length); burst = Math.min(burst, text.length - shown); frozen.innerHTML = ""; fz = 0; paint(!live); return text.length; },
       remove() { dispose(); el.remove(); },
       dispose,
       get text() { return text; },
@@ -1053,7 +1073,7 @@
     const head = el.firstChild, body = el.lastChild, entries = [], members = [], pinned = new Set(), shown = new Set(), counts = { run: 0, err: 0, unknown: 0, ok: 0 };
     const older = document.createElement("button"), newer = document.createElement("button");
     for (const b of [older, newer]) { b.type = "button"; b.className = "ts-older tg-page"; b.hidden = true; body.appendChild(b); }
-    let key = "", disposed = false, start = 0, follow = true, drawing = false, batching = false, isLive = false, autoOpen = false, autoOpened = false, dirty = 0, raf = 0;
+    let key = "", disposed = false, start = 0, follow = true, drawing = false, batching = false, isLive = false, autoOpen = false, autoOpened = false, autoSettled = false, dirty = 0, raf = 0;
     const attention = new Set();
     const stash = document.createDocumentFragment();
     // 实时轮次（真在跑、不是重放）里步骤组自己摊开，每一步的名字、摘要、状态都看得见，不用点开；
@@ -1080,6 +1100,8 @@
         folded = true;
       }
       autoOpened = false;
+      // 只有这一轮自动摊开后又被自动收回，才压制晚到 attention 的二次展开；重放 / 手动展开不受影响。
+      if (folded) autoSettled = true;
       if (folded) draw();
     }
     const setText = (n, s) => { if (n._t !== s) { n.textContent = s; n._t = s; } };
@@ -1126,8 +1148,9 @@
       const end = Math.min(entries.length, start + TOOL_GROUP_PAGE), visible = showing();
       for (const e of [...pinned]) {
         const box = e.box;
-        // 自动收尾仍让失败正文可读；用户显式折叠则连 DOM 也收回暂存，不挂隐形卡。
-        const openAttention = !el.classList.contains("shut") && box?.querySelector(".tool.open");
+        // 自动收尾仍让失败正文可读；普通成功卡只在组仍展开时保留，折起后照常退回暂存。
+        // 用户显式折叠则连 DOM 也收回暂存，不挂隐形卡。
+        const openAttention = !el.classList.contains("shut") && box?.querySelector(".tool.open") && (visible || e.state === "err");
         if (!box?.querySelector(".perm:not(.done), .tool-peek") && !openAttention) pinned.delete(e);
       }
       for (const e of shown) if (e.box?.querySelector(".perm:not(.done), .tool-peek")) pinned.add(e);
@@ -1181,7 +1204,8 @@
       if (!attention.size) return false;
       const pending = [...attention]; attention.clear();
       for (const e of pending) { pinned.add(e); mount(e); }
-      if (!el.classList.contains("shut")) el.classList.add("open");
+      // 实时轮次已经自动收尾：失败项由 draw() 单独 pin 出来，不再把整页重新撑开。
+      if (!autoSettled && !el.classList.contains("shut")) el.classList.add("open");
       draw();
       return true;
     }

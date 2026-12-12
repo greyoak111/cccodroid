@@ -102,6 +102,42 @@ test("400 / 1000 字实时正文都在生产预算内追平；收尾仍约三倍
   assert.equal(ending.text, "x".repeat(400));
 });
 
+// 多段实时正文：第一段完全追平后，第二段按自己的突发长度分配步长，不受历史前缀影响。
+function paceAfterCatchup(prefix, next) {
+  return vm.runInNewContext(`(() => {
+    let timerId = 0; const timers = new Map();
+    const node = () => ({ children: [], innerHTML: "", isConnected: false,
+      append(...c) { this.children.push(...c); }, appendChild(c) { this.children.push(c); }, querySelectorAll() { return []; }, remove() {} });
+    const document = { hidden: false, createElement: node };
+    const CHAT_BLOCKS = new WeakMap();
+    const trackChatBlock = (b) => { CHAT_BLOCKS.set(b.el, b); return b; };
+    const setTimeout = (fn) => { const id = ++timerId; timers.set(id, fn); return id; };
+    const clearTimeout = (id) => timers.delete(id);
+    const REPLAY_FLUSH = new Set();
+    let busReplay = false;
+    const liveCtx = () => {}, safeSplit = () => -1, renderMd = (s) => s, enhanceMd = () => {}, setHtml = (el, h) => { el.innerHTML = h; };
+    const streamTail = (el, s) => { el.innerHTML = renderMd(s); };
+    ${streamConsts}
+    ${block}
+    const b = TextBlock(node(), true);
+    b.append("x".repeat(${prefix}));
+    let guard = 0;
+    while (timers.size && guard++ < 200) {
+      const pending = [...timers.values()]; timers.clear();
+      for (const fn of pending) fn();
+    }
+    b.append("y".repeat(${next}));
+    const first = [...timers.values()]; timers.clear();
+    for (const fn of first) fn();
+    return { rendered: b.el.children[1].innerHTML.length, prefix: ${prefix}, next: ${next} };
+  })()`);
+}
+
+test("a small delta after a long caught-up prefix is still paced", () => {
+  const r = paceAfterCatchup(2400, 24);
+  assert.equal(r.rendered - r.prefix, 2, "first tick shows two characters from the new burst, not the whole delta");
+});
+
 test("手指按着：收尾不把人拉到底", () => {
   const r = run(40, { touch: true });
   assert.equal(r.writes, 0);
