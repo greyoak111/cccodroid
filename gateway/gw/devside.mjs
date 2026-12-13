@@ -325,7 +325,7 @@ const APP_FIELDS = {
   private_backup: { mode: "string" },
   shz_pair: { code: "string" }, shz_autostart: { enable: "boolean", pageTicket: "string" }, shz_adb_keepalive: { enable: "boolean", pageTicket: "string" },
   notify_set: { done: "boolean", ask: "boolean" },
-  island_set: { systemIsland: "boolean", overlay: "boolean", overlayY: "number", overlayOpacity: "number" },
+  island_set: { systemIsland: "boolean", iconMode: "string", overlay: "boolean", overlayY: "number", overlayOpacity: "number" },
   dev_set: { on: "boolean", tool: "string", enabled: "boolean", a11y: "string", idle: "number", pageTicket: "string" },
 };
 

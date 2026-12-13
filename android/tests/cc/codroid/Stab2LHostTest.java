@@ -213,6 +213,35 @@ public class Stab2LHostTest {
         eq("WorkIsland.statusColor error 为红色", WorkIsland.statusColor("error") == WorkIsland.COLOR_ERROR, true);
         eq("WorkIsland.statusColor working 为主题色", WorkIsland.statusColor("working") == WorkIsland.COLOR_WORKING, true);
         eq("WorkIsland.iconRes 空上下文回退系统图标", WorkIsland.iconRes(null, "ic_work_island", 42) == 42, true);
+        eq("WorkIsland.normalizeIconMode 默认回退 action", "action".equals(WorkIsland.normalizeIconMode("unknown")), true);
+        eq("WorkIsland.normalizeIconMode null 回退 action", "action".equals(WorkIsland.normalizeIconMode(null)), true);
+        eq("WorkIsland.normalizeIconMode ring", "ring".equals(WorkIsland.normalizeIconMode("ring")), true);
+        eq("WorkIsland.normalizeIconMode classic", "classic".equals(WorkIsland.normalizeIconMode("classic")), true);
+        eq("WorkIsland.stateIconName thinking", "ic_work_thinking".equals(WorkIsland.stateIconName("thinking", false, "action")), true);
+        eq("WorkIsland.stateIconName searching", "ic_work_searching".equals(WorkIsland.stateIconName("searching", false, "action")), true);
+        eq("WorkIsland.stateIconName reading", "ic_work_reading".equals(WorkIsland.stateIconName("reading", false, "action")), true);
+        eq("WorkIsland.stateIconName writing", "ic_work_writing".equals(WorkIsland.stateIconName("writing", false, "action")), true);
+        eq("WorkIsland.stateIconName running", "ic_work_running".equals(WorkIsland.stateIconName("running", false, "action")), true);
+        eq("WorkIsland.stateIconName planning", "ic_work_planning".equals(WorkIsland.stateIconName("planning", false, "action")), true);
+        eq("WorkIsland.stateIconName subtask", "ic_work_subtask".equals(WorkIsland.stateIconName("subtask", false, "action")), true);
+        eq("WorkIsland.stateIconName waiting", "ic_work_waiting".equals(WorkIsland.stateIconName("waiting", false, "action")), true);
+        eq("WorkIsland.stateIconName error", "ic_work_error".equals(WorkIsland.stateIconName("error", false, "action")), true);
+        eq("WorkIsland.stateIconName done", "ic_work_done".equals(WorkIsland.stateIconName("done", true, "action")), true);
+        eq("WorkIsland.stateIconName done+error 维持错误图标", "ic_work_error".equals(WorkIsland.stateIconName("error", true, "action")), true);
+        eq("WorkIsland.stateIconName working 回退默认星标", "ic_work_island".equals(WorkIsland.stateIconName("working", false, "action")), true);
+        eq("WorkIsland.stateIconName classic 维持星标", "ic_work_island".equals(WorkIsland.stateIconName("reading", false, "classic")), true);
+        eq("WorkIsland.stateIconName classic+error 显示告警", "ic_work_error".equals(WorkIsland.stateIconName("error", false, "classic")), true);
+        eq("WorkIsland.stateIconName classic+done 显示完成", "ic_work_done".equals(WorkIsland.stateIconName("done", true, "classic")), true);
+        eq("WorkIsland.shouldUseProgressRingIcon ring 有清单启用", WorkIsland.shouldUseProgressRingIcon("ring", false, "writing", 3), true);
+        eq("WorkIsland.shouldUseProgressRingIcon ring 无清单回退动作图标", WorkIsland.shouldUseProgressRingIcon("ring", false, "writing", 0), false);
+        eq("WorkIsland.shouldUseProgressRingIcon waiting 不盖铃铛", WorkIsland.shouldUseProgressRingIcon("ring", false, "waiting", 3), false);
+        eq("WorkIsland.shouldUseProgressRingIcon error 不盖告警", WorkIsland.shouldUseProgressRingIcon("ring", false, "error", 3), false);
+        eq("WorkIsland.shouldUseProgressRingIcon done 不盖完成图标", WorkIsland.shouldUseProgressRingIcon("ring", true, "done", 3), false);
+        eq("WorkIsland.shouldUseProgressRingIcon action 模式不启用圆环", WorkIsland.shouldUseProgressRingIcon("action", false, "writing", 3), false);
+        eq("WorkIsland.progressRingSweep 0/3 保底 42°", WorkIsland.progressRingSweep(0, 3) == 42f, true);
+        eq("WorkIsland.progressRingSweep 2/4 为 180°", WorkIsland.progressRingSweep(2, 4) == 180f, true);
+        eq("WorkIsland.progressRingSweep 3/3 满圆 360°", WorkIsland.progressRingSweep(3, 3) == 360f, true);
+        eq("WorkIsland.progressRingSweep 无效总数为 0°", WorkIsland.progressRingSweep(1, 0) == 0f, true);
 
         // ── Share：零拷贝单文件只读句柄（解除 512 MB 拷贝上限、过期/改名/软链切换/驱逐均生效）──
         try {

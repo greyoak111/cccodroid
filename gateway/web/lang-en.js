@@ -3339,4 +3339,8 @@ window.I18N_DICT.en = {
   "图标": "Icon",
   "添加入口": "Add entry",
   "网页版不能隔离会话 Cookie，请在 Android 应用中打开此入口": "The web version cannot isolate session cookies; open this entry in the Android app",
+  "灵动岛图标": "Island icon style",
+  "专属图标": "Action icons",
+  "进度圆环": "Progress ring",
+  "经典星标": "Classic star",
 };

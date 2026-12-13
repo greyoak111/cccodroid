@@ -129,4 +129,13 @@ test("Android 宿主内置工作岛契约：标准 API 36+ Live Updates（不锁
   for (const op of ["island_status", "island_set", "island_preview", "island_promo_settings", "island_overlay_settings"]) {
     assert.ok(devside.includes(`"${op}"`), `devside.mjs 应放行 ${op}`);
   }
+  assert.match(devside, /island_set:\s*\{[^}]*iconMode:\s*"string"/, "devside.mjs 的 island_set 应放行 iconMode 字段");
+  for (const icon of [
+    "ic_work_island", "ic_work_thinking", "ic_work_searching", "ic_work_reading",
+    "ic_work_writing", "ic_work_running", "ic_work_planning", "ic_work_subtask",
+    "ic_work_waiting", "ic_work_error", "ic_work_done",
+  ]) {
+    const fp = path.join(root, "android", "res", "drawable", `${icon}.xml`);
+    assert.ok(fs.existsSync(fp), `应包含工作岛矢量图标 ${icon}.xml`);
+  }
 });

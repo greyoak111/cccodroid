@@ -3339,4 +3339,8 @@ window.I18N_DICT["es"] = {
   "图标": "Icono",
   "添加入口": "Añadir entrada",
   "网页版不能隔离会话 Cookie，请在 Android 应用中打开此入口": "La versión web no puede aislar las cookies de sesión. Abre esta entrada en la aplicación de Android",
+  "灵动岛图标": "Icono de la isla",
+  "专属图标": "Por acción",
+  "进度圆环": "Anillo",
+  "经典星标": "Clásico",
 };

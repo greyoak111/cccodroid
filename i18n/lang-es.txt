@@ -3336,3 +3336,7 @@
 3336	Icono
 3337	Añadir entrada
 3338	La versión web no puede aislar las cookies de sesión. Abre esta entrada en la aplicación de Android
+3339	Icono de la isla
+3340	Por acción
+3341	Anillo
+3342	Clásico
