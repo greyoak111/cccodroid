@@ -484,6 +484,10 @@ final class Env {
         // Go 经 linker64 启动时 /proc/self/exe 指向 linker；装了官方 Go 模块才补 GOROOT，避免影响用户自备工具链。
         File goRoot = new File(usr, "lib/go");
         if (new File(goRoot, "bin/go").isFile()) e.put("GOROOT", goRoot.getPath());
+        // 同上：gh（Go 编的）经 linker64 启动时 os.Executable() 读到 /system/bin/linker64，
+        // gh auth setup-git 会把加载器路径写进 .gitconfig；装了 gh 组件时显式注入官方 GH_PATH。
+        File gh = bin("gh");
+        if (gh.isFile()) e.put("GH_PATH", gh.getPath());
         e.put("SHELL", bin("bash").getPath());
         // 网关（server.mjs）认的变量
         e.put("CCAPP_PREFIX", usr.getPath());
