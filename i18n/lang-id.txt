@@ -3340,3 +3340,20 @@
 3340	Ikon aksi
 3341	Cincin progres
 3342	Klasik
+3343	Bilah samping pemilih berkas
+3344	Tambahkan folder di bawah /sdcard ke bilah samping pemilih sistem “Buka dokumen” (berdampingan dengan “Berkas internal” yang terlihat saat melampirkan berkas di aplikasi lain) agar bisa dibuka sekali ketuk. Buka ulang pemilih setelah mengubah.
+3345	Judul (opsional)
+3346	Belum ada folder yang ditambahkan.
+3347	Menyimpan…
+3348	Masukkan jalur folder
+3349	Tersimpan. Buka ulang pemilih untuk melihatnya
+3350	Format daftar folder tidak valid
+3351	Maksimal bisa menambahkan {n} folder
+3352	Jalur folder harus berupa jalur absolut di bawah /sdcard atau /storage/emulated/0
+3353	Folder ini tidak ada: {path}
+3354	Tidak bisa menambahkan folder privat aplikasi atau direktori sistem
+3355	Direktori ini dibatasi sistem dan tidak bisa diakses lewat pemilih berkas
+3356	Folder ini sudah ada di daftar: {path}
+3357	Folder ini tumpang tindih dengan folder yang sudah ditambahkan: {path}
+3358	Penyimpanan bersama
+3359	Gagal menyimpan; periksa log gateway

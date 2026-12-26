@@ -735,6 +735,20 @@
           </div>
           <div id="st-cards"></div>
           <div class="prov-state" id="st-result"></div>
+          <!-- 文件选择器侧边栏：把共享存储里的文件夹登记成系统「打开文档」选择器侧边栏的根目录（逻辑在 app/10c-docs-roots.js，网关 gw/docs-roots.mjs，配置由 Docs.java 读取） -->
+          <div class="sblock" id="dr-box">
+            <div class="srow head">
+              <div class="sl"><b data-i18n>文件选择器侧边栏</b>
+                <p class="clamp" data-i18n>把 /sdcard 下的文件夹加到系统「打开文档」选择器的侧边栏（和在别的应用里附加文件时看到的「内部文件」并列），点一下直达；改完重新打开选择器生效。</p></div>
+            </div>
+            <div class="sinline">
+              <input id="dr-title" maxlength="60" placeholder="标题（可选）" data-i18n-attr="placeholder" autocomplete="off">
+              <input id="dr-path" placeholder="/sdcard/Download/QQ" spellcheck="false" autocomplete="off">
+              <button class="btn sm" id="dr-add" data-i18n>添加</button>
+            </div>
+            <div id="dr-list"></div>
+            <div class="prov-state" id="dr-result"></div>
+          </div>
         </div>
 
         <!-- ── 设备与权限 ── -->

@@ -3340,3 +3340,20 @@
 3340	Por acción
 3341	Anillo
 3342	Clásico
+3343	Barra lateral del selector de archivos
+3344	Añade carpetas bajo /sdcard a la barra lateral del selector del sistema «Abrir documento» (junto a «Archivos internos», que aparece al adjuntar archivos en otras apps) para acceder con un toque. Vuelve a abrir el selector tras cambiar.
+3345	Título (opcional)
+3346	Aún no hay carpetas añadidas.
+3347	Guardando…
+3348	Introduce la ruta de la carpeta
+3349	Guardado. Vuelve a abrir el selector para verlo
+3350	Formato de lista de carpetas no válido
+3351	Puedes añadir como máximo {n} carpetas
+3352	La ruta debe ser una ruta absoluta dentro de /sdcard o /storage/emulated/0
+3353	Esta carpeta no existe: {path}
+3354	No se pueden añadir carpetas privadas de apps ni directorios del sistema
+3355	Este directorio está restringido por el sistema y no se puede acceder desde el selector de archivos
+3356	Esta carpeta ya está en la lista: {path}
+3357	Esta carpeta se solapa con una ya añadida: {path}
+3358	Almacenamiento compartido
+3359	Error al guardar; consulta el registro de la pasarela
