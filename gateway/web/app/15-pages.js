@@ -177,7 +177,7 @@
       case "provider": setBaseRead.then(() => { if (live()) { loadProviders(); loadModels(); } }); break;
       case "claude": loadWorkIsland(); break;
       case "run": loadExecMode(); loadPriv(); break;
-      case "storage": stOnOpen(); break;
+      case "storage": stOnOpen(); drOnOpen(); break;
       case "usage": loadQuota(); break;
       case "trouble": loadReconcile(false); loadEnvFacts(); break;
       case "device":

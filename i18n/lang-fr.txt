@@ -3340,3 +3340,20 @@
 3340	Par action
 3341	Anneau
 3342	Classique
+3343	Barre latérale du sélecteur de fichiers
+3344	Ajoutez des dossiers sous /sdcard à la barre latérale du sélecteur système « Ouvrir un document » (à côté de « Fichiers internes » visible lors de l’ajout de fichiers dans d’autres applis) pour y accéder en un geste. Rouvrez le sélecteur après modification.
+3345	Titre (facultatif)
+3346	Aucun dossier ajouté pour l’instant.
+3347	Enregistrement…
+3348	Saisissez un chemin de dossier
+3349	Enregistré. Rouvrez le sélecteur pour le voir
+3350	Format de liste de dossiers invalide
+3351	Vous pouvez ajouter jusqu’à {n} dossiers
+3352	Le chemin doit être un chemin absolu sous /sdcard ou /storage/emulated/0
+3353	Ce dossier n’existe pas : {path}
+3354	Impossible d’ajouter des dossiers privés d’applications ou des dossiers système
+3355	Ce dossier est restreint par le système et inaccessible via le sélecteur de fichiers
+3356	Ce dossier est déjà dans la liste : {path}
+3357	Ce dossier chevauche un dossier déjà ajouté : {path}
+3358	Stockage partagé
+3359	Échec de l’enregistrement ; consultez le journal de la passerelle
