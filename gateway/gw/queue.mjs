@@ -1,5 +1,5 @@
 import { defaultCatalog } from "./session-catalog.mjs";
-import { clearQueue, dropSessionLane, queueFirst, queueLast, takeQueued } from "./queue-lanes.mjs";
+import { clearQueue, dropSessionLane, editQueued, queueFirst, queueLast, takeQueued } from "./queue-lanes.mjs";
 import { RECOVER_WARNS, INTERRUPTED, dropAllInterrupted, holdForStorage, restoreInterruptedSnapshot, interruptionDirty, saveRunMark, setInterrupted } from "./queue-journal.mjs";
 import { runTag, runEmit, flushPend } from "./run-events.mjs";
 export { RECOVER_WARNS, INTERRUPTED, saveRunMark, setInterrupted, runTag, runEmit, flushPend };
@@ -616,7 +616,7 @@ export async function routeQueue(req, res, u, p) {
     } else if (act === "edit") {
       const t = String(b.text || "").trim();
       if (t.length > MSG_MAX) return sendJson(res, 413, { error: "too_long", message: tz("这条消息太长了（超过 200 万字），改成文件发吧。") });
-      if (!t) takeQueued(i); else QUEUE[i].message = t;
+      if (!t) takeQueued(i); else editQueued(i, t);
     } else return sendJson(res, 404, { error: "unknown action" });
     publishState();
     pump();

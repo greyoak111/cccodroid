@@ -35,8 +35,11 @@ for (const [name, entries] of Object.entries({staticCycles,mixedCycles,upwards})
   for (const edge of entries) errors.push(name + " " + edge);
 }
 for (const r of effects) errors.push("effect " + r.at + " " + r.key);
+const allowances = Object.values(baseline.catches);
+if (allowances.length > 628 || allowances.some(count => count !== 1))
+  errors.push("空 catch 必须逐处核销，基线不得超过 628 处");
 for (const r of compare(catches, baseline.catches)) errors.push("catch " + r.at + " " + r.key);
-if (catches.length !== Object.values(baseline.catches).reduce((a,b) => a + b, 0))
+if (catches.length !== allowances.length)
   errors.push("空 catch 数量与基线不一致，请核销已收口项");
 if (process.argv.includes("--inspect-graph")) console.log(JSON.stringify({graph:[...graph],staticCycles,mixedCycles,upwards,effects,catches}));
 else {

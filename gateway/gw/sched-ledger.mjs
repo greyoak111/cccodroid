@@ -1,6 +1,7 @@
 import path from "node:path";
-import { CFG } from "./config.mjs";
-import { isObj, readStateStrict, writeAtomic } from "./statefile.mjs";
+import { dayKey, monthKey } from "./sched-time.mjs";
+import { CFG, log } from "./config.mjs";
+import { isObj, readStateStrict, saveState, writeAtomic } from "./statefile.mjs";
 export const FILE = path.join(CFG.home, "ccapp-sched.json");
 const RUNS_FILE = path.join(CFG.home, "ccapp-sched-runs.json");
 const schedDefault = () => ({ tasks: [], dailyBudget: 0, missed: [], pending: [], sids: [], lastTick: 0, allowLogin: false, spent: {}, monthly: {}, monthlySeeded: false, retries: [] });   // dailyBudget：美元，0 = 不限；retries：待执行失败重试（F-7，落盘，重启后恢复）
@@ -52,5 +53,105 @@ export function appendRun(rec, durable) {
   if (durable) RUNLOG = [...RUNLOG, rec]; else RUNLOG.push(rec);
   const saved = saveRuns();
   if (durable && !saved) { RUNLOG = before; return false; }
+  // 月度聚合单独存：RUNLOG 只留最近 500 条，跳过也会占名额，月度统计会被截断（197-5.11）
+  const k = monthKey(rec.at);
+  const b = DB.monthly[k] || (DB.monthly[k] = { cost: 0, runs: 0, ok: 0, err: 0, skip: 0 });
+  if (rec.st === "skip") b.skip++; else b.runs++;
+  if (rec.st === "ok") b.ok++; else if (rec.st === "err") b.err++;
+  b.cost = Math.round(((b.cost || 0) + (+rec.cost || 0)) * 1e6) / 1e6;
   return saved;
+}
+
+/** 返回这次是否写成；调用方要据它回 500，别写失败了还回 ok（195-N.1） */
+export const store = () => {
+  const ok = saveState(FILE, DB);
+  if (!ok) log("定时任务保存失败（存储满了或没有权限）");
+  return ok;
+};
+
+// 月度统计不再被 RUNLOG 的 500 条上限截断（197-5.11）：第一次启动用现有运行记录补种，之后由 addRun 累加
+export function seedMonthlyBuckets() {
+  if (!DB.monthlySeeded) {
+    const m = {};
+    for (const r of RUNLOG) {
+      const b = m[monthKey(+r.at || 0)] || (m[monthKey(+r.at || 0)] = { cost: 0, runs: 0, ok: 0, err: 0, skip: 0 });
+      if (r.st === "skip") b.skip++; else b.runs++;
+      if (r.st === "ok") b.ok++; else if (r.st === "err") b.err++;
+      b.cost += +r.cost || 0;
+    }
+    DB.monthly = m; DB.monthlySeeded = true; return true;
+  }
+}
+
+// ── 记账 ──
+// 每日预算用独立的日桶记，不依赖 RUNLOG：它只留最近 500 条（skip 也占名额），连续跳过后会把当天的
+// 费用挤掉、预算重新放行（#119-3）。升级时用 RUNLOG 里今天的费用补个种，之后只由结束钩子累加。
+export function seedDailySpend() {
+  const k = dayKey(Date.now());
+  if (DB.spent[k] == null) {
+    const c = RUNLOG.filter((r) => dayKey(r.at) === k).reduce((s, r) => s + (r.cost || 0), 0);
+    if (c > 0) DB.spent[k] = c;
+  }
+}
+export const spend = (ms, cost) => {
+  if (!(cost > 0)) return;
+  const k = dayKey(ms);
+  DB.spent[k] = Math.round(((DB.spent[k] || 0) + cost) * 1e6) / 1e6;
+  const cut = dayKey(Date.now() - 60 * 86400e3);
+  for (const d of Object.keys(DB.spent)) if (d < cut) delete DB.spent[d];
+};
+
+// 调度层决定何时保存、通知和更新闹钟。账本内的组合写入必须同步完成，
+// 回滚保留收据和任务的对象身份，不能用深拷贝替换定时器、WeakMap 正在引用的对象。
+function stage(changes) {
+  const before = Object.fromEntries(Object.keys(changes).map(k => [k, DB[k]]));
+  Object.assign(DB, changes);
+  return () => Object.assign(DB, before);
+}
+export function rememberRetry(record) {
+  DB.retries = (DB.retries || []).filter(r => r.taskId !== record.taskId);
+  DB.retries.push(record);
+}
+export function removeRetry(id, expected) {
+  const before = DB.retries || [];
+  if (expected && !before.includes(expected)) return { stale: true };
+  const retries = before.filter(r => r.taskId !== id || (expected && r !== expected));
+  return retries.length === before.length ? {} : { undo: stage({ retries }) };
+}
+export function dropPending(t) {
+  return stage({ pending: DB.pending.filter(o => o.taskId !== t.id) });
+}
+export function commitPending(o) {
+  DB.pending.push(o);
+  if (store()) return true;
+  DB.pending.pop();
+  return false;
+}
+export function retirePending(o, missed) {
+  if (!DB.pending.includes(o)) return false;
+  const undo = stage({ pending: DB.pending.filter(x => x !== o),
+    ...(missed ? { missed: [...DB.missed, { taskId: o.taskId, at: o.at }] } : {}) });
+  if (store()) return true;
+  undo();
+  return false;
+}
+export function rememberSession(sid) {
+  if (!DB.sids.includes(sid)) DB.sids.push(sid);
+  if (DB.sids.length > 2000) DB.sids = DB.sids.slice(-2000);
+}
+export function recordTick(now) { DB.lastTick = now; }
+export function pruneMissed() { DB.missed = DB.missed.filter(m => byId(m.taskId)); }
+export function takeMissed(i) {
+  const [item] = DB.missed.splice(i, 1);
+  return () => DB.missed.splice(i, 0, item);
+}
+export function stageLogin(on) { return stage({ allowLogin: !!on }); }
+export function stageBudget(daily) { return stage({ dailyBudget: Math.max(0, Math.min(1000, +daily || 0)) }); }
+export function stageNewTask(t) {
+  DB.tasks.push(t);
+  return () => DB.tasks.pop();
+}
+export function stageTaskRemoval(t) {
+  return stage({ tasks: DB.tasks.filter(x => x.id !== t.id), missed: DB.missed.filter(x => x.taskId !== t.id),
+    pending: DB.pending.filter(x => x.taskId !== t.id) });
 }

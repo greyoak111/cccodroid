@@ -1,4 +1,5 @@
-import { FILE, DB, RUNLOG, appendRun, byId, scheduledSessions } from "./sched-ledger.mjs";
+import * as ledger from "./sched-ledger.mjs";
+import { DB, RUNLOG, appendRun, byId, scheduledSessions, store, seedDailySpend, spend, dropPending } from "./sched-ledger.mjs";
 import { bindRuntimePorts, guardScheduledStart, recoverScheduledHandoffs, settleScheduledRun } from "./runtime-ports.mjs";
 // ── 定时任务 ──────────────────────────────────────────────────────────
 // 到点在指定目录里跑一次 Claude（和用户发消息走同一条队列），没人看着：要确认的一律拒绝。
@@ -12,7 +13,7 @@ import { execFile, execFileSync } from "node:child_process";
 import { isDeepStrictEqual } from "node:util";
 import { cleanFrequency, cleanUntil, dayKey, localDate, monthKey, nextScheduledAt, previewNext } from "./sched-time.mjs";
 import { CFG, LIVE, log, tz } from "./config.mjs";
-import { isObj, saveState, writeAtomic } from "./statefile.mjs";
+import { isObj, writeAtomic } from "./statefile.mjs";
 import { guarded } from "./crashguard.mjs";
 import { dec, NEXT, readJsonObj, sendJson } from "./http.mjs";
 import { END_HOOKS, INTERRUPTED, QUEUE, RECOVER_HOOKS, START_GUARDS, enqueue, forgetRecoveryHandoff, runnableQueueCount, wasResumed } from "./queue.mjs";
@@ -55,12 +56,6 @@ function followSysTz(now) {
   });
 }
 
-/** 返回这次是否写成；调用方要据它回 500，别写失败了还回 ok（195-N.1） */
-const store = () => {
-  const ok = saveState(FILE, DB);
-  if (!ok) log("定时任务保存失败（存储满了或没有权限）");
-  return ok;
-};
 const save = () => { const ok = store(); pushNext(); return ok; };
 /** 换了全局接口：没单独指定接口的定时任务，模型名是给原来那家的，清掉（195-E.1）。返回清了几个 */
 export function clearFollowingTaskModels() {
@@ -95,21 +90,18 @@ function pushNext() {
 // 不再只活在内存 RETRY Map 里。
 const RETRY = new Map();
 const persistRetry = (id, at, attempt, allowAutoOff = false, preserveOnce = false, origin = {}) => {
-  DB.retries = (DB.retries || []).filter((r) => r.taskId !== id);
   const record = { taskId: id, at, attempt, allowAutoOff: !!allowAutoOff, preserveOnce: !!preserveOnce, freq: origin.freq, nextAt: origin.nextAt };
-  DB.retries.push(record);
+  ledger.rememberRetry(record);
   save();
   return record;
 };
 const dropPersistedRetry = (id, expected = null) => {
-  const before = DB.retries || [];
-  if (expected && !before.includes(expected)) return false;
-  const next = before.filter((r) => r.taskId !== id || (expected && r !== expected));
-  if (next.length === before.length) return true;
-  DB.retries = next;
+  const { stale, undo } = ledger.removeRetry(id, expected);
+  if (stale) return false;
+  if (!undo) return true;
   if (save()) return true;
   // 交接销账失败必须恢复收据；用户取消（无 expected）仍在内存里保持取消，不能因写盘失败当场复活。
-  if (expected) { DB.retries = before; pushNext(); }
+  if (expected) { undo(); pushNext(); }
   return false;
 };
 const cancelRetry = (id) => { clearTimeout(RETRY.get(id)); RETRY.delete(id); dropPersistedRetry(id); };
@@ -118,7 +110,6 @@ const cancelRetry = (id) => { clearTimeout(RETRY.get(id)); RETRY.delete(id); dro
 const cancelEpochs = new WeakMap();
 const cancelEpoch = (t) => cancelEpochs.get(t) ?? 0;
 function cancelPending(t) { cancelEpochs.set(t, cancelEpoch(t) + 1); cancelRetry(t.id); }
-function dropPending(t) { DB.pending = DB.pending.filter((o) => o.taskId !== t.id); }
 const paused = (t) => t.pausedUntil > Date.now();
 // due、自动补跑、自动重试受开关约束；手动试跑 / 立刻跑 / 人工补跑 / 恢复挂起项是独立的一次投递。
 function skipBeforeStart(t, ctx) {
@@ -193,19 +184,7 @@ export function refreshSchedule() {
     if (changed) save();
   }
 }
-// 月度统计不再被 RUNLOG 的 500 条上限截断（197-5.11）：第一次启动用现有运行记录补种，之后由 addRun 累加
-export function seedMonthly() {
-  if (!DB.monthlySeeded) {
-    const m = {};
-    for (const r of RUNLOG) {
-      const b = m[monthKey(+r.at || 0)] || (m[monthKey(+r.at || 0)] = { cost: 0, runs: 0, ok: 0, err: 0, skip: 0 });
-      if (r.st === "skip") b.skip++; else b.runs++;
-      if (r.st === "ok") b.ok++; else if (r.st === "err") b.err++;
-      b.cost += +r.cost || 0;
-    }
-    DB.monthly = m; DB.monthlySeeded = true; save();
-  }
-}
+export function seedMonthly() { if (ledger.seedMonthlyBuckets()) save(); }
 
 // ── 条件：充电 / 电量 / Wi-Fi ──
 function readSys(f) { try { return fs.readFileSync(f, "utf8").trim(); } catch { return null; } }
@@ -225,23 +204,7 @@ async function deviceState() {
   return st;
 }
 
-// ── 记账 ──
-// 每日预算用独立的日桶记，不依赖 RUNLOG：它只留最近 500 条（skip 也占名额），连续跳过后会把当天的
-// 费用挤掉、预算重新放行（#119-3）。升级时用 RUNLOG 里今天的费用补个种，之后只由结束钩子累加。
-export function seedDailySpend() {
-  const k = dayKey(Date.now());
-  if (DB.spent[k] == null) {
-    const c = RUNLOG.filter((r) => dayKey(r.at) === k).reduce((s, r) => s + (r.cost || 0), 0);
-    if (c > 0) DB.spent[k] = c;
-  }
-}
-const spend = (ms, cost) => {
-  if (!(cost > 0)) return;
-  const k = dayKey(ms);
-  DB.spent[k] = Math.round(((DB.spent[k] || 0) + cost) * 1e6) / 1e6;
-  const cut = dayKey(Date.now() - 60 * 86400e3);
-  for (const d of Object.keys(DB.spent)) if (d < cut) delete DB.spent[d];
-};
+export { seedDailySpend };
 const costToday = () => { seedDailySpend(); return DB.spent[dayKey(Date.now())] || 0; };
 /** 脉络用：会话 → 所属定时任务 { id, name }。运行记录（留最近 500 条）+「同一个会话」任务的 lastSid，
  *  再往前的旧会话按名字「任务名 · 时间」认领；任务已删的只留名字（id 为 null） */
@@ -249,12 +212,6 @@ export const schedSessions = () => scheduledSessions(NAMES);
 function addRun(rec, durable = false) {
   const saved = appendRun(rec, durable);
   if (durable && !saved) return false;
-  // 月度聚合单独存：RUNLOG 只留最近 500 条，跳过也会占名额，月度统计会被截断（197-5.11）
-  const k = monthKey(rec.at);
-  const b = DB.monthly[k] || (DB.monthly[k] = { cost: 0, runs: 0, ok: 0, err: 0, skip: 0 });
-  if (rec.st === "skip") b.skip++; else b.runs++;
-  if (rec.st === "ok") b.ok++; else if (rec.st === "err") b.err++;
-  b.cost = Math.round(((b.cost || 0) + (+rec.cost || 0)) * 1e6) / 1e6;
   save();
   publish({ type: "sched", op: "run", taskId: rec.taskId });
   return saved;
@@ -264,21 +221,17 @@ function addRun(rec, durable = false) {
 const HANDED_OFF = new WeakMap();   // occurrence → 是否已有开跑证据（false 只是已入队）
 const OBSERVED = new WeakMap();   // 本进程内写失败重试仍按原派发理由；从盘上恢复的一律按错过处理
 const matchesOccurrence = (o, sched) => sched?.taskId === o.taskId && sched.scheduledAt === o.at;
-function retireOccurrence(o) {
-  if (!DB.pending.includes(o)) return false;
-  const before = DB.pending;
-  DB.pending = before.filter((x) => x !== o);
-  if (store()) { forgetRecoveryHandoff(o.taskId, o.at); return true; }
-  DB.pending = before;
-  return false;
+function retireOccurrence(o, missed = false) {
+  if (!ledger.retirePending(o, missed)) return false;
+  forgetRecoveryHandoff(o.taskId, o.at);
+  return true;
 }
 function settleOccurrence(t, o, { ask = false, consumeSkip = false } = {}) {
   const { on, skipNext, skipAt } = t, missed = DB.missed;
   if (consumeSkip) { t.skipNext = false; t.skipAt = 0; }
   if (t.freq?.kind === "once" && t.nextAt == null) t.on = false;
   const added = ask && !missed.some((m) => m.taskId === o.taskId && m.at === o.at);
-  if (added) DB.missed = [...missed, { taskId: o.taskId, at: o.at }];
-  if (!retireOccurrence(o)) { Object.assign(t, { on, skipNext, skipAt }); DB.missed = missed; return false; }
+  if (!retireOccurrence(o, added)) { Object.assign(t, { on, skipNext, skipAt }); return false; }
   if (added) publish({ type: "sched", op: "missed" });
   return true;
 }
@@ -575,8 +528,7 @@ const settleScheduledRunImpl = (run, f) => {
     const want = t.session === "same" && !ctx.trial ? t.name : `${t.name} · ${stamp}`;
     const cur = NAMES[sid];
     if (!cur || cur === t.name || cur.startsWith(t.name + " · ")) { updateSessionName(sid, want); }
-    if (!DB.sids.includes(sid)) DB.sids.push(sid);
-    if (DB.sids.length > 2000) DB.sids = DB.sids.slice(-2000);   // 只增不减（200-6-05）
+    ledger.rememberSession(sid);
     if (t.session === "same" && !ctx.trial) { t.lastSid = sid; delete t.lostSid; }
   }
   // 试跑花的钱也进日桶（197-5.10），再走原来的通知/提前返回
@@ -685,8 +637,7 @@ function tick(alarmAt = 0) {
     // 但要留一条 skip 记录（F-6），不能静默丢掉；nextAt 已推到未来，每到点只记一条。
     if (WAITING.has(t.id)) { fire(t, { reason: "due" }).catch((e) => log("定时任务投递出错：" + e.message)); continue; }
     // 新计划收据和 nextAt 在同一次原子写中提交，失败不推进、不投递，也不报新的闹钟时刻。
-    DB.pending.push(o);
-    if (!store()) { DB.pending.pop(); t.nextAt = o.at; occurrenceWriteFailed = true; continue; }
+    if (!ledger.commitPending(o)) { t.nextAt = o.at; occurrenceWriteFailed = true; continue; }
     // RUNNING/RUNS 中同任务的上一轮也算 live，不能只看 WAITING。duplicate 随 occurrence 一并持久化：
     // 即使 skip 日志暂时写不进去，下一拍/重启后也只能补记 skip，不能把这次重复计划再投出去。
     if (o.duplicate) { skipOccurrence(t, o, tz("上一轮仍在运行，跳过这次重复执行")); continue; }
@@ -694,7 +645,7 @@ function tick(alarmAt = 0) {
     dispatchOccurrence(t, o, missed);
   }
   // 收据没写上，本拍还没处理完。保留上次 tick，否则短暂写错会把「错过/询问」变成新的到点执行。
-  if (!occurrenceWriteFailed) DB.lastTick = now;
+  if (!occurrenceWriteFailed) ledger.recordTick(now);
   save();
 }
 // F-7 启动恢复：把盘上待执行的失败重试重新排上（任务已删的丢弃；已过期的立即排）。
@@ -705,7 +656,7 @@ function restoreRetries() {
   for (const r of list) {
     if (RETRY.has(r.taskId) || !DB.retries.includes(r)) continue;
     const t = byId(r.taskId);
-    if (!t) { DB.retries = DB.retries.filter((x) => x !== r); continue; }
+    if (!t) { ledger.removeRetry(r.taskId, r); continue; }
     const origin = Object.hasOwn(r, "freq") || Object.hasOwn(r, "nextAt") ? { freq: r.freq, nextAt: r.nextAt } : undefined;
     scheduleRetry(r.taskId, +r.attempt || 1, Math.max(0, +r.at - Date.now()), { allowAutoOff: !!r.allowAutoOff, preserveOnce: !!r.preserveOnce, origin });
   }
@@ -757,7 +708,7 @@ function monthStats() {
 export async function routeSched(req, res, u, p) {
   if (!p.startsWith("/api/sched")) return NEXT;
   if (p === "/api/sched" && req.method === "GET") {
-    DB.missed = DB.missed.filter((m) => byId(m.taskId));
+    ledger.pruneMissed();
     return sendJson(res, 200, { tasks: DB.tasks.map(summary), missed: DB.missed, sids: DB.sids.slice(-2000),
       budget: { daily: DB.dailyBudget, today: costToday(), month: monthStats() },
       allowLogin: !!DB.allowLogin, loginTasks: DB.tasks.filter(usesLogin).map((t) => t.id), fx: await Promise.race([usdCny().catch(() => null), new Promise((r) => setTimeout(() => r(null), 1500))]),   // 汇率：中文界面把美元花费换成人民币；取不到就照美元
@@ -772,8 +723,9 @@ export async function routeSched(req, res, u, p) {
     try { t = clean(b, { ...DEFAULTS, id: Date.now().toString(36) + Math.random().toString(36).slice(2, 5), created: Date.now(), runsDone: 0 }); }
     catch (e) { return sendJson(res, 400, { error: e.message }); }
     if (!t.name || !t.prompt) return sendJson(res, 400, { error: tz("名称和要做的事都要填") });
-    refreshNext(t); DB.tasks.push(t);
-    if (!save()) { DB.tasks.pop(); pushNext(); return sendJson(res, 500, { ok: false, error: "write_failed", message: tz("没保存上：存储满了或没有权限") }); }
+    refreshNext(t);
+    const undo = ledger.stageNewTask(t);
+    if (!save()) { undo(); pushNext(); return sendJson(res, 500, { ok: false, error: "write_failed", message: tz("没保存上：存储满了或没有权限") }); }
     log(`⏰ 新定时任务「${t.name}」 下次 ${t.nextAt ? new Date(t.nextAt).toLocaleString() : "—"}`);
     return sendJson(res, 200, { ok: true, task: summary(t) });
   }
@@ -787,16 +739,16 @@ export async function routeSched(req, res, u, p) {
   if (p === "/api/sched/allow-login" && req.method === "PUT") {
     const b = await readJsonObj(req, res);
     if (!b) return;
-    const before = DB.allowLogin; DB.allowLogin = !!b.on;
-    if (!save()) { DB.allowLogin = before; return sendJson(res, 500, { ok: false, error: "write_failed", message: tz("没保存上：存储满了或没有权限") }); }
+    const undo = ledger.stageLogin(b.on);
+    if (!save()) { undo(); return sendJson(res, 500, { ok: false, error: "write_failed", message: tz("没保存上：存储满了或没有权限") }); }
     log(`⏰ 用订阅账户跑定时任务：${DB.allowLogin ? "已打开（用户确认了条款提示）" : "已关闭"}`);
     return sendJson(res, 200, { ok: true, allowLogin: DB.allowLogin });
   }
   if (p === "/api/sched/budget" && req.method === "PUT") {
     const b = await readJsonObj(req, res);
     if (!b) return;
-    const before = DB.dailyBudget; DB.dailyBudget = Math.max(0, Math.min(1000, +b.daily || 0));
-    if (!save()) { DB.dailyBudget = before; return sendJson(res, 500, { ok: false, error: "write_failed", message: tz("没保存上：存储满了或没有权限") }); }
+    const undo = ledger.stageBudget(b.daily);
+    if (!save()) { undo(); return sendJson(res, 500, { ok: false, error: "write_failed", message: tz("没保存上：存储满了或没有权限") }); }
     return sendJson(res, 200, { ok: true });
   }
   if (p === "/api/sched/missed" && req.method === "POST") {
@@ -809,10 +761,10 @@ export async function routeSched(req, res, u, p) {
     // 只有「跳过」标记早于这次错过时才消费；用户是在错过卡出现之后才设的跳过，要留给下一次计划
     const hadSkip = !!(t && t.skipNext && (!t.skipAt || t.skipAt <= m.at));
     const prevSkipAt = t ? t.skipAt : 0;
-    DB.missed.splice(i, 1);
+    const undo = ledger.takeMissed(i);
     if (hadSkip) { t.skipNext = false; t.skipAt = 0; }
     if (!save()) {
-      DB.missed.splice(i, 0, m);
+      undo();
       if (hadSkip) { t.skipNext = true; t.skipAt = prevSkipAt; }
       return sendJson(res, 500, { ok: false, error: "write_failed", message: tz("没保存上：存储满了或没有权限") });
     }
@@ -842,12 +794,12 @@ export async function routeSched(req, res, u, p) {
     if (!b) return;
     let patch;
     try { patch = clean(b, t); } catch (e) { return sendJson(res, 400, { error: e.message }); }
-    const before = { ...t }, pending = DB.pending;
+    const before = { ...t };
     Object.assign(t, patch);
     if (b.on === true) { t.pausedUntil = 0; t.skipNext = false; t.skipAt = 0; }
-    if (b.on === false) dropPending(t);
+    const undo = b.on === false ? dropPending(t) : null;
     refreshNext(t);
-    if (!save()) { DB.pending = pending; for (const k of Object.keys(t)) delete t[k]; Object.assign(t, before); pushNext(); return sendJson(res, 500, { ok: false, error: "write_failed", message: tz("没保存上：存储满了或没有权限") }); }
+    if (!save()) { undo?.(); for (const k of Object.keys(t)) delete t[k]; Object.assign(t, before); pushNext(); return sendJson(res, 500, { ok: false, error: "write_failed", message: tz("没保存上：存储满了或没有权限") }); }
     if (b.on === false) cancelPending(t);
     return sendJson(res, 200, { ok: true, task: summary(t) });
   }
@@ -855,9 +807,8 @@ export async function routeSched(req, res, u, p) {
     // 正在跑：删了的话这一次的记录、命名、通知、不存对话的回收都没人做了（#178-8）
     if (runningNow().some((x) => x.taskId === t.id)) return sendJson(res, 409, { error: tz("任务正在跑：等它跑完，或先在对话里停掉，再删") });
     cancelRetry(t.id);
-    const tasks0 = DB.tasks, missed0 = DB.missed, pending = DB.pending;
-    DB.tasks = DB.tasks.filter((x) => x.id !== t.id); DB.missed = DB.missed.filter((x) => x.taskId !== t.id); dropPending(t);
-    if (!save()) { DB.tasks = tasks0; DB.missed = missed0; DB.pending = pending; pushNext(); return sendJson(res, 500, { ok: false, error: "write_failed", message: tz("没保存上：存储满了或没有权限") }); }
+    const undo = ledger.stageTaskRemoval(t);
+    if (!save()) { undo(); pushNext(); return sendJson(res, 500, { ok: false, error: "write_failed", message: tz("没保存上：存储满了或没有权限") }); }
     log(`⏰ 删除定时任务「${t.name}」`);
     return sendJson(res, 200, { ok: true });
   }
@@ -876,14 +827,14 @@ export async function routeSched(req, res, u, p) {
   if (sub === "/pause" && req.method === "POST") {
     const b = await readJsonObj(req, res);
     if (!b) return;
-    const before = { ...t }, pending = DB.pending;
+    const before = { ...t };
     t.skipNext = b.mode === "skip";
     t.pausedUntil = b.mode === "1d" ? Date.now() + 864e5 : b.mode === "1w" ? 7 * 864e5 + Date.now() : 0;
-    if (t.pausedUntil) dropPending(t);
+    const undo = t.pausedUntil ? dropPending(t) : null;
     // 从暂停直接切「跳过下一次」时先清暂停并重排，再把 skipAt 绑到新的下一次；不能绑到暂停前的旧 nextAt。
     refreshNext(t);
     t.skipAt = t.skipNext ? (t.nextAt || Date.now()) : 0;
-    if (!save()) { DB.pending = pending; for (const k of Object.keys(t)) delete t[k]; Object.assign(t, before); pushNext(); return sendJson(res, 500, { ok: false, error: "write_failed", message: tz("没保存上：存储满了或没有权限") }); }
+    if (!save()) { undo?.(); for (const k of Object.keys(t)) delete t[k]; Object.assign(t, before); pushNext(); return sendJson(res, 500, { ok: false, error: "write_failed", message: tz("没保存上：存储满了或没有权限") }); }
     if (t.pausedUntil) cancelPending(t);
     return sendJson(res, 200, { ok: true, task: summary(t) });
   }

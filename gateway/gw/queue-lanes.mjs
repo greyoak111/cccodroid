@@ -44,6 +44,7 @@ export function dropSessionLane(id) {
 }
 export function clearQueue() { QUEUE.length = 0; }
 export function takeQueued(i) { return QUEUE.splice(i, 1)[0]; }
+export function editQueued(i, message) { QUEUE[i].message = message; }
 export function queueFirst(item) { QUEUE.unshift(item); }
 export function queueLast(item) { QUEUE.push(item); }
 export function bindRunSession(run) {
