@@ -431,8 +431,14 @@ test("R2-P1-1 备份里有读不了的目录：不装成功，留 installing 下
   fs.chmodSync(path.join(bak, "bin/locked"), 0o755);   // 恢复权限，after() 才能删掉
 });
 
-test("完整安装入口：ok + 残留 .old 预恢复后，自制本地包能从旧版更新到新版", async () => {
+test("完整安装入口：ok + 残留 .old 预恢复后，自制本地包能从旧版更新到新版", async (t) => {
   const id = ID + "-entry", rel = "bin/rec-entry", base = "rec-entry-base";
+  if (!fs.existsSync(tarBin)) {
+    const realTar = execFileSync("sh", ["-c", "command -v gtar || command -v tar || true"], { encoding: "utf8" }).trim();
+    const ver = realTar ? execFileSync(realTar, ["--version"], { encoding: "utf8" }) : "";
+    if (!/GNU tar/.test(ver)) { t.skip("没有 GNU tar"); return; }
+    fs.symlinkSync(realTar, tarBin); tarMade = true;
+  }
   w(rel, "v1-current");
   compWriteRecord(id, { id, state: "ok", version: "1.0.0", base, files: [rel], shared: [], bin: [] });
   const bak = path.join(stage, id + ".old", rel);
@@ -448,12 +454,6 @@ test("完整安装入口：ok + 残留 .old 预恢复后，自制本地包能从
   const bytes = fs.statSync(payload).size;
   const hash = crypto.createHash("sha256").update(fs.readFileSync(payload)).digest("hex");
   fs.writeFileSync(manifest, `${hash} ${bytes} ${rel}\n`);
-
-  if (!fs.existsSync(tarBin)) {
-    const realTar = execFileSync("sh", ["-c", "command -v tar"], { encoding: "utf8" }).trim();
-    assert.ok(realTar, "测试需要本机 tar；只处理刚生成的本地包");
-    fs.symlinkSync(realTar, tarBin); tarMade = true;
-  }
   const seed = path.join(stage, id + "-fixture.tar.gz");
   execFileSync(tarBin, ["-czf", seed, "-C", pkg, "usr"]);
   const sha256 = crypto.createHash("sha256").update(fs.readFileSync(seed)).digest("hex");
