@@ -50,8 +50,9 @@ test("桥那种接口：声明了窗口就下发 MAX_CONTEXT_TOKENS（#67）", (
   assert.equal(claudeEnv({ model: "m-big", provider: q }).CLAUDE_CODE_MAX_CONTEXT_TOKENS, undefined);
 });
 
-test("压缩线 = min(设置, 窗口)；第三方不知道窗口按 200k（#67）", () => {
-  assert.equal(compactLineOf(528000, 0, P()), 200000);
+test("压缩线 = min(设置, 已知窗口)；窗口未知时如实显示用户显式设置（与真实环境一致）", () => {
+  assert.equal(compactLineOf(528000, 0, P()), 528000);
+  assert.equal(compactLineOf(400 * 1024, 0, P()), 400 * 1024);
   assert.equal(compactLineOf(528000, 1048576, P()), 528000);
   assert.equal(compactLineOf(100000, 0, P()), 100000);
   assert.equal(compactLineOf(528000, 0, { nativeModels: true }), 528000);

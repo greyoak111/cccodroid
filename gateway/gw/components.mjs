@@ -113,7 +113,7 @@ function compWriteRecord(id, rec) {
   return writeAtomic(compRecFile(id), JSON.stringify(rec, null, 1));
 }
 export const _compForTest = { compWriteRecord, compRecordInfo, compRecFile, compDropDanglingDocs, compSweepDanglingDocs,
-  compState, compVerCmp, compOlder, compInstall, compSwitch, compRecover, compClearStage, compMcpSpec,
+  compState, compVerCmp, compOlder, compInstall, compRunInstall, compSwitch, compRecover, compClearStage, compMcpSpec,
   compRecovering: () => compRecovering };   // 只给测试用：恢复单飞当前登记（复核第三轮 §1）
 
 function compFetch(src, quick) {
@@ -903,8 +903,9 @@ async function sweepRecover() {
       await compFsExclusive(async () => {
         // 全部状态在锁内重读（复核 R2-P0-1）：锁外看到的 installing 可能已被一次失败回滚或另一次恢复改掉了，
         // 拿旧快照算删除集会删掉刚放回的旧版文件
-        const rec = compRecord(id);
-        if (!rec || rec.state !== "installing") return;
+        const rec = compRecord(id), staleBak = path.join(stage, id + ".old");
+        // ok + .old 也可能出现：上次已经回滚/提交，只是备份目录没删净。不能永久跳过，否则下次更新必被 compSwitch 拒绝。
+        if (!rec || (rec.state !== "installing" && !(rec.state === "ok" && fs.existsSync(staleBak)))) return;
         // 心跳写着另一任还活着的网关（双网关重叠）：人家正在装，别动它的记录
         const hb = readSmall(mark, 4096);
         if (hb) {
@@ -916,6 +917,20 @@ async function sweepRecover() {
         beat(0);
         tookOver = true;
         const files = new Set(Array.isArray(rec.files) ? rec.files.filter(safeRel) : []);   // files 不是数组只当没有，别中断整轮（复核 P2-8）
+        const bak = path.join(stage, id + ".old");
+        if (rec.state === "ok") {
+          // 只有当前记录拥有的文件和共享依赖都还在，备份才确定是冗余的；缺任何一个都留下备份，别删最后一份旧版。
+          const tracked = [...new Set([...files, ...(Array.isArray(rec.shared) ? rec.shared.filter(safeRel) : [])])];
+          const missing = tracked.filter((r) => !docLinkDangling(r) && !fs.existsSync(path.join(PREFIX, r)));
+          if (!tracked.length || missing.length) {
+            log(`[comp] ${id}：ok 记录旁有旧备份，但${tracked.length ? `有 ${missing.length} 个当前文件缺失` : "没有可核对的文件"}；备份保留`);
+            return;
+          }
+          await rmTreeBatched(bak, (n) => beat(n));
+          if (!fs.existsSync(bak)) log(`[comp] ${id}：当前文件齐全，清掉了上次没删净的旧备份`);
+          else log(`[comp] ${id}：旧备份还没删净，保留到下次恢复`);
+          return;
+        }
         // 这条 installing 是旧工具包上的：$PREFIX 已经整体换过，清单里的路径现在归新底座。只清记录和暂存，不碰 $PREFIX（复核 P1-6）
         if (dk && rec.base && rec.base !== dk.sha256) {
           await compClearStage(id, beat);
@@ -927,7 +942,6 @@ async function sweepRecover() {
         const prev = readPrev(id);
         const prevFiles = new Set((prev && Array.isArray(prev.files) ? prev.files : []).filter(safeRel));
         const backupPlan = new Set(Array.isArray(rec.backup) ? rec.backup.filter(safeRel) : []);   // 备份计划：分辨「备份前被杀」和「搬完没提交」（复核 R2-P1-2/R2-P2-1）
-        const bak = path.join(stage, id + ".old");
         const tree = path.join(stage, id);
         // 文件都还在（断链文档软链不算缺，提交点会摘掉）、shared 按安装收尾同一口径复核过 → 补 ok 并收掉暂存；
         // 不齐 / 共享没了 → 不删 $PREFIX（重装会补齐），留 installing 让界面显示可重装（复核 P0-1/R2-P3-5：files 可以空）
@@ -1110,10 +1124,10 @@ function compMirrorUrl(b) {
 async function compRunInstall(id, b, job) {
   const stage = path.join(COMP_DIR, ".staging"), gz = path.join(stage, `${id}-${b.sha256.slice(0, 12)}.tar.gz`), tree = path.join(stage, id);
   fs.mkdirSync(stage, { recursive: true });
-  // 上一轮安装回滚失败留下的 .old + installing 记录：先按启动恢复同一条路收掉，再开始新的安装——
-  // 别让后面「清旧备份」的防御把旧版最后一份文件删了（复核 §3）
-  const left = compRecord(id);
-  if (left && left.state === "installing" && fs.existsSync(path.join(stage, id + ".old"))) await compRecover();
+  // 上一轮留下的 .old：installing 走完整回滚；ok 只在当前文件齐全时清冗余备份。没恢复完就在下载前停下，别每次白下几百 MB。
+  const left = compRecord(id), bak = path.join(stage, id + ".old");
+  if (left && fs.existsSync(bak)) await compRecover();
+  if (fs.existsSync(bak)) throw new Error(tz("上次安装的备份还没恢复，请重试；不行就先卸载再重装"));
   // 上回留下的压缩包也要先核对：以前只看存不存在，一份写坏的（被并发清理打断过）会被反复拿去解包，怎么重试都失败
   if (fs.existsSync(gz)) {
     job.phase = "verifying"; job.done = 0; job.total = b.bytes;

@@ -21,6 +21,7 @@ import { pathBlocked, writeNoFollow } from "./files.mjs";
 import { holdsPrivate, isPrivate, isProtectedRoot } from "./pathguard.mjs";
 import { loadState, saveState } from "./statefile.mjs";
 import { syncGitSafe } from "./gitsafe.mjs";
+import { ghProxy } from "./pget.mjs";
 
 const FILE = path.join(CFG.home, "ccapp-projects.json");
 // 项目颜色：和界面强调色同一套饱和度，按顺序分配（用户可改）
@@ -224,17 +225,38 @@ function topFiles(p, max = 40) {
     });
 }
 
-function gitClone(url, dest) {
+const CLONE_TIMEOUT = 5 * 60000;
+function gitCloneOnce(url, dest, timeoutMs) {
   return new Promise((resolve, reject) => {
     // 和面板别处的 git 同口径：不许 ext:: 传输、不跑 fsmonitor；地址前加 --，别被当成选项（v4pro 复核 0.6.10，一致性）
-    const c = spawn("git", ["-c", "protocol.ext.allow=never", "-c", "core.fsmonitor=false", "clone", "--depth", "50", "--", url, dest], { env: { ...termEnv(), GIT_TERMINAL_PROMPT: "0" }, detached: true, stdio: ["ignore", "pipe", "pipe"] });
+    // HTTP 低于 1 KiB/s 持续 30 秒就失败，别在完全停滞的连接上白等满总超时；这两个是 Git 自带的 lowSpeed 配置。
+    const c = spawn("git", ["-c", "protocol.ext.allow=never", "-c", "core.fsmonitor=false", "-c", "http.lowSpeedLimit=1024", "-c", "http.lowSpeedTime=30", "clone", "--depth", "50", "--", url, dest], { env: { ...termEnv(), GIT_TERMINAL_PROMPT: "0" }, detached: true, stdio: ["ignore", "pipe", "pipe"] });
     c.stdout.resume();
-    let err = "";
+    let err = "", settled = false;
+    const finish = (e) => { if (settled) return; settled = true; clearTimeout(t); e ? reject(e) : resolve(); };
+    const t = setTimeout(() => { killTree(c); finish(new Error(tz("克隆超时（5 分钟）"))); }, Math.max(1, timeoutMs));
+    c.on("error", finish);
+    c.on("close", (code) => finish(code === 0 ? null : new Error(err.trim().split("\n").pop() || "git clone " + code)));
     c.stderr.on("data", (d) => { err = (err + d).slice(-2000); });
-    const t = setTimeout(() => { killTree(c); reject(new Error(tz("克隆超时（5 分钟）"))); }, 5 * 60000);
-    c.on("error", (e) => { clearTimeout(t); reject(e); });
-    c.on("close", (code) => { clearTimeout(t); code === 0 ? resolve() : reject(new Error(err.trim().split("\n").pop() || "git clone " + code)); });
   });
+}
+
+async function gitClone(url, dest) {
+  // 第三方加速只作为最后备用，且完全沿用用户已有的开关；默认只直连，不把仓库地址发给第三方。
+  const sources = [url, ghProxy(url)].filter(Boolean), deadline = Date.now() + CLONE_TIMEOUT;
+  let lastErr = null;
+  for (const source of sources) {
+    const left = deadline - Date.now();
+    if (left <= 0) break;
+    try { await gitCloneOnce(source, dest, left); return; }
+    catch (e) {
+      lastErr = e;
+      // dest 来自本次 freeDir，失败只清这次新建的半成品；清不掉就如实报错，不拿残留目录继续下一次尝试。
+      try { fs.rmSync(dest, { recursive: true, force: true }); }
+      catch (clean) { throw new Error(tz("{msg}；半成品目录清理失败：{cleanup}", { msg: e.message, cleanup: clean.code || clean.message })); }
+    }
+  }
+  throw lastErr || new Error(tz("克隆超时（5 分钟）"));
 }
 
 /** 把一个会话挪进 / 挪出项目：jsonl 和旁边的同名目录搬到新 cwd 对应的目录，记录里的 cwd 改写，--resume 才找得到 */

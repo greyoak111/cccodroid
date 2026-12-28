@@ -26,9 +26,27 @@ const item = (state = "ok", extra = {}) => ({
 function ui(initial = item()) {
   const nodes = new Map(), timers = new Map(), calls = [], toasts = [], confirms = [], sessionActions = [];
   let listing = { supported: true, items: [initial] }, onPage = true, timer = 0;
+  const document = { activeElement: null, querySelectorAll: () => [] };
+  const attr = (s, name) => (s.match(new RegExp(`\\b${name}="([^"]*)"`)) || [])[1] || "";
+  const compNode = () => ({
+    _inner: "", buttons: [], dataset: {}, listeners: {},
+    classList: { toggle() {}, contains() { return false; }, add() {}, remove() {} },
+    set innerHTML(html) {
+      this._inner = html;
+      this.buttons = [...html.matchAll(/<button\b([^>]*)>/g)].map((m) => ({
+        dataset: { c: attr(m[1], "data-c"), id: attr(m[1], "data-id"), focus: attr(m[1], "data-focus") },
+        focusCount: 0, focus() { this.focusCount++; document.activeElement = this; },
+      }));
+    },
+    get innerHTML() { return this._inner; },
+    querySelectorAll(selector) { return selector === "[data-focus]" ? this.buttons.filter((b) => b.dataset.focus) : []; },
+    querySelector() { return null; },
+    contains(el) { return this.buttons.includes(el); },
+    addEventListener(type, fn) { (this.listeners[type] ||= []).push(fn); },
+  });
   const node = (id) => {
     if (["gh-auth", "llm-dl", "ext-storage"].includes(id)) return null;
-    if (!nodes.has(id)) nodes.set(id, {
+    if (!nodes.has(id)) nodes.set(id, id === "comp-list" ? compNode() : {
       innerHTML: "", textContent: "", dataset: {}, listeners: {},
       classList: { toggle() {}, contains() { return false; }, add() {}, remove() {} },
       querySelectorAll() { return []; },
@@ -40,7 +58,7 @@ function ui(initial = item()) {
   const box = {
     window: { I18N: { lang: "en" } }, I18N: { lang: "en" },
     $: node, t, tk: (s) => s, esc: escape, isZh: () => false,
-    document: { querySelectorAll: () => [] }, localStorage: { getItem: () => null },
+    document, localStorage: { getItem: () => null },
     pageOn: () => onPage, setPageSub() {}, webUrl: () => false,
     newConversation: () => sessionActions.push({ action: "newConversation" }),
     closeDrawer: () => sessionActions.push({ action: "closeDrawer" }),
@@ -68,6 +86,9 @@ function ui(initial = item()) {
     load: box.uiTest.loadComponents,
     get removing() { return [...box.uiTest.compRemoving]; },
     get html() { return node("comp-list").innerHTML; },
+    button(action, id = "openai-bridge") { return node("comp-list").buttons.find((b) => b.dataset.c === action && b.dataset.id === id); },
+    focus(action) { const b = this.button(action); assert.ok(b, `按钮 ${action} 存在`); document.activeElement = b; return b; },
+    get active() { return document.activeElement; },
     click(action, id = "openai-bridge") {
       const foot = { innerHTML: "" };
       const card = { querySelector: (selector) => selector === ".cc-foot" ? foot : null };
@@ -117,6 +138,19 @@ test("component UI: installed OpenAI bridge keeps its card and places configurat
     { action: "pickSessModel", patch: { provider: "custom-openai-bridge", model: "example-model" } },
   ], "only an explicit success-page action pins the provider after moving to a new session");
   assert.equal(u.calls.length, 0);
+});
+
+test("component UI: progress redraw restores focus to the same component action", async () => {
+  const u = ui(item("downloading", { progress: { done: 1, total: 4 } }));
+  await u.load();
+  const before = u.focus("cancel");
+  u.list({ supported: true, items: [item("downloading", { progress: { done: 2, total: 4 } })] });
+  await u.load();
+  const after = u.button("cancel");
+  assert.notEqual(after, before, "进度变化确实换了 DOM");
+  assert.equal(u.active, after, "轮询后焦点落到新 DOM 中同一个组件的取消按钮");
+  assert.equal(after.dataset.focus, "comp:openai-bridge:cancel");
+  assert.equal(after.focusCount, 1);
 });
 
 test("component UI: configuration is only offered for the installed OpenAI bridge and missing form is visible", async () => {

@@ -5,6 +5,8 @@ import test, { after } from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
+import crypto from "node:crypto";
+import { execFileSync } from "node:child_process";
 import { PREFIX } from "../gw/config.mjs";
 
 const COMP_DIR = path.join(path.dirname(PREFIX), "components");
@@ -18,19 +20,24 @@ const { compWriteRecord, compRecover, compClearStage } = m._compForTest;
 const ids = new Set([ID + "-bak", ID + "-tree", ID + "-done", ID + "-half", ID + "-ok", ID + "-other",
   ID + "-committed", ID + "-commshared", ID + "-halfbak", ID + "-idem", ID + "-noprev", ID + "-badarr", ID + "-after", ID + "-oldbase",
   ID + "-rbfail", ID + "-legacy", ID + "-prebak", ID + "-window", ID + "-clear",
-  ID + "-winupg", ID + "-orphan", ID + "-concurrent", ID + "-rdfail", ID + "-nowin"]);
+  ID + "-winupg", ID + "-orphan", ID + "-concurrent", ID + "-rdfail", ID + "-nowin", ID + "-okstale", ID + "-okmissing", ID + "-entry"]);
+const tarBin = path.join(PREFIX, "bin", "tar");
+let tarMade = false;
 const w = (rel, content) => { const f = path.join(PREFIX, rel); fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f, content); return f; };
 after(() => {
   for (const id of ids) {
     fs.rmSync(path.join(COMP_DIR, id + ".json"), { force: true });
     fs.rmSync(path.join(COMP_DIR, id + ".json.prev"), { force: true });
     fs.rmSync(path.join(stage, id), { recursive: true, force: true });
+    fs.rmSync(path.join(stage, id + "-package"), { recursive: true, force: true });
     fs.rmSync(path.join(stage, id + ".old"), { recursive: true, force: true });
     fs.rmSync(path.join(stage, id + "-ab12cd34ef56.tar.gz"), { force: true });
     for (const r of ["bin/rec-old", "bin/rec-new", "share/rec/a", "share/rec/missing", "bin/nw-tool",
       "bin/a", "bin/b", "bin/new", "bin/x", "bin/c-new", "share/rec/gone",
-      "bin/c-a", "bin/c-new", "bin/shared-name", "bin/newonly", "bin/rd-a", "bin/rd-new"]) fs.rmSync(path.join(PREFIX, r), { force: true });
+      "bin/c-a", "bin/c-new", "bin/shared-name", "bin/newonly", "bin/rd-a", "bin/rd-new", "bin/ok-stale", "bin/ok-missing", "bin/rec-entry"]) fs.rmSync(path.join(PREFIX, r), { force: true });
+    fs.rmSync(path.join(PREFIX, "libexec/devkit/components/" + id), { recursive: true, force: true });
   }
+  if (tarMade) fs.rmSync(tarBin, { force: true });
   fs.rmSync(path.join(stage, "other-comp-ab12cd34ef56.tar.gz"), { force: true });
   fs.rmSync(path.join(PREFIX, ".devkit-ok"), { force: true });
 });
@@ -112,6 +119,33 @@ test("别的组件、ok 记录、坏记录都不动", async () => {
   assert.equal(okGot.state, "ok"); assert.equal(okGot.version, "1.0.0");
   const otherGot = JSON.parse(fs.readFileSync(path.join(COMP_DIR, otherId + ".json"), "utf8"));
   assert.equal(otherGot.state, "ok", "installing 且文件全在：补成 ok");
+});
+
+test("ok 记录 + 残留 .old：当前文件齐全时清掉冗余备份，更新重试不再陷入死锁", async () => {
+  const id = ID + "-okstale", current = "bin/ok-stale";
+  w(current, "current-version");
+  const rec = { id, state: "ok", version: "1.0.0", files: [current], shared: [] };
+  compWriteRecord(id, rec);
+  const bak = path.join(stage, id + ".old");
+  fs.mkdirSync(path.join(bak, "bin"), { recursive: true });
+  fs.writeFileSync(path.join(bak, current), "old-backup");
+  fs.writeFileSync(path.join(bak, "bin/old-only"), "old-only");
+  await compRecover();
+  assert.equal(fs.existsSync(bak), false, "当前记录的文件都在，.old 已不再是任何现有文件的最后一份");
+  assert.equal(fs.readFileSync(path.join(PREFIX, current), "utf8"), "current-version", "清理备份不能动当前版本");
+  assert.equal(m.compRecord(id).state, "ok");
+});
+
+test("ok 记录 + .old 但当前文件缺失：保留备份，不能假装恢复或盲删", async () => {
+  const id = ID + "-okmissing", missing = "bin/ok-missing";
+  compWriteRecord(id, { id, state: "ok", version: "1.0.0", files: [missing], shared: [] });
+  const backup = path.join(stage, id + ".old", missing);
+  fs.mkdirSync(path.dirname(backup), { recursive: true });
+  fs.writeFileSync(backup, "last-old-copy");
+  await compRecover();
+  assert.equal(fs.readFileSync(backup, "utf8"), "last-old-copy");
+  assert.equal(fs.existsSync(path.join(PREFIX, missing)), false, "没有把无法核对版本的备份冒充当前文件");
+  assert.equal(m.compRecord(id).state, "ok");
 });
 
 // ── 独立复核 67ea9ba 补的用例：旧实现会删掉已装好的文件 / 旧版文件 ──
@@ -395,4 +429,43 @@ test("R2-P1-1 备份里有读不了的目录：不装成功，留 installing 下
   assert.ok(fs.existsSync(bak), "备份留着下次再试");
   assert.ok(fs.existsSync(path.join(COMP_DIR, id + ".json.prev")), ".prev 留着");
   fs.chmodSync(path.join(bak, "bin/locked"), 0o755);   // 恢复权限，after() 才能删掉
+});
+
+test("完整安装入口：ok + 残留 .old 预恢复后，自制本地包能从旧版更新到新版", async () => {
+  const id = ID + "-entry", rel = "bin/rec-entry", base = "rec-entry-base";
+  w(rel, "v1-current");
+  compWriteRecord(id, { id, state: "ok", version: "1.0.0", base, files: [rel], shared: [], bin: [] });
+  const bak = path.join(stage, id + ".old", rel);
+  fs.mkdirSync(path.dirname(bak), { recursive: true });
+  fs.writeFileSync(bak, "redundant-old-backup");
+  fs.writeFileSync(path.join(PREFIX, ".devkit-ok"), JSON.stringify({ sha256: base }));
+
+  const pkg = path.join(stage, id + "-package"), usr = path.join(pkg, "usr");
+  const payload = path.join(usr, rel), manifest = path.join(usr, "libexec/devkit/components", id, "MANIFEST");
+  fs.mkdirSync(path.dirname(payload), { recursive: true });
+  fs.mkdirSync(path.dirname(manifest), { recursive: true });
+  fs.writeFileSync(payload, "v2-from-local-fixture");
+  const bytes = fs.statSync(payload).size;
+  const hash = crypto.createHash("sha256").update(fs.readFileSync(payload)).digest("hex");
+  fs.writeFileSync(manifest, `${hash} ${bytes} ${rel}\n`);
+
+  if (!fs.existsSync(tarBin)) {
+    const realTar = execFileSync("sh", ["-c", "command -v tar"], { encoding: "utf8" }).trim();
+    assert.ok(realTar, "测试需要本机 tar；只处理刚生成的本地包");
+    fs.symlinkSync(realTar, tarBin); tarMade = true;
+  }
+  const seed = path.join(stage, id + "-fixture.tar.gz");
+  execFileSync(tarBin, ["-czf", seed, "-C", pkg, "usr"]);
+  const sha256 = crypto.createHash("sha256").update(fs.readFileSync(seed)).digest("hex");
+  const gz = path.join(stage, `${id}-${sha256.slice(0, 12)}.tar.gz`);
+  fs.renameSync(seed, gz);
+  const b = { source: "official", version: "2.0.0", sha256, base, bytes: fs.statSync(gz).size,
+    url: "https://packages.invalid/never-requested.tar.gz", bin: [], requires: [], baseDeps: [] };
+  const job = { phase: "", done: 0, total: 0, cancelled: false, child: null };
+  await m._compForTest.compRunInstall(id, b, job);   // 预置校验通过的包，下载分支不会执行
+  assert.equal(fs.readFileSync(path.join(PREFIX, rel), "utf8"), "v2-from-local-fixture");
+  assert.equal(m.compRecord(id).state, "ok");
+  assert.equal(m.compRecord(id).version, "2.0.0");
+  assert.equal(fs.existsSync(path.join(stage, id + ".old")), false);
+  assert.equal(fs.existsSync(gz), false, "成功后收掉本地暂存包");
 });

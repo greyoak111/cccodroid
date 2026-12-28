@@ -467,7 +467,7 @@ export function normEffort(model, want, p = PROVIDER) {
   return (model && model.effort && model.effort.default_level) || null;
 }
 
-/** 压缩线 = min(设置的自动压缩窗口, 模型窗口)；第三方型号不知道窗口时 claude 按 200k 算 */
+// 压缩线：知道模型窗口时不报得比窗口还高；窗口未知时如实显示用户显式设置的值。
 /** 第三方型号没设压缩线时网关给的默认线（11-07 群友：deepseek-flash 涨到 1M 也不压缩）。
  *  网关原先对第三方带着 CLAUDE_CODE_DISABLE_UNKNOWN_MODEL_WINDOW_ENFORCEMENT（已去掉，见 claudeEnv），claude 这时不按阈值压，
  *  只等接口报「prompt is too long」；DeepSeek 报的是「maximum context length」，claude 认不出，于是一路涨到撞窗口，
@@ -481,8 +481,8 @@ export function defaultCompactLine(win, p) {
 }
 export function compactLineOf(set, win, p) {
   if (!set) return null;
-  const w = win > 0 ? win : (p && !p.nativeModels && !p.local ? 200000 : 0);
-  return w ? Math.min(set, w) : set;
+  // claudeEnv 把用户设置原样放进 CLAUDE_CODE_AUTO_COMPACT_WINDOW；窗口未知时不能在展示链另造一个 200k。
+  return win > 0 ? Math.min(set, win) : set;
 }
 
 // ── 路由：/api/models ──
@@ -519,7 +519,7 @@ export async function routeModels(req, res, u, p) {
       contextWindow: Number(cur.context_window) || 0,
       maxOutputTokens: Number(cur.max_output_tokens) || 0,
       autoCompactWindow: effectiveAutoCompact(),
-      // 真正生效的压缩线：设得比模型窗口还大时，claude 按窗口来（不知道窗口的第三方型号按 200k 算），
+      // 真正生效的压缩线：知道模型窗口时按窗口收口；窗口未知时如实回报用户显式设置（claudeEnv 也是原样下发）。
       // 界面别把 528k 当成压缩线报（#67）。设置页的输入框仍显示 autoCompactWindow
       compactLine: compactLineOf(effectiveAutoCompact(), Number(cur.context_window) || 0, pp) ?? defaultCompactLine(Number(cur.context_window) || 0, pp),
       // 没设、由网关给了默认线（第三方型号）：设置页的滑块按它画，别再说「交给 claude」

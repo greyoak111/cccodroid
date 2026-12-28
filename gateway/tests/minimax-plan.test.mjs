@@ -60,8 +60,9 @@ fs.writeFileSync(providersFile, JSON.stringify({
 after(() => { try { fs.rmSync(providersFile, { force: true }); } catch {} });
 
 const { billKind, providerById, _billForTest: B } = await import("../gw/providers.mjs");
-const { cachedModels, effortLevelsOf, fetchModels } = await import("../gw/models.mjs");
-const { claudeEnv } = await import("../gw/claude.mjs");
+const { SETTINGS } = await import("../gw/settings-store.mjs");
+const { cachedModels, compactLineOf, effortLevelsOf, fetchModels } = await import("../gw/models.mjs");
+const { claudeEnv, currentModelInfo } = await import("../gw/claude.mjs");
 
 test("官方响应示例：5 小时 8%、每周 19%，重置时间取 end_time，没有月度窗口", () => {
   const r = B.minimaxPlan(REMAINS);
@@ -145,6 +146,19 @@ test("清单只回 id：窗口和思考档位从目录补，claude 不再按 200
   for (const m of list) assert.equal(claudeEnv({ provider: p, model: m.id }).CLAUDE_CODE_MAX_CONTEXT_TOKENS, String(m.context_window), m.id);
   // 冷启动（还没拉过清单）也带着窗口
   assert.equal(cachedModels(providerById("minimax")).find((m) => m.id === "MiniMax-M4").context_window, 1000000);
+});
+
+test("M Plan 选择窗口未知的 DeepSeek 型号：真实环境和压缩线显示都保留用户设置的 400k", async () => {
+  const p = providerById("minimax-plan"), id = "deepseek-window-unknown-fixture";
+  await fetchModels(true, p);   // 只走上面的本地 fetch 假响应
+  const info = currentModelInfo(id, p);
+  assert.equal(Number(info.context_window) || 0, 0, "清单没认出的型号不能借别的模型窗口");
+  const old = SETTINGS.autoCompactWindow, want = 400 * 1024;
+  SETTINGS.autoCompactWindow = want;
+  try {
+    assert.equal(claudeEnv({ provider: p, model: id }).CLAUDE_CODE_AUTO_COMPACT_WINDOW, String(want), "真实环境原样下发");
+    assert.equal(compactLineOf(SETTINGS.autoCompactWindow, Number(info.context_window) || 0, p), want, "显示不再另造 200k");
+  } finally { SETTINGS.autoCompactWindow = old; }
 });
 
 test("M Plan 的不限窗口实际渲染为「不限」，摘要、空额度与智谱原有文案不串线", () => {

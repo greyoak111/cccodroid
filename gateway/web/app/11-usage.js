@@ -523,7 +523,9 @@
 
   // ── 自定义接口卡（任何讲 Anthropic Messages 协议的端点）──
   function renderCustomCard(box, p) {
-    const v = p || { label: "", baseUrl: "", authStyle: "bearer", modelsUrl: "", defaultModel: "", fastModel: "" };
+    captureProvDraft(box);
+    const cardId = p ? p.id : "__new__";
+    const v = restoreProvDraft(box, "custom", cardId, customDraftBase(p));
     box.innerHTML = `<div class="sub">${p ? esc(pLabel(p)) : t("新增自定义接口")}</div>
       <input id="cc-label" placeholder="${t("名字（比如：公司网关）")}" value="${esc(v.label)}">
       <input id="cc-base" placeholder="${t("端点地址，如")} https://example.com/anthropic" value="${esc(v.baseUrl)}">
@@ -534,9 +536,9 @@
       <input id="cc-model" placeholder="${t("默认模型名（必填，claude 不认识第三方模型）")}" value="${esc(v.defaultModel || "")}">
       <input id="cc-fast" placeholder="${t("快模型名（选填，子代理用；留空同上）")}" value="${esc(v.fastModel || "")}">
       <input id="cc-models" placeholder="${t("模型清单地址（选填；不填会按接口地址自动查找 /models）")}" value="${esc(v.modelsUrl || "")}">
-      <input id="cc-ctx" inputmode="numeric" placeholder="${t("上下文窗口（选填，token 数，1k=1024；不填按 200k 算）")}" value="${v.contextWindow ? esc(String(v.contextWindow)) : ""}">
-      <textarea id="cc-more" rows="3" placeholder="${t("更多模型（选填，每行一个；名字后面可空一格写窗口，如 gpt-6.1-sol 1m）")}">${esc((v.extraModels || []).map((m) => m.id + (m.contextWindow ? " " + m.contextWindow : "")).join("\n"))}</textarea>
-      <input id="pc-key" type="password" autocomplete="off"
+      <input id="cc-ctx" inputmode="numeric" placeholder="${t("上下文窗口（选填，token 数，1k=1024；不填按 200k 算）")}" value="${esc(v.contextWindow)}">
+      <textarea id="cc-more" rows="3" placeholder="${t("更多模型（选填，每行一个；名字后面可空一格写窗口，如 gpt-6.1-sol 1m）")}">${esc(v.extraModels)}</textarea>
+      <input id="pc-key" type="password" autocomplete="off" value="${esc(v.apiKey)}"
         placeholder="${p && p.hasKey ? t("已保存（…{tail}），留空则不改", { tail: esc(p.keyTail) }) : t("粘贴 API Key")}">
       <label class="tiny" style="display:flex;gap:6px;align-items:flex-start"><input id="cc-inline" type="checkbox" style="width:auto;margin:2px 0 0"${v.inlineImages ? " checked" : ""}>
         <span>${t("图片随消息一起发（兼容）：模型看不懂附图、照着乱编时再勾。有的第三方调用方式认不出 Read 读回来的图，勾上后附图会另带一份直接放进消息里。")}</span></label>
@@ -576,7 +578,6 @@ Context window: 200k (optional; only if the provider doesn't report one)</pre>
       if (act === "use") return runLocked(() => useProvider(p));
       if (act === "test") return runLocked(() => testAndShow(p.id));
       // 这张卡属于哪一家、还是不是刚才那一份 DOM：await 回来的旧回执只许动仍在原卡上的视图（BUG-UIFS-004）
-      const cardId = p ? p.id : "__new__";
       const keyEl = $("pc-key"), labelEl = $("cc-label");
       const live = () => state.provView === cardId && $("cc-label") === labelEl && $("pc-key") === keyEl;
       if (act === "clear") {
@@ -586,7 +587,9 @@ Context window: 200k (optional; only if the provider doesn't report one)</pre>
           let r;
           try { r = await post("/api/providers/save", { id: p.id, clearKey: true }); } catch (e2) { return toast(e2.message, true); }
           if (r && r.ok === false) return toast(t("清除失败：{msg}", { msg: r.message || "?" }), true);
+          clearProvDraftKey(box, cardId);
           if (!live()) return toast(t("已清除"));
+          keyEl.value = "";
           return reloadProv(t("已清除"));
         });
       }
@@ -596,14 +599,16 @@ Context window: 200k (optional; only if the provider doesn't report one)</pre>
           let r;
           try { r = await post("/api/providers/delete", { id: p.id }); } catch (e2) { return toast(e2.message, true); }
           if (r && r.ok === false) return toast(t("删除失败：{msg}", { msg: r.message || "?" }), true);
+          commitProvDraft(box, cardId);
           const wasActive = state.providerActive === p.id;
-          state.provView = wasActive ? null : state.providerActive;
+          if (state.provView === cardId) state.provView = wasActive ? null : state.providerActive;   // 已切走就别让旧删除回执抢回视图
           await reloadProv(t("已删除"));
           // 删的就是正在用的接口：reloadProv 里 provView 已经清空，型号 / 思考强度下拉会停在已删清单上；
           // 这里强制按新接口重拉一次，免得再保存时把旧型号写成新接口的型号（195-E.3）
           if (wasActive) await loadModels(true);
         });
       }
+      const submitted = provDraftCurrent(box);
       const body = {
         id: p ? p.id : "", label: $("cc-label").value.trim(), baseUrl: $("cc-base").value.trim(),
         authStyle: $("cc-auth").value, defaultModel: $("cc-model").value.trim(), fastModel: $("cc-fast").value.trim(),
@@ -635,7 +640,8 @@ Context window: 200k (optional; only if the provider doesn't report one)</pre>
         const msg = r.keyCleared ? t("换了主机，旧 Key 已清掉，请重新填") : r.warning ? done + " · " + r.warning : done;
         // 卡已切走：迟到的回执只报保存结果，别把视图切回来重画当前卡（BUG-UIFS-004）
         if (!live()) return toast(msg);
-        if (keyEl.value.trim() !== body.apiKey) return toast(msg);   // 同卡提交后又敲了新 Key：留着，别重画掉
+        if (JSON.stringify(provDraftCurrent(box)) !== JSON.stringify(submitted)) return toast(msg);   // 提交后任何字段又改过：留着，别重画掉
+        commitProvDraft(box, cardId);
         state.provView = r.id;
         await reloadProv(msg, true);
       });

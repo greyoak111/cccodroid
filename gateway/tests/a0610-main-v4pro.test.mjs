@@ -12,8 +12,8 @@ test("200-6-05：SESSIONS 超 5000 删最旧的", () => {
   assert.match(rd("gw/run.mjs"), /SESSIONS\.set\(init\.session_id[^\n]*\n[^\n]*\n\s*if \(SESSIONS\.size > 5000\) SESSIONS\.delete\(SESSIONS\.keys\(\)\.next\(\)\.value\);/);
 });
 
-test("建项目克隆：不许 ext:: 传输、不跑 fsmonitor，地址前有 --", () => {
-  assert.match(rd("gw/projects.mjs"), /spawn\("git", \["-c", "protocol\.ext\.allow=never", "-c", "core\.fsmonitor=false", "clone", "--depth", "50", "--", url, dest\]/);
+test("建项目克隆：不许 ext:: 传输、不跑 fsmonitor，HTTP 低速会中止，地址前有 --", () => {
+  assert.match(rd("gw/projects.mjs"), /spawn\("git", \["-c", "protocol\.ext\.allow=never", "-c", "core\.fsmonitor=false", "-c", "http\.lowSpeedLimit=1024", "-c", "http\.lowSpeedTime=30", "clone", "--depth", "50", "--", url, dest\]/);
 });
 
 test("195-M.4 guard 半：只打版本时不联网补核，没核过照样不起", () => {

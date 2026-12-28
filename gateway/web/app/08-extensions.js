@@ -20,7 +20,7 @@
   };
   const ei = (n) => `<svg class="ei" viewBox="0 0 24 24">${EI[n]}</svg>`;
   const sdot = (st, label) => `<span class="sdot ${st}"><i></i>${esc(label)}</span>`;
-  const rowItem = (title, sub, right, o = {}) => `<div class="item xrow${o.cls ? " " + o.cls : ""}"${o.tags ? ` data-tags="${esc(o.tags.join(" "))}"` : ""}>
+  const rowItem = (title, sub, right, o = {}) => `<div class="item xrow${o.cls ? " " + o.cls : ""}"${o.id ? ` data-mod="${esc(o.id)}"` : ""}${o.tags ? ` data-tags="${esc(o.tags.join(" "))}"` : ""}>
       <div class="xr-l"><div class="it-title">${title}</div>${sub ? `<div class="xr-sub">${sub}</div>` : ""}</div>
       <div class="xr-r">${right || ""}</div>${o.extra || ""}${o.more ? `<div class="it-more">${o.more}</div>` : ""}</div>`;
   // 点行（不是点按钮、链接、输入框）展开 / 收起说明
@@ -82,9 +82,10 @@
     $("mod-count").textContent = inst.length + "/" + items.length;
     ext.nMod = items.length; extSub();
     ext.modBytes = inst.reduce((s, m) => s + m.installed, 0); ext.free = r.free; paintStorage();
-    const btn = (c, id, label, extra = "") => `<button data-c="${c}" data-id="${esc(id)}"${extra}>${label}</button>`;
+    const btn = (c, id, label, extra = "") => `<button data-c="${c}" data-id="${esc(id)}" data-focus="mod:${esc(id)}:${c}"${extra}>${label}</button>`;
     let moving = false;
-    $("mod-list").innerHTML = items.map((m) => {
+    const box = $("mod-list");
+    const next = items.map((m) => {
       const pr = m.progress;
       moving ||= !!pr;
       const st = { absent: t("未安装"), downloading: t("下载中"), verifying: t("校验中"), installing: t("正在装进工具包…"), ok: t("已安装"), error: t("安装失败") }[m.state] || m.state;
@@ -105,7 +106,7 @@
       // 命令与包：点开看全部
       const cmds = m.commands || [];
       if ((m.key || []).length) desc += '<div class="tiny">' + t("主要命令：") + " " + m.key.map((x) => "<code>" + esc(x) + "</code>").join(" ") + "</div>";
-      desc += '<details class="tiny"><summary>' + t("{n} 个命令、{p} 个包", { n: cmds.length, p: (m.packages || []).length }) + "</summary>" +
+      desc += `<details class="tiny"><summary data-focus="mod:${esc(m.id)}:details">` + t("{n} 个命令、{p} 个包", { n: cmds.length, p: (m.packages || []).length }) + "</summary>" +
         (cmds.length ? "<div>" + cmds.map((c) => "<code>" + esc(c) + "</code>").join(" ") + "</div>" : "") +
         '<div class="mono" style="margin-top:4px;color:var(--fg3)">' + (m.packages || []).map(esc).join("<br>") + "</div>" +
         '<div style="margin-top:4px;color:var(--fg3)">' + t("来源：Termux 官方仓库 · 快照 {s}", { s: esc(r.snapshot || "") }) + (m.sha256 ? "<br>sha256 " + esc(m.sha256) : "") + "</div></details>";
@@ -127,8 +128,22 @@
       const tag = m.required ? `<span class="tag">${ei("lock")}${t("必装")}</span>` : m.kind === "shared" ? `<span class="tag">${t("共享运行库")}</span>`
         : m.state === "ok" && modOff.has(m.id) ? `<span class="tag">${t("已停用")}</span>` : "";
       return rowItem(esc(modLabel(m) || m.id) + tag, '<span class="mono">' + (m.key || []).map(esc).join(" ") + "</span>",
-        '<span class="num">' + size + "</span>" + acts, { more: desc, extra: bar });
+        '<span class="num">' + size + "</span>" + acts, { id: m.id, more: desc, extra: bar });
     }).join("");
+    // 下载中的轮询会改进度和按钮；内容不变就别碰 DOM，变了也按模块 id 恢复用户正在看的展开态。
+    if (box._html !== next) {
+      const opened = new Set([...box.querySelectorAll(".xrow.open")].map((r) => r.dataset.mod));
+      const detailsOpen = new Set([...box.querySelectorAll(".xrow")].filter((r) => r.querySelector("details")?.open).map((r) => r.dataset.mod));
+      const active = document.activeElement, focus = active && box.contains(active) ? active.dataset?.focus || "" : "";
+      box.innerHTML = next; box._html = next;
+      for (const r of box.querySelectorAll(".xrow")) {
+        if (opened.has(r.dataset.mod)) r.classList.add("open");
+        if (detailsOpen.has(r.dataset.mod)) r.querySelector("details").open = true;
+      }
+      if (focus) for (const el of box.querySelectorAll("[data-focus]")) {
+        if (el.dataset.focus === focus) { el.focus({ preventScroll: true }); break; }
+      }
+    }
     modMoving = moving;
     if (moving && pageOn("ext")) modTimer = setTimeout(() => { if (live()) loadModules(); }, 1500);
     // 装 / 卸完成后（列表里不再有进行中的那块）再刷组件卡；模块 POST 一返回任务才刚起，不能当场刷
@@ -269,7 +284,7 @@
     if ((r.items || []).length) compHasItems = true;
     else if (!r.indexError) compHasItems = false;
     const box = $("comp-list");
-    const btn = (c, id, label) => `<button data-c="${c}" data-id="${esc(id)}">${label}</button>`;
+    const btn = (c, id, label) => `<button data-c="${c}" data-id="${esc(id)}" data-focus="comp:${esc(id)}:${c}">${label}</button>`;
     const html = (r.items || []).map((c) => {
       if (compRemoving.has(c.id)) c = { ...c, state: "removing", progress: null };
       const name = esc(pickLang(c.name) || c.id), pr = c.progress;
@@ -369,12 +384,15 @@
       // 记下来写回，别让用户在 #llm-url 里的输入和展开态被一秒一次的轮询吞掉
       const gh = $("gh-auth"), dl = box.querySelectorAll("#llm-dl")[0], ghHtml = gh ? gh.innerHTML : null;
       const active = document.activeElement, activeId = active && active.id && box.contains(active) ? active.id : null;
+      const focus = active && box.contains(active) ? active.dataset?.focus || "" : "";
       box.innerHTML = next; box._html = next;
       // 进度更新可以换卡片，用户刚展开的说明不能每秒被收回去。
       for (const c of box.querySelectorAll(".ccard")) if (opened.has(c.dataset.comp)) c.classList.add("open");
       if (ghHtml != null && $("gh-auth")) $("gh-auth").innerHTML = ghHtml;
       if (dl && $("llm-dl")) $("llm-dl").replaceWith(dl);
-      if (activeId && box.querySelector("#" + activeId)) box.querySelector("#" + activeId).focus();
+      if (focus) for (const el of box.querySelectorAll("[data-focus]")) {
+        if (el.dataset.focus === focus) { el.focus({ preventScroll: true }); break; }
+      } else if (activeId && box.querySelector("#" + activeId)) box.querySelector("#" + activeId).focus({ preventScroll: true });
     }
     $("comp-count").textContent = (r.items || []).length || "";
     ext.nComp = (r.items || []).length; extSub();
@@ -576,14 +594,14 @@
         const pct = j.total ? Math.min(100, (j.done / j.total) * 100).toFixed(1) : 0;
         st = (j.total ? '<div class="comp-bar"><i style="width:' + pct + '%"></i></div>' : "") +
           '<div class="tiny">' + (j.phase === "verifying" ? t("校验中") : t("下载中")) + " " + GB(j.done) + (j.total ? " / " + GB(j.total) : "") + "</div>";
-        act = '<button class="btn sm ghost" data-lm="cancel" data-id="' + esc(m.id) + '">' + t("取消") + "</button>";
+        act = '<button class="btn sm ghost" data-lm="cancel" data-focus="lm:' + esc(m.id) + ':cancel" data-id="' + esc(m.id) + '">' + t("取消") + "</button>";
       } else if (m.have) {
         st = '<span class="tiny">' + t("已下载") + (m.inUse ? " · " + t("正在使用") : "") + "</span>";
-        act = '<button class="btn sm ghost" data-lm="remove" data-id="' + esc(m.id) + '">' + t("删除") + "</button>";
+        act = '<button class="btn sm ghost" data-lm="remove" data-focus="lm:' + esc(m.id) + ':remove" data-id="' + esc(m.id) + '">' + t("删除") + "</button>";
       } else {
         if (j && j.phase === "error") st = '<div class="tiny err">' + t("下载失败：{msg}", { msg: esc(j.err) }) + "</div>";
-        act = '<button class="btn sm' + (m.params > llmDl.big ? " ghost" : "") + '" data-lm="download" data-id="' + esc(m.id) + '">' + (j ? t("重试") : t("下载")) + "</button>" +
-          (m.custom ? '<button class="btn sm ghost" data-lm="cancel" data-id="' + esc(m.id) + '">' + t("移除") + "</button>" : "");
+        act = '<button class="btn sm' + (m.params > llmDl.big ? " ghost" : "") + '" data-lm="download" data-focus="lm:' + esc(m.id) + ':download" data-id="' + esc(m.id) + '">' + (j ? t("重试") : t("下载")) + "</button>" +
+          (m.custom ? '<button class="btn sm ghost" data-lm="cancel" data-focus="lm:' + esc(m.id) + ':cancel" data-id="' + esc(m.id) + '">' + t("移除") + "</button>" : "");
       }
       const info = m.custom ? '<span class="tiny dim">' + esc(m.repo) + "</span>"
         : '<span class="tiny">' + m.params + "B · " + GB(m.bytes) + "</span>" + (m.tag ? ' <span class="tiny dim">' + TAG[m.tag] + "</span>" : "") +
@@ -604,23 +622,29 @@
       custom.map(row).join("") +
       '<div class="llm-url"><div class="tiny dim">' + t("目录里没有的：贴一个 .gguf 文件的下载链接（HuggingFace / 魔搭等）。不校验哈希，只核对文件头。") + "</div>" +
       '<div class="llm-url-row"><input type="url" id="llm-url" placeholder="https://huggingface.co/…/resolve/main/xxx.gguf" value="' + esc(llmDl.url) + '">' +
-      '<button class="btn sm" data-lm="url">' + t("下载") + "</button></div></div>";
-    // 输入框里正打着字就别整块重绘（会丢光标）：只更新上面的列表
+      '<button class="btn sm" data-lm="url" data-focus="lm:url">' + t("下载") + "</button></div></div>";
+    // 输入框里正打着字就别整块重绘（会丢光标）：只更新上面的列表；其他按钮按稳定键恢复焦点。
     const body = $("llm-dl-body");
-    if (body) {
+    if (body && body._html !== html) {
       const typing = document.activeElement && document.activeElement.id === "llm-url";
+      const active = document.activeElement, focus = !typing && active && body.contains(active) ? active.dataset?.focus || "" : "";
       // 正打字的输入框原地不动，只换它前面的节点：把聚焦的元素挪到新位置，多数 WebView 上会丢焦点、收输入法（审查 F9）
       if (typing) {
         const box = document.createElement("div"); box.innerHTML = html; box.querySelector(".llm-url").remove();
         const keep = body.querySelector(".llm-url");
         for (const x of [...body.childNodes]) if (x !== keep) x.remove();
         keep.before(...box.childNodes);
+      } else {
+        body.innerHTML = html;
+        if (focus) for (const el of body.querySelectorAll("[data-focus]")) {
+          if (el.dataset.focus === focus) { el.focus({ preventScroll: true }); break; }
+        }
       }
-      else body.innerHTML = html;
+      body._html = html;
       body.querySelectorAll(".llm-fam").forEach((d) => d.addEventListener("toggle", () => { d.open ? llmDl.fam.add(d.dataset.fam) : llmDl.fam.delete(d.dataset.fam); }));
-      // 正打字的输入框是原地保留的：每次轮询都 addEventListener 会越积越多（195-6.04）
-      const inp = $("llm-url"); if (inp) inp.oninput = () => { llmDl.url = inp.value; };
     }
+    // 正打字的输入框是原地保留的：每次轮询都 addEventListener 会越积越多（195-6.04）
+    const inp = $("llm-url"); if (inp) inp.oninput = () => { llmDl.url = inp.value; };
     const busy = (r.items || []).some((m) => m.job && m.job.phase !== "error");
     llmDl.wasBusy = busy;
     if (busy) llmDl.timer = setTimeout(() => { if (live()) loadLlmDl(); }, 1000);
@@ -676,27 +700,33 @@
     ghAuth.polling = !!j && ["starting", "waiting"].includes(j.state);
     if (wasPolling && j && j.state === "done") toast(j.git ? t("GitHub 已登录，git 推送已配好") : t("GitHub 已登录，但 git 凭据没配上，可在终端运行 gh auth setup-git"), !j.git);
     let h = "";
-    if (j && j.state === "starting") h = '<div class="tiny">' + t("正在向 GitHub 申请一次性码…") + "</div>" + '<div class="it-acts"><button data-g="cancel">' + t("取消") + "</button></div>";
+    if (j && j.state === "starting") h = '<div class="tiny">' + t("正在向 GitHub 申请一次性码…") + "</div>" + '<div class="it-acts"><button data-g="cancel" data-focus="gh:cancel">' + t("取消") + "</button></div>";
     else if (j && j.state === "waiting") {
       h = '<div class="tiny">' + t("在浏览器里输入这个一次性码，授权后这里会自动完成：") + "</div>" +
         '<div class="gh-code" data-g="copy">' + esc(j.code) + "</div>" +
-        '<div class="it-acts"><button data-g="open" data-code="' + esc(j.code) + '" data-url="' + esc(j.url || "https://github.com/login/device") + '">' + t("复制并打开浏览器") + "</button>" +
-        '<button data-g="cancel">' + t("取消") + "</button></div>";
+        '<div class="it-acts"><button data-g="open" data-focus="gh:open" data-code="' + esc(j.code) + '" data-url="' + esc(j.url || "https://github.com/login/device") + '">' + t("复制并打开浏览器") + "</button>" +
+        '<button data-g="cancel" data-focus="gh:cancel">' + t("取消") + "</button></div>";
     } else {
       const acc = r.accounts || [];
       h = acc.length ? acc.map((a) => '<div class="gh-acc"><span>@' + esc(a.login) + "</span>" +
           (a.active && acc.length > 1 ? '<span class="badge">' + t("当前") + "</span>" : "") +
           (a.ok ? "" : '<span class="warn">' + t("登录已失效") + "</span>") +
-          (a.active ? "" : '<button data-g="switch" data-user="' + esc(a.login) + '">' + t("切换到这个") + "</button>") +
-          '<button data-g="logout" data-user="' + esc(a.login) + '">' + t("退出") + "</button></div>").join("")
+          (a.active ? "" : '<button data-g="switch" data-focus="gh:switch:' + esc(a.login) + '" data-user="' + esc(a.login) + '">' + t("切换到这个") + "</button>") +
+          '<button data-g="logout" data-focus="gh:logout:' + esc(a.login) + '" data-user="' + esc(a.login) + '">' + t("退出") + "</button></div>").join("")
         : '<div class="tiny">' + t("还没登录 GitHub。登录后 gh 和 git 推送都能用。") + "</div>";
       if (j && j.state === "error") h += '<div class="tiny err">' + (j.error === "timeout" ? t("一次性码过期了，重新登录吧") : t("登录失败：{msg}", { msg: esc(j.error) })) + "</div>";
       if (r.error) h += '<div class="tiny err">' + esc(r.error) + "</div>";
-      h += '<div class="it-acts"><button data-g="login">' + (acc.length ? t("再登录一个账号") : t("登录 GitHub")) + "</button></div>";
+      h += '<div class="it-acts"><button data-g="login" data-focus="gh:login">' + (acc.length ? t("再登录一个账号") : t("登录 GitHub")) + "</button></div>";
     }
     ghAuth.html = h;
     const box = $("gh-auth");
-    if (box) box.innerHTML = h;
+    if (box && box._html !== h) {
+      const active = document.activeElement, focus = active && box.contains(active) ? active.dataset?.focus || "" : "";
+      box.innerHTML = h; box._html = h;
+      if (focus) for (const el of box.querySelectorAll("[data-focus]")) {
+        if (el.dataset.focus === focus) { el.focus({ preventScroll: true }); break; }
+      }
+    }
     if (ghAuth.polling && box) ghAuth.timer = setTimeout(() => { if (live()) loadGhAuth(); }, 2000);
   }
 

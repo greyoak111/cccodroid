@@ -76,8 +76,60 @@
     if (await saveSettings({ hiddenProviders: next })) for (const p of state.provList || []) p.hidden = next.includes(p.id);
     paintProvShow();
   });
+  // 未保存的接口草稿只留在这个页面的内存里：按卡隔离，Key 不进持久存储、日志或快照。
+  const customDraftBase = (p) => ({
+    label: p?.label || "", baseUrl: p?.baseUrl || "", authStyle: p?.authStyle === "x-api-key" ? "x-api-key" : "bearer",
+    defaultModel: p?.defaultModel || "", fastModel: p?.fastModel || "", modelsUrl: p?.modelsUrl || "",
+    contextWindow: p?.contextWindow ? String(p.contextWindow) : "",
+    extraModels: (p?.extraModels || []).map((m) => m.id + (m.contextWindow ? " " + m.contextWindow : "")).join("\n"),
+    apiKey: "", inlineImages: !!p?.inlineImages,
+  });
+  const keyDraftBase = (p) => ({ apiKey: "", endpoint: p.endpoint || p.endpoints?.[0]?.id || "" });
+  function provDraftCurrent(box) {
+    if (box._provKind === "custom") {
+      const label = $("cc-label"), key = $("pc-key");
+      if (!label || !key || !box.contains(label) || !box.contains(key)) return null;
+      return {
+        label: label.value, baseUrl: $("cc-base").value, authStyle: $("cc-auth").value,
+        defaultModel: $("cc-model").value, fastModel: $("cc-fast").value, modelsUrl: $("cc-models").value,
+        contextWindow: $("cc-ctx").value, extraModels: $("cc-more").value,
+        apiKey: key.value, inlineImages: $("cc-inline").checked,
+      };
+    }
+    if (box._provKind === "key") {
+      const key = $("pc-key");
+      if (!key || !box.contains(key)) return null;
+      return { apiKey: key.value, endpoint: $("pc-endpoint")?.value || box._provEndpoint || "" };
+    }
+    return null;
+  }
+  function captureProvDraft(box) {
+    const id = box._provCardId, value = provDraftCurrent(box);
+    if (!id || !value) return;
+    const drafts = box._provDrafts ||= new Map(), original = box._provOriginal || "";
+    if (JSON.stringify(value) === original) drafts.delete(id);
+    else drafts.set(id, { original, value });
+  }
+  function restoreProvDraft(box, kind, id, base) {
+    const saved = box._provDrafts?.get(id);
+    box._provKind = kind; box._provCardId = id; box._provOriginal = saved?.original || JSON.stringify(base);
+    if (kind === "key") box._provEndpoint = base.endpoint;
+    return saved?.value || base;
+  }
+  function commitProvDraft(box, id) {
+    box._provDrafts?.delete(id);
+    if (box._provCardId !== id) return;   // 迟到的删除回执只删目标卡，别作废用户正在编辑的另一张卡
+    box._provKind = ""; box._provCardId = ""; box._provOriginal = "";   // 随后的刷新是提交 / 删除成功，不是又一份草稿
+  }
+  function clearProvDraftKey(box, id) {
+    const saved = box._provDrafts?.get(id);
+    if (!saved) return;
+    saved.value = { ...saved.value, apiKey: "" };
+    if (JSON.stringify(saved.value) === saved.original) box._provDrafts.delete(id);
+  }
   function renderProvCard() {
     const box = $("prov-card");
+    captureProvDraft(box);   // state.provView 已经是新卡；旧卡身份在 box._provCardId
     const id = state.provView;
     foldProvCard();
     paintProvShow();
@@ -732,13 +784,15 @@
   })();
 
   function renderKeyCard(box, p) {
+    captureProvDraft(box);
+    const v = restoreProvDraft(box, "key", p.id, keyDraftBase(p));
     box.innerHTML = `<div class="sub">${esc(pLabel(p))}</div>
       ${p.endpoints.length > 1 ? `<div class="tiny" id="pc-endpoint-l" style="margin:0 0 4px">${t("线路")}</div>
         <select id="pc-endpoint" aria-labelledby="pc-endpoint-l">${p.endpoints.map((e) =>
-          `<option value="${esc(e.id)}" ${e.id === p.endpoint ? "selected" : ""}>${esc(pLabel(e))}</option>`).join("")}</select>` : ""}
+          `<option value="${esc(e.id)}" ${e.id === v.endpoint ? "selected" : ""}>${esc(pLabel(e))}</option>`).join("")}</select>` : ""}
       ${p.endpointLost ? `<div class="tiny warn">${esc(t("原线路已下线，请重选线路并重填 Key。"))}</div>` : ""}
       ${p && p.plainHttp ? `<div class="tiny warn">${esc(t("这个地址是明文 http，密钥和对话内容会不加密地发到对方机器上；能用 https 就换成 https。"))}</div>` : ""}
-      <input id="pc-key" type="password" autocomplete="off"
+      <input id="pc-key" type="password" autocomplete="off" value="${esc(v.apiKey)}"
         placeholder="${p.hasKey ? t("已保存（…{tail}），留空则不改", { tail: esc(p.keyTail) }) : t("粘贴 API Key")}">
       <div class="row-actions">
         <button class="btn sm" data-act="save">${t("保存")}</button>
@@ -774,10 +828,13 @@
         return runLocked(async () => {
           // 没清掉就别说「已清除」（审查 D-04）
           try { await post("/api/providers/save", { id: p.id, clearKey: true }); } catch (e2) { return toast(e2.message, true); }
+          clearProvDraftKey(box, p.id);             // 切走了也不能让已清除的 Key 草稿之后复活
           if (!live()) return toast(t("已清除"));
+          keyEl.value = "";
           return reloadProv(t("已清除"));
         });
       }
+      const submitted = provDraftCurrent(box);
       const body = { id: p.id, apiKey: keyEl.value.trim() };
       if ($("pc-endpoint")) body.endpoint = $("pc-endpoint").value;
       else if (p.endpointLost) body.endpoint = p.endpoint;   // 只剩一条线路时没有下拉框，也得把新线路记下来，提示才会消失（196-凭据.1）
@@ -790,7 +847,8 @@
           // 线路失效后只重选、没填新 Key：网关把旧 Key 清掉了（196-凭据.1）
           const msg = r && r.keyCleared ? t("换了线路，旧 Key 已清掉，请重新填") : t("已保存");
           if (!live()) return toast(msg);                          // 卡已切走：只报结果，不动当前卡
-          if (keyEl.value.trim() !== body.apiKey) return toast(msg); // 同卡提交后又敲了新内容：留着
+          if (JSON.stringify(provDraftCurrent(box)) !== JSON.stringify(submitted)) return toast(msg); // 任何字段又改过都别盖掉
+          commitProvDraft(box, p.id);
           keyEl.value = "";
           if (r && r.keyCleared) return reloadProv(msg);
           if (act === "save") return reloadProv(msg, true);
