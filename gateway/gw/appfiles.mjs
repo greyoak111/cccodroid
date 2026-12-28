@@ -157,7 +157,7 @@ export function initializeAppFiles() {
     onBadList(why) {
       log(`⚠️ [应用文件] ${why}，退出等应用按安装包还原`);
       tamperRecord("runtime", [why]);
-      setImmediate(() => process.exit(3));
+      process.exit(3);
     },
     onRestart() {
       if (idleTimer) return;

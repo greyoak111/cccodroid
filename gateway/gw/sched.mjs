@@ -228,7 +228,7 @@ async function deviceState() {
 // ── 记账 ──
 // 每日预算用独立的日桶记，不依赖 RUNLOG：它只留最近 500 条（skip 也占名额），连续跳过后会把当天的
 // 费用挤掉、预算重新放行（#119-3）。升级时用 RUNLOG 里今天的费用补个种，之后只由结束钩子累加。
-{
+export function seedDailySpend() {
   const k = dayKey(Date.now());
   if (DB.spent[k] == null) {
     const c = RUNLOG.filter((r) => dayKey(r.at) === k).reduce((s, r) => s + (r.cost || 0), 0);
@@ -242,7 +242,7 @@ const spend = (ms, cost) => {
   const cut = dayKey(Date.now() - 60 * 86400e3);
   for (const d of Object.keys(DB.spent)) if (d < cut) delete DB.spent[d];
 };
-const costToday = () => DB.spent[dayKey(Date.now())] || 0;
+const costToday = () => { seedDailySpend(); return DB.spent[dayKey(Date.now())] || 0; };
 /** 脉络用：会话 → 所属定时任务 { id, name }。运行记录（留最近 500 条）+「同一个会话」任务的 lastSid，
  *  再往前的旧会话按名字「任务名 · 时间」认领；任务已删的只留名字（id 为 null） */
 export const schedSessions = () => scheduledSessions(NAMES);

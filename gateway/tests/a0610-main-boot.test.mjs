@@ -66,3 +66,31 @@ test("端口冲突后收到 SIGTERM：未就绪网关的退出钩子也不能销
   assert.equal(fs.existsSync(mark) ? fs.readFileSync(mark, "utf8") : null, body, "未就绪退出钩子删了活跃运行标记");
   assert.equal(fs.existsSync(intr) ? fs.readFileSync(intr, "utf8") : null, staleIntr, "未就绪退出钩子删了既有中断记录");
 });
+
+test("监听后延迟加载模块被安装清单拒绝，保持退出码 3 且不恢复", {timeout: 10000}, async t => {
+  const { createHash } = await import("node:crypto");
+  const root = fs.mkdtempSync(path.join(home, "files-"));
+  fs.mkdirSync(path.join(root, "gw"));
+  const sha = bytes => createHash("sha256").update(bytes).digest("hex");
+  let files = "";
+  for (const name of ["server.mjs", "gw/config.mjs", "gw/home-lease.mjs", "gw/index.mjs"]) {
+    const data = fs.readFileSync(path.join(path.dirname(SERVER), name));
+    files += sha(data) + " " + name + "\n";
+    fs.writeFileSync(path.join(root, name), data);
+  }
+  fs.writeFileSync(path.join(root, "FILES"), files);
+  fs.writeFileSync(path.join(root, "gw/index.mjs"), "process.exit(99)");
+  const mark = path.join(home, "ccapp-run-mark.json");
+  fs.writeFileSync(mark, "intact");
+  const env = { ...process.env, HOME:home, CCAPP_HOME:home, CCAPP_FILES_SHA:sha(files) };
+  delete env.NODE_TEST_CONTEXT;
+  delete env.CCAPP_TEST;
+  const boot = fs.readFileSync(new URL("../boot.mjs", import.meta.url), "utf8");
+  const child = spawn(process.execPath, ["--input-type=module", "-e", boot, root, "0"], {env, stdio:["ignore","ignore","pipe"]});
+  t.after(() => child.kill());
+  let diagnostics = "";
+  child.stderr.on("data", d => { diagnostics += d; });
+  assert.equal(await new Promise(resolve => child.once("exit", resolve)), 3, diagnostics);
+  assert.match(diagnostics, /gw\/index\.mjs/);
+  assert.equal(fs.readFileSync(mark, "utf8"), "intact");
+});

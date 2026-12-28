@@ -50,7 +50,7 @@ import { startGoalPolling } from "./goal.mjs";
 import { startLocal } from "./local.mjs";
 import { startNotices } from "./notices.mjs";
 import { startReconcile } from "./reconcile.mjs";
-import { initializeTimeZone, refreshSchedule, seedMonthly } from "./sched.mjs";
+import { initializeTimeZone, seedDailySpend, refreshSchedule, seedMonthly } from "./sched.mjs";
 import { startEnergy, startUsage } from "./usage.mjs";
 import { migrateSettings } from "./settings-store.mjs";
 import { initializeManagedSessions } from "./sessmanaged.mjs";
@@ -123,15 +123,17 @@ bindRuntimePorts({ isRuntimeBusy: () => defaultRegistry.activeCount > 0 || RUNS.
 
 export function startGateway(server) {
   sealRuntimePorts();
+  initializeAppFiles();
   enableFileLog();
   consumeBootNotices();
-  initializeAppFiles();
   recoverPendingStates();
   initializeAccess();
   initializeProviderFiles();
   initializeManagedSessions();
   migrateSettings();
   initializeTimeZone();
+  seedDailySpend();
+  seedMonthly();
   server.on("request", async (req, res) => {
     // 请求目标畸形（如 "//["）时 new URL 会抛；这一步在鉴权之前，不兜住的话本机任何应用发一个请求就能让网关退出
     let u;
@@ -232,7 +234,6 @@ export function startGateway(server) {
   recoverRunMark();
   recoverTrash();
   refreshSchedule();
-  seedMonthly();
   markGatewayReady();
   startSched();
   startAppChecks();

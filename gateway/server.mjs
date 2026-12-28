@@ -6,8 +6,8 @@ import { CFG } from "./gw/config.mjs";
 import { acquireHomeLease } from "./gw/home-lease.mjs";
 
 fs.mkdirSync(CFG.home, { recursive:true });
-const lease = acquireHomeLease(CFG.home);
-process.once("exit", lease.release);
+// 让内核在进程退出、所有同步退出钩子跑完后关闭 fd。
+acquireHomeLease(CFG.home);
 let shutdown = () => process.exit(0);
 process.on("SIGTERM", () => shutdown("SIGTERM"));
 process.on("SIGINT", () => shutdown("SIGINT"));
@@ -22,14 +22,8 @@ server.on("error", e => {
   console.error("主地址 127.0.0.1 监听失败", e.code || e.message);
   setTimeout(() => process.exit(1), 200);
 });
-server.listen(CFG.port, "127.0.0.1", async () => {
-  try {
-    const { startGateway } = await import("./gw/index.mjs");
-    // 同步装配与恢复之间没有事件循环让出点。
-    server.off("request", cold);
-    shutdown = startGateway(server);
-  } catch (e) {
-    console.error("Gateway startup failed", e);
-    process.exit(1);
-  }
-});
+// 保持在 boot.mjs 的顶层 await 调用链内。清单拒载必须由 boot 映射为退出码 3。
+await new Promise(resolve => server.listen(CFG.port, "127.0.0.1", resolve));
+const { startGateway } = await import("./gw/index.mjs");
+server.off("request", cold);
+shutdown = startGateway(server);
