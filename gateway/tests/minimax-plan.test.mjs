@@ -31,10 +31,9 @@ const REMAINS = {
   ],
   base_resp: { status_code: 0, status_msg: "success" },
 };
-// 清单接口只回 id / display_name（官方文档）；这十个 id 是 2026-12-10 网关日志里这把订阅 Key 实际拿到的清单
+// 清单接口只回 id / display_name（官方文档）；当前静态目录只保留官方仍在供应的三款。
 const LIST = {
-  data: ["MiniMax-M4", "MiniMax-M3.1-Flash", "MiniMax-M3", "MiniMax-M2.7", "MiniMax-M2.7-highspeed",
-    "MiniMax-M2.5", "MiniMax-M2.5-highspeed", "MiniMax-M2.1", "MiniMax-M2.1-highspeed", "MiniMax-M2"]
+  data: ["MiniMax-M4", "MiniMax-M3.1-Flash", "MiniMax-M3"]
     .map((id) => ({ id, created_at: "2026-11-28T06:48:50Z", display_name: id, type: "model" })),
   first_id: "MiniMax-M4", has_more: false, last_id: "MiniMax-M2",
 };
@@ -95,14 +94,15 @@ test("报错：HTTP 200 但 base_resp.status_code 非 0、缺 model_remains、�
   assert.throws(() => B.minimaxPlan(null), /JSON 对象/);
 });
 
-test("额度接口：只走官方主机、带 Bearer；只有 M Plan 条目查，按量条目 / 仿冒主机不查", async () => {
-  const k = billKind({ baseUrl: "https://api.minimax.cn/anthropic" }, "minimax-plan");
+test("额度接口：只走官方主机、带 Bearer；只有带 Plan billingKind 的线路查，按量 / 仿冒主机不查", async () => {
+  const k = billKind({ baseUrl: "https://api.minimax.cn/anthropic", billingKind: "minimax-plan" }, "minimax");
   assert.equal(k.kind, "minimax-plan");
   assert.equal(k.host, "https://api.minimax.cn");
   const d = await B.queryBalance({ apiKey: FAKE }, k);
   assert.equal(d.plan.length, 2);
   assert.deepEqual(seen.at(-1), { u: REMAINS_URL, auth: `Bearer ${FAKE}` });
-  assert.equal(billKind({ baseUrl: "https://api.minimax.io/anthropic" }, "minimax-plan").host, "https://api.minimax.io");
+  assert.equal(billKind({ baseUrl: "https://api.minimax.io/anthropic", billingKind: "minimax-plan" }, "minimax").host, "https://api.minimax.io");
+  assert.equal(billKind({ baseUrl: "https://api.minimax.cn/anthropic" }, "minimax-plan").kind, "none", "旧顶层 ID 本身不再是套餐身份证明");
   assert.equal(billKind({ baseUrl: "https://api.minimax.cn/anthropic" }, "minimax").kind, "none");
   assert.equal(billKind({ baseUrl: "https://api.minimax.cn/anthropic" }).kind, "none");
   assert.equal(billKind({ baseUrl: "https://api.minimax.cn.evil.example/anthropic" }, "minimax-plan").kind, "none");
@@ -123,7 +123,7 @@ test("M Plan 条目：端点、默认模型、订阅 Key 入口", () => {
   // 按量计费那条照旧
   const payg = providerById("minimax");
   assert.equal(payg.baseUrl, "https://api.minimax.cn/anthropic");
-  assert.equal(payg.defaultModel, "MiniMax-M3.1-Flash");
+  assert.equal(payg.defaultModel, "MiniMax-M4");
 });
 
 test("清单只回 id：窗口和思考档位从目录补，claude 不再按 200k 压", async () => {
@@ -138,11 +138,11 @@ test("清单只回 id：窗口和思考档位从目录补，claude 不再按 200
   assert.equal(m4.effort.default_level, "max");
   const flash = list.find((m) => m.id === "MiniMax-M3.1-Flash");
   assert.equal(flash.context_window, 1000000);
-  assert.deepEqual(effortLevelsOf(flash, p), ["low", "medium", "high", "max"]);
+  assert.deepEqual(effortLevelsOf(flash, p), ["low", "medium", "high", "xhigh", "max"]);
   const m3 = list.find((m) => m.id === "MiniMax-M3");
   assert.equal(m3.context_window, 1000000);
-  assert.deepEqual(effortLevelsOf(m3, p), ["low", "high", "max"]);   // 文档没写档位：照旧
-  assert.equal(list.find((m) => m.id === "MiniMax-M2.7").context_window, 204800);
+  assert.deepEqual(effortLevelsOf(m3, p), []);
+  assert.deepEqual(m3.effort, { supported_levels: [], default_level: null }, "M3 官方明确不支持调节 effort，不能沿用旧三档猜测");
   for (const m of list) assert.equal(claudeEnv({ provider: p, model: m.id }).CLAUDE_CODE_MAX_CONTEXT_TOKENS, String(m.context_window), m.id);
   // 冷启动（还没拉过清单）也带着窗口
   assert.equal(cachedModels(providerById("minimax")).find((m) => m.id === "MiniMax-M4").context_window, 1000000);

@@ -40,7 +40,7 @@ export function normalizeModels(j) {
     if (!effort && caps.effort && typeof caps.effort === "object") {
       const lv = ["low", "medium", "high", "xhigh", "max"]
         .filter((k) => caps.effort[k] && caps.effort[k].supported);
-      if (lv.length) effort = { supported_levels: lv, default_level: "high" };
+      if (lv.length) effort = { supported_levels: lv, default_level: null };
     }
     // 只认已知的输入类型：这串会显示在界面上，厂商 / 第三方接口返回什么都不能原样透传（审查 v0.5.5 Web-M1）
     const rawMods = Array.isArray(m.input_modalities) ? m.input_modalities
@@ -93,30 +93,39 @@ export function isLoginMode(p = PROVIDER) { return !!(p && p.login && !keyOf(p))
 // 登录态拉不了清单（那要用令牌，我们不碰），给一份静态的；厂商配置里写了 fallbackModels 就用那份。
 // 别名排前面：claude 自己把它解析成该系列的最新版，最不容易过时。
 // 窗口一开始不知道（官方清单要令牌才能拉），跑过一轮后从 result.modelUsage 学到，见 learnWindow。
-const LOGIN_MODELS = [
-  ["opus", "Opus（最新）"], ["sonnet", "Sonnet（最新）"], ["haiku", "Haiku（最新）"], ["fable", "Fable（最新）"],
-  // 当前主推
-  ["claude-fable-5-2", "Fable 5.2"], ["claude-opus-5-5", "Opus 5.5"],
-  ["claude-sonnet-5-5", "Sonnet 5.5"], ["claude-haiku-5-5", "Haiku 5.5"],
-  // 仍在架的上一代 / 旧代
-  ["claude-fable-5-1", "Fable 5.1"], ["claude-fable-5", "Fable 5"],
-  ["claude-opus-5", "Opus 5"], ["claude-opus-4-8", "Opus 4.8"], ["claude-opus-4-7", "Opus 4.7"],
-  ["claude-opus-4-6", "Opus 4.6"], ["claude-opus-4-5-20251101", "Opus 4.5"],
-  ["claude-sonnet-5", "Sonnet 5"], ["claude-sonnet-4-6", "Sonnet 4.6"],
-  ["claude-haiku-4-5-20251001", "Haiku 4.5"],
-  // limited availability：要有 Anthropic 验证项目，普通账户可能 403/404
-  ["claude-mythos-5-2", "Mythos 5.2（受限）"], ["claude-mythos-5-1", "Mythos 5.1（受限）"],
-  ["claude-mythos-5", "Mythos 5（受限）"],
-].map(([id, name]) => ({ id, name, context_window: 0, max_output_tokens: 0, input_modalities: ["text", "image"] }));
-
 // claude --effort 认的全部档位（claude --help 原文：low, medium, high, xhigh, max）。
-// 原生厂商的模型不带档位信息时就用这一套 —— 以前回落成 DeepSeek 的三档，medium/xhigh 凭空消失。
 export const CLAUDE_EFFORT = ["low", "medium", "high", "xhigh", "max"];
+// 完整 ID 使用原厂模型页与 Claude Code 型号配置；别名会随账户、组织和 pin 移动，能力保持未知。
+// default_level 是 Claude Code 默认；官方只给 API 默认而没给 CC 默认时保留 null。
+const LOGIN_MODELS = [
+  ["opus", "Opus（当前别名）"], ["sonnet", "Sonnet（当前别名）"], ["haiku", "Haiku（当前别名）"], ["fable", "Fable（当前别名）"],
+  ["claude-fable-5-2", "Fable 5.2", 1000000, 128000, CLAUDE_EFFORT, "medium"],
+  ["claude-opus-5-5", "Opus 5.5", 1000000, 128000, CLAUDE_EFFORT, "medium"],
+  ["claude-sonnet-5-5", "Sonnet 5.5", 1000000, 128000, CLAUDE_EFFORT, "medium"],
+  ["claude-haiku-5-5", "Haiku 5.5", 1000000, 128000, CLAUDE_EFFORT, "medium"],
+  ["claude-fable-5-1", "Fable 5.1", 1000000, 128000, CLAUDE_EFFORT, "high"],
+  ["claude-fable-5", "Fable 5", 1000000, 128000, CLAUDE_EFFORT, "high"],
+  ["claude-opus-5", "Opus 5", 1000000, 128000, CLAUDE_EFFORT, "high"],
+  ["claude-opus-4-8", "Opus 4.8", 1000000, 128000, CLAUDE_EFFORT, "high"],
+  ["claude-opus-4-7", "Opus 4.7", 1000000, 128000, CLAUDE_EFFORT, "xhigh"],
+  ["claude-opus-4-6", "Opus 4.6", 1000000, 128000, ["low", "medium", "high", "max"], "high"],
+  ["claude-opus-4-5-20251101", "Opus 4.5（已弃用，2027-01-22 退役）", 200000, 64000, ["low", "medium", "high"], null],
+  ["claude-sonnet-5", "Sonnet 5", 1000000, 128000, CLAUDE_EFFORT, "high"],
+  ["claude-sonnet-4-6", "Sonnet 4.6", 1000000, 128000, ["low", "medium", "high", "max"], "high"],
+  ["claude-haiku-4-5-20251001", "Haiku 4.5", 200000, 64000, [], null],
+  ["claude-mythos-5-2", "Mythos 5.2（受限）", 1000000, 128000, CLAUDE_EFFORT, null],
+  ["claude-mythos-5-1", "Mythos 5.1（受限）", 1000000, 128000, CLAUDE_EFFORT, null],
+  ["claude-mythos-5", "Mythos 5（受限）", 1000000, 128000, CLAUDE_EFFORT, null],
+].map(([id, name, context_window = 0, max_output_tokens = 0, levels, default_level = null]) => ({
+  id, name, context_window, max_output_tokens, input_modalities: ["text", "image"],
+  ...(levels ? { effort: { supported_levels: [...levels], default_level } } : {}),
+}));
+
 export function effortLevelsOf(model, p = PROVIDER) {
-  // 清单可能来自用户可改的 ccapp-providers.json：supported_levels 不是数组时不能原样返回，
-  // 否则调用方的 .includes/.join 会抛 TypeError（审查 11-05）
+  // [] 可能是官方明确不支持，也可能是调用方拿着未知能力；两者都不能凭空造档位。
+  // 需要区分原因时使用 model.effort 是否存在，而不是按 nativeModels 猜。
   const lv = model && model.effort && model.effort.supported_levels;
-  return Array.isArray(lv) ? lv : (p.nativeModels ? CLAUDE_EFFORT : ["low", "high", "max"]);
+  return Array.isArray(lv) ? lv.filter((x) => CLAUDE_EFFORT.includes(x)) : [];
 }
 
 // 从 result.modelUsage 学到的真实窗口（按模型 id 记，落盘）—— 官方账户拿不到 /models，只能这样补
@@ -225,16 +234,16 @@ export function catalogKeys(p) {
   return keys;
 }
 
-/** 补窗口的纯函数：先按这家的 catalog key 找，再退回全目录里同 id 的多数票。
- *  只补空着的字段，厂商自己报的值一律不动。 */
+/** 补窗口的纯函数：只按这家显式 catalog／同主机推导出的目录 key 查。
+ *  不再退回全目录同 id 多数票：同一型号在不同宿主的窗口和输出可以不同。 */
 export function applyCatalog(list, cat, keys) {
   if (!cat || !list.some((m) => !m.context_window)) return list;
   const maps = (keys || []).map((k) => cat.byProv.get(k)).filter(Boolean);
+  if (!maps.length) return list;
   return list.map((m) => {
     if (m.context_window) return m;
     let lim = null;
     for (const mp of maps) { lim = mp.get(m.id); if (lim) break; }
-    if (!lim) lim = cat.byId.get(m.id);
     if (!lim) return m;
     return { ...m, context_window: lim.context_window, max_output_tokens: m.max_output_tokens || lim.max_output_tokens };
   });
@@ -467,7 +476,7 @@ export function normEffort(model, want, p = PROVIDER) {
   return (model && model.effort && model.effort.default_level) || null;
 }
 
-// 压缩线：知道模型窗口时不报得比窗口还高；窗口未知时如实显示用户显式设置的值。
+/** 压缩线 = min(设置的自动压缩窗口, 已证实的模型窗口)；未知窗口不套用 200k。 */
 /** 第三方型号没设压缩线时网关给的默认线（11-07 群友：deepseek-flash 涨到 1M 也不压缩）。
  *  网关原先对第三方带着 CLAUDE_CODE_DISABLE_UNKNOWN_MODEL_WINDOW_ENFORCEMENT（已去掉，见 claudeEnv），claude 这时不按阈值压，
  *  只等接口报「prompt is too long」；DeepSeek 报的是「maximum context length」，claude 认不出，于是一路涨到撞窗口，
@@ -479,9 +488,9 @@ export function defaultCompactLine(win, p) {
   const n = Math.floor(Math.min(win * 0.8, win - 40000, 1000000) / 1000) * 1000;
   return n >= 100000 ? n : null;
 }
+// 压缩线只知道用户设置和真实模型窗口；窗口未知时保留用户设置，不能伪造 200k 再参与计算。
 export function compactLineOf(set, win, p) {
   if (!set) return null;
-  // claudeEnv 把用户设置原样放进 CLAUDE_CODE_AUTO_COMPACT_WINDOW；窗口未知时不能在展示链另造一个 200k。
   return win > 0 ? Math.min(set, win) : set;
 }
 
@@ -513,13 +522,14 @@ export async function routeModels(req, res, u, p) {
       defaultModel: bp.defaultModel || null,
       effort: now.effortRun || null,          // 真跑时的档位（跟来的档位那家不支持时已换过）
       effortLevels: effortLevelsOf(cur, pp),
-      // 原生厂商的默认档位由 claude 按模型定，我们不知道就别瞎报
-      effortDefault: (cur.effort && cur.effort.default_level) || (pp.nativeModels ? null : "high"),
+      effortKnown: !!(cur.effort && Array.isArray(cur.effort.supported_levels)),
+      // 官方没给默认档就回 null；Claude Code／服务端自己决定，不猜 high。
+      effortDefault: (cur.effort && cur.effort.default_level) || null,
       // 真实窗口 —— 前端用量条和门限都按它算，不写死
       contextWindow: Number(cur.context_window) || 0,
       maxOutputTokens: Number(cur.max_output_tokens) || 0,
       autoCompactWindow: effectiveAutoCompact(),
-      // 真正生效的压缩线：知道模型窗口时按窗口收口；窗口未知时如实回报用户显式设置（claudeEnv 也是原样下发）。
+      // 真正生效的压缩线：已知窗口时不超过窗口；未知窗口保留用户设置，界面另显“窗口未知”。
       // 界面别把 528k 当成压缩线报（#67）。设置页的输入框仍显示 autoCompactWindow
       compactLine: compactLineOf(effectiveAutoCompact(), Number(cur.context_window) || 0, pp) ?? defaultCompactLine(Number(cur.context_window) || 0, pp),
       // 没设、由网关给了默认线（第三方型号）：设置页的滑块按它画，别再说「交给 claude」

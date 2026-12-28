@@ -52,22 +52,294 @@ export const BUILTIN_PROVIDER = {
 // 名字规矩：界面不是中文时显示 labelEn，所以厂商、线路都给英文名；模型显示名一律英文。
 // claude 直连这些端点（ANTHROPIC_BASE_URL + 密钥变量），不需要协议转换。
 // 配置文件只存用户自己的东西（密钥、选的线路、改过的默认模型）；目录本身随版本更新。
-// MiniMax 的清单接口只回 id / display_name（官方文档 api-reference/models/anthropic/list-models），
-// claude 不认识这些型号：窗口不给就一律按 200k 压。窗口取官方模型页（"支持 1M 上下文"）和 models.dev 公共目录（2026-12-10 核对）。
-// 思考档位只写官方文档写明的：M4 五档、API 默认 max（m-plan/claude-code.md「如何调整思考深度」）；
-// M3.1 Flash 文档里只出现过 low / medium / high / max（m-plan/model-pairing-guide.md），xhigh 没写就不给。
-// M2.x 官方模型页已标"下线"，接口还在返回，照列。
+// 能力目录只写当前线路的证据。levels=[] 是官方明确不支持调节；省略 effort 是未知，二者都不能回退成通用五档。
+const E_ALL = ["low", "medium", "high", "xhigh", "max"];
+const E_LHM = ["low", "high", "max"];
+const E_LMH = ["low", "medium", "high"];
+const E_LMH_MAX = ["low", "medium", "high", "max"];
+const E_LMH_X = ["low", "medium", "high", "xhigh"];
+const E_LH = ["low", "high"];
+const E_LHX = ["low", "high", "xhigh"];
+const E_NONE = [];
+const catalogModel = (id, name, context_window = 0, max_output_tokens = 0, levels = null, default_level = null) => ({
+  id, name, context_window, max_output_tokens,
+  ...(levels ? { effort: { supported_levels: [...levels], default_level } } : {}),
+});
+const pickModels = (all, ids) => ids.map((id) => all.find((m) => m.id === id)).filter(Boolean);
+
+const DEEPSEEK_MODELS = [
+  catalogModel("deepseek-flash", "DeepSeek V4.1 Flash", 1048576, 393216, E_LHM, "high"),
+  catalogModel("deepseek-v4-pro", "DeepSeek V4 Pro", 1048576, 393216, E_LHM, "high"),
+];
+const GLM_MODELS = [
+  catalogModel("glm-5.3", "GLM-5.3", 1000000, 131072, E_LHM, "max"),
+  catalogModel("glm-5.3-flash", "GLM-5.3 Flash", 1000000, 131072, E_LHM, "max"),
+  catalogModel("glm-5.3-flashx", "GLM-5.3 FlashX", 1000000, 131072, E_LHM, "max"),
+  catalogModel("glm-5.3-flashx-legal", "GLM-5.3 FlashX Legal", 1000000, 131072),
+  catalogModel("glm-5.2", "GLM-5.2", 1000000, 131072, E_ALL, "max"),
+  catalogModel("glm-5.1", "GLM-5.1", 202752, 131072, E_NONE),
+  catalogModel("glm-5", "GLM-5", 202752, 131072, E_NONE),
+  catalogModel("glm-5-turbo", "GLM-5 Turbo", 202752, 131072, E_NONE),
+  catalogModel("glm-4.7", "GLM-4.7", 202752, 131072, E_NONE),
+  catalogModel("glm-4.7-flashx", "GLM-4.7 FlashX", 202752, 131072, E_NONE),
+  catalogModel("glm-4.7-flash", "GLM-4.7 Flash", 202752, 131072, E_NONE),
+  catalogModel("glm-4.6", "GLM-4.6", 202752, 131072, E_NONE),
+  catalogModel("glm-4.5-air", "GLM-4.5 Air", 131072, 98304, E_NONE),
+  catalogModel("glm-4.5-airx", "GLM-4.5 AirX", 0, 0, E_NONE),
+  catalogModel("glm-4.5-flash", "GLM-4.5 Flash", 131072, 98304, E_NONE),
+  catalogModel("glm-4-long", "GLM-4 Long", 0, 0, E_NONE),
+  catalogModel("glm-4-flashx-250414", "GLM-4 FlashX 250414", 0, 0, E_NONE),
+  // 官方参数表 32768、模型概览 16K 冲突：不把一个争议值冒充确定上限。
+  catalogModel("glm-4-flash-250414", "GLM-4 Flash 250414 (official output docs conflict)", 0, 0, E_NONE),
+];
+const GLM_PLAN_MODELS = pickModels(GLM_MODELS, ["glm-5.2", "glm-4.7"]);
+
+const QWEN_MODELS = [
+  catalogModel("qwen4-max", "Qwen4 Max (output depends on thinking)", 1000000, 262144, E_LHX, "high"),
+  catalogModel("qwen3.8-max", "Qwen3.8 Max", 1000000, 131072),
+  catalogModel("qwen3.8-flash", "Qwen3.8 Flash", 1000000, 131072),
+  catalogModel("qwen3.7-max", "Qwen3.7 Max", 1000000, 131072),
+  catalogModel("qwen3.7-plus", "Qwen3.7 Plus", 1000000, 131072),
+  catalogModel("qwen3.6-plus", "Qwen3.6 Plus", 1000000, 65536),
+  catalogModel("qwen3.5-plus", "Qwen3.5 Plus", 1000000, 65536),
+  catalogModel("qwen-plus", "Qwen Plus", 1000000, 32768),
+  catalogModel("qwen-plus-latest", "Qwen Plus Latest", 1000000, 32768),
+  catalogModel("qwen3.7-flash", "Qwen3.7 Flash (official output docs conflict)", 1000000, 0),
+  catalogModel("qwen3.6-flash", "Qwen3.6 Flash", 1000000, 65536),
+  catalogModel("qwen3.5-flash", "Qwen3.5 Flash", 1000000, 65536),
+  catalogModel("qwen-flash", "Qwen Flash", 1000000, 32768),
+  catalogModel("qwen3-coder-flash", "Qwen3 Coder Flash", 1000000, 65536),
+  catalogModel("qwen3-vl-plus", "Qwen3 VL Plus", 262144, 32768),
+  catalogModel("qwen3.8-2.4t-a95b", "Qwen3.8 2.4T A95B", 1000000, 131072),
+  catalogModel("qwen3.8-27b", "Qwen3.8 27B", 1000000, 131072),
+  catalogModel("qwen3.6-27b", "Qwen3.6 27B", 262144, 65536),
+  catalogModel("qwen3.5-397b-a17b", "Qwen3.5 397B A17B (detail-page limits)", 262144, 65536),
+  catalogModel("qwen3.5-122b-a10b", "Qwen3.5 122B A10B (detail-page limits)", 262144, 65536),
+  catalogModel("qwen3.5-27b", "Qwen3.5 27B (detail-page limits)", 262144, 65536),
+  catalogModel("qwen3.5-35b-a3b", "Qwen3.5 35B A3B (detail-page limits)", 262144, 65536),
+  catalogModel("qwen3.8-max-0902", "Qwen3.8 Max 0902", 1000000, 131072),
+  catalogModel("qwen3.7-max-2026-05-20", "Qwen3.7 Max 2026-05-20", 1000000, 131072),
+  catalogModel("qwen3.7-max-2026-06-08", "Qwen3.7 Max 2026-06-08", 1000000, 131072),
+  catalogModel("qwen3.7-plus-2026-05-26", "Qwen3.7 Plus 2026-05-26", 1000000, 131072),
+  catalogModel("qwen3.6-plus-2026-04-02", "Qwen3.6 Plus 2026-04-02", 1000000, 65536),
+  catalogModel("qwen3.5-plus-2026-04-20", "Qwen3.5 Plus 2026-04-20", 1000000, 65536),
+  catalogModel("qwen3.5-plus-2026-02-15", "Qwen3.5 Plus 2026-02-15", 1000000, 65536),
+  catalogModel("qwen3.7-flash-2026-07-15", "Qwen3.7 Flash 2026-07-15 (official output docs conflict)", 1000000, 0),
+  catalogModel("qwen3.6-flash-2026-04-16", "Qwen3.6 Flash 2026-04-16", 1000000, 65536),
+  catalogModel("qwen3.5-flash-2026-02-23", "Qwen3.5 Flash 2026-02-23", 1000000, 65536),
+  catalogModel("qwen-flash-2025-07-28", "Qwen Flash 2025-07-28", 1000000, 32768),
+  catalogModel("qwen4-max-preview", "Qwen4 Max Preview (retired; routed to Qwen4 Max)", 1000000, 262144, E_LHX, "high"),
+];
+const QWEN_CODING_MODELS = [
+  ...pickModels(QWEN_MODELS, ["qwen3.7-plus", "qwen3.6-plus"]),
+  catalogModel("kimi-k2.5", "Kimi K2.5 (Alibaba Coding Plan)", 0, 0),
+  catalogModel("glm-5", "GLM-5 (Alibaba Coding Plan)", 0, 0),
+  catalogModel("MiniMax-M2.5", "MiniMax M2.5 (Alibaba Coding Plan)", 0, 0),
+  ...pickModels(QWEN_MODELS, ["qwen3.5-plus"]),
+];
+const QWEN_TOKEN_MODELS = [
+  catalogModel("auto", "Auto (dynamic Token Plan router)", 0, 0),
+  ...pickModels(QWEN_MODELS, ["qwen4-max", "qwen3.8-max", "qwen3.8-flash", "qwen3.7-max", "qwen3.7-plus", "qwen3.6-flash"]),
+  catalogModel("deepseek-v4.1-flash", "DeepSeek V4.1 Flash (Token Plan)", 0, 0),
+  catalogModel("deepseek-v4.1-flash-1017", "DeepSeek V4.1 Flash 1017 (Token Plan)", 0, 0),
+  catalogModel("deepseek-v4-pro", "DeepSeek V4 Pro (Token Plan)", 0, 0),
+  catalogModel("deepseek-v4-pro-0813", "DeepSeek V4 Pro 0813 (Token Plan)", 0, 0),
+  catalogModel("deepseek-v4-flash-0731", "DeepSeek V4 Flash 0731 (Token Plan)", 0, 0),
+  catalogModel("glm-5.4", "GLM-5.4 (Token Plan)", 0, 0),
+  catalogModel("glm-5.3", "GLM-5.3 (Token Plan)", 0, 0),
+  catalogModel("glm-5.2", "GLM-5.2 (Token Plan)", 0, 0),
+  ...pickModels(QWEN_MODELS, ["qwen4-max-preview"]),
+];
+
+const KIMI_MODELS = [
+  catalogModel("kimi-k3.1-pro", "Kimi K3.1 Pro", 1048576, 1048576, E_LHM, "max"),
+  catalogModel("kimi-k3.1-pro-highspeed", "Kimi K3.1 Pro Highspeed", 1048576, 1048576, E_LHM, "max"),
+  catalogModel("kimi-k3", "Kimi K3", 1048576, 1048576, E_LHM, "max"),
+];
+const KIMI_PLAN_MODELS = [
+  catalogModel("kimi-for-coding", "Kimi for Coding · K2.8 Preview", 1048576, 32768, E_LHM, "max"),
+  catalogModel("kimi-for-coding-highspeed", "Kimi for Coding · K2.7 Code Highspeed", 262144, 32768, E_NONE),
+  catalogModel("k3", "Kimi K3 (retires 2026-12-18; context is plan-dependent)", 1048576, 1048576, E_LHM, "high"),
+  catalogModel("k3-256k", "Kimi K3 256K (retires 2026-12-18)", 262144, 262144, E_LHM, "high"),
+  catalogModel("k3.1-pro", "Kimi K3.1 Pro (context is plan-dependent)", 1048576, 1048576, E_LHM, "high"),
+  catalogModel("k3.1-pro-highspeed", "Kimi K3.1 Pro Highspeed (2x usage cost)", 1048576, 1048576, E_LHM, "high"),
+];
 const MINIMAX_MODELS = [
-  { id: "MiniMax-M4", name: "MiniMax M4", context_window: 1000000, effort: { supported_levels: ["low", "medium", "high", "xhigh", "max"], default_level: "max" } },
-  { id: "MiniMax-M3.1-Flash", name: "MiniMax M3.1 Flash", context_window: 1000000, effort: { supported_levels: ["low", "medium", "high", "max"] } },
-  { id: "MiniMax-M3", name: "MiniMax M3", context_window: 1000000 },
-  { id: "MiniMax-M2.7", name: "MiniMax M2.7", context_window: 204800 },
-  { id: "MiniMax-M2.7-highspeed", name: "MiniMax M2.7 Highspeed", context_window: 204800 },
-  { id: "MiniMax-M2.5", name: "MiniMax M2.5", context_window: 204800 },
-  { id: "MiniMax-M2.5-highspeed", name: "MiniMax M2.5 Highspeed", context_window: 204800 },
-  { id: "MiniMax-M2.1", name: "MiniMax M2.1", context_window: 204800 },
-  { id: "MiniMax-M2.1-highspeed", name: "MiniMax M2.1 Highspeed", context_window: 204800 },
-  { id: "MiniMax-M2", name: "MiniMax M2", context_window: 204800 },
+  catalogModel("MiniMax-M4", "MiniMax M4", 1000000, 0, E_ALL, "max"),
+  catalogModel("MiniMax-M3.1-Flash", "MiniMax M3.1 Flash", 1000000, 0, E_ALL, "max"),
+  catalogModel("MiniMax-M3", "MiniMax M3 (legacy)", 1000000, 0, E_NONE),
+];
+const ARK_MODELS = [
+  catalogModel("ark-code-latest", "Ark Code Latest (console-selected; dynamic capabilities)", 0, 0),
+  catalogModel("doubao-seed-evolving", "Doubao Seed Evolving", 1048576, 262144, E_ALL, "high"),
+  catalogModel("doubao-seed-2.1-pro", "Doubao Seed 2.1 Pro", 1048576, 262144, E_ALL, "high"),
+  catalogModel("kimi-k3.1-pro", "Kimi K3.1 Pro", 1048576, 1048576, E_ALL, "max"),
+  catalogModel("deepseek-v4-pro", "DeepSeek V4 Pro", 1048576, 393216, E_ALL, "high"),
+  catalogModel("deepseek-v4.1-flash", "DeepSeek V4.1 Flash", 1048576, 393216, E_ALL, "high"),
+  catalogModel("deepseek-v4.1-flash-economy", "DeepSeek V4.1 Flash Economy", 1048576, 393216, E_ALL, "high"),
+  catalogModel("doubao-seed-2.1-lite", "Doubao Seed 2.1 Lite", 1048576, 262144, E_ALL, "high"),
+  catalogModel("deepseek-v4-flash", "DeepSeek V4 Flash", 1048576, 393216, E_ALL, "high"),
+  catalogModel("glm-5.3", "GLM 5.3", 1000000, 131072),
+  catalogModel("glm-5.3-flash", "GLM 5.3 Flash", 1048576, 131072, E_ALL, "max"),
+  catalogModel("kimi-k2.8-preview", "Kimi K2.8 Preview", 1048576, 131072),
+  catalogModel("doubao-seed-2.0-mini", "Doubao Seed 2.0 Mini", 262144, 131072, E_ALL, "medium"),
+];
+const MIMO_MODELS = [
+  catalogModel("mimo-v2.6-pro", "MiMo V2.6 Pro", 1048576, 131072),
+  catalogModel("mimo-v2.6-flash", "MiMo V2.6 Flash", 1048576, 131072),
+  catalogModel("mimo-v2.6-pro-ultraspeed", "MiMo V2.6 Pro UltraSpeed (PAYG custom service; Plan Pro/Max)", 1048576, 131072),
+];
+const STEP_MODELS = [
+  catalogModel("step-5", "Step 5", 1000000, 65536, E_ALL),
+  catalogModel("step-5-preview", "Step 5 Preview", 1000000, 65536, E_LMH),
+  catalogModel("step-3.7-flash", "Step 3.7 Flash", 256000, 256000, E_LMH, "medium"),
+  catalogModel("step-3.5-flash-2603", "Step 3.5 Flash 2603", 256000, 256000, E_LH),
+  catalogModel("step-3.5-flash", "Step 3.5 Flash", 256000, 256000),
+  catalogModel("step-router-v1", "Step Router V1 (Step Plan only; dynamic capabilities)", 0, 0),
+  catalogModel("step-1o-turbo-vision", "Step-1o Turbo Vision", 32768, 32768),
+];
+const STEP_PAYG_MODELS = pickModels(STEP_MODELS, ["step-5", "step-5-preview", "step-3.7-flash", "step-3.5-flash-2603", "step-3.5-flash", "step-1o-turbo-vision"]);
+const STEP_PLAN_MODELS = pickModels(STEP_MODELS, ["step-5", "step-5-preview", "step-3.7-flash", "step-3.5-flash-2603", "step-3.5-flash", "step-router-v1"]);
+
+const QIANFAN_MODELS = [
+  catalogModel("qianfan-code-latest", "Qianfan Code Latest (Token Plan console-selected; dynamic capabilities)", 0, 0),
+  catalogModel("ernie-5.5-flash-preview", "ERNIE 5.5 Flash Preview", 1048576, 1048576),
+  catalogModel("deepseek-v4.1-flash", "DeepSeek V4.1 Flash (official output docs conflict)", 1048576, 0),
+  catalogModel("deepseek-v4.1-flash-1017", "DeepSeek V4.1 Flash 1017 (official output docs conflict)", 1048576, 0),
+  catalogModel("deepseek-v4-pro", "DeepSeek V4 Pro (official output docs conflict)", 1048576, 0),
+  catalogModel("deepseek-v4-pro-0813", "DeepSeek V4 Pro 0813 (official output docs conflict)", 1048576, 0),
+  catalogModel("glm-5.3", "GLM 5.3", 1048576, 131072),
+  catalogModel("glm-5.3-flash", "GLM 5.3 Flash", 1048576, 131072),
+  catalogModel("kimi-k2.6", "Kimi K2.6 (retiring)", 262144, 262144),
+  catalogModel("deepseek-v4-flash-0731", "DeepSeek V4 Flash 0731 (historical fallback)", 0, 0),
+  catalogModel("deepseek-v4-flash", "DeepSeek V4 Flash (historical fallback)", 0, 0),
+  catalogModel("glm-5.2", "GLM 5.2 (historical fallback)", 0, 0),
+  catalogModel("glm-5.1", "GLM 5.1 (historical fallback)", 0, 0),
+  catalogModel("qwen3.5-397b-a17b", "Qwen3.5 397B A17B", 262144, 65536),
+  catalogModel("qwen3.5-122b-a10b", "Qwen3.5 122B A10B", 262144, 65536),
+  catalogModel("qwen3.5-35b-a3b", "Qwen3.5 35B A3B", 262144, 65536),
+  catalogModel("qwen3.5-27b", "Qwen3.5 27B", 262144, 65536),
+  catalogModel("ernie-light-dt-1.0", "ERNIE Light DT 1.0", 1048576, 131072),
+  catalogModel("ernie-5.1", "ERNIE 5.1", 131072, 65536),
+  catalogModel("glm-5", "GLM 5 (historical fallback)", 0, 0),
+  catalogModel("deepseek-v3.2", "DeepSeek V3.2", 0, 32768),
+  catalogModel("deepseek-v3.1-250821", "DeepSeek V3.1 250821", 0, 0),
+  catalogModel("deepseek-v3", "DeepSeek V3", 0, 8192),
+  catalogModel("qwen3-coder-480b-a35b-instruct", "Qwen3 Coder 480B", 131072, 65536),
+  catalogModel("qwen3-coder-30b-a3b-instruct", "Qwen3 Coder 30B", 131072, 32768),
+  catalogModel("qwen3-next-80b-a3b-instruct", "Qwen3 Next 80B Instruct", 131072, 32768),
+  catalogModel("qwen3-235b-a22b-instruct-2507", "Qwen3 235B Instruct", 131072, 32768),
+  catalogModel("qwen3-30b-a3b-instruct-2507", "Qwen3 30B Instruct", 131072, 32768),
+  catalogModel("qwen3-30b-a3b", "Qwen3 30B A3B", 32768, 8192),
+  catalogModel("qwen3-32b", "Qwen3 32B", 32768, 8192),
+  catalogModel("qwen3-14b", "Qwen3 14B", 32768, 8192),
+  catalogModel("qwen3-8b", "Qwen3 8B", 32768, 8192),
+  catalogModel("deepseek-v3.2-think", "DeepSeek V3.2 Think", 0, 32768),
+  catalogModel("deepseek-v3.1-think-250821", "DeepSeek V3.1 Think 250821", 0, 0),
+  catalogModel("deepseek-r1-250528", "DeepSeek R1 250528", 0, 0),
+  catalogModel("deepseek-r1-distill-qwen-32b", "DeepSeek R1 Distill 32B", 0, 8192),
+  catalogModel("deepseek-r1-distill-qwen-14b", "DeepSeek R1 Distill 14B", 0, 8192),
+  catalogModel("qwen3-next-80b-a3b-thinking", "Qwen3 Next 80B Thinking", 131072, 32768),
+  catalogModel("qwen3-235b-a22b-thinking-2507", "Qwen3 235B Thinking", 131072, 32768),
+  catalogModel("qwen3-30b-a3b-thinking-2507", "Qwen3 30B Thinking", 131072, 32768),
+  catalogModel("qwen3-vl-32b-instruct", "Qwen3-VL 32B Instruct", 131072, 32768),
+  catalogModel("qwen3-vl-8b-instruct", "Qwen3-VL 8B Instruct", 131072, 32768),
+  catalogModel("qwen3-vl-30b-a3b-instruct", "Qwen3-VL 30B Instruct", 131072, 32768),
+  catalogModel("qwen3-vl-235b-a22b-instruct", "Qwen3-VL 235B Instruct", 131072, 32768),
+  catalogModel("qwen3-vl-32b-thinking", "Qwen3-VL 32B Thinking", 131072, 32768),
+  catalogModel("qwen3-vl-8b-thinking", "Qwen3-VL 8B Thinking", 131072, 32768),
+  catalogModel("qwen3-vl-30b-a3b-thinking", "Qwen3-VL 30B Thinking", 131072, 32768),
+  catalogModel("qwen3-vl-235b-a22b-thinking", "Qwen3-VL 235B Thinking", 131072, 32768),
+];
+const QIANFAN_PLAN_MODELS = pickModels(QIANFAN_MODELS, ["qianfan-code-latest", "ernie-5.5-flash-preview", "deepseek-v4.1-flash-1017", "deepseek-v4-pro-0813", "glm-5.3", "glm-5.3-flash", "ernie-light-dt-1.0"]);
+
+const HUNYUAN_MODELS = [
+  catalogModel("hy4-flash", "Hy4 Flash", 1048576, 65536),
+  catalogModel("hy4", "Hy4", 1048576, 65536, ["high"], "high"),
+  catalogModel("hy3", "Hy3", 256000, 128000, E_LH, "high"),
+  catalogModel("deepseek-v4.1-flash", "DeepSeek V4.1 Flash (TokenHub)", 1000000, 384000),
+  catalogModel("deepseek-v4-pro", "DeepSeek V4 Pro (TokenHub)", 1000000, 384000, E_LHM, "high"),
+  catalogModel("glm-5.4", "GLM 5.4 (TokenHub)", 1000000, 131072),
+  catalogModel("glm-5.3", "GLM 5.3 (TokenHub)", 1000000, 131072, E_LHM, "max"),
+  catalogModel("kimi-k3.1-pro", "Kimi K3.1 Pro (TokenHub)", 1048576, 1048576),
+  catalogModel("minimax-m4", "MiniMax M4 (TokenHub)", 1000000, 262144),
+  catalogModel("minimax-m3.1-flash", "MiniMax M3.1 Flash (TokenHub)", 1000000, 524288),
+  catalogModel("step-5", "Step 5 (TokenHub)", 1000000, 65536),
+  catalogModel("step-5-preview", "Step 5 Preview (TokenHub)", 1000000, 65536),
+  catalogModel("mimo-v2.6-pro", "MiMo V2.6 Pro (TokenHub)", 1048576, 131072),
+  catalogModel("mimo-v2.6-flash", "MiMo V2.6 Flash (TokenHub)", 1048576, 131072),
+  catalogModel("deepseek/deepseek-flash", "DeepSeek Flash (TokenHub direct)", 1000000, 384000),
+  catalogModel("deepseek/deepseek-v4-flash-0731", "DeepSeek V4 Flash 0731 (TokenHub direct)", 1000000, 384000),
+  catalogModel("deepseek/deepseek-v4-flash", "DeepSeek V4 Flash (TokenHub direct)", 1000000, 384000),
+  catalogModel("deepseek/deepseek-v4-pro-0813", "DeepSeek V4 Pro 0813 (TokenHub direct)", 1000000, 384000),
+  catalogModel("deepseek/deepseek-v4-pro", "DeepSeek V4 Pro (TokenHub direct)", 1000000, 384000),
+  catalogModel("deepseek/deepseek-v4-flash-vision-exp", "DeepSeek V4 Flash Vision Exp (exact context unknown)", 0, 384000),
+  catalogModel("deepseek-v4.1-flash-1017", "DeepSeek V4.1 Flash 1017 (TokenHub)", 1000000, 384000),
+  catalogModel("deepseek-v4-pro-0813", "DeepSeek V4 Pro 0813 (TokenHub)", 1000000, 384000),
+  catalogModel("deepseek-v4-flash-202605", "DeepSeek V4 Flash 202605 (exact limits unknown)", 0, 0),
+  catalogModel("deepseek-v4-pro-202606", "DeepSeek V4 Pro 202606 (exact limits unknown)", 0, 0),
+  catalogModel("glm-5.3-flash", "GLM 5.3 Flash (TokenHub)", 1000000, 131072, E_LHM, "max"),
+  catalogModel("glm-5.3-flashx", "GLM 5.3 FlashX (TokenHub)", 1000000, 131072, E_LHM, "max"),
+  catalogModel("glm-5.2", "GLM 5.2 (TokenHub)", 1000000, 131072, E_ALL, "max"),
+  catalogModel("kimi-k3.1-pro-highspeed", "Kimi K3.1 Pro HighSpeed (TokenHub)", 1048576, 1048576),
+  catalogModel("kimi-k3", "Kimi K3 (TokenHub)", 1048576, 1048576, E_LHM, "max"),
+  catalogModel("kimi-k2.8-preview", "Kimi K2.8 Preview (TokenHub)", 1048576, 1048576),
+  catalogModel("kimi-k2.7-code-highspeed", "Kimi K2.7 Code HighSpeed (TokenHub)", 262144, 262144),
+  catalogModel("minimax-m3", "MiniMax M3 (TokenHub; official output not published)", 1048576, 0),
+  catalogModel("kimi-k2.7-code", "Kimi K2.7 Code (Token Plan retires 2027-01-07)", 262144, 262144),
+  catalogModel("kimi-k2.6", "Kimi K2.6 (TokenHub)", 262144, 262144),
+  catalogModel("mimo-v2.5-pro", "MiMo V2.5 Pro (TokenHub)", 1048576, 131072),
+  catalogModel("hunyuan-role-latest", "Hunyuan Role Latest (exact limits unknown)", 0, 0),
+  catalogModel("hy-role", "Hy-Role (exact limits unknown)", 0, 0),
+];
+const HUNYUAN_PLAN_MODELS = [
+  catalogModel("tc-code-latest", "Auto (Token Plan console-selected; dynamic capabilities)", 0, 0),
+  ...pickModels(HUNYUAN_MODELS, ["deepseek-v4.1-flash-1017", "deepseek-v4-pro-0813", "hy4-flash", "hy4", "minimax-m3.1-flash", "minimax-m3", "glm-5.4", "glm-5.3", "glm-5.3-flash", "kimi-k3.1-pro", "kimi-k2.7-code", "kimi-k3", "mimo-v2.6-flash", "glm-5.2", "minimax-m4", "step-5", "hy3"]),
+];
+
+const LONGCAT_MODELS = [
+  catalogModel("LongCat-2.5", "LongCat 2.5", 1048576, 262144),
+  catalogModel("LongCat-2.5-Preview", "LongCat 2.5 Preview (current limits unknown)", 0, 0),
+  catalogModel("LongCat-2.0", "LongCat 2.0 (catalog-assisted limits)", 1048576, 131072),
+];
+const XAI_MODELS = [
+  catalogModel("grok-4.7", "Grok 4.7 (no official text-output cap)", 500000, 0, E_LMH_X, "high"),
+  catalogModel("grok-4.6", "Grok 4.6 (no official text-output cap)", 500000, 0, E_LMH_X, "high"),
+  catalogModel("grok-4.5", "Grok 4.5", 500000, 500000, E_LMH_X, "high"),
+  catalogModel("grok-4.3", "Grok 4.3", 1000000, 30000, E_LMH_X, "low"),
+  catalogModel("grok-4.20-0309-reasoning", "Grok 4.20 Reasoning", 1000000, 30000),
+  catalogModel("grok-4.20-0309-non-reasoning", "Grok 4.20 Non-reasoning", 1000000, 30000),
+  catalogModel("grok-4.20-multi-agent-0309", "Grok 4.20 Multi-Agent (beta)", 1000000, 30000),
+];
+const META_MODELS = [
+  catalogModel("muse-wonder-1.0", "Muse Wonder 1.0 (preview)", 1048576, 131072, E_ALL, "max"),
+  catalogModel("muse-spark-1.3", "Muse Spark 1.3", 1048576, 131072, E_ALL, "high"),
+  catalogModel("muse-ember-1.1", "Muse Ember 1.1", 1048576, 524288, E_ALL, "max"),
+  catalogModel("muse-ember-1.0", "Muse Ember 1.0", 1048576, 524288, E_ALL, "max"),
+  catalogModel("muse-spark-1.2", "Muse Spark 1.2", 1048576, 131072),
+  catalogModel("muse-spark-1.1", "Muse Spark 1.1", 1048576, 131072),
+];
+
+const HUAWEI_MODELS = [
+  catalogModel("openpangu-2.1-pro", "openPangu 2.1 Pro (nominal 512K/128K; exact limits unknown)", 0, 0),
+  catalogModel("openpangu-2.0-pro", "openPangu 2.0 Pro", 524288, 131072),
+  catalogModel("openpangu-2.0-flash", "openPangu 2.0 Flash", 524288, 131072),
+  catalogModel("glm-5.4", "GLM-5.4 (nominal 1M/128K; exact limits unknown)", 0, 0),
+  catalogModel("glm-5.3", "GLM-5.3", 1000000, 131072),
+  catalogModel("glm-5.2-arkts-spark", "GLM-5.2 ArkTS Spark (nominal 198K/128K; exact limits unknown)", 0, 0),
+  catalogModel("glm-5.2", "GLM-5.2", 1000000, 131072),
+  catalogModel("deepseek-v4.1-flash-1017", "DeepSeek V4.1 Flash 1017", 1000000, 384000),
+];
+const HUAWEI_PLAN_MODELS = pickModels(HUAWEI_MODELS, ["glm-5.3", "deepseek-v4.1-flash-1017"]);
+const JD_MODELS = [
+  catalogModel("GLM-5.2", "GLM-5.2 (JoyMaaS; host limits unknown)", 0, 0),
+  catalogModel("GLM-5.3", "GLM-5.3 (JoyMaaS; host limits unknown)", 0, 0),
+  catalogModel("kimi-k3", "Kimi K3 (JoyMaaS; host limits unknown)", 0, 0),
+];
+const SENSENOVA_MODELS = [
+  catalogModel("sensenova-6.8-flash", "SenseNova 6.8 Flash (Messages effort docs conflict)", 0, 0),
+  catalogModel("sensenova-6.8-flash-lite", "SenseNova 6.8 Flash Lite", 262144, 65536, E_LMH, "high"),
+  catalogModel("deepseek-flash", "DeepSeek V4.1 Flash (SenseNova)", 1048576, 393216, E_LHM, "high"),
 ];
 const PRESETS = {
   anthropic: {
@@ -89,375 +361,226 @@ const PRESETS = {
     baseUrl: "https://api.deepseek.com/anthropic", modelsUrl: "https://api.deepseek.com/models",
     defaultModel: "deepseek-flash", fastModel: "deepseek-flash",
     keyUrl: "https://platform.deepseek.com/api_keys",
-    fallbackModels: [
-      { id: "deepseek-flash", name: "DeepSeek V4.1 Flash", context_window: 1048576 },
-      { id: "deepseek-v4-pro", name: "DeepSeek V4 Pro", context_window: 1048576 },
-    ],
+    catalog: "deepseek",
+    fallbackModels: DEEPSEEK_MODELS,
   },
   glm: {
     label: "智谱 GLM", labelEn: "Zhipu GLM", group: "third", authStyle: "bearer", modelsAuth: "bearer",
     defaultModel: "glm-5.2", fastModel: "glm-4.7",
     extraEnv: { API_TIMEOUT_MS: "3000000" },
     endpoints: [
-      { id: "cn", label: "国内 · open.bigmodel.cn", labelEn: "China · open.bigmodel.cn", baseUrl: "https://open.bigmodel.cn/api/anthropic",
-        modelsUrl: "https://open.bigmodel.cn/api/paas/v4/models", keyUrl: "https://bigmodel.cn/usercenter/proj-mgmt/apikeys" },
-      { id: "intl", label: "国际 · z.ai", labelEn: "International · z.ai", baseUrl: "https://api.z.ai/api/anthropic",
-        modelsUrl: "https://api.z.ai/api/paas/v4/models", keyUrl: "https://z.ai/manage-apikey/apikey-list" },
+      { id: "cn", keyScope: "cn-payg", billingMode: "payg", catalog: "zai", label: "国内 · 按量／标准 API", labelEn: "China · Pay as you go", baseUrl: "https://open.bigmodel.cn/api/anthropic",
+        modelsUrl: "https://open.bigmodel.cn/api/paas/v4/models", keyUrl: "https://bigmodel.cn/usercenter/proj-mgmt/apikeys", defaultModel: "glm-5.2", fastModel: "glm-4.7", fallbackModels: GLM_MODELS },
+      { id: "cn-plan", keyScope: "cn-plan", billingMode: "subscription", billingKind: "glm", catalog: "zai-coding-plan", label: "国内 · Coding Plan", labelEn: "China · Coding Plan", baseUrl: "https://open.bigmodel.cn/api/anthropic",
+        modelsUrl: "", keyUrl: "https://docs.bigmodel.cn/cn/guide/develop/claude", defaultModel: "glm-5.2", fastModel: "glm-4.7", fallbackModels: GLM_PLAN_MODELS },
+      { id: "intl", keyScope: "intl", billingMode: "payg", catalog: "zai", label: "国际 · z.ai", labelEn: "International · z.ai", baseUrl: "https://api.z.ai/api/anthropic",
+        modelsUrl: "https://api.z.ai/api/paas/v4/models", keyUrl: "https://z.ai/manage-apikey/apikey-list", defaultModel: "glm-5.2", fastModel: "glm-4.7", fallbackModels: GLM_MODELS },
     ],
-    hint: "GLM Coding Plan 目前只能用 OpenAI 协议调 5.3 系列；这里走 Anthropic 接口，Coding Plan 请选 GLM-5.2，按量计费的 Key 可以用 5.3。",
-    hintEn: "GLM Coding Plan can currently use the 5.3 series only over the OpenAI protocol; on this Anthropic endpoint pick GLM-5.2. Pay-as-you-go keys can use 5.3.",
-    fallbackModels: [
-      { id: "glm-5.3", name: "GLM-5.3", context_window: 1000000 },
-      { id: "glm-5.3-flash", name: "GLM-5.3 Flash", context_window: 1000000 },
-      { id: "glm-5.3-flashx", name: "GLM-5.3 FlashX", context_window: 1000000 },
-      { id: "glm-5.3-flashx-legal", name: "GLM-5.3 FlashX Legal", context_window: 1000000 },
-      { id: "glm-5.2", name: "GLM-5.2", context_window: 1000000 },
-      { id: "glm-5.1", name: "GLM-5.1", context_window: 200000 },
-      { id: "glm-5", name: "GLM-5", context_window: 200000 },
-      { id: "glm-5-turbo", name: "GLM-5 Turbo", context_window: 200000 },
-      { id: "glm-4.7", name: "GLM-4.7", context_window: 200000 },
-      { id: "glm-4.7-flashx", name: "GLM-4.7 FlashX", context_window: 200000 },
-      { id: "glm-4.7-flash", name: "GLM-4.7 Flash", context_window: 200000 },
-      { id: "glm-4.6", name: "GLM-4.6", context_window: 200000 },
-      { id: "glm-4.5-air", name: "GLM-4.5 Air", context_window: 128000 },
-      { id: "glm-4.5-airx", name: "GLM-4.5 AirX", context_window: 128000 },
-      { id: "glm-4.5-flash", name: "GLM-4.5 Flash", context_window: 128000 },
-      { id: "glm-4-long", name: "GLM-4 Long", context_window: 1000000 },
-      { id: "glm-4-flashx-250414", name: "GLM-4 FlashX 250414", context_window: 128000 },
-      { id: "glm-4-flash-250414", name: "GLM-4 Flash 250414", context_window: 128000 },
-    ],
+    hint: "国内标准 API、个人 Coding Plan、团队 Coding Plan 的新建 Key 互不通用；同 URL 也要选对线路和对应 Key。Plan 的 Anthropic 清单只放官方 Claude Code 指南明确使用的 GLM-5.2／4.7。国际按量与 Plan 的 Key 隔离未核实，暂保留一个国际 Key 作用域。",
+    hintEn: "New standard, personal-plan and team-plan keys in China are separate even though the URL is shared. The China Plan fallback follows the official Claude Code guide. International pay-as-you-go/plan key separation is not yet documented, so one international key scope remains.",
+    fallbackModels: GLM_MODELS,
   },
   qwen: {
     label: "通义千问 Qwen", labelEn: "Alibaba Qwen", group: "third", authStyle: "bearer", modelsAuth: "bearer",
     keyUrl: "https://bailian.console.aliyun.com/?tab=model#/api-key",
+    defaultModel: "qwen4-max", fastModel: "qwen3.8-flash", catalog: "alibaba",
     endpoints: [
-      { id: "payg", label: "按量计费 · dashscope", labelEn: "Pay as you go · dashscope", baseUrl: "https://dashscope.aliyuncs.com/apps/anthropic",
-        modelsUrl: "https://dashscope.aliyuncs.com/compatible-mode/v1/models", defaultModel: "qwen3.8-max", fastModel: "qwen3.8-flash" },
-      { id: "coding", label: "Coding Plan", baseUrl: "https://coding.dashscope.aliyuncs.com/apps/anthropic",
-        defaultModel: "qwen3.7-plus", fastModel: "qwen3.7-plus" },
-      { id: "token", label: "Token Plan", baseUrl: "https://token-plan.cn-beijing.maas.aliyuncs.com/apps/anthropic",
-        defaultModel: "qwen3.8-max", fastModel: "qwen3.8-flash" },
+      { id: "payg", keyScope: "cn-payg", billingMode: "payg", label: "按量计费 · dashscope", labelEn: "Pay as you go · dashscope", baseUrl: "https://dashscope.aliyuncs.com/apps/anthropic",
+        modelsUrl: "https://dashscope.aliyuncs.com/compatible-mode/v1/models", defaultModel: "qwen4-max", fastModel: "qwen3.8-flash", fallbackModels: QWEN_MODELS },
+      { id: "coding", keyScope: "cn-coding", billingMode: "subscription", label: "Coding Plan", baseUrl: "https://coding.dashscope.aliyuncs.com/apps/anthropic",
+        defaultModel: "qwen3.7-plus", fastModel: "qwen3.7-plus", fallbackModels: QWEN_CODING_MODELS },
+      { id: "token", keyScope: "cn-token", billingMode: "subscription", label: "Token Plan", baseUrl: "https://token-plan.cn-beijing.maas.aliyuncs.com/apps/anthropic",
+        defaultModel: "qwen4-max", fastModel: "qwen3.8-flash", fallbackModels: QWEN_TOKEN_MODELS },
     ],
-    fallbackModels: [
-      { id: "qwen3.8-max", name: "Qwen3.8 Max", context_window: 1000000 },
-      { id: "qwen3.8-flash", name: "Qwen3.8 Flash", context_window: 1000000 },
-      { id: "qwen3.7-max", name: "Qwen3.7 Max", context_window: 1000000 },
-      { id: "qwen3.7-plus", name: "Qwen3.7 Plus", context_window: 1000000 },
-      { id: "qwen3.6-plus", name: "Qwen3.6 Plus", context_window: 1000000 },
-      { id: "qwen3.5-plus", name: "Qwen3.5 Plus", context_window: 1000000 },
-      { id: "qwen-plus", name: "Qwen Plus", context_window: 1000000 },
-      { id: "qwen-plus-latest", name: "Qwen Plus Latest", context_window: 1000000 },
-      { id: "qwen3.7-flash", name: "Qwen3.7 Flash", context_window: 1000000 },
-      { id: "qwen3.6-flash", name: "Qwen3.6 Flash", context_window: 1000000 },
-      { id: "qwen3.5-flash", name: "Qwen3.5 Flash", context_window: 1000000 },
-      { id: "qwen-flash", name: "Qwen Flash", context_window: 1000000 },
-      { id: "qwen3-coder-flash", name: "Qwen3 Coder Flash", context_window: 1000000 },
-      { id: "qwen3-vl-plus", name: "Qwen3 VL Plus", context_window: 262144 },
-      { id: "qwen3.8-2.4t-a95b", name: "Qwen3.8 2.4T A95B", context_window: 1000000 },
-      { id: "qwen3.8-27b", name: "Qwen3.8 27B", context_window: 1000000 },
-      { id: "qwen3.6-27b", name: "Qwen3.6 27B", context_window: 262144 },
-      { id: "qwen3.5-397b-a17b", name: "Qwen3.5 397B A17B", context_window: 262144 },
-      { id: "qwen3.5-122b-a10b", name: "Qwen3.5 122B A10B", context_window: 262144 },
-      { id: "qwen3.5-27b", name: "Qwen3.5 27B", context_window: 262144 },
-      { id: "qwen3.5-35b-a3b", name: "Qwen3.5 35B A3B", context_window: 262144 },
-      { id: "qwen3.8-max-0902", name: "Qwen3.8 Max 0902", context_window: 1000000 },
-      { id: "qwen3.7-max-2026-05-20", name: "Qwen3.7 Max 2026-05-20", context_window: 1000000 },
-      { id: "qwen3.7-max-2026-06-08", name: "Qwen3.7 Max 2026-06-08", context_window: 1000000 },
-      { id: "qwen3.7-plus-2026-05-26", name: "Qwen3.7 Plus 2026-05-26", context_window: 1000000 },
-      { id: "qwen3.6-plus-2026-04-02", name: "Qwen3.6 Plus 2026-04-02", context_window: 1000000 },
-      { id: "qwen3.5-plus-2026-04-20", name: "Qwen3.5 Plus 2026-04-20", context_window: 1000000 },
-      { id: "qwen3.5-plus-2026-02-15", name: "Qwen3.5 Plus 2026-02-15", context_window: 1000000 },
-      { id: "qwen3.7-flash-2026-07-15", name: "Qwen3.7 Flash 2026-07-15", context_window: 1000000 },
-      { id: "qwen3.6-flash-2026-04-16", name: "Qwen3.6 Flash 2026-04-16", context_window: 1000000 },
-      { id: "qwen3.5-flash-2026-02-23", name: "Qwen3.5 Flash 2026-02-23", context_window: 1000000 },
-      { id: "qwen-flash-2025-07-28", name: "Qwen Flash 2025-07-28", context_window: 1000000 },
-      { id: "qwen4-max-preview", name: "Qwen4 Max Preview (Token Plan, ends 2026-11-25)", context_window: 1000000 },
-    ],
+    hint: "按量 sk-、Coding Plan sk-sp- 与 Token Plan 的 Key／地址不能混用。Coding 与 Token Plan 各有官方白名单，不能共用按量清单；auto 是动态路由，固定窗口和 effort 未知。",
+    hintEn: "Pay-as-you-go, Coding Plan and Token Plan keys/URLs are separate. Each plan has its own official allowlist; auto is a dynamic router with no fixed context or effort metadata.",
+    fallbackModels: QWEN_MODELS,
   },
   kimi: {
     label: "Kimi", group: "third", authStyle: "bearer", modelsAuth: "bearer",
     defaultModel: "kimi-k3.1-pro", fastModel: "kimi-k3.1-pro-highspeed",
     endpoints: [
-      { id: "cn", label: "国内 · moonshot.cn", labelEn: "China · moonshot.cn", baseUrl: "https://api.moonshot.cn/anthropic",
-        modelsUrl: "https://api.moonshot.cn/v1/models", keyUrl: "https://platform.kimi.com/console/api-keys" },
-      { id: "intl", label: "国际 · moonshot.ai", labelEn: "International · moonshot.ai", baseUrl: "https://api.moonshot.ai/anthropic",
-        modelsUrl: "https://api.moonshot.ai/v1/models", keyUrl: "https://platform.moonshot.ai/console/api-keys" },
+      { id: "cn", keyScope: "cn-payg", billingMode: "payg", catalog: "moonshotai-cn", label: "国内 · 按量计费", labelEn: "China · Pay as you go", baseUrl: "https://api.moonshot.cn/anthropic",
+        modelsUrl: "https://api.moonshot.cn/v1/models", keyUrl: "https://platform.kimi.com/console/api-keys", defaultModel: "kimi-k3.1-pro", fastModel: "kimi-k3.1-pro-highspeed", fallbackModels: KIMI_MODELS },
+      { id: "intl", keyScope: "intl-payg", billingMode: "payg", catalog: "moonshotai", label: "国际 · 按量计费", labelEn: "International · Pay as you go", baseUrl: "https://api.moonshot.ai/anthropic",
+        modelsUrl: "https://api.moonshot.ai/v1/models", keyUrl: "https://platform.moonshot.ai/console/api-keys", defaultModel: "kimi-k3.1-pro", fastModel: "kimi-k3.1-pro-highspeed", fallbackModels: KIMI_MODELS },
+      { id: "cn-plan", keyScope: "cn-plan", billingMode: "subscription", billingKind: "kimi-plan", catalog: "kimi-code-plan-cn", authStyle: "x-api-key", modelsAuth: "bearer", label: "国内 · Kimi Code Plan", labelEn: "China · Kimi Code Plan", baseUrl: "https://api.kimi.com/coding",
+        modelsUrl: "https://api.kimi.com/coding/v1/models", keyUrl: "https://www.kimi.com/code/console", defaultModel: "k3.1-pro", fastModel: "k3.1-pro", fallbackModels: KIMI_PLAN_MODELS },
+      { id: "intl-plan", keyScope: "intl-plan", billingMode: "subscription", billingKind: "kimi-plan", catalog: "kimi-code-plan-global", authStyle: "x-api-key", modelsAuth: "bearer", label: "国际 · Kimi Code Plan", labelEn: "International · Kimi Code Plan", baseUrl: "https://api.kimi.ai/coding",
+        modelsUrl: "https://api.kimi.ai/coding/v1/models", keyUrl: "https://www.kimi.ai/code/console", defaultModel: "k3.1-pro", fastModel: "k3.1-pro", fallbackModels: KIMI_PLAN_MODELS },
     ],
-    fallbackModels: [
-      { id: "kimi-k3.1-pro", name: "Kimi K3.1 Pro", context_window: 1048576 },
-      { id: "kimi-k3.1-pro-highspeed", name: "Kimi K3.1 Pro Highspeed", context_window: 1048576 },
-      { id: "kimi-k3", name: "Kimi K3", context_window: 1048576 },
-    ],
+    hint: "按量与 Kimi Code Plan 分区、分 Key、分模型 ID。按量 K3 默认 effort=max，Plan K3/K3.1 默认 high；Plan 的 k3.1-pro／k3 上下文随套餐为 256K 或 1M，以账户 /models 为准。",
+    hintEn: "Pay-as-you-go and Kimi Code Plan use separate regions, keys and model IDs. PAYG K3 defaults to max effort; Plan K3/K3.1 defaults to high. Plan context can be 256K or 1M and follows the account /models response.",
+    fallbackModels: KIMI_MODELS,
   },
   "kimi-plan": {
-    label: "Kimi Code Plan", group: "third", authStyle: "x-api-key", modelsAuth: "bearer",
+    label: "Kimi Code Plan", group: "third", authStyle: "x-api-key", modelsAuth: "bearer", mergedInto: "kimi", legacyHidden: true, billingMode: "subscription", billingKind: "kimi-plan",
     defaultModel: "k3.1-pro", fastModel: "k3.1-pro",
     endpoints: [
       { id: "cn", label: "国内 · kimi.com", labelEn: "China · kimi.com", baseUrl: "https://api.kimi.com/coding",
-        modelsUrl: "https://api.kimi.com/coding/v1/models", keyUrl: "https://www.kimi.com/code/console" },
+        modelsUrl: "https://api.kimi.com/coding/v1/models", keyUrl: "https://www.kimi.com/code/console", defaultModel: "k3.1-pro", fastModel: "k3.1-pro", fallbackModels: KIMI_PLAN_MODELS },
       { id: "intl", label: "国际 · kimi.ai", labelEn: "International · kimi.ai", baseUrl: "https://api.kimi.ai/coding",
-        modelsUrl: "https://api.kimi.ai/coding/v1/models", keyUrl: "https://www.kimi.ai/code/console" },
+        modelsUrl: "https://api.kimi.ai/coding/v1/models", keyUrl: "https://www.kimi.ai/code/console", defaultModel: "k3.1-pro", fastModel: "k3.1-pro", fallbackModels: KIMI_PLAN_MODELS },
     ],
-    hint: "Kimi 会员订阅的 API Key，在 Kimi Code Console 创建；与开放平台按量付费的 Key、端点和模型 ID 都不通用。可用模型及各自上下文窗口从官方 /models 按账户读取；高速模型也有套餐门槛。",
-    hintEn: "Use a Kimi membership API key from Kimi Code Console. Pay-as-you-go keys, endpoints, and model IDs are separate. Available models and their context windows come from the official /models endpoint for this account; high-speed models also have plan requirements.",
-    fallbackModels: [
-      { id: "kimi-for-coding", name: "Kimi for Coding · K2.8 Preview", context_window: 1048576 },
-      { id: "kimi-for-coding-highspeed", name: "Kimi for Coding · K2.7 Code Highspeed", context_window: 262144 },
-      { id: "k3", name: "Kimi K3 (retires 2026-12-18)", context_window: 1048576 },
-      { id: "k3-256k", name: "Kimi K3 256K (retires 2026-12-18)", context_window: 262144 },
-      { id: "k3.1-pro", name: "Kimi K3.1 Pro", context_window: 1048576 },
-      { id: "k3.1-pro-highspeed", name: "Kimi K3.1 Pro Highspeed (2x usage cost)", context_window: 1048576 },
-    ],
+    hint: "旧版独立 Kimi Code Plan 条目的内部兼容入口；新设置界面已并入 Kimi 主接口。",
+    hintEn: "Internal compatibility entry for the legacy standalone Kimi Code Plan; new settings show it under Kimi.",
+    fallbackModels: KIMI_PLAN_MODELS,
   },
   minimax: {
     label: "MiniMax", group: "third", authStyle: "bearer", modelsAuth: "bearer",
-    defaultModel: "MiniMax-M3.1-Flash", fastModel: "MiniMax-M3",
+    defaultModel: "MiniMax-M4", fastModel: "MiniMax-M3.1-Flash",
     endpoints: [
-      { id: "cn", label: "国内 · minimax.cn", labelEn: "China · minimax.cn", baseUrl: "https://api.minimax.cn/anthropic",
-        modelsUrl: "https://api.minimax.cn/v1/models", keyUrl: "https://platform.minimax.cn/user-center/basic-information/interface-key" },
-      { id: "intl", label: "国际 · minimax.io", labelEn: "International · minimax.io", baseUrl: "https://api.minimax.io/anthropic",
-        modelsUrl: "https://api.minimax.io/v1/models", keyUrl: "https://platform.minimax.io/user-center/basic-information/interface-key" },
+      { id: "cn", keyScope: "cn-payg", billingMode: "payg", label: "国内 · 按量计费", labelEn: "China · Pay as you go", baseUrl: "https://api.minimax.cn/anthropic",
+        modelsUrl: "https://api.minimax.cn/v1/models", keyUrl: "https://platform.minimax.cn/user-center/basic-information/interface-key", fallbackModels: MINIMAX_MODELS },
+      { id: "intl", keyScope: "intl-payg", billingMode: "payg", label: "国际 · 按量计费", labelEn: "International · Pay as you go", baseUrl: "https://api.minimax.io/anthropic",
+        modelsUrl: "https://api.minimax.io/v1/models", keyUrl: "https://platform.minimax.io/user-center/basic-information/interface-key", fallbackModels: MINIMAX_MODELS },
+      { id: "cn-plan", keyScope: "cn-plan", billingMode: "subscription", billingKind: "minimax-plan", label: "国内 · M Plan / Token Plan", labelEn: "China · M Plan / Token Plan", baseUrl: "https://api.minimax.cn/anthropic",
+        modelsUrl: "https://api.minimax.cn/v1/models", keyUrl: "https://platform.minimax.cn/console/plan", defaultModel: "MiniMax-M4", fastModel: "MiniMax-M3.1-Flash", fallbackModels: MINIMAX_MODELS },
+      { id: "intl-plan", keyScope: "intl-plan", billingMode: "subscription", billingKind: "minimax-plan", label: "国际 · M Plan / Token Plan", labelEn: "International · M Plan / Token Plan", baseUrl: "https://api.minimax.io/anthropic",
+        modelsUrl: "https://api.minimax.io/v1/models", keyUrl: "https://platform.minimax.io/console/plan", defaultModel: "MiniMax-M4", fastModel: "MiniMax-M3.1-Flash", fallbackModels: MINIMAX_MODELS },
     ],
-    hint: "按量计费的 Key 填这里；M Plan / Token Plan 订阅 Key 请选「MiniMax M Plan」。M3.1 Flash 总是开着思考，关不掉。",
-    hintEn: "For pay-as-you-go keys. For M Plan / Token Plan subscription keys pick “MiniMax M Plan”. M3.1 Flash always thinks; it can't be turned off.",
+    hint: "按量与 M Plan / Token Plan 分区、分 Key；同一线路组共用 URL，额度识别按所选线路而不是 Host。M3.1 Flash 始终思考。",
+    hintEn: "Pay-as-you-go and M Plan / Token Plan use separate regional keys. They share URLs, so quota follows the selected line rather than the host. M3.1 Flash always thinks.",
     fallbackModels: MINIMAX_MODELS,
   },
   "minimax-plan": {
-    label: "MiniMax M Plan", group: "third", authStyle: "bearer", modelsAuth: "bearer",
+    label: "MiniMax M Plan", group: "third", authStyle: "bearer", modelsAuth: "bearer", mergedInto: "minimax", legacyHidden: true, billingMode: "subscription", billingKind: "minimax-plan",
     defaultModel: "MiniMax-M4", fastModel: "MiniMax-M3.1-Flash",
     endpoints: [
       { id: "cn", label: "国内 · minimax.cn", labelEn: "China · minimax.cn", baseUrl: "https://api.minimax.cn/anthropic",
-        modelsUrl: "https://api.minimax.cn/v1/models", keyUrl: "https://platform.minimax.cn/console/plan" },
+        modelsUrl: "https://api.minimax.cn/v1/models", keyUrl: "https://platform.minimax.cn/console/plan", fallbackModels: MINIMAX_MODELS },
       { id: "intl", label: "国际 · minimax.io", labelEn: "International · minimax.io", baseUrl: "https://api.minimax.io/anthropic",
-        modelsUrl: "https://api.minimax.io/v1/models", keyUrl: "https://platform.minimax.io/console/plan" },
+        modelsUrl: "https://api.minimax.io/v1/models", keyUrl: "https://platform.minimax.io/console/plan", fallbackModels: MINIMAX_MODELS },
     ],
-    hint: "M Plan / Token Plan 订阅 Key，在订阅页创建；与按量计费的 Key 不通用。额度只有 5 小时和每周两个窗口，没有月度额度。",
-    hintEn: "M Plan / Token Plan subscription key, created on the plan page; not interchangeable with pay-as-you-go keys. Quota has only a 5-hour and a weekly window, no monthly quota.",
+    hint: "旧版独立 MiniMax M Plan 条目的内部兼容入口；新设置界面已并入 MiniMax 主接口。",
+    hintEn: "Internal compatibility entry for the legacy standalone MiniMax M Plan; new settings show it under MiniMax.",
     fallbackModels: MINIMAX_MODELS,
   },
   ark: {
     label: "火山方舟（豆包）", labelEn: "Volcengine Ark (Doubao)", group: "third", authStyle: "bearer", modelsAuth: "bearer",
-    baseUrl: "https://ark.cn-beijing.volces.com/api/coding",
+    baseUrl: "https://ark.cn-beijing.volces.com/api/coding", keyScope: "cn-plan", billingMode: "subscription", billingKind: "ark-plan",
     keyUrl: "https://console.volcengine.com/ark/region:ark+cn-beijing/apiKey",
     defaultModel: "ark-code-latest", fastModel: "doubao-seed-2.1-lite",
     extraEnv: { API_TIMEOUT_MS: "3000000" },
-    hint: "火山方舟 Coding Plan（个人版）。ark-code-latest 用的是你在方舟控制台里选的模型，切换后 3–5 分钟生效；套餐额度只能在编程工具里用。",
-    hintEn: "Volcengine Ark Coding Plan (personal). ark-code-latest uses whichever model you picked in the Ark console; switching takes 3–5 minutes. Plan quota only works inside coding tools.",
-    fallbackModels: [
-      { id: "ark-code-latest", name: "Ark Code Latest (console-selected)" },
-      { id: "doubao-seed-evolving", name: "Doubao Seed Evolving", context_window: 1048576 },
-      { id: "doubao-seed-2.1-pro", name: "Doubao Seed 2.1 Pro", context_window: 1048576 },
-      { id: "kimi-k3.1-pro", name: "Kimi K3.1 Pro", context_window: 1048576 },
-      { id: "deepseek-v4-pro", name: "DeepSeek V4 Pro", context_window: 1048576 },
-      { id: "deepseek-v4.1-flash", name: "DeepSeek V4.1 Flash", context_window: 1048576 },
-      { id: "deepseek-v4.1-flash-economy", name: "DeepSeek V4.1 Flash Economy", context_window: 1048576 },
-      { id: "doubao-seed-2.1-lite", name: "Doubao Seed 2.1 Lite", context_window: 1048576 },
-      { id: "deepseek-v4-flash", name: "DeepSeek V4 Flash", context_window: 1048576 },
-      { id: "glm-5.3", name: "GLM 5.3", context_window: 1048576 },
-      { id: "glm-5.3-flash", name: "GLM 5.3 Flash", context_window: 1048576 },
-      { id: "kimi-k2.8-preview", name: "Kimi K2.8 Preview", context_window: 1048576 },
-      { id: "doubao-seed-2.0-mini", name: "Doubao Seed 2.0 Mini", context_window: 262144 },
-      { id: "kimi-k3", name: "Kimi K3 (retires 2026-11-25)", context_window: 1048576 },
-    ],
+    hint: "火山方舟 Coding Plan（个人版）。ark-code-latest 是动态路由，窗口与思考档位由控制台当前所选模型决定；切换后 3–5 分钟生效。",
+    hintEn: "Volcengine Ark Coding Plan (personal). ark-code-latest is a dynamic route whose context and effort depend on the console-selected model; changes take 3–5 minutes.",
+    fallbackModels: ARK_MODELS,
   },
   mimo: {
     label: "小米 MiMo", labelEn: "Xiaomi MiMo", group: "third", authStyle: "bearer", modelsAuth: "bearer",
     defaultModel: "mimo-v2.6-pro", fastModel: "mimo-v2.6-flash",
     endpoints: [
-      { id: "payg", label: "按量计费", labelEn: "Pay as you go", baseUrl: "https://api.xiaomimimo.com/anthropic",
-        modelsUrl: "https://api.xiaomimimo.com/v1/models", keyUrl: "https://platform.xiaomimimo.com/#/console/api-keys" },
-      { id: "plan", label: "Token Plan", baseUrl: "https://token-plan-cn.xiaomimimo.com/anthropic",
-        keyUrl: "https://platform.xiaomimimo.com/#/console/plan-manage" },
+      { id: "payg", keyScope: "payg", keyPrefixes: ["sk-"], billingMode: "payg", label: "按量计费", labelEn: "Pay as you go", baseUrl: "https://api.xiaomimimo.com/anthropic",
+        modelsUrl: "https://api.xiaomimimo.com/v1/models", keyUrl: "https://platform.xiaomimimo.com/#/console/api-keys", fallbackModels: MIMO_MODELS },
+      { id: "plan", keyScope: "plan", keyPrefixes: ["tp-"], billingMode: "subscription", billingKind: "mimo-plan", label: "Token Plan", baseUrl: "https://token-plan-cn.xiaomimimo.com/anthropic",
+        keyUrl: "https://platform.xiaomimimo.com/#/console/plan-manage", fallbackModels: pickModels(MIMO_MODELS, ["mimo-v2.6-pro", "mimo-v2.6-flash"]) },
     ],
-    hint: "按量计费的 Key 以 sk- 开头，Token Plan 的以 tp- 开头，两者不通用。V2.5 已于 10 月 21 日下线。",
-    hintEn: "Pay-as-you-go keys start with sk-, Token Plan keys with tp-; they aren't interchangeable. V2.5 was retired on Oct 21.",
-    fallbackModels: [
-      { id: "mimo-v2.6-pro", name: "MiMo V2.6 Pro", context_window: 1048576 },
-      { id: "mimo-v2.6-flash", name: "MiMo V2.6 Flash", context_window: 1048576 },
-      { id: "mimo-v2.6-pro-ultraspeed", name: "MiMo V2.6 Pro UltraSpeed (custom service)", context_window: 1048576 },
-    ],
+    hint: "按量 Key 以 sk- 开头，Token Plan 以 tp- 开头，两者不通用。UltraSpeed 是按量定制服务，不属于 Token Plan；V2.5 已下线。",
+    hintEn: "Pay-as-you-go keys start with sk- and Token Plan keys with tp-; they are not interchangeable. UltraSpeed is a custom PAYG service, not part of Token Plan; V2.5 is retired.",
+    fallbackModels: MIMO_MODELS,
   },
   stepfun: {
     label: "阶跃星辰", labelEn: "StepFun", group: "third", authStyle: "bearer", modelsAuth: "bearer",
-    defaultModel: "step-5-preview", fastModel: "step-3.7-flash",
+    defaultModel: "step-5", fastModel: "step-3.7-flash",
     endpoints: [
-      { id: "cn", label: "国内 · 按量计费", labelEn: "China · Pay as you go", baseUrl: "https://api.stepfun.com",
-        modelsUrl: "https://api.stepfun.com/v1/models", keyUrl: "https://platform.stepfun.com/interface-key" },
-      { id: "cn-plan", label: "国内 · Step Plan", labelEn: "China · Step Plan", baseUrl: "https://api.stepfun.com/step_plan",
-        keyUrl: "https://platform.stepfun.com/interface-key" },
-      { id: "intl", label: "国际 · 按量计费", labelEn: "International · Pay as you go", baseUrl: "https://api.stepfun.ai",
-        modelsUrl: "https://api.stepfun.ai/v1/models", keyUrl: "https://platform.stepfun.ai/interface-key" },
-      { id: "intl-plan", label: "国际 · Step Plan", labelEn: "International · Step Plan", baseUrl: "https://api.stepfun.ai/step_plan",
-        keyUrl: "https://platform.stepfun.ai/interface-key" },
+      { id: "cn", keyScope: "cn-payg", billingMode: "payg", label: "国内 · 按量计费", labelEn: "China · Pay as you go", baseUrl: "https://api.stepfun.com",
+        modelsUrl: "https://api.stepfun.com/v1/models", keyUrl: "https://platform.stepfun.com/interface-key", fallbackModels: STEP_PAYG_MODELS },
+      { id: "cn-plan", keyScope: "cn-plan", billingMode: "subscription", billingKind: "step-plan", label: "国内 · Step Plan", labelEn: "China · Step Plan", baseUrl: "https://api.stepfun.com/step_plan",
+        keyUrl: "https://platform.stepfun.com/interface-key", fallbackModels: STEP_PLAN_MODELS },
+      { id: "intl", keyScope: "intl-payg", billingMode: "payg", label: "国际 · 按量计费", labelEn: "International · Pay as you go", baseUrl: "https://api.stepfun.ai",
+        modelsUrl: "https://api.stepfun.ai/v1/models", keyUrl: "https://platform.stepfun.ai/interface-key", fallbackModels: [] },
+      { id: "intl-plan", keyScope: "intl-plan", billingMode: "subscription", billingKind: "step-plan", label: "国际 · Step Plan", labelEn: "International · Step Plan", baseUrl: "https://api.stepfun.ai/step_plan",
+        keyUrl: "https://platform.stepfun.ai/interface-key", fallbackModels: [] },
     ],
-    hint: "Step Plan 要先订阅；组织空间的 Key 不能用在 Step Plan 线路上。",
-    hintEn: "Step Plan needs an active subscription; organization keys don't work on the Step Plan lines.",
-    fallbackModels: [
-      { id: "step-5-preview", name: "Step 5 Preview", context_window: 1048576 },
-      { id: "step-3.7-flash", name: "Step 3.7 Flash", context_window: 262144 },
-      { id: "step-3.5-flash-2603", name: "Step 3.5 Flash 2603", context_window: 262144 },
-      { id: "step-3.5-flash", name: "Step 3.5 Flash", context_window: 262144 },
-      { id: "step-router-v1", name: "Step Router V1 (Step Plan only)" },
-      { id: "step-1o-turbo-vision", name: "Step-1o Turbo Vision", context_window: 32768 },
-    ],
+    hint: "国内按量与 Step Plan 分 Key、分模型清单。step-router-v1 是动态路由，不继承固定型号能力。国际线路保留，但当前公开文档不足以逐型号确认，按量线路以账户 /models 为准。",
+    hintEn: "China PAYG and Step Plan use separate keys and model lists. step-router-v1 is dynamic and does not inherit fixed-model capabilities. International lines remain available, but per-model support is not currently proven by public docs; PAYG follows the account /models response.",
+    fallbackModels: STEP_PAYG_MODELS,
   },
   qianfan: {
     label: "百度千帆", labelEn: "Baidu Qianfan", group: "third", authStyle: "bearer", modelsAuth: "bearer",
     keyUrl: "https://console.bce.baidu.com/qianfan/ais/console/apiKey",
+    defaultModel: "deepseek-v4-pro", fastModel: "deepseek-v4.1-flash",
     extraEnv: { API_TIMEOUT_MS: "600000" },
     endpoints: [
-      { id: "payg", label: "按量计费", labelEn: "Pay as you go", baseUrl: "https://qianfan.baidubce.com/anthropic",
-        modelsUrl: "https://qianfan.baidubce.com/v2/models", defaultModel: "deepseek-v4-pro", fastModel: "deepseek-v4.1-flash" },
-      { id: "tokenplan", label: "Token Plan 个人版", labelEn: "Token Plan (personal)", baseUrl: "https://qianfan.baidubce.com/anthropic/tokenplan/personal",
-        defaultModel: "qianfan-code-latest", fastModel: "qianfan-code-latest" },
+      { id: "payg", keyScope: "payg", billingMode: "payg", label: "按量计费", labelEn: "Pay as you go", baseUrl: "https://qianfan.baidubce.com/anthropic",
+        modelsUrl: "https://qianfan.baidubce.com/v2/models", defaultModel: "deepseek-v4-pro", fastModel: "deepseek-v4.1-flash", fallbackModels: QIANFAN_MODELS },
+      { id: "tokenplan", keyScope: "tokenplan", billingMode: "subscription", billingKind: "qianfan-plan", label: "Token Plan 个人版", labelEn: "Token Plan (personal)", baseUrl: "https://qianfan.baidubce.com/anthropic/tokenplan/personal",
+        defaultModel: "qianfan-code-latest", fastModel: "qianfan-code-latest", fallbackModels: QIANFAN_PLAN_MODELS },
     ],
-    hint: "千帆上的对话模型都能用。Token Plan 填 qianfan-code-latest，实际用哪个模型在千帆控制台里选；套餐 Key 和按量 Key 不通用。",
-    hintEn: "Any chat model on Qianfan works. For Token Plan use qianfan-code-latest and pick the actual model in the Qianfan console; plan keys and pay-as-you-go keys aren't interchangeable.",
-    fallbackModels: [
-      { id: "qianfan-code-latest", name: "Qianfan Code Latest (Token Plan console-selected)" },
-      { id: "ernie-5.5-flash-preview", name: "ERNIE 5.5 Flash Preview", context_window: 1048576 },
-      { id: "deepseek-v4.1-flash", name: "DeepSeek V4.1 Flash", context_window: 1048576 },
-      { id: "deepseek-v4.1-flash-1017", name: "DeepSeek V4.1 Flash 1017", context_window: 1048576 },
-      { id: "deepseek-v4-pro", name: "DeepSeek V4 Pro", context_window: 1048576 },
-      { id: "deepseek-v4-pro-0813", name: "DeepSeek V4 Pro 0813", context_window: 1048576 },
-      { id: "glm-5.3", name: "GLM 5.3", context_window: 1048576 },
-      { id: "glm-5.3-flash", name: "GLM 5.3 Flash", context_window: 1048576 },
-      { id: "kimi-k2.6", name: "Kimi K2.6 (retiring)", context_window: 262144 },
-      { id: "deepseek-v4-flash-0731", name: "DeepSeek V4 Flash 0731", context_window: 1048576 },
-      { id: "deepseek-v4-flash", name: "DeepSeek V4 Flash", context_window: 1048576 },
-      { id: "glm-5.2", name: "GLM 5.2", context_window: 1048576 },
-      { id: "glm-5.1", name: "GLM 5.1", context_window: 202752 },
-      { id: "qwen3.5-397b-a17b", name: "Qwen3.5 397B A17B", context_window: 262144 },
-      { id: "qwen3.5-122b-a10b", name: "Qwen3.5 122B A10B", context_window: 262144 },
-      { id: "qwen3.5-35b-a3b", name: "Qwen3.5 35B A3B", context_window: 262144 },
-      { id: "qwen3.5-27b", name: "Qwen3.5 27B", context_window: 262144 },
-      { id: "ernie-light-dt-1.0", name: "ERNIE Light DT 1.0", context_window: 1048576 },
-      { id: "ernie-5.1", name: "ERNIE 5.1", context_window: 131072 },
-      { id: "glm-5", name: "GLM 5 (retiring)", context_window: 202752 },
-      { id: "deepseek-v3.2", name: "DeepSeek V3.2", context_window: 131072 },
-      { id: "deepseek-v3.1-250821", name: "DeepSeek V3.1 250821", context_window: 131072 },
-      { id: "deepseek-v3", name: "DeepSeek V3", context_window: 131072 },
-      { id: "qwen3-coder-480b-a35b-instruct", name: "Qwen3 Coder 480B", context_window: 131072 },
-      { id: "qwen3-coder-30b-a3b-instruct", name: "Qwen3 Coder 30B", context_window: 131072 },
-      { id: "qwen3-next-80b-a3b-instruct", name: "Qwen3 Next 80B Instruct", context_window: 131072 },
-      { id: "qwen3-235b-a22b-instruct-2507", name: "Qwen3 235B Instruct", context_window: 131072 },
-      { id: "qwen3-30b-a3b-instruct-2507", name: "Qwen3 30B Instruct", context_window: 131072 },
-      { id: "qwen3-30b-a3b", name: "Qwen3 30B A3B", context_window: 32768 },
-      { id: "qwen3-32b", name: "Qwen3 32B", context_window: 32768 },
-      { id: "qwen3-14b", name: "Qwen3 14B", context_window: 32768 },
-      { id: "qwen3-8b", name: "Qwen3 8B", context_window: 32768 },
-      { id: "deepseek-v3.2-think", name: "DeepSeek V3.2 Think", context_window: 147456 },
-      { id: "deepseek-v3.1-think-250821", name: "DeepSeek V3.1 Think", context_window: 147456 },
-      { id: "deepseek-r1-250528", name: "DeepSeek R1 250528", context_window: 147456 },
-      { id: "deepseek-r1-distill-qwen-32b", name: "DeepSeek R1 Distill 32B", context_window: 32768 },
-      { id: "deepseek-r1-distill-qwen-14b", name: "DeepSeek R1 Distill 14B", context_window: 32768 },
-      { id: "qwen3-next-80b-a3b-thinking", name: "Qwen3 Next 80B Thinking", context_window: 131072 },
-      { id: "qwen3-235b-a22b-thinking-2507", name: "Qwen3 235B Thinking", context_window: 131072 },
-      { id: "qwen3-30b-a3b-thinking-2507", name: "Qwen3 30B Thinking", context_window: 131072 },
-      { id: "qwen3-vl-32b-instruct", name: "Qwen3-VL 32B Instruct", context_window: 131072 },
-      { id: "qwen3-vl-8b-instruct", name: "Qwen3-VL 8B Instruct", context_window: 131072 },
-      { id: "qwen3-vl-30b-a3b-instruct", name: "Qwen3-VL 30B Instruct", context_window: 131072 },
-      { id: "qwen3-vl-235b-a22b-instruct", name: "Qwen3-VL 235B Instruct", context_window: 131072 },
-      { id: "qwen3-vl-32b-thinking", name: "Qwen3-VL 32B Thinking", context_window: 131072 },
-      { id: "qwen3-vl-8b-thinking", name: "Qwen3-VL 8B Thinking", context_window: 131072 },
-      { id: "qwen3-vl-30b-a3b-thinking", name: "Qwen3-VL 30B Thinking", context_window: 131072 },
-      { id: "qwen3-vl-235b-a22b-thinking", name: "Qwen3-VL 235B Thinking", context_window: 131072 },
-    ],
+    hint: "按量与 Token Plan 分 Key、分模型清单。qianfan-code-latest 是控制台选择的动态路由；四个 DeepSeek 型号的官方输出上限存在页面冲突，保留未知而不任选一值。",
+    hintEn: "PAYG and Token Plan have separate keys and model lists. qianfan-code-latest is a console-selected dynamic route. Official pages conflict on four DeepSeek output limits, so those limits remain unknown.",
+    fallbackModels: QIANFAN_MODELS,
   },
   hunyuan: {
     label: "腾讯混元", labelEn: "Tencent Hunyuan", group: "third", authStyle: "bearer", modelsAuth: "bearer",
-    defaultModel: "hy4", fastModel: "hy3",
+    defaultModel: "hy4", fastModel: "hy4-flash",
     keyUrl: "https://console.cloud.tencent.com/tokenhub",
     extraEnv: { ENABLE_TOOL_SEARCH: "false" },
     endpoints: [
-      { id: "cn", label: "国内 · TokenHub（广州）", labelEn: "China · TokenHub (Guangzhou)", baseUrl: "https://tokenhub.tencentmaas.com",
-        modelsUrl: "https://tokenhub.tencentmaas.com/v1/models" },
-      { id: "intl", label: "国际 · TokenHub（新加坡）", labelEn: "International · TokenHub (Singapore)", baseUrl: "https://tokenhub-intl.tencentmaas.com",
-        modelsUrl: "https://tokenhub-intl.tencentmaas.com/v1/models" },
+      { id: "cn", keyScope: "cn-payg", billingMode: "payg", label: "国内 · TokenHub 按量（广州）", labelEn: "China · TokenHub PAYG (Guangzhou)", baseUrl: "https://tokenhub.tencentmaas.com",
+        modelsUrl: "https://tokenhub.tencentmaas.com/v1/models", fallbackModels: HUNYUAN_MODELS },
+      { id: "cn-plan", keyScope: "cn-plan", billingMode: "subscription", billingKind: "hunyuan-plan", label: "国内 · Token Plan", labelEn: "China · Token Plan", baseUrl: "https://tokenhub.tencentmaas.com/plan/anthropic",
+        keyUrl: "https://console.cloud.tencent.com/tokenhub", defaultModel: "tc-code-latest", fastModel: "hy4-flash", fallbackModels: HUNYUAN_PLAN_MODELS },
+      { id: "intl", keyScope: "intl-payg", billingMode: "payg", label: "国际 · TokenHub 按量（新加坡）", labelEn: "International · TokenHub PAYG (Singapore)", baseUrl: "https://tokenhub-intl.tencentmaas.com",
+        modelsUrl: "https://tokenhub-intl.tencentmaas.com/v1/models", fallbackModels: [] },
     ],
-    hint: "走腾讯云 TokenHub 按量计费（混元原平台已迁到这里）。TokenHub 上的其他模型也能在模型列表里选。",
-    hintEn: "Uses Tencent Cloud TokenHub pay-as-you-go (Hunyuan moved here from its old platform). Other TokenHub models show up in the model list too.",
-    fallbackModels: [
-      { id: "hy4", name: "Hy4", context_window: 1048576 },
-      { id: "hy4-preview", name: "Hy4 Preview", context_window: 1048576 },
-      { id: "hy3", name: "Hy3", context_window: 262144 },
-      { id: "deepseek-v4.1-flash", name: "DeepSeek V4.1 Flash (TokenHub)", context_window: 1048576 },
-      { id: "deepseek-v4-pro", name: "DeepSeek V4 Pro (TokenHub)", context_window: 1048576 },
-      { id: "glm-5.3", name: "GLM 5.3 (TokenHub)", context_window: 1048576 },
-      { id: "kimi-k3.1-pro", name: "Kimi K3.1 Pro (TokenHub)", context_window: 1048576 },
-      { id: "minimax-m3.1-flash", name: "MiniMax M3.1 Flash (TokenHub)", context_window: 1048576 },
-      { id: "step-5-preview", name: "Step 5 Preview (TokenHub)", context_window: 1048576 },
-      { id: "mimo-v2.6-pro", name: "MiMo V2.6 Pro (TokenHub)", context_window: 1048576 },
-      { id: "mimo-v2.6-flash", name: "MiMo V2.6 Flash (TokenHub)", context_window: 1048576 },
-      { id: "deepseek/deepseek-flash", name: "DeepSeek Flash (TokenHub direct)", context_window: 1048576 },
-      { id: "deepseek/deepseek-v4-flash-0731", name: "DeepSeek V4 Flash 0731 (TokenHub direct)", context_window: 1048576 },
-      { id: "deepseek/deepseek-v4-flash", name: "DeepSeek V4 Flash (TokenHub direct)", context_window: 1048576 },
-      { id: "deepseek/deepseek-v4-pro-0813", name: "DeepSeek V4 Pro 0813 (TokenHub direct)", context_window: 1048576 },
-      { id: "deepseek/deepseek-v4-pro", name: "DeepSeek V4 Pro (TokenHub direct)", context_window: 1048576 },
-      { id: "deepseek/deepseek-v4-flash-vision-exp", name: "DeepSeek V4 Flash Vision Exp", context_window: 1048576 },
-      { id: "deepseek-v4.1-flash-1017", name: "DeepSeek V4.1 Flash 1017", context_window: 1048576 },
-      { id: "deepseek-v4-pro-0813", name: "DeepSeek V4 Pro 0813", context_window: 1048576 },
-      { id: "deepseek-v4-flash-202605", name: "DeepSeek V4 Flash 202605", context_window: 1048576 },
-      { id: "deepseek-v4-pro-202606", name: "DeepSeek V4 Pro 202606", context_window: 1048576 },
-      { id: "glm-5.3-flash", name: "GLM 5.3 Flash (TokenHub)", context_window: 1048576 },
-      { id: "glm-5.3-flashx", name: "GLM 5.3 FlashX (TokenHub)", context_window: 1048576 },
-      { id: "glm-5.2", name: "GLM 5.2 (TokenHub)", context_window: 1048576 },
-      { id: "kimi-k3.1-pro-highspeed", name: "Kimi K3.1 Pro HighSpeed", context_window: 1048576 },
-      { id: "kimi-k3", name: "Kimi K3 (TokenHub)", context_window: 1048576 },
-      { id: "kimi-k2.8-preview", name: "Kimi K2.8 Preview (TokenHub)", context_window: 1048576 },
-      { id: "kimi-k2.7-code-highspeed", name: "Kimi K2.7 Code HighSpeed", context_window: 262144 },
-      { id: "minimax-m3", name: "MiniMax M3 (TokenHub)", context_window: 1048576 },
-      { id: "minimax-m2.7", name: "MiniMax M2.7 (retires 2026-11-17)", context_window: 204800 },
-      { id: "kimi-k2.7-code", name: "Kimi K2.7 Code (legacy, end-2026)", context_window: 262144 },
-      { id: "kimi-k2.6", name: "Kimi K2.6 (legacy, end-2026)", context_window: 262144 },
-      { id: "mimo-v2.5-pro", name: "MiMo V2.5 Pro (TokenHub legacy)", context_window: 1048576 },
-      { id: "hunyuan-role-latest", name: "Hunyuan Role Latest", context_window: 32768 },
-      { id: "hy-role", name: "Hy-Role", context_window: 32768 },
-    ],
+    hint: "国内按量与 Token Plan 分 Key、分地址、分模型清单；通用与 Hy Token Plan 共用 Plan Key。tc-code-latest 是动态路由。国际按量保留，以账户 /models 为准，不借国内逐型号清单。",
+    hintEn: "China PAYG and Token Plan use separate keys, URLs and model lists; general and Hy Token Plan share the Plan key. tc-code-latest is dynamic. International PAYG follows the account /models response rather than borrowing the China catalog.",
+    fallbackModels: HUNYUAN_MODELS,
   },
   longcat: {
     label: "美团 LongCat", labelEn: "Meituan LongCat", group: "third", authStyle: "bearer", modelsAuth: "bearer",
     baseUrl: "https://api.longcat.chat/anthropic", modelsUrl: "https://api.longcat.chat/openai/v1/models",
     keyUrl: "https://longcat.chat/platform/api_keys",
     defaultModel: "LongCat-2.5", fastModel: "LongCat-2.5",
-    extraEnv: { CLAUDE_CODE_MAX_OUTPUT_TOKENS: "131072" },
-    fallbackModels: [
-      { id: "LongCat-2.5", name: "LongCat 2.5", context_window: 1048576, max_output_tokens: 262144 },
-      { id: "LongCat-2.5-Preview", name: "LongCat 2.5 Preview", context_window: 1048576, max_output_tokens: 262144 },
-      { id: "LongCat-2.0", name: "LongCat 2.0", context_window: 1048576, max_output_tokens: 131072 },
-    ],
+    extraEnv: { CLAUDE_CODE_MAX_OUTPUT_TOKENS: "262144" },
+    fallbackModels: LONGCAT_MODELS,
   },
   xai: {
     label: "xAI Grok", group: "third", authStyle: "bearer", modelsAuth: "bearer",
     baseUrl: "https://api.x.ai", modelsUrl: "https://api.x.ai/v1/models",
     keyUrl: "https://console.x.ai",
     defaultModel: "grok-4.7", fastModel: "grok-4.20-0309-non-reasoning",
-    fallbackModels: [
-      { id: "grok-4.7", name: "Grok 4.7", context_window: 500000 },
-      { id: "grok-4.6", name: "Grok 4.6", context_window: 500000 },
-      { id: "grok-4.5", name: "Grok 4.5", context_window: 500000 },
-      { id: "grok-4.3", name: "Grok 4.3", context_window: 1000000 },
-      { id: "grok-4.20-0309-reasoning", name: "Grok 4.20 Reasoning", context_window: 1000000 },
-      { id: "grok-4.20-0309-non-reasoning", name: "Grok 4.20 Non-reasoning", context_window: 1000000 },
-      { id: "grok-build-0.1", name: "Grok Build 0.1", context_window: 256000 },
-      { id: "grok-4.20-multi-agent-0309", name: "Grok 4.20 Multi-Agent", context_window: 1000000 },
-    ],
+    fallbackModels: XAI_MODELS,
   },
   meta: {
     label: "Meta Muse", group: "third", authStyle: "bearer", modelsAuth: "bearer",
     baseUrl: "https://api.meta.ai", modelsUrl: "https://api.meta.ai/v1/models",
     keyUrl: "https://dev.meta.ai/platform",
-    defaultModel: "muse-wonder-1.0", fastModel: "muse-ember-1.0",
+    defaultModel: "muse-wonder-1.0", fastModel: "muse-ember-1.1",
     extraEnv: { ENABLE_TOOL_SEARCH: "true" },
-    hint: "Meta Model API 还在公开预览，能不能用看所在国家和地区（中国大陆用不了）。",
-    hintEn: "Meta Model API is in public preview; availability depends on your country or region.",
-    fallbackModels: [
-      { id: "muse-wonder-1.0", name: "Muse Wonder 1.0", context_window: 1048576 },
-      { id: "muse-spark-1.3", name: "Muse Spark 1.3", context_window: 1048576 },
-      { id: "muse-ember-1.0", name: "Muse Ember 1.0", context_window: 0 },
-      { id: "muse-spark-1.2", name: "Muse Spark 1.2", context_window: 1048576 },
-      { id: "muse-spark-1.1", name: "Muse Spark 1.1", context_window: 1048576 },
+    hint: "Meta Model API 的 Wonder 系列仍在预览；可用性随所在国家和地区变化，具体以官方账户和控制台为准。",
+    hintEn: "Meta's Wonder model family is still in preview; availability varies by country or region. Check the official account and console for current access.",
+    fallbackModels: META_MODELS,
+  },
+  huawei: {
+    label: "华为云 MaaS", labelEn: "Huawei Cloud MaaS", group: "third", authStyle: "x-api-key", modelsAuth: "bearer",
+    defaultModel: "openpangu-2.1-pro", fastModel: "openpangu-2.0-flash",
+    endpoints: [
+      { id: "payg", keyScope: "payg", billingMode: "payg", authStyle: "x-api-key", label: "西南-贵阳一 · 按量计费", labelEn: "CN Southwest Guiyang1 · Pay as you go", baseUrl: "https://api.modelarts-maas.com/anthropic",
+        keyUrl: "https://support.huaweicloud.com/access-tools-maas/access-tools-0005.html", defaultModel: "openpangu-2.1-pro", fastModel: "openpangu-2.0-flash", fallbackModels: HUAWEI_MODELS },
+      { id: "plan", keyScope: "plan", billingMode: "subscription", billingKind: "huawei-plan", authStyle: "bearer", label: "西南-贵阳一 · Token Plan", labelEn: "CN Southwest Guiyang1 · Token Plan", baseUrl: "https://api.modelarts-maas.com/plan/anthropic",
+        keyUrl: "https://support.huaweicloud.com/Token-plan-maas/tokenplan-maas-0003.html", defaultModel: "glm-5.3", fastModel: "deepseek-v4.1-flash-1017", fallbackModels: HUAWEI_PLAN_MODELS },
     ],
+    hint: "仅西南-贵阳一。按量与 Token Plan 使用各自专属 Base URL 和 Key，不通用。官方只证明思考开关，未证明五档 effort；未公开的精确窗口／输出保持未知。",
+    hintEn: "CN Southwest Guiyang1 only. PAYG and Token Plan use dedicated URLs and keys that are not interchangeable. Official docs prove thinking toggles, not five effort levels; unpublished exact limits remain unknown.",
+    fallbackModels: HUAWEI_MODELS,
+  },
+  jd: {
+    label: "京东云 JoyMaaS", labelEn: "JD Cloud JoyMaaS", group: "third", authStyle: "bearer", modelsAuth: "bearer", billingMode: "payg",
+    baseUrl: "https://modelservice.jdcloud.com/anthropic", keyUrl: "https://docs.jdcloud.com/cn/joymaas/API-Key",
+    defaultModel: "GLM-5.3", fastModel: "GLM-5.2",
+    hint: "原生 Anthropic Messages 只列 GLM-5.2、GLM-5.3、kimi-k3。京东未公开这些宿主型号的窗口、输出与 Messages effort，不能借用原厂能力。",
+    hintEn: "The native Anthropic Messages list contains only GLM-5.2, GLM-5.3 and kimi-k3. JD does not publish host-specific context, output or Messages effort capabilities, so original-vendor capabilities are not borrowed.",
+    fallbackModels: JD_MODELS,
+  },
+  sensenova: {
+    label: "商汤 SenseNova", labelEn: "SenseTime SenseNova", group: "third", authStyle: "bearer", modelsAuth: "bearer",
+    baseUrl: "https://token.sensenova.cn", keyUrl: "https://platform.sensenova.cn/docs",
+    defaultModel: "sensenova-6.8-flash-lite", fastModel: "sensenova-6.8-flash-lite",
+    hint: "Base URL 不能带 /v1。Messages 文档对 effort 存在冲突：Flash Lite 仅采用 FAQ 无争议的 low/medium/high；Flash 档位保留未知。按量／订阅 Key 归属尚未证明，不擅自拆成两把。",
+    hintEn: "Do not append /v1 to the base URL. Messages effort docs conflict: Flash Lite uses only the FAQ's uncontested low/medium/high; Flash remains unknown. PAYG/subscription key ownership is unproven, so no extra key scope is invented.",
+    fallbackModels: SENSENOVA_MODELS,
   },
 };
 // 端侧小模型（cccodroid）：llama.cpp 的 llama-server 自带 Anthropic Messages 端点（/v1/messages），claude 直连本机。
@@ -513,6 +636,38 @@ function cleanRaw(id, raw) {
   for (const k of STR_FIELDS) if (out[k] != null && typeof out[k] !== "string") { log(`⚠️ 接口 ${id} 的 ${k} 不是字符串，不用`); delete out[k]; }
   return out;
 }
+const MERGED_PLAN_SOURCES = {
+  kimi: { legacy: "kimi-plan", endpoints: { "cn-plan": "cn", "intl-plan": "intl" } },
+  minimax: { legacy: "minimax-plan", endpoints: { "cn-plan": "cn", "intl-plan": "intl" } },
+};
+// apiKeys 是预置厂商的多作用域密钥袋；只接受字符串值，且绝不把整袋交给生效配置或界面。
+function keyBag(raw) {
+  const out = Object.create(null);
+  if (!raw || !raw.apiKeys || typeof raw.apiKeys !== "object" || Array.isArray(raw.apiKeys)) return out;
+  for (const [scope, key] of Object.entries(raw.apiKeys)) {
+    if (/^[a-z0-9][a-z0-9-]{0,63}$/.test(scope) && typeof key === "string" && key.trim()) out[scope] = key.trim();
+  }
+  return out;
+}
+const selectedEndpoint = (raw, pre) => {
+  const eps = pre && Array.isArray(pre.endpoints) ? pre.endpoints : [];
+  return eps.find((e) => e.id === (raw && raw.endpoint)) || eps[0] || null;
+};
+function mergedLegacyKey(id, ep) {
+  const m = MERGED_PLAN_SOURCES[id], legacyEndpoint = m && m.endpoints[ep && ep.id];
+  if (!legacyEndpoint) return "";
+  const legacyRaw = PROVIDERS_RAW.providers[m.legacy];
+  if (!legacyRaw || selectedEndpoint(legacyRaw, PRESETS[m.legacy])?.id !== legacyEndpoint) return "";
+  return typeof legacyRaw.apiKey === "string" ? legacyRaw.apiKey.trim() : "";
+}
+function presetKeyAt(id, raw, ep, pre) {
+  const bag = keyBag(raw), scope = ep && ep.keyScope;
+  if (scope && Object.hasOwn(bag, scope)) return bag[scope];
+  // 旧版只有 apiKey：它属于旧配置当时选中的线路，不能被同一接口的其他线路复用。
+  if (raw && typeof raw.apiKey === "string" && raw.apiKey.trim() && selectedEndpoint(raw, pre)?.id === ep?.id) return raw.apiKey.trim();
+  return ep ? mergedLegacyKey(id, ep) : "";
+}
+
 function composeProvider(id, raw) {
   const pre = PRESETS[id];
   raw = cleanRaw(id, raw);
@@ -521,7 +676,7 @@ function composeProvider(id, raw) {
     v = { ...pre };
     for (const k of USER_FIELDS) if (raw && raw[k] != null && raw[k] !== "") v[k] = raw[k];
     if (pre.local) v.apiKey = LLAMA_KEY;    // 旧配置里存的占位 "local" 不算数
-    // 旧配置里自己攒的模型清单（带真实窗口）比目录里的全，留着
+    // 旧配置里自己攒的模型清单（带真实窗口）比目录里的全，留着；显式线路白名单仍优先。
     if (raw && Array.isArray(raw.fallbackModels) && raw.fallbackModels.length) v.fallbackModels = cleanModels(raw.fallbackModels);
   } else {
     v = { group: "custom", authStyle: "bearer", modelsAuth: "bearer", ...raw, custom: true };
@@ -529,8 +684,7 @@ function composeProvider(id, raw) {
     // explicit:false 会让密钥回落到 DeepSeek 那把、送去它的地址；local/login 会关掉地址修正和防护提示（11-04 报告）
     for (const k of ["id", "explicit", "login", "local", "nativeModels"]) delete v[k];
   }
-  // 自定义条目整条来自 raw，fallbackModels 也要清洗
-  if (Array.isArray(v.fallbackModels)) v.fallbackModels = cleanModels(v.fallbackModels);
+  if (v.extraEnv && typeof v.extraEnv === "object" && !Array.isArray(v.extraEnv)) v.extraEnv = { ...v.extraEnv };
   // 线路表只认数组里像样的条目：自定义条目整条来自配置文件，endpoints 写成对象 / 字符串时 .find 抛错，
   // 而这里在模块加载时就跑 —— 网关启动即崩、重启再崩（0.6.9 审计 P1-15）
   if (v.endpoints != null) {
@@ -546,11 +700,23 @@ function composeProvider(id, raw) {
     v.endpoint = ep.id;
     v.baseUrl = ep.baseUrl;
     v.modelsUrl = ep.modelsUrl || "";
-    if (ep.keyUrl) v.keyUrl = ep.keyUrl;
+    for (const k of ["keyUrl", "authStyle", "modelsAuth", "catalog", "billingMode", "billingKind", "keyScope"])
+      if (ep[k] != null) v[k] = ep[k];
+    if (Array.isArray(ep.fallbackModels)) v.fallbackModels = cleanModels(ep.fallbackModels);
+    if (ep.extraEnv && typeof ep.extraEnv === "object" && !Array.isArray(ep.extraEnv)) v.extraEnv = { ...(v.extraEnv || {}), ...ep.extraEnv };
     // 线路自带的默认模型只在用户没改过时生效
     if (!(raw && raw.defaultModel) && ep.defaultModel) v.defaultModel = ep.defaultModel;
     if (!(raw && raw.fastModel) && ep.fastModel) v.fastModel = ep.fastModel;
+    if (pre && !pre.local) {
+      const key = v.endpointLost ? "" : presetKeyAt(id, raw, ep, pre);
+      if (key) v.apiKey = key; else delete v.apiKey;
+    }
+  } else if (pre && !pre.local && pre.keyScope) {
+    const bag = keyBag(raw);
+    if (Object.hasOwn(bag, pre.keyScope)) v.apiKey = bag[pre.keyScope];
   }
+  // 自定义条目和线路清单都要清洗；空 effort 数组会保留，表示官方明确不支持调节。
+  if (Array.isArray(v.fallbackModels)) v.fallbackModels = cleanModels(v.fallbackModels);
   return v;
 }
 
@@ -621,13 +787,24 @@ export const providersDiskMatches = (disk) => isDeepStrictEqual(disk, { ...PROVI
 
 /** 给界面看的一家：密钥只露末四位 */
 function providerView(id, v) {
+  if (id === PROVIDER.id) v = PROVIDER;
   const key = String(v.apiKey || "").trim();
+  const raw = PROVIDERS_RAW.providers[id], pre = PRESETS[id];
+  const scopedEndpoints = pre && Array.isArray(pre.endpoints) ? pre.endpoints.filter((e) => e && e.keyScope) : [];
+  const keyScopes = scopedEndpoints.map((e) => {
+    const scopedKey = presetKeyAt(id, raw, e, pre);
+    return {
+      id: e.keyScope, endpoint: e.id, label: e.label || e.id, labelEn: e.labelEn || e.label || e.id,
+      billingMode: e.billingMode || null, hasKey: !!scopedKey, keyTail: scopedKey ? scopedKey.slice(-4) : "",
+    };
+  });
   return {
     id, label: v.label || id, labelEn: v.labelEn || "", group: v.group || "custom", custom: !!v.custom,
     login: !!v.login, nativeModels: !!v.nativeModels, local: !!v.local,
     baseUrl: v.baseUrl || "", modelsUrl: v.modelsUrl || "", authStyle: v.authStyle || "bearer",
-    endpoints: (v.endpoints || []).map((e) => ({ id: e.id, label: e.label, labelEn: e.labelEn || "" })), endpoint: v.endpoint || null,
+    endpoints: (v.endpoints || []).map((e) => ({ id: e.id, label: e.label, labelEn: e.labelEn || "", keyScope: e.keyScope || null, billingMode: e.billingMode || null })), endpoint: v.endpoint || null,
     defaultModel: v.defaultModel || null, fastModel: v.fastModel || null, inlineImages: !!v.inlineImages, contextWindow: Number(v.contextWindow) || 0,
+    billingMode: v.billingMode || null, keyScopes,
     extraModels: v.custom ? extraModelsOf(v) : [],
     keyUrl: v.keyUrl || null, hint: v.hint || "", hintEn: v.hintEn || "",
     hasKey: !!key, keyTail: key ? key.slice(-4) : "", endpointLost: v.endpointLost || null,   // 记着的线路不在了：界面提示重选（196-凭据.1）
@@ -668,31 +845,116 @@ export function upsertProvider(id, b, prepare) {
   }
   if (!PRESETS[id] && !PROVIDERS_RAW.providers[id] && !isNew) return { error: "unknown provider" };
   const cur = { ...(PROVIDERS_RAW.providers[id] || {}) };
-  let keyCleared = false;
+  let keyCleared = false, keyChanged = false;
+  const clearLegacyScopes = new Set();
   const str = (v) => String(v == null ? "" : v).trim();
+  const pre = PRESETS[id];
+  const eps = pre && Array.isArray(pre.endpoints) ? pre.endpoints : null;
+  const scoped = !!(eps && eps.some((e) => e && e.keyScope));
+  const declaredScopes = new Set((eps || []).map((e) => e && e.keyScope).filter(Boolean));
+  if (pre && pre.keyScope) declaredScopes.add(pre.keyScope);
+  const requestedScope = "keyScope" in b ? str(b.keyScope) : "";
+  const validScope = (s) => declaredScopes.has(s);
+  if (requestedScope && !validScope(requestedScope)) return { error: "bad_key_scope", message: tz("密钥作用域不属于这家接口") };
+  // 只对官方明确写出前缀的线路防呆（当前是 MiMo sk-/tp-）；示例或猜测不能变成拒绝规则。
+  const keyPrefixError = (scope, value) => {
+    const ep = (eps || []).find((e) => e && e.keyScope === scope);
+    const prefixes = ep?.keyPrefixes || (pre?.keyScope === scope ? pre.keyPrefixes : null);
+    return Array.isArray(prefixes) && prefixes.length && !prefixes.some((p) => value.startsWith(p))
+      ? { error: "bad_key_prefix", message: tz("密钥无效或与线路不匹配") } : null;
+  };
+  const incomingKeys = Object.create(null);
+  if ("apiKeys" in b) {
+    if (!isObj(b.apiKeys)) return { error: "bad_key_scope", message: tz("密钥作用域格式不正确") };
+    for (const [scope, value] of Object.entries(b.apiKeys)) {
+      if (!validScope(scope) || (typeof value !== "string" && value != null)) return { error: "bad_key_scope", message: tz("密钥作用域不属于这家接口") };
+      if (str(value)) {
+        const bad = keyPrefixError(scope, str(value));
+        if (bad) return bad;
+        incomingKeys[scope] = str(value);
+      }
+    }
+  }
+  const clearScopes = [];
+  if ("clearKeys" in b) {
+    if (!Array.isArray(b.clearKeys)) return { error: "bad_key_scope", message: tz("密钥作用域格式不正确") };
+    for (const value of b.clearKeys) {
+      const scope = str(value);
+      if (!validScope(scope)) return { error: "bad_key_scope", message: tz("密钥作用域不属于这家接口") };
+      if (!clearScopes.includes(scope)) clearScopes.push(scope);
+    }
+  }
+  if (b.clearKey && requestedScope && !clearScopes.includes(requestedScope)) clearScopes.push(requestedScope);
   // 预置厂商还没 Key、这次又什么都没给：别回「已保存」，其实什么都没配上（审查 P3-3）
-  if (PRESETS[id] && !isNew && "apiKey" in b && !str(b.apiKey) && !cur.apiKey && !b.clearKey
+  const anyExistingKey = !!str(cur.apiKey) || Object.keys(keyBag(cur)).length > 0 ||
+    !!(eps && pre && eps.some((ep) => ep.keyScope && presetKeyAt(id, cur, ep, pre)));
+  const anyIncomingKey = !!str(b.apiKey) || Object.keys(incomingKeys).length > 0;
+  const keyIntent = "apiKey" in b || "apiKeys" in b;
+  if (pre && !isNew && keyIntent && !anyIncomingKey && !anyExistingKey && !b.clearKey && !clearScopes.length
     && !["endpoint", "defaultModel", "fastModel"].some((k) => k in b && str(b[k]) && str(b[k]) !== str(cur[k]))) return { error: "need_key", message: tz("先把 API Key 粘进来再保存") };
-  if ("apiKey" in b && str(b.apiKey)) cur.apiKey = str(b.apiKey);   // 空串 = 不改（界面上不回显旧密钥）
-  if (b.clearKey) delete cur.apiKey;
-  // 图片随消息发（兼容兜底，见 inlineimg.mjs）：预置和自定义都能开
-  if ("inlineImages" in b) { if (b.inlineImages === true) cur.inlineImages = true; else delete cur.inlineImages; }
-  // 换线路时旧 Key 不能跟着走：Key 是按线路发的（cn / intl、按量 / 套餐往往不通用），没有依据默认两家通用。
-  // 旧线路被目录删除时一直会清（196-凭据.1）；两条预置线路之间正常切换漏了，旧 Key 会随新线路域名发出去（FIND-050）。
-  // 没记过线路 = 第一条线路，把第一条明确存回去不算换线路。
-  const eps = PRESETS[id] && Array.isArray(PRESETS[id].endpoints) ? PRESETS[id].endpoints : null;
-  if (eps && cur.apiKey && !("apiKey" in b && str(b.apiKey)) && "endpoint" in b) {
+
+  // 先把旧单 Key 归档到它原来的线路，再切换 endpoint。新线路可以取回自己以前保存的 Key，另外几把不受影响。
+  if (eps && "endpoint" in b) {
     const next = str(b.endpoint);
     const known = (x) => eps.some((e) => e && e.id === x);
     const oldLost = !!cur.endpoint && !known(cur.endpoint);
-    const oldEff = oldLost || !cur.endpoint ? eps[0].id : cur.endpoint;   // 没记过线路时生效的就是第一条
-    const nextEff = next ? (known(next) ? next : null) : eps[0].id;       // 空 = 回到第一条
-    if (oldLost || (nextEff && nextEff !== oldEff)) {
+    const oldEp = oldLost || !cur.endpoint ? eps[0] : eps.find((e) => e.id === cur.endpoint);
+    const nextEff = next ? (known(next) ? next : null) : eps[0].id;
+    if (oldLost && cur.apiKey) {
       delete cur.apiKey;
-      keyCleared = true;
+      if (!("apiKey" in b && str(b.apiKey))) keyCleared = true;
+      keyChanged = true;
+    }
+    else if (nextEff && nextEff !== oldEp?.id && cur.apiKey) {
+      if (scoped && oldEp?.keyScope) {
+        cur.apiKeys = { ...keyBag(cur), [oldEp.keyScope]: str(cur.apiKey) };
+        delete cur.apiKey;
+      } else if (!("apiKey" in b && str(b.apiKey)) && !requestedScope && !("apiKeys" in b)) {
+        // 没声明 keyScope 的旧线路目录沿用原有 fail-closed 行为。
+        delete cur.apiKey;
+        keyCleared = true;
+      }
+      keyChanged = true;
     }
   }
   for (const k of ["endpoint", "defaultModel", "fastModel"]) if (k in b) { if (str(b[k])) cur[k] = str(b[k]); else delete cur[k]; }
+  const currentScope = () => selectedEndpoint(cur, pre)?.keyScope || pre?.keyScope || "";
+  const putScopedKey = (scope, value) => {
+    cur.apiKeys = { ...keyBag(cur), [scope]: value };
+    if (currentScope() === scope) delete cur.apiKey;
+    keyChanged = true;
+  };
+  if (requestedScope && str(b.apiKey)) {
+    const bad = keyPrefixError(requestedScope, str(b.apiKey));
+    if (bad) return bad;
+    putScopedKey(requestedScope, str(b.apiKey));
+  } else if (!("apiKeys" in b) && str(b.apiKey)) {
+    const scope = currentScope();
+    if (scope && validScope(scope)) {
+      const bad = keyPrefixError(scope, str(b.apiKey));
+      if (bad) return bad;
+      putScopedKey(scope, str(b.apiKey));
+    } else { cur.apiKey = str(b.apiKey); keyChanged = true; }
+  }
+  for (const [scope, value] of Object.entries(incomingKeys)) if (!(requestedScope && scope === requestedScope)) putScopedKey(scope, value);
+  if (b.clearKey && !requestedScope) {
+    delete cur.apiKey;
+    delete cur.apiKeys;
+    for (const e of eps || []) if (e.keyScope) clearLegacyScopes.add(e.keyScope);
+    keyCleared = true; keyChanged = true;
+  }
+  if (clearScopes.length) {
+    const bag = keyBag(cur);
+    for (const scope of clearScopes) {
+      delete bag[scope];
+      clearLegacyScopes.add(scope);
+      if (currentScope() === scope) delete cur.apiKey;
+    }
+    if (Object.keys(bag).length) cur.apiKeys = bag; else delete cur.apiKeys;
+    keyCleared = true; keyChanged = true;
+  }
+  // 图片随消息发（兼容兜底，见 inlineimg.mjs）：预置和自定义都能开
+  if ("inlineImages" in b) { if (b.inlineImages === true) cur.inlineImages = true; else delete cur.inlineImages; }
   if (!PRESETS[id]) {
     for (const k of ["label", "baseUrl", "modelsUrl"]) if (k in b) cur[k] = str(b[k]);
     if ("authStyle" in b) cur.authStyle = b.authStyle === "x-api-key" ? "x-api-key" : "bearer";
@@ -733,28 +995,50 @@ export function upsertProvider(id, b, prepare) {
   }
   // 正在用这家的轮次已经拿了旧地址，密钥却是每次现读（apiKeyHelper / keyOf 按 id 取新的）：改连接会拼出「旧地址 + 新密钥」，
   // 和删除一样等它跑完（审查 B01）。只改默认型号、窗口、名字这些不碍事，照常放行
-  const conn = (v) => [v.apiKey, v.baseUrl, v.authStyle, v.endpoint].map((x) => String(x || "")).join("\0");
-  if (!isNew && conn(PROVIDERS_RAW.providers[id] || {}) !== conn(cur) && [...RUNS.values()].some((r) => !r.ended && r.provider === id))
+  const conn = (v) => [v.apiKey, JSON.stringify(Object.entries(keyBag(v)).sort()), v.baseUrl, v.authStyle, v.endpoint].map((x) => String(x || "")).join("\0");
+  const legacyIds = new Set([...clearLegacyScopes].map((scope) => {
+    const m = MERGED_PLAN_SOURCES[id];
+    return m && Object.keys(m.endpoints).some((epId) => PRESETS[id]?.endpoints?.find((e) => e.id === epId)?.keyScope === scope) ? m.legacy : null;
+  }).filter(Boolean));
+  if (!isNew && conn(PROVIDERS_RAW.providers[id] || {}) !== conn(cur) && [...RUNS.values()].some((r) => !r.ended && (r.provider === id || legacyIds.has(r.provider))))
     return { error: "busy", status: 409, message: tz("这一家正在用，等这一轮跑完再改地址或密钥。") };
   // 受管桥先持久化非秘密的旧/新指纹，再同步写接口；回调不接收密钥，HTTP 请求也不能提供它。
   const rollback = prepare?.(id), previous = PROVIDERS_RAW.providers[id];
+  const previousLegacy = new Map();
+  for (const legacyId of legacyIds) {
+    const m = Object.values(MERGED_PLAN_SOURCES).find((x) => x.legacy === legacyId);
+    const legacyRaw = PROVIDERS_RAW.providers[legacyId];
+    if (!m || !legacyRaw) continue;
+    const nextLegacy = { ...legacyRaw };
+    let changed = false;
+    for (const scope of clearLegacyScopes) {
+      const epId = Object.keys(MERGED_PLAN_SOURCES[id]?.endpoints || {}).find((candidate) => PRESETS[id]?.endpoints?.find((e) => e.id === candidate)?.keyScope === scope);
+      if (!epId || selectedEndpoint(legacyRaw, PRESETS[legacyId])?.id !== m.endpoints[epId]) continue;
+      if (nextLegacy.apiKey != null) { delete nextLegacy.apiKey; changed = true; }
+    }
+    if (changed) {
+      if (!previousLegacy.has(legacyId)) previousLegacy.set(legacyId, legacyRaw);
+      PROVIDERS_RAW.providers[legacyId] = nextLegacy;
+    }
+  }
   PROVIDERS_RAW.providers[id] = cur;
   try { saveProvidersRaw(); }
   catch (error) {
     if (previous === undefined) delete PROVIDERS_RAW.providers[id]; else PROVIDERS_RAW.providers[id] = previous;
+    for (const [legacyId, legacyRaw] of previousLegacy) PROVIDERS_RAW.providers[legacyId] = legacyRaw;
     try { rollback?.(); } catch { log("[provider] 受管映射回滚未完成"); }
     throw error;
   }
-  if (id === PROVIDER.id) applyProvider();
+  if (id === PROVIDER.id || PRESETS[id]?.mergedInto === PROVIDER.id) applyProvider();
   dropModelCache();   // 会话可能钉在不是全局的这家上：哪家改了都清，免得清单/窗口还是旧的
-  if (b.clearKey || keyCleared) {
+  if (keyCleared || keyChanged) {
     const safe = String(id).replace(/[^\w.-]/g, "_");
     const base = path.join(CFG.home, ".cache", "ccapp-key");
     for (const f of [base + "-" + safe, base + "-term-" + safe, ...(id === PROVIDER.id ? [base] : [])]) {
       try { fs.unlinkSync(f); } catch {}
     }
   }
-  log(`[provider] 已保存 ${id}${"apiKey" in b && str(b.apiKey) ? "（含密钥）" : ""}`);
+  log(`[provider] 已保存 ${id}${keyChanged && anyIncomingKey ? "（含密钥）" : ""}`);
   return { ok: true, id, provider: providerView(id, PROVIDERS_CFG.providers[id]), ...(keyCleared ? { keyCleared: true } : {}),
     ...(plainRemote(cur.baseUrl) ? { plainHttp: true, warning: tz("这个地址是明文 http，密钥和对话内容会不加密地发到对方机器上；能用 https 就换成 https。") } : {}) };
 }
@@ -807,9 +1091,31 @@ function redactKey(s, key) {
   const t = String(s == null ? "" : s);
   return key && key.length >= 8 ? t.split(key).join("…") : t;
 }
-export async function testProvider(id) {
-  const v = PROVIDERS_CFG.providers[id];
-  if (!v) return { ok: false, message: tz("没有这家厂商") };
+function mergedActiveProvider(id) {
+  const want = SETTINGS.provider && PROVIDERS_CFG.providers[SETTINGS.provider] ? SETTINGS.provider : PROVIDERS_CFG.active;
+  return id === PROVIDER.id && PRESETS[want]?.mergedInto === id;
+}
+function providerAtScope(id, scope) {
+  const pre = PRESETS[id], configured = PROVIDERS_CFG.providers[id];
+  if (!configured) return null;
+  if (!scope) return mergedActiveProvider(id) ? PROVIDER : configured;
+  if (!pre) return null;
+  const ep = (pre.endpoints || []).find((e) => e.keyScope === scope);
+  if (!ep) return pre.keyScope === scope && !pre.endpoints ? configured : null;
+  const oldRaw = PROVIDERS_RAW.providers[id] || {}, raw = { ...oldRaw };
+  const oldEp = selectedEndpoint(oldRaw, pre);
+  const lost = oldRaw.endpoint && !(pre.endpoints || []).some((e) => e.id === oldRaw.endpoint);
+  if (raw.apiKey && (lost || oldEp?.id !== ep.id)) {
+    if (!lost && oldEp?.keyScope) raw.apiKeys = { ...keyBag(oldRaw), [oldEp.keyScope]: String(raw.apiKey).trim() };
+    delete raw.apiKey;
+  }
+  raw.endpoint = ep.id;
+  return { ...composeProvider(id, raw), id };
+}
+export async function testProvider(id, keyScope = "") {
+  const scope = String(keyScope || "").trim();
+  const v = providerAtScope(id, scope);
+  if (!v) return { ok: false, message: tz(scope ? "密钥作用域不属于这家接口" : "没有这家厂商") };
   if (v.login) return { ok: false, message: tz("账户登录不用测密钥，看登录状态即可") };
   const key = String(v.apiKey || "").trim();
   if (!key) return { ok: false, message: tz("还没填密钥") };
@@ -917,21 +1223,22 @@ const BILL_HOSTS = {
   "api.moonshot.ai": { kind: "kimi", host: "https://api.moonshot.ai", currency: "USD" },
   "api.kimi.com": { kind: "kimi-plan", host: "https://api.kimi.com" },
   "api.kimi.ai": { kind: "kimi-plan", host: "https://api.kimi.ai" },
-  "open.bigmodel.cn": { kind: "glm", host: "https://open.bigmodel.cn" },
-  "api.z.ai": { kind: "glm", host: "https://api.z.ai" },
+  "open.bigmodel.cn": { kind: "glm", host: "https://open.bigmodel.cn", requireBillingKind: true },
+  "api.z.ai": { kind: "glm", host: "https://api.z.ai", requireBillingKind: true },
   "openrouter.ai": { kind: "openrouter", currency: "USD" },
-  // 订阅 Plan 的额度接口只认订阅 Key（按量 Key 查会报 1016）：只有 M Plan 那个预置条目查，按量计费的 minimax 照旧只记 token
-  "api.minimax.cn": { kind: "minimax-plan", host: "https://api.minimax.cn", planOnly: "minimax-plan" },
-  "api.minimax.io": { kind: "minimax-plan", host: "https://api.minimax.io", planOnly: "minimax-plan" },
+  // 订阅 Plan 的额度接口只认订阅 Key（按量 Key 查会报 1016）。MiniMax 按量与 Plan 同 URL，
+  // 智谱国内按量与 Plan 也同 URL：仅 Host 不足以证明套餐身份，生效线路必须带对应 billingKind。
+  "api.minimax.cn": { kind: "minimax-plan", host: "https://api.minimax.cn", requireBillingKind: true },
+  "api.minimax.io": { kind: "minimax-plan", host: "https://api.minimax.io", requireBillingKind: true },
 };
-/** id：条目 id（billingInfo 手里那份合成配置没带 id，要另外给）。planOnly 的主机只有那一条预置条目能查 */
+/** id 保留给旧调用方；同 Host 的套餐查询只信合成配置里的 billingKind，不再信顶层 provider ID。 */
 export function billKind(v, id) {
   let u; try { u = new URL(String(v.baseUrl || "")); } catch { return { kind: "none" }; }
   if (u.protocol !== "https:" || u.username || u.password) return { kind: "none" };
   const hit = Object.hasOwn(BILL_HOSTS, u.hostname) ? BILL_HOSTS[u.hostname] : null;
   if (!hit) return { kind: "none" };
-  if (hit.planOnly && (id || v.id) !== hit.planOnly) return { kind: "none" };
-  const { planOnly, ...rest } = hit;
+  if (hit.requireBillingKind && v.billingKind !== hit.kind) return { kind: "none" };
+  const { requireBillingKind, ...rest } = hit;
   return { ...rest };
 }
 
@@ -1167,18 +1474,19 @@ export async function usdCny() {
 
 const BAL_CACHE = new Map();   // id → { at, acct, data }
 async function billingInfo(id, force) {
-  const v = PROVIDERS_CFG.providers[id];
+  // 旧独立 Plan 的全局选择会合成主接口的 Plan 线路；当前那家必须读 PROVIDER，不能读主接口原始默认线路。
+  const v = mergedActiveProvider(id) ? PROVIDER : PROVIDERS_CFG.providers[id];
   if (!v) return { error: tz("没有这家厂商") };
   const k = billKind(v, id);
   const out = { id, kind: k.kind, hasKey: !!String(v.apiKey || "").trim() };
   if (k.kind !== "none" && out.hasKey) {
     const c = BAL_CACHE.get(id), acct = acctOf(v);   // 查之前取定：查的途中换了 Key，这次结果也算在查的那个账户上
-    if (!force && c && c.acct === acct && Date.now() - c.at < 60000) Object.assign(out, c.data);
+    if (!force && c && c.acct === acct && c.kind === k.kind && Date.now() - c.at < 60000) Object.assign(out, c.data);
     else {
       try {
         const d = await queryBalance(v, k);
         if (d && d.currency && Number.isFinite(d.balance)) noteBalance(id, d.currency, d.balance, acct);
-        BAL_CACHE.set(id, { at: Date.now(), acct, data: { ...(d || {}), balanceAt: Date.now() } });
+        BAL_CACHE.set(id, { at: Date.now(), acct, kind: k.kind, data: { ...(d || {}), balanceAt: Date.now() } });
         Object.assign(out, d || {}, { balanceAt: Date.now() });
       } catch (e) { out.balanceError = redactKey(e.message, String(v.apiKey || "").trim()); }   // 上游报错回显的 Key 不进设置页（UIFS-009 扩到余额）
     }
@@ -1194,7 +1502,7 @@ async function billingInfo(id, force) {
  *  又跑了一轮就重新排，连续干活时不会越堆越多 */
 const billPending = new Map();
 export function billAfterRun(id) {
-  const v = PROVIDERS_CFG.providers[id];
+  const v = mergedActiveProvider(id) ? PROVIDER : PROVIDERS_CFG.providers[id];
   if (!v || billKind(v, id).kind === "none" || !String(v.apiKey || "").trim()) return;
   for (const t of billPending.get(id) || []) clearTimeout(t);
   // 查完推一条 billing：顶栏的余额速览、用量页跟着更新（bus.mjs 间接引用本文件，这里按需加载免得循环引用）
@@ -1266,7 +1574,7 @@ export function providerById(id) {
 }
 /** 各家能不能用（有钥匙 / 走登录 / 本机），给输入栏的模型面板按接口分组用。钥匙本身不出网关 */
 export function providerBrief() {
-  const ids = PROVIDERS_CFG ? Object.keys(PROVIDERS_CFG.providers) : [BUILTIN_PROVIDER.id];
+  const ids = (PROVIDERS_CFG ? Object.keys(PROVIDERS_CFG.providers) : [BUILTIN_PROVIDER.id]).filter((id) => !PROVIDERS_CFG?.providers[id]?.legacyHidden);
   if (!ids.includes(PROVIDER.id)) ids.unshift(PROVIDER.id);
   return ids.map((id) => {
     const p = providerById(id);
@@ -1296,6 +1604,28 @@ export { PERM_MODES } from "./config.mjs";
 
 // id / explicit 放最后：条目里自带的同名字段不能盖过它们（见 composeProvider）
 function pickProvider(id) { return { ...PROVIDERS_CFG.providers[id], id, explicit: !!PROVIDERS_RAW.providers[id] || id !== BUILTIN_PROVIDER.id }; }
+// 旧全局 active / SETTINGS.provider 指向独立 Plan 时，新全局选择显示主接口的对应 Plan 线路。
+// 会话里已经钉住的旧 id 不走这里，providerById(oldId) 仍返回旧兼容条目。
+function mergedGlobalProvider(id) {
+  const legacyPre = PRESETS[id], mainId = legacyPre && legacyPre.mergedInto;
+  if (!mainId || !PRESETS[mainId]) return null;
+  const legacyRaw = PROVIDERS_RAW.providers[id] || {};
+  const legacyEp = selectedEndpoint(legacyRaw, legacyPre);
+  const targetEndpoint = `${legacyEp?.id || "cn"}-plan`;
+  const mainPre = PRESETS[mainId], oldMainRaw = PROVIDERS_RAW.providers[mainId] || {};
+  const mainRaw = { ...oldMainRaw };
+  // 不能把主接口原来的按量 apiKey 连同 endpoint 一起改写为 Plan；先归档到原作用域。
+  if (mainRaw.apiKey) {
+    const oldMainEp = selectedEndpoint(oldMainRaw, mainPre);
+    if (oldMainEp?.keyScope) mainRaw.apiKeys = { ...keyBag(oldMainRaw), [oldMainEp.keyScope]: strKey(mainRaw.apiKey) };
+    delete mainRaw.apiKey;
+  }
+  mainRaw.endpoint = targetEndpoint;
+  if (!oldMainRaw.defaultModel && legacyRaw.defaultModel) mainRaw.defaultModel = legacyRaw.defaultModel;
+  if (!oldMainRaw.fastModel && legacyRaw.fastModel) mainRaw.fastModel = legacyRaw.fastModel;
+  return { ...composeProvider(mainId, mainRaw), id: mainId, explicit: true };
+}
+const strKey = (v) => String(v || "").trim();
 /** 生效厂商：设置里的 provider 优先，其次配置文件 active，最后内置兜底 */
 function resolveProvider() {
   const want = SETTINGS.provider;
@@ -1306,9 +1636,9 @@ function resolveProvider() {
     // 它的密钥可能还躺在 ccapp-config.json 里、配置文件里没它这一条。
     // （官方账户条目绝不能回落：那会把 DeepSeek 的钥匙注成 ANTHROPIC_API_KEY，见 loadApiKey）
     const pick = pickProvider;
-    if (want && PROVIDERS_CFG.providers[want]) return pick(want);
+    if (want && PROVIDERS_CFG.providers[want]) return mergedGlobalProvider(want) || pick(want);
     const a = PROVIDERS_CFG.active;
-    if (a && PROVIDERS_CFG.providers[a]) return pick(a);
+    if (a && PROVIDERS_CFG.providers[a]) return mergedGlobalProvider(a) || pick(a);
   }
   return BUILTIN_PROVIDER;
 }
@@ -1326,7 +1656,7 @@ export async function routeProviders(req, res, u, p) {
   }
   // ── 厂商列表（供界面切换用）──
   if (req.method === "GET" && p === "/api/providers") {
-    const list = Object.entries(PROVIDERS_CFG.providers).map(([id, v]) => providerView(id, v));
+    const list = Object.entries(PROVIDERS_CFG.providers).filter(([, v]) => !v.legacyHidden).map(([id, v]) => providerView(id, v));
     return sendJson(res, 200, {
       active: PROVIDER.id,
       configFile: PROVIDERS_FILE,
@@ -1374,7 +1704,7 @@ export async function routeProviders(req, res, u, p) {
   if (req.method === "POST" && p === "/api/providers/test") {
     const b = await readJsonObj(req, res);
     if (!b) return;
-    return sendJson(res, 200, await testProvider(String(b.id || PROVIDER.id)));
+    return sendJson(res, 200, await testProvider(String(b.id || PROVIDER.id), String(b.keyScope || "")));
   }
   if (req.method === "GET" && p === "/api/billing") {
     return sendJson(res, 200, await billingInfo(String(u.searchParams.get("id") || PROVIDER.id), u.searchParams.get("refresh") === "1"));
@@ -1384,4 +1714,5 @@ export async function routeProviders(req, res, u, p) {
 
 // 设置已在 settings-store.mjs 载入；本模块的变量此时都已初始化，在这里解析生效厂商（原来在 settings.mjs 顶层调，单独导入时会撞死区）
 applyProvider();
-export const _billForTest = { noteBalance, billOf, billShape, noteTokens, queryBalance, minimaxPlan };   // 只给测试用
+export const _billForTest = { noteBalance, billOf, billShape, noteTokens, queryBalance, minimaxPlan, billingInfo };   // 只给测试用
+export const _providerForTest = { composeProvider, PRESETS, providerAtScope };

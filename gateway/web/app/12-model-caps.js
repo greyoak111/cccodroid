@@ -154,15 +154,15 @@
     const cur = () => (browse === curProv() ? info.current || "" : null);   // 看别家时没有「当前」
 
     const effBox = m.querySelector(".mp-eff");
-    const paintEff = (levels, now) => {
+    const paintEff = (levels, now, known) => {
       const opts = [["", t("默认")], ...levels.map((l) => [l, l])];
       effBox.innerHTML = levels.length
         ? `<div class="seg-scroll mp-scroll"><div class="seg mp-seg">${opts.map(([v, l]) => `<button type="button" class="${v === now ? "on" : ""}" data-eff="${esc(v)}">${esc(l)}</button>`).join("")}</div></div>`
-        : `<span class="tiny">${t("这个模型没有可选的思考强度")}</span>`;
+        : `<span class="tiny">${known ? t("官方明确说明这个模型不支持调节思考强度") : t("官方未公布这个模型的思考档位；不会猜测或发送档位")}</span>`;
       effBox.querySelector("button.on")?.scrollIntoView({ block: "nearest", inline: "nearest" });
     };
     let effLevels = info.effortLevels || [];
-    paintEff(effLevels, info.effort || "");
+    paintEff(effLevels, info.effort || "", info.effortKnown);
     // 跟随全局默认：没单独选过时只是说明一句；选过了给个按钮改回去
     const followBox = m.querySelector(".mp-follow");
     // 跟随的是「这个会话的默认」：项目可以有自己的默认接口 / 型号（#79），只看全局会把项目默认说错（195-E.5）
@@ -198,7 +198,7 @@
       if (!b) return;
       try { await pickSessModel({ effort: b.dataset.eff }); } catch (er) { return er.stale || toast(er.message, true); }
       info.effort = b.dataset.eff;
-      paintEff(effLevels, b.dataset.eff);
+      paintEff(effLevels, b.dataset.eff, info.effortKnown);
       paintFollow();
       paintModel(state.chipModel || chipName());
     });
@@ -338,7 +338,7 @@
         + MODELS.map((m) => `<option value="${esc(m.id)}">${esc(m.id)}</option>`).join("");
       if (tv && tv !== "off" && !MODELS.some((m) => m.id === tv)) tsel.insertAdjacentHTML("beforeend", `<option value="${esc(tv)}">${esc(tv)}</option>`);
       tsel.value = tv;
-      renderEffort(r.effortLevels || [], r.effort || "", r.effortDefault);
+      renderEffort(r.effortLevels || [], r.effort || "", r.effortDefault, r.effortKnown);
 
       // 用量条：总刻度用厂商给的真实窗口，但设了压缩窗口就改以它为满刻度。
       // 网关回 0 就是不知道：别拿下拉框落在的那一项兜底，那可能是别的型号（#82）
@@ -412,16 +412,18 @@
     $("set-us-quota-sub").textContent = at ? t("{time} 重置", { time: at.toLocaleDateString([], { weekday: "short" }) + " " + at.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) }) : "";
   }
 
-  function renderEffort(levels, current, dflt) {
+  function renderEffort(levels, current, dflt, known) {
     const sel = $("set-effort");
     // 留一个"不指定"：没设过档位时 claude 按模型自己的默认走。
-    // 以前没这一项，下拉框会显示第一档 low，让人以为正在用 low，而且一旦选过就再也撤不回默认
+    // 未知与明确不支持都只允许默认项，但说明必须区分，不能把未知说成不支持。
     sel.innerHTML = (dflt ? `<option value="">${t("（默认：{model}）", { model: esc(dflt) })}</option>`
                             : `<option value="">${t("（默认，由 claude 按模型决定）")}</option>`) +
       levels.map((l) => `<option value="${esc(l)}">${esc(l)}</option>`).join("");
     sel.value = current && levels.includes(current) ? current : "";
-    $("effort-info").innerHTML =
-      t("档位越高思考越久。这是默认值；单个会话在输入栏下面另选");
+    sel.disabled = !levels.length;
+    $("effort-info").textContent = levels.length ? t("档位越高思考越久。这是默认值；单个会话在输入栏下面另选")
+      : known ? t("官方明确说明当前模型不支持调节思考强度；不会发送档位。")
+      : t("官方未公布当前模型的思考档位；不会猜测或发送档位。");
   }
 
   async function loadSettings() { return refreshSettings(true); }

@@ -1289,7 +1289,7 @@
 1289	Modelo y esfuerzo de razonamiento
 1290	Esfuerzo de razonamiento
 1291	Buscar modelos
-1292	Este modelo no tiene niveles de esfuerzo
+1292	La documentación oficial indica expresamente que este modelo no permite ajustar la intensidad de razonamiento
 1293	Usados recientemente
 1294	Todos ({n})
 1295	Ningún modelo coincide
@@ -2639,7 +2639,7 @@
 2639	Esta dirección usa http sin cifrar: tu clave y la conversación se envían a la otra máquina sin cifrado. Cámbiala a https si puedes.
 2640	Las tareas programadas se ejecutan en su propio turno: se mueve al principio y empieza en cuanto termine el turno actual
 2641	Se detiene al superarlo y cuenta como fallo; solo se aplica a la API oficial
-2642	Cambió la ruta: se borró la clave antigua, vuelve a introducirla
+2642	La clave antigua de la ruta no válida se ha borrado; introduce una nueva
 2643	No se pudo cargar el historial: {msg} 
 2644	Durante la instalación, una desinstalación borró {n} archivos compartidos; vuelve a instalar
 2645	El modelo en el dispositivo {model} fijado a esta sesión ya no existe; elige otro en el panel de modelos
@@ -3213,19 +3213,19 @@
 3213	\n\n> **Nota**: la configuración no se pudo escribir en el disco; solo se aplicará durante esta ejecución y volverá al valor anterior al reiniciar.
 3214	Proveedor actual: **{provider}** (nativo de Claude)\n\n> Este proveedor deja que Claude decida el modelo y no ofrece una lista de modelos entre los que cambiar; `/model` no se aplica aquí.\n> Para especificarlo, define `defaultModel` directamente en `ccapp-providers.json`.
 3215	 · admite imágenes
-3216	{on}`{id}` — {name}\n　　Contexto {window}k{img} · effort {eff}
+3216	{on}`{id}` — {name}\n　　Contexto {window}{img} · effort {eff}
 3217	> Claude resuelve el nombre del modelo; si está mal escrito, devolverá un error directamente.
 3218	> Los proveedores de terceros pueden **recurrir silenciosamente a otro modelo** si no reconocen el nombre, por lo que se bloquea aquí para evitar que creas que el cambio se realizó.
 3219	Proveedor actual: **{provider}**\nModelo actual: **{model}**　(effort **{effort}**)\n\nModelos disponibles:\n\n{lines}\n\nUso: `/model <id>`　Cambiar effort: `/effort`\n\n{note}
 3220	El proveedor actual (**{provider}**) no ofrece una lista de modelos; `/model` no se aplica.\n> En un proveedor nativo, Claude decide el modelo; para especificarlo, modifica `defaultModel` en `ccapp-providers.json`.
 3221	No se encontró el modelo `{arg}`.\n\nDisponibles: {models}\n\n({provider} puede recurrir silenciosamente a otro modelo si recibe un nombre desconocido, por lo que se bloquea aquí para evitar que creas que el cambio se realizó)
-3222	Se cambió a **{model}**{name}\n\n- Ventana de contexto: {window}k\n- Modalidades de entrada: {modalities}\n- Niveles de effort: {levels}\n{effortChange}\nSe aplicará al siguiente mensaje{scope}.
+3222	Se cambió a **{model}**{name}\n\n- Ventana de contexto: {window}\n- Modalidades de entrada: {modalities}\n- Niveles de effort: {levels}\n{effortChange}\nSe aplicará al siguiente mensaje{scope}.
 3223	- **Nota**: este modelo no admite el effort anterior; se ajustó a `{eff}`\n
 3224	　(predeterminado del modelo)
 3225	Effort del modelo actual **{model}**: **{effort}**\n\n{lines}\n\nUso: `/effort <level>`\n\n> Cuanto mayor sea el nivel, más tiempo razonará y mejor será normalmente la calidad. Latencia medida hasta el primer token: `low` ≈ 0.9s, `max` ≈ 2.3s.
 3226	(sin configurar)
 3227	Effort establecido en **{effort}** (modelo {model}).\n\nSe aplicará al siguiente mensaje{scope}.
-3228	`{arg}` no es un nivel de {model}; se ajustó al más cercano: **{alias}**.\n\nEste modelo admite: {levels}
+3228	- **Nota**: no hay evidencia oficial de que este modelo admita el effort anterior; se restauró el valor predeterminado del modelo\n
 3229	`{arg}` no es un nivel válido. **{model}** admite: {levels}
 3230	Comando desconocido: /{name}
 3231	pkg: el kit de herramientas aún no está instalado (no se encuentra $PREFIX/.devkit-ok)
@@ -3340,20 +3340,31 @@
 3340	Por acción
 3341	Anillo
 3342	Clásico
-3343	Barra lateral del selector de archivos
-3344	Añade carpetas bajo /sdcard a la barra lateral del selector del sistema «Abrir documento» (junto a «Archivos internos», que aparece al adjuntar archivos en otras apps) para acceder con un toque. Vuelve a abrir el selector tras cambiar.
-3345	Título (opcional)
-3346	Aún no hay carpetas añadidas.
-3347	Guardando…
-3348	Introduce la ruta de la carpeta
-3349	Guardado. Vuelve a abrir el selector para verlo
-3350	Formato de lista de carpetas no válido
-3351	Puedes añadir como máximo {n} carpetas
-3352	La ruta debe ser una ruta absoluta dentro de /sdcard o /storage/emulated/0
-3353	Esta carpeta no existe: {path}
-3354	No se pueden añadir carpetas privadas de apps ni directorios del sistema
-3355	Este directorio está restringido por el sistema y no se puede acceder desde el selector de archivos
-3356	Esta carpeta ya está en la lista: {path}
-3357	Esta carpeta se solapa con una ya añadida: {path}
-3358	Almacenamiento compartido
-3359	Error al guardar; consulta el registro de la pasarela
+3343	Borrar la clave de esta ruta
+3344	La documentación oficial no publica los niveles de effort de este modelo; no se adivinará ni enviará ninguno
+3345	La documentación oficial indica expresamente que el modelo actual no permite ajustar la intensidad de razonamiento; no se enviará ningún nivel.
+3346	La documentación oficial no publica los niveles de effort del modelo actual; no se adivinará ni enviará ninguno.
+3347	No compatible
+3348	La documentación oficial indica expresamente que el modelo actual **{model}** no permite ajustar la intensidad de razonamiento; no se enviará `--effort`.
+3349	Se desconocen los niveles oficiales de effort del modelo actual **{model}**; no se adivinará ningún nivel ni se enviará `--effort`.
+3350	El ámbito de la clave no pertenece a este proveedor
+3351	Formato de ámbito de clave no válido
+3352	Clave no válida o no coincide con la ruta seleccionada
+3353	Barra lateral del selector de archivos
+3354	Añade carpetas bajo /sdcard a la barra lateral del selector del sistema «Abrir documento» (junto a «Archivos internos», que aparece al adjuntar archivos en otras apps) para acceder con un toque. Vuelve a abrir el selector tras cambiar.
+3355	Título (opcional)
+3356	Aún no hay carpetas añadidas.
+3357	Guardando…
+3358	Introduce la ruta de la carpeta
+3359	Guardado. Vuelve a abrir el selector para verlo
+3360	Formato de lista de carpetas no válido
+3361	Puedes añadir como máximo {n} carpetas
+3362	La ruta debe ser una ruta absoluta dentro de /sdcard o /storage/emulated/0
+3363	Esta carpeta no existe: {path}
+3364	No se pueden añadir carpetas privadas de apps ni directorios del sistema
+3365	Este directorio está restringido por el sistema y no se puede acceder desde el selector de archivos
+3366	Esta carpeta ya está en la lista: {path}
+3367	Esta carpeta se solapa con una ya añadida: {path}
+3368	Almacenamiento compartido
+3369	Error al guardar; consulta el registro de la pasarela
+3370	{msg}; no se pudo limpiar el directorio incompleto: {cleanup}

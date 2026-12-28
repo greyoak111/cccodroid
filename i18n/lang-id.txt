@@ -1289,7 +1289,7 @@
 1289	Model & intensitas berpikir
 1290	Intensitas berpikir
 1291	Cari model
-1292	Model ini tidak punya pilihan intensitas berpikir
+1292	Dokumentasi resmi secara tegas menyatakan bahwa model ini tidak mendukung penyesuaian intensitas berpikir
 1293	Terakhir dipakai
 1294	Semua {n}
 1295	Tidak ada model yang cocok
@@ -2639,7 +2639,7 @@
 2639	Alamat ini memakai http tanpa enkripsi: kunci dan percakapan dikirim ke mesin lain tanpa dienkripsi. Ganti ke https jika bisa.
 2640	Tugas terjadwal berjalan di gilirannya sendiri: dipindah ke depan dan dimulai begitu giliran saat ini selesai
 2641	Berhenti jika terlampaui dan dihitung gagal; hanya berlaku untuk API resmi
-2642	Rute diganti — kunci lama dihapus, silakan masukkan lagi
+2642	Key lama untuk rute yang tidak valid telah dihapus; masukkan Key baru
 2643	Gagal memuat riwayat: {msg} 
 2644	Selama pemasangan, {n} file bersama terhapus oleh pencopotan — silakan pasang ulang
 2645	Model di perangkat {model} yang disematkan ke sesi ini sudah tidak ada — pilih yang lain di panel model
@@ -3213,19 +3213,19 @@
 3213	\n\n> **Catatan**: Pengaturan tidak dapat ditulis ke disk dan hanya berlaku selama proses ini berjalan; setelah mulai ulang, nilai sebelumnya akan dipulihkan.
 3214	Penyedia saat ini: **{provider}** (native Claude)\n\n> Penyedia ini membiarkan Claude menentukan model dan tidak menyediakan daftar model yang dapat diganti — `/model` tidak berlaku di sini.\n> Untuk menentukannya, tulis langsung ke `defaultModel` di `ccapp-providers.json`.
 3215	 · Mendukung gambar
-3216	{on}`{id}` — {name}\n　　Konteks {window}k{img} · effort {eff}
+3216	{on}`{id}` — {name}\n　　Konteks {window}{img} · effort {eff}
 3217	> Nama model diurai oleh Claude sendiri; kesalahan penulisan akan langsung menghasilkan error.
 3218	> Penyedia pihak ketiga **mungkin melakukan fallback diam-diam** untuk nama yang tidak dikenal, jadi nama dicek di sini agar kamu tidak mengira peralihan berhasil.
 3219	Penyedia saat ini: **{provider}**\nModel saat ini: **{model}**　(effort **{effort}**)\n\nModel tersedia:\n\n{lines}\n\nPenggunaan: `/model <id>`　Ubah intensitas berpikir: `/effort`\n\n{note}
 3220	Penyedia saat ini (**{provider}**) tidak menyediakan daftar model, sehingga `/model` tidak berlaku.\n> Penyedia native membiarkan Claude menentukan model; untuk menentukannya, ubah `defaultModel` di `ccapp-providers.json`.
 3221	Model `{arg}` tidak ada.\n\nTersedia: {models}\n\n({provider} mungkin melakukan fallback diam-diam saat menerima nama yang tidak dikenal, jadi dicegah di sini agar kamu tidak mengira peralihan berhasil)
-3222	Beralih ke **{model}**{name}\n\n- Jendela konteks: {window}k\n- Modalitas input: {modalities}\n- Level effort: {levels}\n{effortChange}\nBerlaku pada pesan berikutnya{scope}.
+3222	Beralih ke **{model}**{name}\n\n- Jendela konteks: {window}\n- Modalitas input: {modalities}\n- Level effort: {levels}\n{effortChange}\nBerlaku pada pesan berikutnya{scope}.
 3223	- **Catatan**: Model ini tidak mendukung effort sebelumnya; telah disesuaikan ke `{eff}`\n
 3224	　(default model)
 3225	Intensitas berpikir untuk model saat ini **{model}**: **{effort}**\n\n{lines}\n\nPenggunaan: `/effort <level>`\n\n> Semakin tinggi levelnya, semakin lama model berpikir dan biasanya semakin baik kualitasnya. Latensi karakter pertama yang terukur: `low` ≈ 0.9s, `max` ≈ 2.3s.
 3226	(belum diatur)
 3227	Intensitas berpikir telah diatur ke **{effort}** (model {model}).\n\nBerlaku pada pesan berikutnya{scope}.
-3228	`{arg}` bukan level untuk {model}; telah diatur ke level terdekat, **{alias}**.\n\nModel ini mendukung: {levels}
+3228	- **Catatan**: Tidak ada bukti resmi bahwa model ini mendukung effort sebelumnya; dikembalikan ke default model\n
 3229	`{arg}` bukan level yang valid. **{model}** mendukung: {levels}
 3230	Perintah tidak dikenal /{name}
 3231	pkg: Toolkit belum terinstal sepenuhnya ($PREFIX/.devkit-ok tidak ditemukan)
@@ -3340,20 +3340,31 @@
 3340	Ikon aksi
 3341	Cincin progres
 3342	Klasik
-3343	Bilah samping pemilih berkas
-3344	Tambahkan folder di bawah /sdcard ke bilah samping pemilih sistem “Buka dokumen” (berdampingan dengan “Berkas internal” yang terlihat saat melampirkan berkas di aplikasi lain) agar bisa dibuka sekali ketuk. Buka ulang pemilih setelah mengubah.
-3345	Judul (opsional)
-3346	Belum ada folder yang ditambahkan.
-3347	Menyimpan…
-3348	Masukkan jalur folder
-3349	Tersimpan. Buka ulang pemilih untuk melihatnya
-3350	Format daftar folder tidak valid
-3351	Maksimal bisa menambahkan {n} folder
-3352	Jalur folder harus berupa jalur absolut di bawah /sdcard atau /storage/emulated/0
-3353	Folder ini tidak ada: {path}
-3354	Tidak bisa menambahkan folder privat aplikasi atau direktori sistem
-3355	Direktori ini dibatasi sistem dan tidak bisa diakses lewat pemilih berkas
-3356	Folder ini sudah ada di daftar: {path}
-3357	Folder ini tumpang tindih dengan folder yang sudah ditambahkan: {path}
-3358	Penyimpanan bersama
-3359	Gagal menyimpan; periksa log gateway
+3343	Hapus Key rute ini
+3344	Dokumentasi resmi tidak memublikasikan level effort model ini; tidak ada level yang akan ditebak atau dikirim
+3345	Dokumentasi resmi secara tegas menyatakan bahwa model saat ini tidak mendukung penyesuaian intensitas berpikir; tidak ada level yang akan dikirim.
+3346	Dokumentasi resmi tidak memublikasikan level effort model saat ini; tidak ada level yang akan ditebak atau dikirim.
+3347	Tidak didukung
+3348	Dokumentasi resmi secara tegas menyatakan bahwa model saat ini **{model}** tidak mendukung penyesuaian intensitas berpikir; `--effort` tidak akan dikirim.
+3349	Level effort resmi untuk model saat ini **{model}** tidak diketahui; tidak ada level yang akan ditebak dan `--effort` tidak akan dikirim.
+3350	Cakupan Key tidak termasuk dalam penyedia ini
+3351	Format cakupan Key tidak valid
+3352	Key tidak valid atau tidak cocok dengan rute yang dipilih
+3353	Bilah samping pemilih berkas
+3354	Tambahkan folder di bawah /sdcard ke bilah samping pemilih sistem “Buka dokumen” (berdampingan dengan “Berkas internal” yang terlihat saat melampirkan berkas di aplikasi lain) agar bisa dibuka sekali ketuk. Buka ulang pemilih setelah mengubah.
+3355	Judul (opsional)
+3356	Belum ada folder yang ditambahkan.
+3357	Menyimpan…
+3358	Masukkan jalur folder
+3359	Tersimpan. Buka ulang pemilih untuk melihatnya
+3360	Format daftar folder tidak valid
+3361	Maksimal bisa menambahkan {n} folder
+3362	Jalur folder harus berupa jalur absolut di bawah /sdcard atau /storage/emulated/0
+3363	Folder ini tidak ada: {path}
+3364	Tidak bisa menambahkan folder privat aplikasi atau direktori sistem
+3365	Direktori ini dibatasi sistem dan tidak bisa diakses lewat pemilih berkas
+3366	Folder ini sudah ada di daftar: {path}
+3367	Folder ini tumpang tindih dengan folder yang sudah ditambahkan: {path}
+3368	Penyimpanan bersama
+3369	Gagal menyimpan; periksa log gateway
+3370	{msg}; gagal membersihkan direktori yang belum selesai: {cleanup}

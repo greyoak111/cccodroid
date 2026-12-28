@@ -1,7 +1,7 @@
 import { LAST_LANG, log, tr, tz } from "./config.mjs";
 import { SETTINGS, saveSettings } from "./settings-store.mjs";
 import { PROVIDER, providerById } from "./providers.mjs";
-import { CLAUDE_EFFORT, defaultCompactLine, effortLevelsOf, fetchModels, normEffort } from "./models.mjs";
+import { defaultCompactLine, effortLevelsOf, fetchModels, normEffort } from "./models.mjs";
 import { effectiveAutoCompact } from "./stream.mjs";
 import { effectiveModel, setSessModel } from "./sessmodel.mjs";
 
@@ -18,9 +18,7 @@ export async function handleLocalCommand(name, arg, reply, sid, stopped = () => 
   // 清单、档位、校验都按这个会话真跑的那家：钉的 → 项目默认 → 全局（和 run.mjs、/api/models 同一套，#78）
   const now = effectiveModel(sid);
   const P = providerById(now.provider) || PROVIDER;
-  const { list: models, source: modelSource } = await fetchModels(false, P, { guess: true, withSource: true });   // 只是读清单：走 10 分钟缓存，项目那家清单地址慢时别每次干等
-  // 网络失败的兜底能力表只用于列出用户配置的型号，不能据此替他归一化或别名改写档位。
-  const usingFallback = modelSource === "fallback";
+  const { list: models } = await fetchModels(false, P, { guess: true, withSource: true });   // 只是读清单：走 10 分钟缓存，项目那家清单地址慢时别每次干等
   // 等清单期间用户点了停止：这条命令就算撤回了，迟到的清单不能再改型号、强度或压缩线（#142-1）
   if (stopped()) return reply(L("已停止，没有改动。"), name === "models" ? "model" : name);
   const curId = now.model, curEff = now.effort;
@@ -52,6 +50,10 @@ export async function handleLocalCommand(name, arg, reply, sid, stopped = () => 
   );
   const scope = sid ? L("（只改这个会话）") : L("（改的是全局默认）");
   const join = (items) => items.join(L("、"));
+  const modelWindow = (m) => m && m.context_window ? `${Math.round(m.context_window / 1024)}k` : L("未知");
+  const modelEfforts = (m) => m && m.effort
+    ? (m.effort.supported_levels.length ? m.effort.supported_levels.join(" / ") : L("不支持"))
+    : L("未知");
 
   // ── /autocompact ──
   // 交给 claude 自己处理的话：它写进 ~/.claude/settings.json，但我们下发的 CLAUDE_CODE_AUTO_COMPACT_WINDOW
@@ -99,8 +101,7 @@ export async function handleLocalCommand(name, arg, reply, sid, stopped = () => 
       const lines = models.map((m) => {
         const on = m.id === curId ? "**▸** " : "　　";
         const img = (m.input_modalities || []).includes("image") ? L(" · 支持图片") : "";
-        const eff = (Array.isArray(m.effort?.supported_levels) ? m.effort.supported_levels : []).join(" / ");
-        return L("{on}`{id}` — {name}\n　　上下文 {window}k{img} · effort {eff}", { on, id: m.id, name: m.name || "", window: Math.round((m.context_window || 0) / 1024), img, eff });
+        return L("{on}`{id}` — {name}\n　　上下文 {window}{img} · effort {eff}", { on, id: m.id, name: m.name || "", window: modelWindow(m), img, eff: modelEfforts(m) });
       }).join("\n\n");
       const note = P.nativeModels
         ? L("> 模型名由 claude 自己解析，写错会直接报错。")
@@ -127,15 +128,17 @@ export async function handleLocalCommand(name, arg, reply, sid, stopped = () => 
         "model"
       );
     }
-    const eff = usingFallback ? curEff : normEffort(target, curEff, P);
+    const eff = normEffort(target, curEff, P);
     const effChanged = eff !== curEff;
     const cr = commit({ model: target.id, effort: eff || "" });
     if (cr !== true) return staleReply("model", cr);
     return reply(
-      L("已切换到 **{model}**{name}\n\n- 上下文窗口：{window}k\n- 输入模态：{modalities}\n- effort 档位：{levels}\n{effortChange}\n下一条消息生效{scope}。", {
-        model: target.id, name: target.name ? "（" + target.name + "）" : "", window: Math.round((target.context_window || 0) / 1024),
-        modalities: (target.input_modalities || []).join(" / "), levels: (target.effort?.supported_levels || []).join(" / "),
-        effortChange: effChanged ? L("- **注意**：原 effort 该模型不支持，已调为 `{eff}`\n", { eff }) : "", scope,
+      L("已切换到 **{model}**{name}\n\n- 上下文窗口：{window}\n- 输入模态：{modalities}\n- effort 档位：{levels}\n{effortChange}\n下一条消息生效{scope}。", {
+        model: target.id, name: target.name ? "（" + target.name + "）" : "", window: modelWindow(target),
+        modalities: (target.input_modalities || []).join(" / "), levels: modelEfforts(target),
+        effortChange: effChanged ? (eff
+          ? L("- **注意**：原 effort 该模型不支持，已调为 `{eff}`\n", { eff })
+          : L("- **注意**：原 effort 没有该型号的官方支持证据，已回到模型默认\n")) : "", scope,
       }),
       "model"
     );
@@ -145,6 +148,11 @@ export async function handleLocalCommand(name, arg, reply, sid, stopped = () => 
   if (name === "effort") {
     const levels = effortLevelsOf(cur, P);
     const dflt = cur && cur.effort && cur.effort.default_level;
+    if (!levels.length) {
+      return reply(cur && cur.effort
+        ? L("当前模型 **{model}** 官方明确不支持调节思考强度；不会发送 `--effort`。", { model: curId || L("默认") })
+        : L("当前模型 **{model}** 的官方思考档位未知；不会猜测档位，也不会发送 `--effort`。", { model: curId || L("默认") }), "effort");
+    }
     if (!arg) {
       const lines = levels.map((l) =>
         `${l === curEff ? "**▸** " : "　　"}\`${l}\`` + (l === dflt ? L("　（模型默认）") : "")).join("\n");
@@ -156,19 +164,10 @@ export async function handleLocalCommand(name, arg, reply, sid, stopped = () => 
       );
     }
     const t = arg.toLowerCase().trim();
-    if (levels.includes(t) || (usingFallback && CLAUDE_EFFORT.includes(t))) {
+    if (levels.includes(t)) {
       const cr = commit({ effort: t });
       if (cr !== true) return staleReply("effort", cr);
       return reply(L("思考强度已设为 **{effort}**（模型 {model}）。\n\n下一条消息生效{scope}。", { effort: t, model: curId || L("默认"), scope }), "effort");
-    }
-    // claude 认 low/medium/high/xhigh/max，DeepSeek 只有 low/high/max，做个就近映射
-    const alias = usingFallback ? null : { medium: "high", xhigh: "max", highest: "max", lowest: "low", normal: "high" }[t];
-    if (alias && levels.includes(alias)) {
-      const cr = commit({ effort: alias });
-      if (cr !== true) return staleReply("effort", cr);
-      return reply(L("`{arg}` 不是 {model} 的档位，已就近设为 **{alias}**。\n\n该模型支持：{levels}", {
-        arg, model: curId, alias, levels: join(levels.map((l) => "`" + l + "`")),
-      }), "effort");
     }
     return reply(L("`{arg}` 不是有效档位。**{model}** 支持：{levels}", {
       arg, model: curId || L("默认模型"), levels: join(levels.map((l) => "`" + l + "`")),

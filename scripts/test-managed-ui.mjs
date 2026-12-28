@@ -616,6 +616,36 @@ try {
   assert.equal(fixture.state.requests.filter((r) => r.path === "/api/chat").length, 0);
   ok("bridge conversation model switching", "three models selected back and forth with separate context windows; no chat sent");
 
+  await cdp.eval("__cc.openPage('settings')");
+  await until(() => cdp.eval(visible("#set-ov")), "provider settings for scoped keys");
+  await click('#set-cats button[data-cat="provider"]');
+  await until(() => cdp.eval("!!document.querySelector('#set-provider option[value=\"synthetic-multi\"]')"), "synthetic multi-key provider listed");
+  await cdp.eval(`(() => { const e = document.querySelector('#set-provider'); e.value = 'synthetic-multi'; e.dispatchEvent(new Event('change', { bubbles: true })); })()`);
+  await until(() => cdp.eval("document.querySelectorAll('#prov-card .pc-key-input[data-scope]').length === 2"), "two scoped password fields");
+  assert.equal(await cdp.eval("document.querySelectorAll('#prov-card button[data-act=\"clear-scope\"]').length"), 2, "each saved scope has its own clear action");
+  const scopedPayg = "synthetic-not-a-credential-payg";
+  const scopedPlan = "synthetic-not-a-credential-plan";
+  await fill('#prov-card .pc-key-input[data-scope="payg"]', scopedPayg);
+  await fill('#prov-card .pc-key-input[data-scope="plan"]', scopedPlan);
+  await cdp.eval(`(() => { const e = document.querySelector('#pc-endpoint'); e.value = 'plan'; e.dispatchEvent(new Event('change', { bubbles: true })); })()`);
+  await click('#prov-card button[data-act="save"]');
+  await until(() => fixture.state.providerKeyRequests.length === 1 && fixture.state.providerTestRequests.length === 1, "scoped keys saved and synthetic route tested");
+  assert.deepEqual(fixture.state.providerKeyRequests[0], { id: "synthetic-multi", apiKeys: { payg: scopedPayg, plan: scopedPlan }, endpoint: "plan" });
+  assert.deepEqual(fixture.state.providerTestRequests, [{ id: "synthetic-multi" }]);
+  await until(() => cdp.eval("document.querySelectorAll('#prov-card .pc-key-input[data-scope]').length === 2 && [...document.querySelectorAll('#prov-card .pc-key-input')].every(e => e.value === '') && document.querySelector('#pc-endpoint').value === 'plan'"), "provider reloaded without repopulating secrets");
+  const scopedDom = await cdp.eval("document.querySelector('#prov-card').innerHTML");
+  assert.equal(scopedDom.includes(scopedPayg) || scopedDom.includes(scopedPlan), false, "full scoped keys never return into DOM");
+  assert.deepEqual(fixture.state.multiProvider.keyScopes.map((k) => [k.id, k.hasKey, k.keyTail]), [["payg", true, "payg"], ["plan", true, "plan"]]);
+  await click('#prov-card button[data-act="clear-scope"][data-scope="plan"]');
+  await until(() => fixture.state.providerKeyRequests.length === 2, "plan scope cleared independently");
+  assert.deepEqual(fixture.state.providerKeyRequests[1], { id: "synthetic-multi", clearKey: true, keyScope: "plan" });
+  await until(() => cdp.eval("document.querySelector('#prov-card .pc-key-input[data-scope=\"plan\"]')?.placeholder === 'Paste API key' && !!document.querySelector('#prov-card button[data-act=\"clear-scope\"][data-scope=\"payg\"]') && !document.querySelector('#prov-card button[data-act=\"clear-scope\"][data-scope=\"plan\"]')"), "only plan key is cleared after reload");
+  assert.deepEqual(fixture.state.multiProvider.keyScopes.map((k) => [k.id, k.hasKey]), [["payg", true], ["plan", false]]);
+  assert.equal(fixture.state.requests.filter((r) => r.path === "/api/chat").length, 0);
+  await key("Escape");
+  await until(() => cdp.eval("document.querySelector('#set-ov').classList.contains('hidden')"), "scoped-key settings closes");
+  ok("provider scoped keys", "two password fields saved with selected Plan route; secrets absent after reload; only Plan key cleared; synthetic test only");
+
   // One browser, two viewport sizes; exercise interrupted transitions rather than claiming device FPS.
   await cdp.eval("__cc.openPage('sessions')");
   await cdp.call("Emulation.setDeviceMetricsOverride", { width: 390, height: 844, deviceScaleFactor: 1, mobile: false });

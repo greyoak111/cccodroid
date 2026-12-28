@@ -2,7 +2,7 @@
 import "../gw/config.mjs";   // 放最前：没走 scripts/test.mjs（没有临时 home）就在这里拦下，下面一行都不跑
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { applyCatalog, buildCatalog, catalogKeys, effortLevelsOf } from "../gw/models.mjs";
+import { applyCatalog, buildCatalog, catalogKeys, compactLineOf, effortLevelsOf, fetchModels, normalizeModels } from "../gw/models.mjs";
 
 // 同一 id 在不同厂商目录里窗口不一样：m2 有 200000/4000 两票，128000/0 一票
 const RAW = {
@@ -36,19 +36,18 @@ test("applyCatalog：只补完全没有窗口的条目，厂商报过窗口的�
     { id: "unknown", context_window: 0, max_output_tokens: 0 },
   ];
   const out = applyCatalog(list, cat, []);
-  assert.deepEqual(out[0], { id: "m1", context_window: 200000, max_output_tokens: 8000 });
+  assert.equal(out, list, "没有当前厂商目录时不能跨厂商按 id 多数票补值");
   // 厂商报过窗口就不动（输出上限也不补，否则每次都要为已知窗口再拉一遍目录）
   assert.deepEqual(out[1], { id: "m2", context_window: 100000, max_output_tokens: 0 });
   assert.deepEqual(out[2], { id: "unknown", context_window: 0, max_output_tokens: 0 });
 });
 
-test("applyCatalog：厂商目录优先于全局同 id，找不到再退回全局", () => {
+test("applyCatalog：只查当前厂商目录，缺失时不借其他宿主的同 id", () => {
   const cat = buildCatalog(RAW);
-  // p1 目录里 m2 是 128000；按 id 的多数票是 200000
+  // p1 目录里 m2 是 128000；按 id 的多数票是 200000，当前厂商精确匹配优先。
   assert.equal(applyCatalog([{ id: "m2" }], cat, ["p1"])[0].context_window, 128000);
-  // p2 里没有 m3：退回 byId
   const withM3 = buildCatalog({ ...RAW, p3: { models: { ...RAW.p3.models, m3: { limit: { context: 64000, output: 2000 } } } } });
-  assert.equal(applyCatalog([{ id: "m3" }], withM3, ["p1"])[0].context_window, 64000);
+  assert.deepEqual(applyCatalog([{ id: "m3", context_window: 0 }], withM3, ["p1"])[0], { id: "m3", context_window: 0 });
 });
 
 test("applyCatalog：全都已有窗口 / 目录拉不到时原样返回", () => {
@@ -63,8 +62,35 @@ test("catalogKeys：配置里写死的排前面，域名按 api.<名>.<后缀> �
   assert.deepEqual(catalogKeys({ baseUrl: "不是网址" }), []);
 });
 
-test("effortLevelsOf：supported_levels 不是数组时回退默认档位，不把对象丢给 .includes", () => {
-  assert.deepEqual(effortLevelsOf({ id: "m", effort: { supported_levels: { low: true } } }, { nativeModels: false }), ["low", "high", "max"]);
-  assert.deepEqual(effortLevelsOf({ id: "m", effort: { supported_levels: { low: true } } }, { nativeModels: true }), ["low", "medium", "high", "xhigh", "max"]);
-  assert.deepEqual(effortLevelsOf({ id: "m", effort: { supported_levels: ["low", "high"] } }, { nativeModels: false }), ["low", "high"]);
+test("effortLevelsOf：未知和畸形档位都 fail-closed，只有明确数组保留有效档", () => {
+  assert.deepEqual(effortLevelsOf({ id: "m", effort: { supported_levels: { low: true } } }, { nativeModels: false }), []);
+  assert.deepEqual(effortLevelsOf({ id: "m", effort: { supported_levels: { low: true } } }, { nativeModels: true }), []);
+  assert.deepEqual(effortLevelsOf({ id: "m" }, { nativeModels: true }), []);
+  assert.deepEqual(effortLevelsOf({ id: "m", effort: { supported_levels: ["low", "high", "invented"] } }, { nativeModels: false }), ["low", "high"]);
+});
+
+test("动态 capabilities 不猜默认 high；未知窗口不按 200k 截断压缩线", () => {
+  const [m] = normalizeModels({ data: [{ id: "m", capabilities: { effort: { low: { supported: true }, high: { supported: true } } } }] });
+  assert.deepEqual(m.effort, { supported_levels: ["low", "high"], default_level: null });
+  assert.equal(compactLineOf(528000, 0, { nativeModels: false }), 528000);
+  assert.equal(compactLineOf(528000, 256000, { nativeModels: false }), 256000);
+});
+
+test("Claude 登录清单：动态别名保持未知，完整 ID 使用逐型号官方窗口与 effort", async () => {
+  const { list, source } = await fetchModels(true, { id: "login-fixture", login: true }, { withSource: true });
+  assert.equal(source, "login");
+  assert.equal(list.length, 21);
+  for (const id of ["opus", "sonnet", "haiku", "fable"]) {
+    const m = list.find((x) => x.id === id);
+    assert.deepEqual([m.context_window, m.max_output_tokens, m.effort], [0, 0, undefined], id);
+  }
+  const opus46 = list.find((x) => x.id === "claude-opus-4-6");
+  assert.deepEqual([opus46.context_window, opus46.max_output_tokens, opus46.effort.default_level], [1000000, 128000, "high"]);
+  assert.deepEqual(opus46.effort.supported_levels, ["low", "medium", "high", "max"]);
+  const sonnet46 = list.find((x) => x.id === "claude-sonnet-4-6");
+  assert.deepEqual(sonnet46.effort.supported_levels, ["low", "medium", "high", "max"]);
+  const haiku45 = list.find((x) => x.id === "claude-haiku-4-5-20251001");
+  assert.deepEqual([haiku45.context_window, haiku45.max_output_tokens, haiku45.effort], [200000, 64000, { supported_levels: [], default_level: null }]);
+  const fable52 = list.find((x) => x.id === "claude-fable-5-2");
+  assert.deepEqual(fable52.effort, { supported_levels: ["low", "medium", "high", "xhigh", "max"], default_level: "medium" });
 });

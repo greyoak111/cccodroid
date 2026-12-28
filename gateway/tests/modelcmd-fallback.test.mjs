@@ -13,7 +13,7 @@ const levels = { supported_levels: ["low", "high"], default_level: "low" };
 fs.writeFileSync(providerFile, JSON.stringify({ active: PID, providers: { [PID]: {
   label: "Fixture", custom: true, baseUrl: "https://fixture.example.invalid/v1", modelsUrl: "https://fixture.example.invalid/v1/models",
   modelsAuth: "none", apiKey: "fixture-only", authStyle: "bearer", defaultModel: "user-a",
-  fallbackModels: [{ id: "user-a", effort: levels }, { id: "fallback-b", effort: levels }],
+  fallbackModels: [{ id: "user-a", effort: levels }, { id: "fallback-b", effort: levels }, { id: "unknown-c" }, { id: "none-d", effort: { supported_levels: [], default_level: null } }],
 } } }));
 const originalFetch = globalThis.fetch;
 globalThis.fetch = async () => { throw new Error("fixture network down"); };
@@ -28,7 +28,7 @@ async function run(name, arg) {
   return { sid, replies };
 }
 
-test("/model 使用 fallback 清单时保留用户 effort，不由兜底能力表归一化", async () => {
+test("/model 使用 fallback 的官方能力表时也只保留受支持档位", async () => {
   SETTINGS.model = "user-a"; SETTINGS.effort = "medium";
   const { sid, replies } = await run("model", "fallback-b");
   assert.equal(replies[0].tag, "model");
@@ -37,15 +37,15 @@ test("/model 使用 fallback 清单时保留用户 effort，不由兜底能力�
   const rec = disk[sid];
   assert.ok(rec, JSON.stringify({ replies, disk }));
   assert.equal(rec.model, "fallback-b");
-  assert.equal(rec.effort, "medium", `fallback 把 effort 改成了 ${rec.effort}`);
+  assert.equal(rec.effort, "low", `不支持的 medium 应回到官方默认 low，实际为 ${rec.effort}`);
 });
 
-test("/effort 的别名在 fallback 下不改写；用户明确输入现有档位仍保存", async () => {
+test("/effort 只接受明确档位，不在 fallback 或远程清单下猜五档／就近改写", async () => {
   SETTINGS.model = "fallback-b"; SETTINGS.effort = "medium";
   const first = await run("effort", "medium");
   flushSessModel();
   let disk = JSON.parse(fs.readFileSync(path.join(CFG.home, "ccapp-session-models.json"), "utf8"));
-  assert.equal(disk[first.sid].effort, "medium", "fallback 不应把 medium 就近改成 high");
+  assert.equal(disk[first.sid], undefined, "medium 不在明确档位里，不能保存或改成 high");
 
   const second = await run("effort", "high");
   flushSessModel();
@@ -57,4 +57,13 @@ test("/effort 的别名在 fallback 下不改写；用户明确输入现有档�
   disk = JSON.parse(fs.readFileSync(path.join(CFG.home, "ccapp-session-models.json"), "utf8"));
   assert.equal(disk[third.sid], undefined, "fallback 不得把 highest 别名自动改成 max");
   assert.match(third.replies[0].text, /不是有效档位/);
+});
+
+test("unknown 与明确不支持都不接受 /effort，且回复能区分原因", async () => {
+  SETTINGS.model = "unknown-c"; SETTINGS.effort = null;
+  const unknown = await run("effort", "high");
+  assert.match(unknown.replies[0].text, /官方思考档位未知/);
+  SETTINGS.model = "none-d";
+  const none = await run("effort", "high");
+  assert.match(none.replies[0].text, /官方明确不支持/);
 });

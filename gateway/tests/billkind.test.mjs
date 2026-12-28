@@ -7,7 +7,8 @@ import { billKind } from "../gw/providers.mjs";
 test("官方地址照认", () => {
   assert.equal(billKind({ baseUrl: "https://api.deepseek.com/anthropic" }).kind, "deepseek");
   assert.equal(billKind({ baseUrl: "https://api.moonshot.cn/anthropic" }).host, "https://api.moonshot.cn");
-  assert.equal(billKind({ baseUrl: "https://open.bigmodel.cn/api/anthropic" }).kind, "glm");
+  assert.equal(billKind({ baseUrl: "https://open.bigmodel.cn/api/anthropic", billingKind: "glm" }).kind, "glm");
+  assert.equal(billKind({ baseUrl: "https://open.bigmodel.cn/api/anthropic" }).kind, "none", "同 URL 按量不能查 Coding Plan 额度");
   assert.equal(billKind({ baseUrl: "https://openrouter.ai/api" }).kind, "openrouter");
 });
 

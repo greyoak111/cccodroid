@@ -1,6 +1,6 @@
-// FIND-050：预置厂商在 cn / intl 等两条预置线路之间切换、Key 输入框留空保存时，
-// 旧 Key 不能跟着去新线路的域名。以前只在「旧线路已被目录删除」时清（196-凭据.1），
-// 正常的两条线路互切漏了。这里按子进程场景跑（厂商配置在模块加载时读）。
+// FIND-050：预置厂商在 cn / intl 等线路之间切换时，旧 Key 不能跟着去新线路的域名。
+// 多作用域目录现在把旧 Key 归档到原线路，新线路没有自己的 Key 就 fail-closed；切回可恢复，不销毁另一把 Key。
+// 失效线路仍走清 Key 合同（196-凭据.1）。这里按子进程场景跑（厂商配置在模块加载时读）。
 import "../gw/config.mjs";
 import { test } from "node:test";
 import assert from "node:assert/strict";
@@ -26,15 +26,17 @@ function scenario(files, code) {
 
 const cfg = { "ccapp-providers.json": { active: "deepseek", providers: { kimi: { apiKey: "OLD-KEY", endpoint: "cn" } } } };
 
-test("cn→intl、Key 留空：旧 Key 清掉、回 keyCleared、磁盘上也不留", () => {
+test("cn→intl、Key 留空：新线路不带旧 Key；旧 Key 归档原线路，切回可取回", () => {
   const r = scenario(cfg, `
     const fs = (await import("node:fs")).default;
     const a = P.upsertProvider("kimi", { id: "kimi", apiKey: "", endpoint: "intl" });
     const disk = JSON.parse(fs.readFileSync(process.env.CCAPP_HOME + "/ccapp-providers.json", "utf8"));
     const p = P.providerById("kimi");
-    console.log(JSON.stringify({ ok: !!a.ok, cleared: !!a.keyCleared, diskKey: disk.providers.kimi.apiKey ?? null, key: P.keyOf(p), ep: p.endpoint }));`);
+    const archived = disk.providers.kimi.apiKeys?.["cn-payg"] ?? null;
+    P.upsertProvider("kimi", { endpoint: "cn" });
+    console.log(JSON.stringify({ ok: !!a.ok, cleared: !!a.keyCleared, diskKey: disk.providers.kimi.apiKey ?? null, key: P.keyOf(p), ep: p.endpoint, archived, back: P.keyOf(P.providerById("kimi")) }));`);
   assert.equal(r.rc, 0, r.err);
-  assert.deepEqual(JSON.parse(r.out), { ok: true, cleared: true, diskKey: null, key: null, ep: "intl" });
+  assert.deepEqual(JSON.parse(r.out), { ok: true, cleared: false, diskKey: null, key: null, ep: "intl", archived: "OLD-KEY", back: "OLD-KEY" });
 });
 
 test("换线路时给了新 Key：用新的，不算清掉", () => {

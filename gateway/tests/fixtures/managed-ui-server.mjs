@@ -14,6 +14,19 @@ export const FAKE_NEW_KEY = "fixture-new-key-not-a-real-credential";
 export const SESSION_A = "synthetic-ui-a";
 export const SESSION_B = "synthetic-ui-b";
 
+const multiProvider = () => ({
+  id: "synthetic-multi", label: "Synthetic multi-key", labelEn: "Synthetic multi-key", group: "third", active: false,
+  hasKey: true, keyTail: "payg", endpoint: "payg", baseUrl: "https://payg.synthetic.invalid/anthropic", defaultModel: "synthetic-model", keyUrl: "", endpointLost: false,
+  endpoints: [
+    { id: "payg", label: "合成按量", labelEn: "Synthetic PAYG", keyScope: "payg", billingMode: "payg" },
+    { id: "plan", label: "合成订阅", labelEn: "Synthetic Plan", keyScope: "plan", billingMode: "subscription" },
+  ],
+  keyScopes: [
+    { id: "payg", endpoint: "payg", label: "合成按量", labelEn: "Synthetic PAYG", billingMode: "payg", hasKey: true, keyTail: "payg" },
+    { id: "plan", endpoint: "plan", label: "合成订阅", labelEn: "Synthetic Plan", billingMode: "subscription", hasKey: true, keyTail: "plan" },
+  ],
+});
+
 /** Serve the checkout's real frontend with in-memory APIs on a new loopback-only port. */
 export async function startManagedUiServer() {
   const clients = new Set(), held = new Set();
@@ -28,6 +41,7 @@ export async function startManagedUiServer() {
     models: [{ id: "synthetic-listed-a" }, { id: "synthetic-listed-b" }],
     config: { installed: true, configured: true, hasKey: true, apiKey: FAKE_OLD_KEY, endpoint: "https://old.synthetic.invalid/v1", model: "synthetic-old-model", providerId: "synthetic-bridge", local: { state: "ready" } },
     providerActive: "synthetic", sessionModelWrites: [],
+    multiProvider: multiProvider(), providerKeyRequests: [], providerTestRequests: [],
     component: {
       id: "openai-bridge", name: { zh: "合成 OpenAI 桥", en: "Synthetic OpenAI bridge" },
       desc: { zh: "仅用于隔离 UI 验收，无真实服务。", en: "In-memory UI fixture; no real service." },
@@ -157,6 +171,26 @@ export async function startManagedUiServer() {
           apiKey: body.apiKey || state.config.apiKey, configured: true, hasKey: true, local: { state: state.configMode === "not-ready" ? "error" : "ready" } });
         return json(res, configReply());
       }
+      if (p === "/api/providers/save" && req.method === "POST") {
+        const body = await bodyOf(req);
+        if (body.id !== state.multiProvider.id) return json(res, { ok: false, message: "Unknown synthetic multi-key provider" }, 404);
+        state.providerKeyRequests.push(body);
+        if (body.clearKey && body.keyScope) {
+          const scope = state.multiProvider.keyScopes.find((x) => x.id === body.keyScope);
+          if (scope) { scope.hasKey = false; scope.keyTail = ""; }
+        }
+        for (const [scopeId, value] of Object.entries(body.apiKeys || {})) {
+          if (!value) continue;
+          const scope = state.multiProvider.keyScopes.find((x) => x.id === scopeId);
+          if (scope) { scope.hasKey = true; scope.keyTail = String(value).slice(-4); }
+        }
+        if (body.endpoint) state.multiProvider.endpoint = body.endpoint;
+        return json(res, { ok: true, id: body.id, provider: state.multiProvider });
+      }
+      if (p === "/api/providers/test" && req.method === "POST") {
+        const body = await bodyOf(req); state.providerTestRequests.push(body);
+        return json(res, { ok: true, message: "Synthetic route only; no provider contacted" });
+      }
       if (p === "/api/session-model" && req.method === "POST") {
         const body = await bodyOf(req);
         state.sessionModelWrites.push(body);
@@ -191,7 +225,7 @@ export async function startManagedUiServer() {
       const routes = {
         "/api/settings": { permissionMode: "default", outputStyles: [], addDirs: [], model: "synthetic-model", maxParallel: 3 },
         "/api/capabilities": { version: "synthetic", slashCommands: [{ name: "context", desc: "Synthetic only" }], tools: ["Read"], skills: [], agents: [], plugins: [], mcpServers: [], rules: { allow: [], ask: [], deny: [] } },
-        "/api/providers": { active: state.providerActive, providers: [{ id: "synthetic", label: "Synthetic (no model)", labelEn: "Synthetic (no model)", group: "custom", active: true, hasKey: true, baseUrl: "https://synthetic.invalid", custom: true }, { id: "synthetic-bridge", label: "Synthetic local bridge", labelEn: "Synthetic local bridge", group: "custom", active: false, hasKey: true, baseUrl: "http://127.0.0.1:1", custom: true, bridge: "openai-bridge" }] },
+        "/api/providers": { active: state.providerActive, providers: [{ id: "synthetic", label: "Synthetic (no model)", labelEn: "Synthetic (no model)", group: "custom", active: true, hasKey: true, baseUrl: "https://synthetic.invalid", custom: true }, { id: "synthetic-bridge", label: "Synthetic local bridge", labelEn: "Synthetic local bridge", group: "custom", active: false, hasKey: true, baseUrl: "http://127.0.0.1:1", custom: true, bridge: "openai-bridge" }, state.multiProvider] },
         "/api/models": { models: [{ id: "synthetic-model", name: "Synthetic model", context_window: 200000, input_modalities: ["text"] }, { id: state.config.model, name: "Synthetic bridge model", context_window: 200000, input_modalities: ["text"] }], current: url.searchParams.get("model") || "synthetic-model", contextWindow: 200000, effortLevels: ["low", "medium", "high"], effort: "medium", providers: [{ id: "synthetic", label: "Synthetic", usable: true }, { id: state.config.providerId, label: "Synthetic local bridge", usable: true }] },
         "/api/session-model": { model: url.searchParams.get("model") || "synthetic-model", provider: url.searchParams.get("provider") || "synthetic", own: url.searchParams.has("provider") },
         "/api/exec-mode": { pref: "auto", active: "direct", pid: 0 },

@@ -27,7 +27,13 @@ ${fn}
 let state = { provView: "A", providerActive: "A", providers: [], settings: {} };
 let page = { els: {}, nodes: new Set() };
 const $ = (id) => (id in page.els ? page.els[id] : null);
-const box = { innerHTML: "", onclick: null, contains: (el) => page.nodes.has(el) };
+const box = {
+  innerHTML: "", onclick: null, isConnected: true,
+  contains: (el) => page.nodes.has(el),
+  querySelector: (sel) => sel.startsWith("#") ? (page.els[sel.slice(1)] || null) : null,
+  querySelectorAll: (sel) => sel === ".pc-key-input"
+    ? Object.entries(page.els).filter(([id, el]) => el && (id === "pc-key" || el.keyInput)).map(([, el]) => el) : [],
+};
 const t = T, esc = ESC;
 const pLabel = (x) => (x && (x.label || x.id)) || "";
 const pHint = () => "";
@@ -39,14 +45,19 @@ const toast = (m, e) => toastLog.push({ m, e: !!e });
 const confirm = () => confirmRet;
 let postCalls = [], postImpl = null;
 const post = (p, body) => { const c = { p, body }; postCalls.push(c); return postImpl(c); };
-let reloadProv = (...a) => { reloadLog.push(a); };
+let onReload = null;
+let reloadProv = async (...a) => { reloadLog.push(a); if (onReload) onReload(); };
 let testAndShow = (id) => { testLog.push(id); };
 let useProvider = () => {};
 globalThis.__k = {
   state, box,
   render: (p) => { renderKeyCard(box, p); },
-  run: (act) => box.onclick({ target: { dataset: { act } } }),
-  setCard(els) { page = { els, nodes: new Set(Object.values(els)) }; },
+  run: (act, scope = "") => {
+    const target = { dataset: { act, ...(scope ? { scope } : {}) } };
+    if (scope) { target.closest = () => target; target.isConnected = true; }
+    return box.onclick({ target });
+  },
+  setCard(els) { for (const el of Object.values(els)) if (el && typeof el === "object" && !el.dataset) el.dataset = {}; page = { els, nodes: new Set(Object.values(els)) }; },
   setView(v) { state.provView = v; },
   get toastLog() { return toastLog; },
   get reloadLog() { return reloadLog; },
@@ -54,6 +65,7 @@ globalThis.__k = {
   get postCalls() { return postCalls; },
   set postImpl(f) { postImpl = f; },
   set confirmRet(v) { confirmRet = v; },
+  set onReload(f) { onReload = f; },
   reset() { toastLog = []; reloadLog = []; testLog = []; postCalls = []; },
 };
 `;
@@ -91,8 +103,12 @@ let loadModels = async () => {};
 globalThis.__k = {
   state, box,
   render: (p) => { renderCustomCard(box, p); },
-  run: (act) => box.onclick({ target: { dataset: { act } } }),
-  setCard(els) { page = { els, nodes: new Set(Object.values(els)) }; },
+  run: (act, scope = "") => {
+    const target = { dataset: { act, ...(scope ? { scope } : {}) } };
+    if (scope) { target.closest = () => target; target.isConnected = true; }
+    return box.onclick({ target });
+  },
+  setCard(els) { for (const el of Object.values(els)) if (el && typeof el === "object" && !el.dataset) el.dataset = {}; page = { els, nodes: new Set(Object.values(els)) }; },
   setView(v) { state.provView = v; },
   get toastLog() { return toastLog; },
   get reloadLog() { return reloadLog; },

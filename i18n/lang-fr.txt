@@ -1289,7 +1289,7 @@
 1289	Modèle et effort de réflexion
 1290	Effort de réflexion
 1291	Rechercher un modèle
-1292	Ce modèle n’a pas de niveaux d’effort
+1292	La documentation officielle indique explicitement que ce modèle ne permet pas de régler l’intensité de raisonnement
 1293	Utilisés récemment
 1294	Tous ({n})
 1295	Aucun modèle correspondant
@@ -2639,7 +2639,7 @@
 2639	Cette adresse utilise http non chiffré : votre clé et la conversation sont envoyées à l'autre machine sans chiffrement. Passez en https si possible.
 2640	Les tâches planifiées s’exécutent dans leur propre tour : elle passe en tête et démarre dès la fin du tour en cours
 2641	S’arrête en cas de dépassement et compte comme un échec ; ne s’applique qu’à l’API officielle
-2642	Itinéraire changé : l’ancienne clé a été effacée, saisissez-la à nouveau
+2642	L’ancienne clé de la ligne non valide a été effacée ; saisissez une nouvelle clé
 2643	Impossible de charger l’historique : {msg} 
 2644	Pendant l’installation, une désinstallation a supprimé {n} fichiers partagés ; réinstallez
 2645	Le modèle local {model} épinglé à cette session n’existe plus ; choisissez-en un autre dans le panneau des modèles
@@ -3213,19 +3213,19 @@
 3213	\n\n> **Remarque** : impossible d’écrire la configuration sur le disque ; elle ne s’appliquera que pendant cette exécution et la valeur précédente sera restaurée au redémarrage.
 3214	Fournisseur actuel : **{provider}** (natif de Claude)\n\n> Ce fournisseur laisse Claude choisir le modèle et ne propose aucune liste de modèles entre lesquels basculer ; `/model` ne s’applique pas ici.\n> Pour le spécifier, définissez `defaultModel` directement dans `ccapp-providers.json`.
 3215	 · images prises en charge
-3216	{on}`{id}` — {name}\n　　Contexte {window}k{img} · effort {eff}
+3216	{on}`{id}` — {name}\n　　Contexte {window}{img} · effort {eff}
 3217	> Claude résout lui-même le nom du modèle ; une erreur sera renvoyée directement si le nom est incorrect.
 3218	> Les fournisseurs tiers peuvent **revenir silencieusement à un autre modèle** lorsqu’ils ne reconnaissent pas le nom ; le changement est donc bloqué ici pour éviter de croire qu’il a réussi.
 3219	Fournisseur actuel : **{provider}**\nModèle actuel : **{model}**　(effort **{effort}**)\n\nModèles disponibles :\n\n{lines}\n\nUtilisation : `/model <id>`　Modifier l’effort : `/effort`\n\n{note}
 3220	Le fournisseur actuel (**{provider}**) ne propose aucune liste de modèles ; `/model` ne s’applique pas.\n> Avec un fournisseur natif, Claude choisit le modèle ; pour le spécifier, modifiez `defaultModel` dans `ccapp-providers.json`.
 3221	Modèle `{arg}` introuvable.\n\nDisponibles : {models}\n\n({provider} peut revenir silencieusement à un autre modèle s’il reçoit un nom inconnu ; le changement est donc bloqué ici pour éviter de croire qu’il a réussi)
-3222	Modèle changé pour **{model}**{name}\n\n- Fenêtre de contexte : {window}k\n- Modalités d’entrée : {modalities}\n- Niveaux d’effort : {levels}\n{effortChange}\nLe changement prendra effet au prochain message{scope}.
+3222	Modèle changé pour **{model}**{name}\n\n- Fenêtre de contexte : {window}\n- Modalités d’entrée : {modalities}\n- Niveaux d’effort : {levels}\n{effortChange}\nLe changement prendra effet au prochain message{scope}.
 3223	- **Remarque** : ce modèle ne prend pas en charge l’effort précédent ; il a été réglé sur `{eff}`\n
 3224	　(valeur par défaut du modèle)
 3225	Effort du modèle actuel **{model}** : **{effort}**\n\n{lines}\n\nUtilisation : `/effort <level>`\n\n> Plus le niveau est élevé, plus le raisonnement est long et la qualité généralement meilleure. Latence mesurée avant le premier token : `low` ≈ 0.9s, `max` ≈ 2.3s.
 3226	(non défini)
 3227	Effort défini sur **{effort}** (modèle {model}).\n\nLe changement prendra effet au prochain message{scope}.
-3228	`{arg}` n’est pas un niveau de {model} ; le niveau le plus proche a été choisi : **{alias}**.\n\nCe modèle prend en charge : {levels}
+3228	- **Remarque** : aucune preuve officielle ne confirme que ce modèle prend en charge l’effort précédent ; la valeur par défaut du modèle a été rétablie\n
 3229	`{arg}` n’est pas un niveau valide. **{model}** prend en charge : {levels}
 3230	Commande inconnue : /{name}
 3231	pkg : le kit d’outils n’est pas encore installé ($PREFIX/.devkit-ok est introuvable)
@@ -3340,20 +3340,31 @@
 3340	Par action
 3341	Anneau
 3342	Classique
-3343	Barre latérale du sélecteur de fichiers
-3344	Ajoutez des dossiers sous /sdcard à la barre latérale du sélecteur système « Ouvrir un document » (à côté de « Fichiers internes » visible lors de l’ajout de fichiers dans d’autres applis) pour y accéder en un geste. Rouvrez le sélecteur après modification.
-3345	Titre (facultatif)
-3346	Aucun dossier ajouté pour l’instant.
-3347	Enregistrement…
-3348	Saisissez un chemin de dossier
-3349	Enregistré. Rouvrez le sélecteur pour le voir
-3350	Format de liste de dossiers invalide
-3351	Vous pouvez ajouter jusqu’à {n} dossiers
-3352	Le chemin doit être un chemin absolu sous /sdcard ou /storage/emulated/0
-3353	Ce dossier n’existe pas : {path}
-3354	Impossible d’ajouter des dossiers privés d’applications ou des dossiers système
-3355	Ce dossier est restreint par le système et inaccessible via le sélecteur de fichiers
-3356	Ce dossier est déjà dans la liste : {path}
-3357	Ce dossier chevauche un dossier déjà ajouté : {path}
-3358	Stockage partagé
-3359	Échec de l’enregistrement ; consultez le journal de la passerelle
+3343	Effacer la clé de cette ligne
+3344	La documentation officielle ne publie pas les niveaux d’effort de ce modèle ; aucun niveau ne sera deviné ni envoyé
+3345	La documentation officielle indique explicitement que le modèle actuel ne permet pas de régler l’intensité de raisonnement ; aucun niveau ne sera envoyé.
+3346	La documentation officielle ne publie pas les niveaux d’effort du modèle actuel ; aucun niveau ne sera deviné ni envoyé.
+3347	Non pris en charge
+3348	La documentation officielle indique explicitement que le modèle actuel **{model}** ne permet pas de régler l’intensité de raisonnement ; `--effort` ne sera pas envoyé.
+3349	Les niveaux d’effort officiels du modèle actuel **{model}** sont inconnus ; aucun niveau ne sera deviné et `--effort` ne sera pas envoyé.
+3350	La portée de clé n’appartient pas à ce fournisseur
+3351	Format de portée de clé non valide
+3352	Clé non valide ou incompatible avec la ligne sélectionnée
+3353	Barre latérale du sélecteur de fichiers
+3354	Ajoutez des dossiers sous /sdcard à la barre latérale du sélecteur système « Ouvrir un document » (à côté de « Fichiers internes » visible lors de l’ajout de fichiers dans d’autres applis) pour y accéder en un geste. Rouvrez le sélecteur après modification.
+3355	Titre (facultatif)
+3356	Aucun dossier ajouté pour l’instant.
+3357	Enregistrement…
+3358	Saisissez un chemin de dossier
+3359	Enregistré. Rouvrez le sélecteur pour le voir
+3360	Format de liste de dossiers invalide
+3361	Vous pouvez ajouter jusqu’à {n} dossiers
+3362	Le chemin doit être un chemin absolu sous /sdcard ou /storage/emulated/0
+3363	Ce dossier n’existe pas : {path}
+3364	Impossible d’ajouter des dossiers privés d’applications ou des dossiers système
+3365	Ce dossier est restreint par le système et inaccessible via le sélecteur de fichiers
+3366	Ce dossier est déjà dans la liste : {path}
+3367	Ce dossier chevauche un dossier déjà ajouté : {path}
+3368	Stockage partagé
+3369	Échec de l’enregistrement ; consultez le journal de la passerelle
+3370	{msg} ; échec du nettoyage du répertoire incomplet : {cleanup}

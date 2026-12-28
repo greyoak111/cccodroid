@@ -84,7 +84,13 @@
     extraModels: (p?.extraModels || []).map((m) => m.id + (m.contextWindow ? " " + m.contextWindow : "")).join("\n"),
     apiKey: "", inlineImages: !!p?.inlineImages,
   });
-  const keyDraftBase = (p) => ({ apiKey: "", endpoint: p.endpoint || p.endpoints?.[0]?.id || "" });
+  const keyScopesOf = (p) => Array.isArray(p?.keyScopes) ? p.keyScopes : [];
+  const keyDraftBase = (p) => {
+    const scopes = keyScopesOf(p), endpoint = p.endpoint || p.endpoints?.[0]?.id || "";
+    return scopes.length
+      ? { apiKeys: Object.fromEntries(scopes.map((k) => [k.id, ""])), endpoint }
+      : { apiKey: "", endpoint };
+  };
   function provDraftCurrent(box) {
     if (box._provKind === "custom") {
       const label = $("cc-label"), key = $("pc-key");
@@ -97,9 +103,18 @@
       };
     }
     if (box._provKind === "key") {
-      const key = $("pc-key");
-      if (!key || !box.contains(key)) return null;
-      return { apiKey: key.value, endpoint: $("pc-endpoint")?.value || box._provEndpoint || "" };
+      const els = [...(box.querySelectorAll ? box.querySelectorAll(".pc-key-input") : [])].filter((el) => el && box.contains(el));
+      if (!els.length) {
+        const key = $("pc-key");
+        if (!key || !box.contains(key)) return null;
+        els.push(key);
+      }
+      const epEl = (box.querySelector && box.querySelector("#pc-endpoint")) || $("pc-endpoint");
+      const endpoint = (epEl && box.contains(epEl) ? epEl.value : "") || box._provEndpoint || "";
+      const scoped = els.some((el) => el.dataset && el.dataset.scope);
+      return scoped
+        ? { apiKeys: Object.fromEntries(els.map((el) => [el.dataset.scope || "", el.value])), endpoint }
+        : { apiKey: els[0].value, endpoint };
     }
     return null;
   }
@@ -121,10 +136,12 @@
     if (box._provCardId !== id) return;   // 迟到的删除回执只删目标卡，别作废用户正在编辑的另一张卡
     box._provKind = ""; box._provCardId = ""; box._provOriginal = "";   // 随后的刷新是提交 / 删除成功，不是又一份草稿
   }
-  function clearProvDraftKey(box, id) {
+  function clearProvDraftKey(box, id, scope = "") {
     const saved = box._provDrafts?.get(id);
     if (!saved) return;
-    saved.value = { ...saved.value, apiKey: "" };
+    if (scope && saved.value?.apiKeys) saved.value = { ...saved.value, apiKeys: { ...saved.value.apiKeys, [scope]: "" } };
+    else if (saved.value?.apiKeys) saved.value = { ...saved.value, apiKeys: Object.fromEntries(Object.keys(saved.value.apiKeys).map((k) => [k, ""])) };
+    else saved.value = { ...saved.value, apiKey: "" };
     if (JSON.stringify(saved.value) === saved.original) box._provDrafts.delete(id);
   }
   function renderProvCard() {
@@ -785,19 +802,27 @@
 
   function renderKeyCard(box, p) {
     captureProvDraft(box);
+    const scopes = keyScopesOf(p);
     const v = restoreProvDraft(box, "key", p.id, keyDraftBase(p));
+    const keyFields = scopes.length ? scopes.map((k) => `<div class="pc-key-scope" style="margin:0 0 9px">
+        <div class="tiny" style="margin:0 0 3px">${esc(pLabel(k))}</div>
+        <input class="pc-key-input" data-scope="${esc(k.id)}" type="password" autocomplete="off" value="${esc(v.apiKeys?.[k.id] || "")}"
+          placeholder="${k.hasKey ? t("已保存（…{tail}），留空则不改", { tail: esc(k.keyTail) }) : t("粘贴 API Key")}">
+        ${k.hasKey ? `<div class="row-actions" style="margin-top:4px"><button class="btn sm ghost danger" data-act="clear-scope" data-scope="${esc(k.id)}">${t("清除此线路 Key")}</button></div>` : ""}
+      </div>`).join("")
+      : `<input id="pc-key" class="pc-key-input" type="password" autocomplete="off" value="${esc(v.apiKey || "")}"
+          placeholder="${p.hasKey ? t("已保存（…{tail}），留空则不改", { tail: esc(p.keyTail) }) : t("粘贴 API Key")}">`;
     box.innerHTML = `<div class="sub">${esc(pLabel(p))}</div>
       ${p.endpoints.length > 1 ? `<div class="tiny" id="pc-endpoint-l" style="margin:0 0 4px">${t("线路")}</div>
         <select id="pc-endpoint" aria-labelledby="pc-endpoint-l">${p.endpoints.map((e) =>
           `<option value="${esc(e.id)}" ${e.id === v.endpoint ? "selected" : ""}>${esc(pLabel(e))}</option>`).join("")}</select>` : ""}
       ${p.endpointLost ? `<div class="tiny warn">${esc(t("原线路已下线，请重选线路并重填 Key。"))}</div>` : ""}
       ${p && p.plainHttp ? `<div class="tiny warn">${esc(t("这个地址是明文 http，密钥和对话内容会不加密地发到对方机器上；能用 https 就换成 https。"))}</div>` : ""}
-      <input id="pc-key" type="password" autocomplete="off" value="${esc(v.apiKey)}"
-        placeholder="${p.hasKey ? t("已保存（…{tail}），留空则不改", { tail: esc(p.keyTail) }) : t("粘贴 API Key")}">
+      ${keyFields}
       <div class="row-actions">
         <button class="btn sm" data-act="save">${t("保存")}</button>
         <button class="btn sm ghost" data-act="test">${t("测试")}</button>
-        ${p.hasKey ? `<button class="btn sm ghost danger" data-act="clear">${t("清除 Key")}</button>` : ""}
+        ${!scopes.length && p.hasKey ? `<button class="btn sm ghost danger" data-act="clear">${t("清除 Key")}</button>` : ""}
         ${useBtn(p)}
       </div>
       <div class="prov-state" id="pc-result"></div>
@@ -818,38 +843,48 @@
         finally { box._busy = false; if (btn && btn.isConnected) btn.disabled = false; }
       };
       if (act === "use") return runLocked(() => useProvider(p));
-      // 这张卡的身份与编辑代次：await 回来的旧回执只许动仍在原卡、且输入没被再改过的输入框。
-      // 以前 A 卡保存还没回来就切到 B：A 的旧闭包按全局 id 找 #pc-key，把 B 刚粘进去的 Key 清掉，
-      // 随后的刷新还会把 B 重画（BUG-UIFS-004）。
-      const keyEl = $("pc-key");
-      const live = () => state.provView === p.id && box.contains(keyEl) && $("pc-key") === keyEl;
-      if (act === "clear") {
-        if (!confirm(t("清除 {name} 的 Key？", { name: p.label }))) return;
+      const keyEls = [...(box.querySelectorAll ? box.querySelectorAll(".pc-key-input") : [$("pc-key")].filter(Boolean))];
+      const endpointEl = (box.querySelector && box.querySelector("#pc-endpoint")) || $("pc-endpoint");
+      const live = () => state.provView === p.id && box.isConnected !== false && keyEls.length > 0 && keyEls.every((el) => box.contains(el));
+      if (act === "clear" || act === "clear-scope") {
+        const scope = act === "clear-scope" ? btn.dataset.scope : "";
+        const scopeName = scope ? pLabel((p.keyScopes || []).find((k) => k.id === scope) || { label: scope }) : p.label;
+        if (!confirm(t("清除 {name} 的 Key？", { name: scopeName }))) return;
         return runLocked(async () => {
           // 没清掉就别说「已清除」（审查 D-04）
-          try { await post("/api/providers/save", { id: p.id, clearKey: true }); } catch (e2) { return toast(e2.message, true); }
-          clearProvDraftKey(box, p.id);             // 切走了也不能让已清除的 Key 草稿之后复活
+          try { await post("/api/providers/save", { id: p.id, clearKey: true, ...(scope ? { keyScope: scope } : {}) }); }
+          catch (e2) { return toast(e2.message, true); }
+          clearProvDraftKey(box, p.id, scope);        // 切走了也不能让已清除的 Key 草稿之后复活
           if (!live()) return toast(t("已清除"));
-          keyEl.value = "";
+          for (const el of keyEls) if (!scope || (el.dataset && el.dataset.scope === scope)) el.value = "";
           return reloadProv(t("已清除"));
         });
       }
-      const submitted = provDraftCurrent(box);
-      const body = { id: p.id, apiKey: keyEl.value.trim() };
-      if ($("pc-endpoint")) body.endpoint = $("pc-endpoint").value;
+      const values = keyEls.map((el) => ({ el, scope: (el.dataset && el.dataset.scope) || "", value: el.value.trim() }));
+      const body = { id: p.id, ...(scopes.length
+        ? { apiKeys: Object.fromEntries(values.map((x) => [x.scope, x.value])) }
+        : { apiKey: values[0]?.value || "" }) };
+      if (endpointEl) body.endpoint = endpointEl.value;
       else if (p.endpointLost) body.endpoint = p.endpoint;   // 只剩一条线路时没有下拉框，也得把新线路记下来，提示才会消失（196-凭据.1）
+      const anyInput = values.some((x) => x.value);
+      const anySaved = scopes.length ? scopes.some((k) => k.hasKey) : p.hasKey;
       // 还没 Key、输入框也空着：点保存不能说「已保存」，其实什么都没配上（审查 P3-3）
-      if (act === "save" && !body.apiKey && !p.hasKey && !(body.endpoint && body.endpoint !== p.endpoint)) return toast(t("先把 API Key 粘进来再保存"), true);
+      if (act === "save" && !anyInput && !anySaved && !(body.endpoint && body.endpoint !== p.endpoint)) return toast(t("先把 API Key 粘进来再保存"), true);
       return runLocked(async () => {
-        if (act === "save" || body.apiKey || body.endpoint !== p.endpoint) {
+        if (act === "save" || anyInput || body.endpoint !== p.endpoint) {
           let r;
           try { r = await post("/api/providers/save", body); } catch (e2) { return toast(e2.message, true); }
           // 线路失效后只重选、没填新 Key：网关把旧 Key 清掉了（196-凭据.1）
-          const msg = r && r.keyCleared ? t("换了线路，旧 Key 已清掉，请重新填") : t("已保存");
+          const msg = r && r.keyCleared ? t("失效线路的旧 Key 已清掉，请重新填") : t("已保存");
           if (!live()) return toast(msg);                          // 卡已切走：只报结果，不动当前卡
-          if (JSON.stringify(provDraftCurrent(box)) !== JSON.stringify(submitted)) return toast(msg); // 任何字段又改过都别盖掉
+          const curEp = (box.querySelector && box.querySelector("#pc-endpoint")) || $("pc-endpoint");
+          let edited = !!(endpointEl && (!curEp || !box.contains(curEp) || body.endpoint !== curEp.value));
+          for (const x of values) {
+            if (x.el.value.trim() === x.value) x.el.value = "";
+            else edited = true;
+          }
+          if (edited) { captureProvDraft(box); return toast(msg); }
           commitProvDraft(box, p.id);
-          keyEl.value = "";
           if (r && r.keyCleared) return reloadProv(msg);
           if (act === "save") return reloadProv(msg, true);
         }

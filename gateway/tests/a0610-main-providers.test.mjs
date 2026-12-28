@@ -206,7 +206,7 @@ test("199-9-02：远程明文 http 只警告不拦；本机回环、https 不警
   assert.deepEqual(JSON.parse(r.out), [[true, true, true, true], [true, false, false, false], [true, false, false, false]]);
 });
 
-test("196-凭据.1：线路失配后只重选线路、不给新 Key → 旧 Key 清掉并回 keyCleared；给了新 Key 就用新的", () => {
+test("196-凭据.1：失效线路仍清旧 Key；正常线路各自保存、切回可取回", () => {
   const cfg = { "ccapp-providers.json": { active: "deepseek", providers: { kimi: { apiKey: "OLD-KEY", endpoint: "gone-region" } } } };
   const r = scenario(cfg, `
     const a = P.upsertProvider("kimi", { id: "kimi", apiKey: "", endpoint: "intl" });
@@ -219,9 +219,12 @@ test("196-凭据.1：线路失配后只重选线路、不给新 Key → 旧 Key 
     const p = P.providerById("kimi");
     console.log(JSON.stringify({ cleared: !!a.keyCleared, key: P.keyOf(p) }));`);
   assert.deepEqual(JSON.parse(n.out), { cleared: false, key: "NEW" });
-  // 两条预置线路之间正常切换、Key 留空：同样要清旧 Key 并要求重填（FIND-050，以前的「保持原行为」会把旧 Key 发到新域名）
+  // 正常切换不再销毁旧 Key：旧单 Key 先归档到原线路作用域，新线路没自己的 Key 时仍 fail-closed；切回可取回。
   const k = scenario({ "ccapp-providers.json": { active: "deepseek", providers: { kimi: { apiKey: "K2", endpoint: "cn" } } } }, `
     const a = P.upsertProvider("kimi", { id: "kimi", apiKey: "", endpoint: "intl" });
-    console.log(JSON.stringify({ cleared: !!a.keyCleared, key: P.keyOf(P.providerById("kimi")) }));`);
-  assert.deepEqual(JSON.parse(k.out), { cleared: true, key: null });
+    const intl = P.providerById("kimi");
+    P.upsertProvider("kimi", { id: "kimi", endpoint: "cn" });
+    const cn = P.providerById("kimi");
+    console.log(JSON.stringify({ cleared: !!a.keyCleared, intlKey: P.keyOf(intl), cnKey: P.keyOf(cn) }));`);
+  assert.deepEqual(JSON.parse(k.out), { cleared: false, intlKey: null, cnKey: "K2" });
 });
