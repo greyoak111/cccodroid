@@ -2,7 +2,7 @@ import fs from "node:fs";
 import { execFile } from "node:child_process";
 import { CFG, PREFIX, reqLang, tr, tz } from "./config.mjs";
 import { NEXT, sendJson } from "./http.mjs";
-import { COMP_DIR, compRecord, devkitIdentity } from "./components.mjs";
+import { COMP_DIR, compRecord, devkitIdentity } from "./component-store.mjs";
 import { devkitVersion } from "./envfacts.mjs";
 import { privCall } from "./usage.mjs";
 import { ENV_FACTS, envFactsKey, envFactsRerun, envFactsStatus } from "./envfacts.mjs";

@@ -1,7 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { CFG, LIVE } from "./config.mjs";
-import { findSessionFile } from "./sessions.mjs";
+import { findSessionFile } from "./session-index.mjs";
 import { RUNS } from "./runs.mjs";
 import { publish } from "./bus.mjs";
 
@@ -198,9 +198,11 @@ export async function goalCheckAsync(sid, project = "") {
   if (GOAL_SEEN.size > 200) GOAL_SEEN.delete(GOAL_SEEN.keys().next().value);
   publish({ type: "goal", sessionId: sid, sessionProject: f.project || "", goal: g });
 }
-let goalTicking = false;
+let goalTimer = null;
 export function startGoalPolling() {
-  if (LIVE) setInterval(() => {
+  if (!LIVE || goalTimer) return;
+  let goalTicking = false;
+  goalTimer = setInterval(() => {
     if (goalTicking) return;
     goalTicking = true;
     (async () => {
@@ -209,7 +211,8 @@ export function startGoalPolling() {
         await goalCheckAsync(r.sessionId, project); tasksCheck(r.sessionId, project);
       }
     })().catch(() => {}).finally(() => { goalTicking = false; });
-  }, 4000).unref?.();
+  }, 4000);
+  goalTimer.unref?.();
 }
 
 // 任务清单（TaskCreate / TaskUpdate）：claude 存在 ~/.claude/tasks/<会话号>/<编号>.json，--resume 沿用同一会话号，所以每轮换进程也接得上

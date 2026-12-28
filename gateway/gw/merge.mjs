@@ -14,7 +14,7 @@ import { NEXT, readBody, sendJson } from "./http.mjs";
 import { neutralizeMarkers, isInjected } from "./integrity.mjs";
 import { dropExtra, lineageSaveOk, recordExtra } from "./lineage-store.mjs";
 import { lineageByShort, lineageFile, lineageRecord } from "./lineage.mjs";
-import { findSessionFile } from "./sessions.mjs";
+import { findSessionFile } from "./session-index.mjs";
 
 const SID = /^[0-9a-f-]{36}$/i;
 const TAIL0 = 4 << 20, TAIL_MAX = 32 << 20;   // 摘录从文件尾往回读：先 4 MB，轮数不够再翻倍，最多 32 MB

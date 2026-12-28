@@ -10,7 +10,8 @@ import path from "node:path";
 import { CFG, PATHS, log } from "./config.mjs";
 import { isObj, loadState, saveState } from "./statefile.mjs";
 import { NEXT, sendJson } from "./http.mjs";
-import { NAMES, NAMES_REV, PINS, peekSession, sessionMisc } from "./sessions.mjs";
+import { NAMES, NAMES_REV, PINS, peekSession, sessionMisc } from "./session-index.mjs";
+import { projectOfDir, realWorkspace } from "./project-store.mjs";
 import { archiveDb, archivedTitle, miscOf } from "./archive-store.mjs";
 import { chapterView } from "./archive-core.mjs";
 import { runOfSession } from "./runs.mjs";
@@ -211,8 +212,6 @@ export async function lineageGraph() {
   await lineageRefresh();
   const db = lineageDb(), adb = archiveDb().sessions;
   const parents = parentsNow();
-  const { projectOfDir } = await import("./projects.mjs");
-  const { realWorkspace } = await import("./sessionops.mjs");
   const sched = scheduledSessions(NAMES), ws = [CFG.workspace, realWorkspace()];
   const nodes = [];
   for (const r of RECS.values()) {

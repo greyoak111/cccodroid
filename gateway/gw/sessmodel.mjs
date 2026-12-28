@@ -12,8 +12,8 @@ import { NEXT, readJsonObj, sendJson } from "./http.mjs";
 import { PROVIDER, providerById } from "./providers.mjs";
 import { SETTINGS, effectiveAutoCompact } from "./settings-store.mjs";
 import { cachedModels, compactLineOf, defaultCompactLine, effortLevelsOf, fetchModels, normEffort, providerList, withWindows } from "./models.mjs";
-import { projectById, projectDefaults, projectOfDir } from "./projects.mjs";
-import { findSessionCopies, findSessionFile, peekSession, validSessionProject } from "./sessions.mjs";
+import { projectById, projectDefaults, projectOfDir } from "./project-store.mjs";
+import { findSessionCopies, findSessionFile, peekSession, validSessionProject } from "./session-index.mjs";
 import { onShutdown } from "./crashguard.mjs";
 
 const FILE = path.join(CFG.home, "ccapp-session-models.json");

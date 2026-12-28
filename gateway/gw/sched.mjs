@@ -18,9 +18,9 @@ import { END_HOOKS, INTERRUPTED, QUEUE, RECOVER_HOOKS, START_GUARDS, enqueue, fo
 import { capList } from "./settings-store.mjs";
 import { RUNS, TRASH_HOOKS, maxParallel } from "./runs.mjs";
 import { publish } from "./bus.mjs";
-import { NAMES, sessionPresence, saveNames } from "./sessions.mjs";
-import { trashSession } from "./sessionops.mjs";
-import { projectById, projectDefaults } from "./projects.mjs";
+import { NAMES, updateSessionName } from "./session-index.mjs";
+import { sessionPresence, trashSession } from "./session-trash.mjs";
+import { projectById, projectDefaults } from "./project-store.mjs";
 import { isLoginMode } from "./models.mjs";
 import { lostProvider, pickProvider } from "./execution-plan.mjs";
 import { privCall } from "./usage.mjs";
@@ -687,7 +687,7 @@ const settleScheduledRunImpl = (run, f) => {
     // 用户手动改过名的不覆盖：只改「还是任务名 / 任务名 · 时间」的（195-A.4）
     const want = t.session === "same" && !ctx.trial ? t.name : `${t.name} · ${stamp}`;
     const cur = NAMES[sid];
-    if (!cur || cur === t.name || cur.startsWith(t.name + " · ")) { NAMES[sid] = want; saveNames(); }
+    if (!cur || cur === t.name || cur.startsWith(t.name + " · ")) { updateSessionName(sid, want); }
     if (!DB.sids.includes(sid)) DB.sids.push(sid);
     if (DB.sids.length > 2000) DB.sids = DB.sids.slice(-2000);   // 只增不减（200-6-05）
     if (t.session === "same" && !ctx.trial) { t.lastSid = sid; delete t.lostSid; }

@@ -2,56 +2,28 @@ import fs from "node:fs";
 import crypto from "node:crypto";
 import path from "node:path";
 import { spawn } from "node:child_process";
-import { CFG, PREFIX, log, tz } from "./config.mjs";
-import { claudeBlocked, claudeCmd, claudeEnv, ensureShell, killTree } from "./claude.mjs";
-import { SID_RE, skillDirOk, zipReadAsync } from "./sessionops.mjs";
+import { CFG, PREFIX, SID_RE, log, tz } from "./config.mjs";
+import { claudeEnv, ensureShell, killTree } from "./claude.mjs";
+import { skillDirOk } from "./pathguard.mjs";
+import { zipReadAsync } from "./bigfile.mjs";
 import { NEXT, readBodyBuf, readJsonObj, sendJson } from "./http.mjs";
 import { termEnv } from "./terminal.mjs";
-import { COMP_DIR, compIndex, compIndexCache, compRecord } from "./components.mjs";
+import { compIndex, compIndexCache } from "./components.mjs";
+import { COMP_DIR, compRecord } from "./component-store.mjs";
+import {
+  SKILLS_DIR, addMcp, badArg, cliMsg, extExecRaw, extRun, fmField, mcpAddArgs, parseStdioTarget, quoteStdioArg,
+  removeMcp, skillMeta, withExtLock,
+} from "./extension-ops.mjs";
+export { SKILLS_DIR, addMcp, parseStdioTarget, quoteStdioArg, removeMcp, skillMeta } from "./extension-ops.mjs";
 import { retrustProject } from "./projtrust.mjs";
 import { ucAppBegin, ucAppWrote } from "./userconf.mjs";
 import { sealed } from "./edition.mjs";
-import { readHeadFile, readSmallFile } from "./saferead.mjs";
+import { readSmallFile } from "./saferead.mjs";
 import { extIdOk, extOff, saveExtOff } from "./extoff.mjs";
-import { modulesInfo } from "./modules.mjs";
+import { modulesInfo } from "./devkit-manifest.mjs";
 import { RETENTION_DAYS } from "./retention.mjs";
 import { writeAtomic } from "./statefile.mjs";
 
-// ── 扩展：插件 / 技能 / MCP ───────────────────────────────────────────
-// 全部转给 claude 自己的命令行（claude plugin … / claude mcp …），网关不自己改它的配置文件 ——
-// 格式随 claude 版本变，自己写迟早写坏。技能目录（~/.claude/skills）例外：它就是一堆文件夹，没有命令。
-// 同一时刻只跑一个改配置的命令，免得两个安装同时写 settings.json。
-let EXT_LOCK = Promise.resolve();
-function withExtLock(fn) {
-  const job = EXT_LOCK.then(fn);
-  EXT_LOCK = job.catch(() => {});
-  return job;
-}
-function extExecRaw(args, timeoutMs = 180000) {
-  const writes = ["plugin", "mcp"].includes(args[0]) && !args.includes("list") && !args.includes("get");
-  const appWrote = (ucb) => {
-    if (!writes) return;
-    if (args[0] === "mcp") ucAppWrote([".claude.json"], ucb);
-    else ucAppWrote([".claude/settings.json", ".claude/plugins/"], ucb, { ".claude/settings.json": ["enabledPlugins", "extraKnownMarketplaces"] });
-  };
-  return Promise.resolve().then(() => claudeBlocked()).then((blocked) => blocked ? { code: -1, out: "", err: blocked } : new Promise((resolve) => {
-    const [cmd0, args0] = claudeCmd(args);
-    const ucb = writes ? ucAppBegin() : null;
-    const child = spawn(cmd0, args0, {
-      cwd: fs.existsSync(CFG.workspace) ? CFG.workspace : CFG.home,
-      env: claudeEnv(), stdio: ["ignore", "pipe", "pipe"], detached: true,
-    });
-    let out = "", err = "";
-    child.stdout.setEncoding("utf8"); child.stderr.setEncoding("utf8");   // 按流解码：多字节字符跨块不会被拆坏
-    child.stdout.on("data", (d) => (out += d)); child.stderr.on("data", (d) => (err += d));
-    const t = setTimeout(() => killTree(child), timeoutMs);
-    child.on("close", (code) => { clearTimeout(t); appWrote(code === 0 ? ucb : null); resolve({ code, out, err }); });
-    child.on("error", (e) => { clearTimeout(t); resolve({ code: -1, out, err: err + e.message }); });
-  }));
-}
-function extRun(args, timeoutMs = 180000) {
-  return withExtLock(() => extExecRaw(args, timeoutMs));
-}
 const lastJson = (s) => {
   const lines = String(s).trim().split("\n").reverse();
   for (const l of lines) { try { return JSON.parse(l); } catch {} }
@@ -59,7 +31,6 @@ const lastJson = (s) => {
   try { return JSON.parse(String(s).slice(String(s).indexOf("["))); } catch {}
   return null;
 };
-const cliMsg = (r) => (r.err || r.out || "").replace(/\x1b\[[0-9;]*m/g, "").trim().slice(-600);
 
 let PLUGIN_CATALOG = null;   // 可安装清单有三千多条，缓存 10 分钟，搜索在网关这边做
 let PLUGIN_STATE_FLIGHT = null;
@@ -116,11 +87,6 @@ async function listPlugins(q, offset, withAvailable) {
 
 /** 安装：有的插件要靠执行一条命令装（或拉包时要跑 headersHelper）。claude 会先把这条命令亮出来，
  *  不经人点头不装 —— 这里也一样：先不带确认跑一次，拿到命令和它的 sha256 交给界面，用户同意后再带 --accept-command 装。 */
-// 界面传来的名字、地址原样进 claude 的命令行：横线开头会被当成 claude 自己的选项（11-01 独立审查低-2）
-function badArg(...xs) {
-  return xs.some((x) => x != null && (!x || x.length > 1024 || x.startsWith("-") || /[\x00-\x1f\x7f]/.test(x)));
-}
-
 async function installPlugin(id, accept) {
   if (badArg(id, accept)) return { ok: false, message: tz("名字格式不对") };
   const r = await extRun(["plugin", "install", id, "--json", ...(accept ? ["--accept-command", accept] : [])], 600000);
@@ -165,61 +131,6 @@ async function listMcp() {
     out.push({ name, target: m[2].trim(), ok: m[3] === "✔", status: (m[3] + " " + m[4]).trim().slice(0, 200), cloud: name.startsWith("claude.ai "), user: !!def, hdr: headerNames(def) });
   }
   for (const [name, d] of Object.entries(extOff().mcp)) if (!out.some((x) => x.name === name)) out.push({ name, target: mcpTarget(d), ok: false, status: "", disabled: true });
-  return out;
-}
-
-/** mcp add 的参数拼装（addMcp 与 editMcp 共用；parts 给 stdio 用，还原存量定义时按字段精确传，别再按空白重切） */
-const mcpAddArgs = (transport, name, target, env, headers, parts) => {
-  // -e / --header 是可变参数，会把后面的名字吞掉：名字放前面，选项跟在后面、用 -- 收尾
-  const args = ["mcp", "add", "-s", "user", "--transport", transport, name];
-  if (transport !== "stdio") args.push(target);
-  for (const kv of [].concat(env || [])) if (/^[A-Za-z_][A-Za-z0-9_]*=/.test(kv)) args.push("-e", kv);
-  for (const h of [].concat(headers || [])) if (String(h).includes(":")) args.push("--header", String(h));
-  if (transport === "stdio") {
-    // 命令行按 shell 引号规则切开（与 editMcp 共用 parseStdioTarget，支持双引号内转义 \" / \\ 与单引号）
-    args.push("--", ...(parts || parseStdioTarget(target)));
-  }
-  return args;
-};
-export async function addMcp(b) {
-  const name = String(b.name || "").trim();
-  // 横线开头的名字会被当成 claude 的选项（11-03 审查 L-19，同 badArg）
-  if (!/^[A-Za-z0-9._-]{1,64}$/.test(name) || badArg(name)) return { ok: false, message: tz("名字只能用字母、数字、点、下划线、横线") };
-  const transport = ["stdio", "http", "sse"].includes(b.transport) ? b.transport : "stdio";
-  const target = String(b.target || "").trim();
-  if (!target) return { ok: false, message: tz("缺少命令或地址") };
-  // http / sse 的地址是位置参数：只收 http(s) 网址，别的（横线开头、控制字符）不进命令行
-  if (transport !== "stdio" && (badArg(target) || !/^https?:\/\/[^\s]+$/i.test(target))) return { ok: false, message: tz("地址要以 http:// 或 https:// 开头") };
-  const envs = [].concat(b.env || []);
-  // http / sse 没有子进程，-e 无处注入。前端已拦，这里再挡一次（API 直调 / 旧版页面），
-  // 免得把 Authorization=Bearer … 当成环境变量，生成一条不带令牌、注定 401 的配置。
-  if (transport !== "stdio" && envs.length) return { ok: false, message: tz("远程 MCP 不支持环境变量：请求头要写成 Header: 值，例如 Authorization: Bearer 你的令牌") };
-  const r = await extRun(mcpAddArgs(transport, name, target, envs, [].concat(b.headers || [])), 60000);
-  return r.code === 0 ? { ok: true } : { ok: false, message: cliMsg(r) };
-}
-
-export async function removeMcp(name) {
-  if (badArg(String(name ?? ""))) return { ok: false, message: tz("名字格式不对") };
-  const r = await extRun(["mcp", "remove", String(name)], 60000);
-  return r.code === 0 ? { ok: true } : { ok: false, message: cliMsg(r) };
-}
-
-/** stdio MCP 参数拼回单行命令行时按需加引号，避免含空格 / 引号的参数在编辑保存时被切碎 */
-export function quoteStdioArg(v) {
-  const s = String(v);
-  if (s === "") return '""';
-  if (!/[\s"'\\]/.test(s)) return s;
-  return '"' + s.replace(/([\\"])/g, "\\$1") + '"';
-}
-/** 拆单行 stdio MCP 命令行：支持双引号内转义（\"、\\）与单引号，与 quoteStdioArg 互逆 */
-export function parseStdioTarget(target) {
-  const out = [];
-  const re = /"((?:\\.|[^"\\])*)"|'([^']*)'|(\S+)/g;
-  for (let m; (m = re.exec(String(target || ""))); ) {
-    if (m[1] != null) out.push(m[1].replace(/\\([\\"])/g, "$1"));
-    else if (m[2] != null) out.push(m[2]);
-    else out.push(m[3]);
-  }
   return out;
 }
 
@@ -391,7 +302,7 @@ export function saveHooks({ scope, dir, hooks, disableAll }) {
   if (!["user", "project", "local"].includes(scope)) throw new Error("bad scope");
   const file = hookSettingsFile(scope, dir);
   const clean = hooks === undefined ? undefined : cleanHooks(hooks);
-  const job = EXT_LOCK.then(() => {
+  return withExtLock(() => {
     const r = readSettingsFile(file);
     if (r.error) { const e = new Error(r.error); e.code = r.badJson ? "badjson" : "read"; throw e; }
     const j = r.j;
@@ -417,8 +328,6 @@ export function saveHooks({ scope, dir, hooks, disableAll }) {
     else ucAppWrote([".claude/settings.json"], ucb, { ".claude/settings.json": ["hooks"] });   // 用户在扩展页亲手改的钩子：只认 hooks 这一块（见 userconf.mjs）
     return { ok: true, file };
   });
-  EXT_LOCK = job.catch(() => {});
-  return job;
 }
 /** 网关启动时：以前用 disableAllHooks:true 暂停的，转成挪开的办法（不然网关压成 false 后它们会重新跑起来）。
  *  用户级 + 工作区的项目级、本机级（界面管的就这三份，DeepSeek 复核建议 8）；别的项目里的照旧按项目配置确认（projtrust.mjs）处理 */
@@ -485,30 +394,6 @@ function testHook({ command, event, matcher, dir, input, timeout }) {
   });
 }
 
-export const SKILLS_DIR = path.join(CFG.home, ".claude", "skills");
-// SKILL.md 开头的 YAML：只取顶层的单个键；支持 description: > / | 这类多行块
-function fmField(md, k) {
-  const fm = String(md).replace(/\r\n/g, "\n").match(/^---\n([\s\S]*?)\n---/);
-  if (!fm) return "";
-  const lines = fm[1].split("\n"), i = lines.findIndex((l) => l.startsWith(k + ":"));
-  if (i < 0) return "";
-  const v = lines[i].slice(k.length + 1).trim();
-  if (!/^[>|][+-]?$/.test(v)) {
-    // 双引号标量按转义解开（自定义组件的说明用 JSON.stringify 写，里面的 \" 不该显示成反斜杠）；单引号里 '' 是一个 '
-    if (v.length >= 2 && v[0] === '"' && v.endsWith('"')) try { return String(JSON.parse(v)).trim(); } catch {}
-    if (v.length >= 2 && v[0] === "'" && v.endsWith("'")) return v.slice(1, -1).replace(/''/g, "'").trim();
-    return v.replace(/^["']|["']$/g, "").trim();
-  }
-  const body = [];
-  for (const l of lines.slice(i + 1)) { if (l.trim() && !/^\s/.test(l)) break; body.push(l.trim()); }
-  return (v[0] === ">" ? body.join(" ") : body.join("\n")).replace(/\s+$/, "").trim();
-}
-export function skillMeta(dir) {
-  try {
-    const s = readHeadFile(path.join(dir, "SKILL.md"), 4000); if (s == null) return null;
-    return { name: fmField(s, "name"), description: fmField(s, "description").slice(0, 300) };
-  } catch { return null; }
-}
 function listSkills() {
   let ents = [];
   try { ents = fs.readdirSync(SKILLS_DIR, { withFileTypes: true }); } catch { return []; }
@@ -538,7 +423,7 @@ export function skillOverrides() {
 /** 改用户级 settings.json 里的一个键（和存钩子同一把锁、同一套写法：先留 .bak，换名写入，userconf 只认这一个键）。
  *  edit(j) 就地改整份设置；返回 false 表示不用写 */
 function writeUserSetting(key, edit) {
-  const job = EXT_LOCK.then(() => {
+  return withExtLock(() => {
     const file = USER_SETTINGS(), r = readSettingsFile(file);
     if (r.error) throw new Error(r.badJson ? tz("~/.claude/settings.json 不是合法的 JSON，先修好它") : r.error);
     const j = r.j;
@@ -550,8 +435,6 @@ function writeUserSetting(key, edit) {
     ucAppWrote([".claude/settings.json"], ucb, { ".claude/settings.json": [key] });
     return { ok: true, changed: true };
   });
-  EXT_LOCK = job.catch(() => {});
-  return job;
 }
 function writeSkillOverrides(edit) {
   return writeUserSetting("skillOverrides", (j) => {

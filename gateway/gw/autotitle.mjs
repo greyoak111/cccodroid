@@ -9,7 +9,7 @@ import { SETTINGS } from "./settings-store.mjs";
 import { PROVIDER } from "./providers.mjs";
 import { cachedModels, isLoginMode } from "./models.mjs";
 import { ensureBridge } from "./claude.mjs";
-import { NAMES, findSessionCopies, findSessionFile } from "./sessions.mjs";
+import { NAMES, findSessionCopies, findSessionFile } from "./session-index.mjs";
 import { lineageRecord } from "./lineage.mjs";
 import { archiveDb } from "./archive-store.mjs";
 import { fileChapter } from "./archive.mjs";

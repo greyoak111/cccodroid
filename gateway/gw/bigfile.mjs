@@ -6,6 +6,8 @@ import fs from "node:fs";
 import zlib from "node:zlib";
 import { pipeline } from "node:stream/promises";
 import { Transform, Writable } from "node:stream";
+import { Worker } from "node:worker_threads";
+import { zipReadCore } from "./zipcore.mjs";
 import { tz } from "./config.mjs";
 
 const CHUNK = 1 << 20;
@@ -243,4 +245,66 @@ export async function bodyToFile(req, file, max) {
     try { fs.closeSync(fd); } catch {}
   }
   return n;
+}
+
+// 极简 zip（只 deflate / store，够会话包用）。不引第三方包：网关是单文件分发的
+export function zipBuild(entries) {
+  const locals = [], centrals = [];
+  let off = 0;
+  const dosTime = (d) => ((d.getHours() << 11) | (d.getMinutes() << 5) | (d.getSeconds() >> 1)) & 0xffff;
+  const dosDate = (d) => (((d.getFullYear() - 1980) << 9) | ((d.getMonth() + 1) << 5) | d.getDate()) & 0xffff;
+  const now = new Date();
+  for (const e of entries) {
+    const name = Buffer.from(e.name, "utf8");
+    const raw = Buffer.isBuffer(e.data) ? e.data : Buffer.from(e.data);
+    const comp = zlib.deflateRawSync(raw, { level: 6 });
+    const store = comp.length >= raw.length;
+    const body = store ? raw : comp;
+    const crc = zlib.crc32(raw) >>> 0;
+    const h = Buffer.alloc(30);
+    h.writeUInt32LE(0x04034b50, 0); h.writeUInt16LE(20, 4); h.writeUInt16LE(0x0800, 6);
+    h.writeUInt16LE(store ? 0 : 8, 8); h.writeUInt16LE(dosTime(now), 10); h.writeUInt16LE(dosDate(now), 12);
+    h.writeUInt32LE(crc, 14); h.writeUInt32LE(body.length, 18); h.writeUInt32LE(raw.length, 22);
+    h.writeUInt16LE(name.length, 26); h.writeUInt16LE(0, 28);
+    const c = Buffer.alloc(46);
+    c.writeUInt32LE(0x02014b50, 0); c.writeUInt16LE(20, 4); c.writeUInt16LE(20, 6); c.writeUInt16LE(0x0800, 8);
+    c.writeUInt16LE(store ? 0 : 8, 10); c.writeUInt16LE(dosTime(now), 12); c.writeUInt16LE(dosDate(now), 14);
+    c.writeUInt32LE(crc, 16); c.writeUInt32LE(body.length, 20); c.writeUInt32LE(raw.length, 24);
+    c.writeUInt16LE(name.length, 28); c.writeUInt32LE(off, 42);
+    locals.push(h, name, body);
+    centrals.push(c, name);
+    off += h.length + name.length + body.length;
+  }
+  const cd = Buffer.concat(centrals);
+  const end = Buffer.alloc(22);
+  end.writeUInt32LE(0x06054b50, 0); end.writeUInt16LE(entries.length, 8); end.writeUInt16LE(entries.length, 10);
+  end.writeUInt32LE(cd.length, 12); end.writeUInt32LE(off, 16);
+  return Buffer.concat([...locals, cd, end]);
+}
+
+// zip 读取本体在 zipcore.mjs（worker 也用）；这里只负责把错误码翻成界面语言
+const ZIP_MSG = { tooBig: "压缩包解开后太大（超过 {n} MB），没有导入", notZip: "不是 zip 文件", badDir: "zip 目录损坏", method: "不支持的压缩方式：{name}" };
+const zipFail = (code, vars) => new Error(tz(ZIP_MSG[code], vars));
+export function zipRead(buf, max = 512 * 1024 * 1024) {
+  return zipReadCore(buf, max, zipFail);
+}
+/** 同 zipRead，但在 worker 线程里解：解压期间网关别的请求照常处理（F7，导入技能包用）。结果、报错与 zipRead 一致 */
+export function zipReadAsync(buf, max = 512 * 1024 * 1024) {
+  return new Promise((resolve, reject) => {
+    // 只把这个包的字节交过去：buf 可能是大块共用内存（Buffer 池）里的一段，拷成独立的一份再转移
+    const own = new Uint8Array(buf.byteLength);
+    own.set(buf);
+    let w;
+    try { w = new Worker(new URL("./zip-worker.mjs", import.meta.url), { workerData: { buf: own, max }, transferList: [own.buffer] }); }
+    catch (err) { return reject(err); }
+    let done = false;
+    w.once("message", (m) => {
+      done = true;
+      w.terminate().catch(() => {});
+      if (m.files) resolve(m.files.map((f) => ({ name: f.name, data: Buffer.from(f.data.buffer, f.data.byteOffset, f.data.byteLength) })));
+      else reject(m.err.code ? zipFail(m.err.code, m.err.vars) : new Error(m.err.message));
+    });
+    w.once("error", (err) => { if (!done) { done = true; reject(err); } });
+    w.once("exit", (code) => { if (!done) { done = true; reject(new Error(tz("zip 目录损坏") + ` (worker ${code})`)); } });
+  });
 }

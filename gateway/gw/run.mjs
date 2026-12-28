@@ -26,8 +26,8 @@ import { NARRATE_HINT, TASKS_HINT, contextWindowOf, toolsHint, translate, hookBl
 import { archiveHint } from "./archive.mjs";
 import { autoTitle } from "./autotitle.mjs";
 import { SUBAGENT_HINT, agentBook, takeAgentNote, putAgentNote, onShared, privateAgentsBase } from "./agents.mjs";
-import { findSessionCopies, findSessionFile, isSessionRewinding, peekSession, sessionFileMatchesCwd, sessionProjectMatchesCwd } from "./sessions.mjs";
-import { projectById, projectDefaults, projectOfDir } from "./projects.mjs";
+import { findSessionCopies, findSessionFile, isSessionRewinding, peekSession, sessionFileMatchesCwd, sessionProjectMatchesCwd } from "./session-index.mjs";
+import { projectById, projectDefaults, projectOfDir } from "./project-store.mjs";
 import { sessLostProvider, sessModel, sessProvider, setSessModel } from "./sessmodel.mjs";
 import { noteManaged } from "./sessmanaged.mjs";
 import { inlineImages, inlineImagesSync, wantsInline } from "./inlineimg.mjs";

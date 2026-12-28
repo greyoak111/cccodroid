@@ -101,7 +101,7 @@ test("复核 67ea9ba：启动恢复心跳、接管路径、多份心跳取最新
 });
 
 test("心跳跨语言契约：JS 写 at/phase/gw/boot 与 Java parseBeatAt 解析口径一致", () => {
-  const comp = fs.readFileSync(new URL("../gw/components.mjs", import.meta.url), "utf8");
+  const comp = fs.readFileSync(new URL("../gw/component-fs.mjs", import.meta.url), "utf8");
   // JS 侧：beat 写 {id, phase, moved, at, gw, boot}，at 是 /proc/uptime 单调毫秒
   assert.ok(comp.includes("uptimeMs"), "JS 心跳没用单调时间");
   assert.ok(comp.includes("{ id, phase, moved, at: uptimeMs(), gw: process.pid, boot: bootId() }"), "JS 心跳字段/顺序和契约不符");

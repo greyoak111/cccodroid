@@ -73,7 +73,7 @@ function loadSettings() {
   const had = !st.missing && !st.bad;
   if (had) {
     Object.assign(SETTINGS, st.data);
-    try { DISK_H = hashOf(readSmallFile(PATHS.settings, 4 << 20)); } catch {}
+    try { DISK_H = hashOf(readSmallFile(PATHS.settings, 4 << 20)); } catch { /* 无可用原文摘要时不进行磁盘比对 */ }
   }
   // 旧版没限过：已经存进去的超长列表在这里截住，别让它每一轮把 claude 的命令行撑爆（审查 v0513b 低-3）
   // 条数、每条长度之外还要管总长：64×4096 加上工具名单能超过 ARG_MAX（128 KB），每轮 spawn 都 E2BIG（10-31 复核）
@@ -152,7 +152,7 @@ export function outputStyles() {
           name = (fm[1].match(/^name:[ \t]*(.+)$/m) || [, name])[1].trim();
           desc = (fm[1].match(/^description:[ \t]*(.+)$/m) || [, ""])[1].trim();
         }
-      } catch {}
+      } catch { /* 可选的输出风格描述，沿用文件名 */ }
       if (!out.some((o) => o.id === name)) out.push({ id: name, desc });
     }
   }

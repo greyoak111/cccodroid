@@ -19,7 +19,8 @@ test("G-P0-6 usage.mjs: 导入 execFile 不再在 ccMem / 内存查询路径抛�
 
 test("G-P0-1/G-P1-1 components.mjs: recMap 缓存命中与失效、compStart 先占位再删旧暂存", () => {
   const src = fs.readFileSync(path.join(root, "gateway", "gw", "components.mjs"), "utf8");
-  assert.ok(src.includes("COMP_REC_CACHE"), "compRecordInfo 应按 stat 键缓存大记录解析结果");
+  const records = fs.readFileSync(path.join(root, "gateway", "gw", "component-store.mjs"), "utf8");
+  assert.ok(records.includes("COMP_REC_CACHE"), "compRecordInfo 应按 stat 键缓存大记录解析结果");
   assert.ok(src.includes("const recMap = new Map()"), "compList 应单趟构建 recMap 传给 compUsers 避免 O(K^2) 读盘");
   assert.ok(!/compList\([^)]*\)\s*\{[\s\S]{0,600}compHealSkills\(/.test(src), "热路径 GET compList 不应同步执行 compHealSkills()");
   const m = /async function compStart\([\s\S]{0,4000}/.exec(src);
@@ -78,12 +79,20 @@ test("G-P1-7 sessions.mjs & run.mjs: 导出 isSessionRewinding 且 run.mjs 启�
   const sess = await import("../gw/sessions.mjs");
   assert.equal(typeof sess.isSessionRewinding, "function");
   assert.equal(sess.isSessionRewinding("nonexistent-session"), false);
+  const index = await import("../gw/session-index.mjs");
+  const id = crypto.randomUUID();
+  assert.ok(index.beginSessionRewind(id));
+  try {
+    assert.ok(sess.isSessionRewinding(id));
+    assert.equal(index.beginSessionRewind(id), false);
+  } finally { index.endSessionRewind(id); }
+  assert.equal(sess.isSessionRewinding(id), false);
   const runSrc = fs.readFileSync(path.join(root, "gateway", "gw", "run.mjs"), "utf8");
   assert.ok(runSrc.includes("isSessionRewinding("), "run.mjs 应阻止对正在回退的会话发起新运行");
   // 多个回退请求同时到达时，不能都在 await idleRetired 期间通过「没人在回退」的检查
   const sessSrc = fs.readFileSync(path.join(root, "gateway", "gw", "sessions.mjs"), "utf8");
   const rewindAt = sessSrc.indexOf('action === "rewind"');
-  const addAt = sessSrc.indexOf("REWIND_BUSY.add(id);", rewindAt);
+  const addAt = sessSrc.indexOf("!beginSessionRewind(id)", rewindAt);
   const idleAt = sessSrc.indexOf("await idleRetired(id)", rewindAt);
   assert.ok(rewindAt > 0 && addAt > rewindAt && idleAt > rewindAt && addAt < idleAt, "rewind 必须先同步占 REWIND_BUSY 再 await idleRetired");
 });

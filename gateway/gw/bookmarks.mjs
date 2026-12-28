@@ -6,12 +6,12 @@
 // 清单存在 home/ccapp-bookmarks.json；会话进回收站时书签留着（恢复就回来），彻底删了才清掉。
 import fs from "node:fs";
 import path from "node:path";
-import { CFG, PATHS, log, tz } from "./config.mjs";
+import { CFG, PATHS, SID_RE, log, tz } from "./config.mjs";
 import { isObj, loadState, saveState, stateUnread } from "./statefile.mjs";
 import { NEXT, readJsonObj, sendJson } from "./http.mjs";
-import { NAMES, findSessionCopies, findSessionFile, peekSession, sessionPresence, validSessionProject } from "./sessions.mjs";
+import { NAMES, findSessionCopies, findSessionFile, peekSession, validSessionProject } from "./session-index.mjs";
 import { archivedTitle } from "./archive-store.mjs";
-import { SID_RE, listTrash } from "./sessionops.mjs";
+import { listTrash, sessionPresence } from "./session-trash.mjs";
 import { findLineOffset, transcriptItems } from "./transcript.mjs";
 
 const FILE = path.join(CFG.home, "ccapp-bookmarks.json");

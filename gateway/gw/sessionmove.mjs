@@ -4,7 +4,7 @@ import fs from "node:fs";
 import path from "node:path";
 import crypto from "node:crypto";
 import { log, tz } from "./config.mjs";
-import { PEEK_CACHE } from "./sessions.mjs";
+import { invalidateSessionPeek } from "./session-index.mjs";
 import { resealAfterEdit } from "./integrity.mjs";
 import { rewriteLines } from "./bigfile.mjs";
 import { lineageForget } from "./lineage.mjs";
@@ -185,7 +185,7 @@ function resume(journal, j, recovered) {
     }
   }
   resealAfterEdit(j.sid, j.dst, j.dirty);
-  PEEK_CACHE.delete(j.src); PEEK_CACHE.delete(j.dst); lineageForget(j.sid);
+  invalidateSessionPeek(j.src); invalidateSessionPeek(j.dst); lineageForget(j.sid);
   try { fs.rmSync(journal, { force: true }); }
   catch (e) { log(`会话移动：事务清单没清掉（${e.code || e.message}）`); }
   log(`📁 会话 ${j.sid.slice(0, 8)} → ${j.label || j.project}`);

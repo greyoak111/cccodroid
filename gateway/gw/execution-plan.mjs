@@ -6,8 +6,8 @@ import { PROVIDER, providerById } from "./providers.mjs";
 import { currentModelInfo } from "./claude.mjs";
 import { effortLevelsOf, normEffort } from "./models.mjs";
 import { sidForItem } from "./queue-lanes.mjs";
-import { findSessionCopies, findSessionFile, peekSession, sessionFileMatchesCwd, sessionProjectMatchesCwd } from "./sessions.mjs";
-import { projectById, projectDefaults, projectOfDir } from "./projects.mjs";
+import { findSessionCopies, findSessionFile, peekSession, sessionFileMatchesCwd, sessionProjectMatchesCwd } from "./session-index.mjs";
+import { projectById, projectDefaults, projectOfDir } from "./project-store.mjs";
 import { sessLostProvider, sessModel, sessProvider } from "./sessmodel.mjs";
 /** 这一轮在哪个目录跑：显式指定 → 接着的会话当初的 cwd（--resume 只在同一 cwd 下找得到）→ 项目目录 → 工作区 */
 const isDirSync = (d) => { try { return fs.statSync(d).isDirectory(); } catch { return false; } };

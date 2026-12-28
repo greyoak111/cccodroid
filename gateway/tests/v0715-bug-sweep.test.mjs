@@ -180,7 +180,7 @@ test("archiver: 打包自动排除 .config/gcloud、大小写变体凭据目录�
 
 test("extensions.mjs: mcpAddArgs 复用 parseStdioTarget 正确处理转义引号", async () => {
   const { parseStdioTarget } = await import("../gw/extensions.mjs");
-  const src = fs.readFileSync(path.join(process.cwd(), "gateway", "gw", "extensions.mjs"), "utf8");
+  const src = fs.readFileSync(path.join(process.cwd(), "gateway", "gw", "extension-ops.mjs"), "utf8");
   assert.match(src, /args\.push\("--",\s*\.\.\.\(parts \|\| parseStdioTarget\(target\)\)\)/, "mcpAddArgs 应使用 parseStdioTarget");
   assert.deepEqual(parseStdioTarget('node -e "console.log(\\"hi\\")"'), ["node", "-e", 'console.log("hi")']);
 });
@@ -195,7 +195,7 @@ test("local.mjs: modelFetch 不在 meta 声明前引用 meta（修复 TDZ Refere
 });
 
 test("components.mjs: reapComponentRuns 正确剥离 11 字符 .installing 后缀", () => {
-  const src = fs.readFileSync(path.join(process.cwd(), "gateway", "gw", "components.mjs"), "utf8");
+  const src = fs.readFileSync(path.join(process.cwd(), "gateway", "gw", "component-runtime.mjs"), "utf8");
   assert.ok(!src.includes("f.slice(0, -12)"), "不应使用错误的 -12 截断 11 字符的 .installing");
   assert.ok(src.includes('f.slice(0, -".installing".length)'), "应精确剥离 .installing");
 });

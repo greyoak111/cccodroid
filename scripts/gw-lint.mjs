@@ -30,12 +30,12 @@ for (const [file, edges] of graph) {
 }
 const staticCycles = cycles(graph,false), mixedCycles = cycles(graph,true);
 const stat = {modules:files.length, staticCycles:staticCycles.length, mixedCycles:mixedCycles.length, upwards:upwards.length, effects:effects.length, catches:catches.length};
+// 环、越层和顶层副作用一律为零，基线文件不能为它们开例外。
 for (const [name, entries] of Object.entries({staticCycles,mixedCycles,upwards})) {
-  for (const edge of entries) if (!baseline[name].includes(edge)) errors.push(name + " " + edge);
+  for (const edge of entries) errors.push(name + " " + edge);
 }
-for (const [name, entries] of Object.entries({effects,catches})) {
-  for (const r of compare(entries, baseline[name])) errors.push(name + " " + r.at + " " + r.key);
-}
+for (const r of effects) errors.push("effect " + r.at + " " + r.key);
+for (const r of compare(catches, baseline.catches)) errors.push("catch " + r.at + " " + r.key);
 if (process.argv.includes("--inspect-graph")) console.log(JSON.stringify({graph:[...graph],staticCycles,mixedCycles,upwards,effects,catches}));
 else {
   console.log(JSON.stringify(stat));

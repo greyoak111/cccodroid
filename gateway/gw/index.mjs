@@ -65,7 +65,7 @@ import { API_KEY, PROVIDER, routeProviders } from "./providers.mjs";
 import { fetchModels, normEffort } from "./models.mjs";
 import { listSessions, routeSessions } from "./sessions.mjs";
 import { bridgeProc, killTree, reapOrphans, routeClaude } from "./claude.mjs";
-import { expireTrash, recoverTrash } from "./sessionops.mjs";
+import { expireTrash, recoverTrash } from "./session-trash.mjs";
 import { routeCaps, builtinCommands } from "./caps.mjs";
 import { NEXT, sendJson, serveStatic } from "./http.mjs";
 import { UPLOAD_DIR, routeFiles } from "./files.mjs";
@@ -245,7 +245,7 @@ export function startGateway(server) {
   startNotices();
   startReconcile();
   if (PREFIX) reapComponentRuns();
-  runComponentMaintenance();
+  setTimeout(runComponentMaintenance, 8000).unref();
   // 组件安装中途被杀留下的 installing 记录 / .old 备份 / 半搬移文件：启动时回滚或收口（组件安装报告 §2）
   compRecover().catch((e) => log("组件安装中断恢复失败：" + (e.stack || e.message)));
   // 界面地址也放到恢复之后：别让界面在队列恢复前先连进来。

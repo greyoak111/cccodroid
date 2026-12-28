@@ -7,7 +7,7 @@ import { CFG, PREFIX } from "./config.mjs";
 import { NEXT, readJsonObj, sendJson } from "./http.mjs";
 import { safeFilePath, safeWritePath } from "./files.mjs";
 import { ensureShell, killTree } from "./claude.mjs";
-import { markChild, unmarkChild } from "./components.mjs";
+import { markChild, unmarkChild } from "./component-runtime.mjs";
 import { onShutdown } from "./crashguard.mjs";
 
 const NEED = { merge: ["qpdf"], extract: ["qpdf"], split: ["qpdf"], rotate: ["qpdf"], compress: ["pdf-shrink", "gs"], images: ["qpdf", "pdftoppm"] };

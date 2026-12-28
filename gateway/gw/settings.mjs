@@ -7,7 +7,7 @@ import { MAX_PARALLEL_CAP, RUNS, maxParallel } from "./runs.mjs";
 import { NEXT, readJsonObj, sendJson } from "./http.mjs";
 import { writeAtomic } from "./statefile.mjs";
 import { customRefresh } from "./custom.mjs";
-import { clearFollowingModels } from "./projects.mjs";
+import { clearFollowingModels } from "./project-store.mjs";
 import { clearFollowingTaskModels } from "./sched.mjs";
 import { idleDisarmAll, publishState, pump, setPermMode, strList } from "./queue.mjs";
 

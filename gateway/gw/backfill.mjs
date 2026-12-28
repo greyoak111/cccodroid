@@ -17,7 +17,7 @@ import { isLoginMode } from "./models.mjs";
 import { SETTINGS } from "./settings-store.mjs";
 import { PROVIDER } from "./providers.mjs";
 import { lineageCached, lineageGraph } from "./lineage.mjs";
-import { findSessionCopies, findSessionFile } from "./sessions.mjs";
+import { findSessionCopies, findSessionFile } from "./session-index.mjs";
 import { archiveDb } from "./archive-store.mjs";
 import { fileChapter } from "./archive.mjs";
 import { validateTitle } from "./archive-core.mjs";

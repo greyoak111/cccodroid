@@ -171,3 +171,13 @@ export function holdsPrivate(dir, { workspace = true } = {}) {
 
 /** 两个路径是不是同一个目录 / 文件（别名也认） */
 export const sameFile = (a, b) => { const x = idOf(a); return !!x && x === idOf(b); };
+
+/** 技能目录名（0.6.9 审计 195-J.5）：技能目录可以是中文或带空格的目录名，列得出来却删不掉。
+ *  SID_RE 是为会话 id / 会话文件定的 ASCII 形状，不能拿来卡技能名；这里另起一条：
+ *  只收 skills/ 下这次真列出来的那个名字（精确匹配），且必须是单个目录名——
+ *  路径分隔符、NUL、「.」「..」一律不收（拼进路径会跳出 skills 目录）。 */
+export function skillDirOk(dir, listed) {
+  const s = typeof dir === "string" ? dir : "";
+  if (!s || s.length > 200 || s === "." || s === ".." || /[/\\\0]/.test(s)) return false;
+  return Array.isArray(listed) && listed.includes(s);
+}

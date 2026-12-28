@@ -11,7 +11,7 @@ import path from "node:path";
 import { HERE, LAST_LANG, log, tz } from "./config.mjs";
 import { NEXT, readBody, sendJson } from "./http.mjs";
 import { RUNS } from "./runs.mjs";
-import { NAMES } from "./sessions.mjs";
+import { NAMES } from "./session-index.mjs";
 import { publish } from "./bus.mjs";
 import { lineageParent, lineageRecord } from "./lineage.mjs";
 import { archiveDb, saveArchive, miscOf } from "./archive-store.mjs";

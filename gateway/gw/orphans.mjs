@@ -13,46 +13,15 @@ import fs from "node:fs";
 import path from "node:path";
 import { PREFIX, log } from "./config.mjs";
 import { ledger } from "./claude.mjs";
-import { compNeeds, compRecords } from "./components.mjs";
+import { compNeeds, compRecords } from "./component-store.mjs";
 import { NEXT, sendJson } from "./http.mjs";
+import { baseOwnedPaths } from "./devkit-manifest.mjs";
+export { baseOwnedPaths } from "./devkit-manifest.mjs";
 
 // 放在 usr 外面：0.3.10 起 Installer 每装一次工具包都写它（那时 carryOver 已修好，搬过来的才真是用户的，不能动）。
 // 所以只有「当前工具包是 0.3.9 及以前装的」才会清理，且只清一次
 const MARK = () => path.join(path.dirname(PREFIX), ".orphans-v1");
 const TTL = 14 * 86400e3;
-
-const readLines = (f) => { try { return fs.readFileSync(f, "utf8").split("\n").filter(Boolean); } catch { return []; } };
-const manPath = (l) => l.split(" ").slice(2).join(" ");
-
-/** 底座认领的路径（相对 $PREFIX）：各包清单 + 工具包 / 模块清单。
- *  skip 里的 .list（相对路径）不算 —— 组件卸载时排除它自己带进来的包清单。
- *  但底座清单自己也列着的 .list 不能跳：工具包换过之后，旧组件记录里的同名 .list 现在是底座的，
- *  跳掉它就等于放弃了这份清单对底座文件的保护，卸旧组件会删到新底座的文件（05-工具包重装丢组件）。 */
-export function baseOwnedPaths(skip) {
-  const s = new Set();
-  // 先收工具包 / 模块清单：判断 skip 里的 .list 是不是底座自己带的，要看这里
-  const dk = path.join(PREFIX, "libexec/devkit");
-  for (const l of readLines(path.join(dk, "FILES"))) s.add(l);
-  for (const f of [path.join(dk, "MANIFEST"), path.join(PREFIX, ".devkit-manifest")]) for (const l of readLines(f)) s.add(manPath(l));
-  let mods = [];
-  try { mods = fs.readdirSync(path.join(dk, "modules")); } catch {}
-  for (const m of mods) {
-    const d = path.join(dk, "modules", m);
-    for (const l of readLines(path.join(d, "FILES"))) s.add(l);
-    for (const f of ["MANIFEST", "MANIFEST.local"]) for (const l of readLines(path.join(d, f))) s.add(manPath(l));
-  }
-  const info = path.join(PREFIX, "var/lib/dpkg/info");
-  try {
-    for (const f of fs.readdirSync(info)) {
-      if (!f.endsWith(".list")) continue;
-      const rel = "var/lib/dpkg/info/" + f;
-      if (skip && skip.has(rel) && !s.has(rel)) continue;   // 组件自己带的包清单（底座清单里没有同名项）
-      s.add(rel);                                            // 清单文件本身也是底座的，不能按组件文件删掉
-      for (const l of readLines(path.join(info, f))) { const i = l.indexOf("/files/usr/"); if (i >= 0) s.add(l.slice(i + 11)); }
-    }
-  } catch {}
-  return s;
-}
 
 /** 有主的路径：底座 + 已装组件 */
 function ownedPaths() {

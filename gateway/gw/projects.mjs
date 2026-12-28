@@ -9,9 +9,10 @@ import crypto from "node:crypto";
 import { spawn } from "node:child_process";
 import { CFG, PATHS, log, tz } from "./config.mjs";
 import { dec, fileKind, NEXT, readJsonObj, sendJson } from "./http.mjs";
-import { PEEK_CACHE, findSessionCopies, findSessionFile, isSessionRewinding, listSessions, peekSession, validSessionProject } from "./sessions.mjs";
+import { invalidateSessionPeek, findSessionCopies, findSessionFile, isSessionRewinding, peekSession, validSessionProject } from "./session-index.mjs";
+import { listSessions } from "./sessions.mjs";
 import { resumeSessionMove, sessionMoveJournal, startSessionMove } from "./sessionmove.mjs";
-import { trashSession } from "./sessionops.mjs";
+import { trashSession } from "./session-trash.mjs";
 import { termEnv } from "./terminal.mjs";
 import { killTree } from "./claude.mjs";
 import { runOfSession } from "./runs.mjs";
@@ -19,59 +20,13 @@ import { checkSession, resealAfterEdit } from "./integrity.mjs";
 import { rewriteLines } from "./bigfile.mjs";
 import { lineageForget } from "./lineage.mjs";
 import { pathBlocked, writeNoFollow } from "./files.mjs";
-import { holdsPrivate, isPrivate, isProtectedRoot } from "./pathguard.mjs";
-import { readStateStrict, saveState } from "./statefile.mjs";
-import { syncGitSafe } from "./gitsafe.mjs";
+import { holdsPrivate, isProtectedRoot } from "./pathguard.mjs";
 import { ghProxy } from "./pget.mjs";
+import { PROJ_COLORS, PROJECTS, addProject, updateProject, removeProject, projectById, projectSlug, realProjectPath as real } from "./project-store.mjs";
+export { PROJ_COLORS, PROJECTS, projectById, projectSlug, projectOfDir, projectDefaults, clearFollowingModels } from "./project-store.mjs";
 
-const FILE = path.join(CFG.home, "ccapp-projects.json");
-// 项目颜色：和界面强调色同一套饱和度，按顺序分配（用户可改）
-export const PROJ_COLORS = ["#c96442", "#2f6aa8", "#3d7a2a", "#8a5cb8", "#b08a2e", "#2f8a8a", "#b0506e", "#6b7280"];
-const SAME = ["", "follow"];   // 「跟随全局」存成空串
-
-// 读坏了（语法错、不是数组）原文件留底成 .bad-*，别让下一次保存把整张表覆盖掉（gw/statefile.mjs）
-export let PROJECTS = readStateStrict(FILE, { shape: (j) => (Array.isArray(j) ? j.filter((p) => p && typeof p.id === "string" && typeof p.path === "string") : undefined), fallback: () => [] }).data;
-/** 落盘成功 true；失败 false —— 调用方要如实回报，别说「已保存」（0.6.9 审计 195-N.1） */
-function save() {
-  const ok = saveState(FILE, PROJECTS, { mode: 0o644 });
-  if (ok) syncGitSafe(PROJECTS.map((p) => p.path));    // 落盘成功后再同步 git safe.directory（P2-18）
-  return ok;
-}
 const SAVE_FAIL = () => ({ ok: false, error: "save_failed", message: tz("项目清单没保存上（存储满了或不可写），重启后这次改动会丢") });
-
-const real = (d) => { try { return fs.realpathSync(d); } catch { return path.resolve(String(d || "")); } };
 const isDir = (d) => { try { return fs.statSync(d).isDirectory(); } catch { return false; } };
-/** claude 给 cwd 起会话目录名的规则：非字母数字一律换成 -，过长截断加 sha256（与 sessions.mjs / seal.mjs 一致） */
-export const projectSlug = (cwd) => {
-  const p = String(cwd), s = p.replace(/[^A-Za-z0-9]/g, "-");
-  return s.length <= 200 ? s : s.slice(0, 200) + "-" + crypto.createHash("sha256").update(p).digest("hex").slice(0, 8);
-};
-
-export const projectById = (id) => PROJECTS.find((p) => p.id === id) || null;
-/** 目录属于哪个项目：等于项目目录或在它下面（取最深的那个） */
-export function projectOfDir(dir) {
-  if (!dir) return null;
-  const d = real(dir);
-  let best = null;
-  for (const p of PROJECTS) {
-    const r = real(p.path);
-    if ((d === r || d.startsWith(r + "/")) && (!best || r.length > real(best.path).length)) best = p;
-  }
-  return best;
-}
-/** 项目的默认值（空串 = 跟随全局） */
-/** 换了全局接口：没单独指定接口的项目，模型名是给原来那家的，跟全局的 SETTINGS.model 一样清掉（0.6.9 审计 195-E.1）。返回清了几个 */
-export function clearFollowingModels() {
-  let n = 0;
-  for (const p of PROJECTS) if (p.model && !SAME.includes(p.model) && SAME.includes(p.provider || "")) { p.model = ""; n++; }
-  if (n && !save()) log("⚠️ 项目清单没保存上（换接口时清旧模型名）");
-  return n;
-}
-export function projectDefaults(p) {
-  if (!p) return {};
-  const v = (x) => (SAME.includes(x || "") ? undefined : x);
-  return { model: v(p.model), effort: v(p.effort), perm: v(p.perm), provider: v(p.provider) };   // provider：项目里的会话默认用哪家（模型名是给这家的）
-}
 
 function slugName(name) {
   const s = String(name).trim().toLowerCase().replace(/[^a-z0-9一-龥._-]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 40);
@@ -299,7 +254,7 @@ export function moveSession(sid, projectId, sourceProject = "") {
     try { fs.utimesSync(tmp, st.atime, st.mtime); } catch {}
     fs.renameSync(tmp, found.file);
     resealAfterEdit(sid, found.file, dirty);
-    PEEK_CACHE.delete(found.file); lineageForget(sid);   // 脉络按大小认缓存：等长路径改写后大小不变，得明说重读（#98 03-005）
+    invalidateSessionPeek(found.file); lineageForget(sid);   // 脉络按大小认缓存：等长路径改写后大小不变，得明说重读（#98 03-005）
     log(`📁 会话 ${sid.slice(0, 8)} → ${p ? "项目 " + p.name : "工作区"}（同一目录，改写 cwd）`);
     return { ok: true, project: path.basename(dir), cwd };
   }
@@ -365,8 +320,7 @@ export async function routeProjects(req, res, u, p) {
     // 悬空软链 existsSync 也是 false，但写下去会跟链在项目外创建文件：只认 lstat 真不存在
     if (instr && claudeMdMissing) fs.writeFileSync(claudeMd, instr + "\n", { flag: "wx" });
     const proj = { id: newId(), name, path: real(dir), color: PROJ_COLORS[PROJECTS.length % PROJ_COLORS.length], model: "", effort: "", perm: "", created: Date.now() };
-    PROJECTS.push(proj);
-    if (!save()) { PROJECTS = PROJECTS.filter((x) => x !== proj); return sendJson(res, 500, SAVE_FAIL()); }
+    if (!addProject(proj)) return sendJson(res, 500, SAVE_FAIL());
     log(`📁 新项目「${name}」 ${proj.path}`);
     // 选了已有目录、里面本来就有 CLAUDE.md：填的指令没写进去，要说一声（0.6.9 审计 195-K.4）
     return sendJson(res, 200, { ok: true, project: proj, ...(instr && !claudeMdMissing ? { instrSkipped: true } : {}) });
@@ -389,11 +343,11 @@ export async function routeProjects(req, res, u, p) {
   if (!sub && req.method === "PATCH") {
     const b = await readJsonObj(req, res);
     if (!b) return;
-    const before = { name: proj.name, color: proj.color, provider: proj.provider, model: proj.model, effort: proj.effort, perm: proj.perm };
-    if (typeof b.name === "string" && b.name.trim()) proj.name = b.name.trim().slice(0, 60);
-    if (typeof b.color === "string" && /^#[0-9a-f]{6}$/i.test(b.color)) proj.color = b.color;
-    for (const k of ["model", "effort", "perm", "provider"]) if (typeof b[k] === "string") proj[k] = b[k].trim().slice(0, 80);
-    if (!save()) { Object.assign(proj, before); return sendJson(res, 500, SAVE_FAIL()); }
+    const patch = {};
+    if (typeof b.name === "string" && b.name.trim()) patch.name = b.name.trim().slice(0, 60);
+    if (typeof b.color === "string" && /^#[0-9a-f]{6}$/i.test(b.color)) patch.color = b.color;
+    for (const k of ["model", "effort", "perm", "provider"]) if (typeof b[k] === "string") patch[k] = b[k].trim().slice(0, 80);
+    if (!updateProject(proj, patch)) return sendJson(res, 500, SAVE_FAIL());
     return sendJson(res, 200, { ok: true, project: proj });
   }
   if (!sub && req.method === "DELETE") {
@@ -424,9 +378,7 @@ export async function routeProjects(req, res, u, p) {
         if (failed.length) return sendJson(res, 500, { error: "trash_failed", message: tz("有 {n} 个对话没能移进回收站，目录没删：{why}", { n: failed.length, why: failed.slice(0, 3).join("；") }) });
         try { await fs.promises.rm(r, { recursive: true, force: true }); } catch (e) { return sendJson(res, 500, { error: e.message }); }
       }
-      const beforeList = PROJECTS;
-      PROJECTS = PROJECTS.filter((x) => x.id !== proj.id);
-      if (!save()) { PROJECTS = beforeList; return sendJson(res, 500, SAVE_FAIL()); }
+      if (!removeProject(proj.id)) return sendJson(res, 500, SAVE_FAIL());
       log(`📁 删除项目「${proj.name}」${withDir ? "（连目录）" : ""}`);
       return sendJson(res, 200, { ok: true });
     } finally { DELETING_PROJS.delete(proj.id); }

@@ -5,10 +5,14 @@ import { LAST_LANG, PREFIX, log, tr, tz } from "./config.mjs";
 import { killTree } from "./claude.mjs";
 import { NEXT, readJsonObj, sendJson } from "./http.mjs";
 import { termEnv } from "./terminal.mjs";
+import { compBaseDeps, compJobsDeps } from "./components.mjs";
+import { compNeeds, compRecords, devkitIdentity } from "./component-store.mjs";
+import { compFsExclusive } from "./component-fs.mjs";
 import {
-  COMP_RUN_DIR, bootId, breathe, compBaseDeps, compFsExclusive, compJobsDeps, compNeeds, compRecords, compRun,
-  devkitIdentity, markChild, rmTreeBatched, sha256File, unmarkChild, uptimeMs,
-} from "./components.mjs";
+  COMP_RUN_DIR, bootId, breathe, compRun, markChild, rmTreeBatched, sha256File, unmarkChild, uptimeMs,
+} from "./component-runtime.mjs";
+import { blockOf, dirOf, filesOf, modInstalled, modulesInfo, readLines } from "./devkit-manifest.mjs";
+export { modInstalled, modulesInfo, modulesMissingFor } from "./devkit-manifest.mjs";
 import { archiveProblem, parseTarListing } from "./archive-check.mjs";
 
 // ── 模块化工具包（0.3.9 起）──────────────────────────────────────────
@@ -19,63 +23,10 @@ import { archiveProblem, parseTarListing } from "./archive-check.mjs";
 //   · 加装 / 卸载单个块在这里做（同一快照内）；首次安装、换快照由 Java（Installer / Updater）整体换 usr/。
 // 装的流程照组件：下载 → 核 gz 的 sha256（modules.json 里的，随基础块一起装进来、当时已核过来源）
 //   → 解到暂存区 → 按 MANIFEST 逐个核 → 搬进 $PREFIX → first-run → 写 .ok。任何一步失败 $PREFIX 不动（.ok 不写）。
-const DK = PREFIX ? path.join(PREFIX, "libexec/devkit") : "";
 const STAGE = PREFIX ? path.join(path.dirname(PREFIX), "devkit-stage") : "";
 const MOD_JOBS = new Map();          // id → { phase, done, total, via, error, child, cancelled, finished, queue }
 let modStarting = false;             // 覆盖 await rmTreeBatched 窗口，防止并发 modStart/modRemove 绕过 MOD_JOBS 忙检查
 const DEVKIT_MIRROR = "https://dl.cccodroid.net/devkit/";
-
-/** modules.json 同 uid 可改：dir 只认 $PREFIX 内的普通相对路径 —— 卸载时会对 dirOf(m) 整个 rmSync（196-供应链.3） */
-const modDirOk = (d) => typeof d === "string" && d.length > 0 && !d.includes("\0") && !d.includes("\\") &&
-  !path.isAbsolute(d) && d.split("/").every((p) => p && p !== "." && p !== "..");
-/** FILES 里的一行同理，不安全的行不参与删除（196-供应链.3） */
-const safeRel = (r) => typeof r === "string" && r.length > 0 && !r.includes("\0") && !r.includes("\\") &&
-  !path.isAbsolute(r) && r.split("/").every((p) => p && p !== "." && p !== "..");
-
-export function modulesInfo() {
-  if (!DK) return null;
-  let j;
-  try { j = JSON.parse(fs.readFileSync(path.join(DK, "modules.json"), "utf8")); } catch { return null; }
-  // 0.6.9 审计 198 P1-19：modules.json 是合法 JSON 但形状不对（modules 不是数组、里面混了 null
-  // 或缺 id / dir 的条目）时，坏条目会一路带到 envFactsKey 的定时器里抛 TypeError，
-  // 网关崩了重启、重启再崩。这里只放行能用的条目；连模块表都不是数组就当没有模块表。
-  if (!j || typeof j !== "object" || Array.isArray(j) || !Array.isArray(j.modules)) {
-    log("[mod] modules.json 形状不对（modules 不是数组），按整包工具包处理");
-    return null;
-  }
-  const n = j.modules.length;
-  j.modules = j.modules.filter((m) => m && typeof m === "object" && typeof m.id === "string" && m.id && modDirOk(m.dir));
-  if (j.modules.length !== n) log(`[mod] modules.json 里有 ${n - j.modules.length} 个坏条目，已忽略`);
-  return j;
-}
-const blockOf = (mj, id) => (mj.modules || []).find((m) => m.id === id) || null;
-const dirOf = (m) => path.join(PREFIX, m.dir);
-export function modInstalled(mj, id) {
-  const m = blockOf(mj, id);
-  if (!m) return false;
-  if (m.kind === "base") return true;
-  return fs.existsSync(path.join(dirOf(m), ".ok")) && fs.existsSync(path.join(dirOf(m), "MANIFEST"));
-}
-const readLines = (f) => { try { return fs.readFileSync(f, "utf8").split("\n").filter(Boolean); } catch { return []; } };
-/** 一块放进 $PREFIX 的全部路径（文件 + 软链），相对 $PREFIX */
-const filesOf = (m) => readLines(path.join(dirOf(m), "FILES")).filter(safeRel);
-
-/** 组件要用、但所在模块没装的底座包 → 要先装的模块（共享层报给用它的模块）。整包工具包或不知道依赖时返回 [] */
-export function modulesMissingFor(baseDeps) {
-  const mj = modulesInfo();
-  if (!mj || !Array.isArray(baseDeps)) return [];
-  const need = new Set(baseDeps.map((d) => (typeof d === "string" ? d : d.name)));
-  const out = new Map();
-  for (const m of mj.modules || []) {
-    if (modInstalled(mj, m.id) || !(m.packages || []).some((p) => need.has(p.name))) continue;
-    // 共享层不单独装：提示用它的模块里最小的那个
-    for (const id of m.kind === "shared" ? (m.users || []).filter((u) => !modInstalled(mj, u)).sort((x, y) => (blockOf(mj, x) || {}).installed - (blockOf(mj, y) || {}).installed).slice(0, 1) : [m.id]) {
-      const b = blockOf(mj, id);
-      if (b) out.set(id, { id, name: b.name });
-    }
-  }
-  return [...out.values()];
-}
 
 /** 依赖闭包里还没装的块（按依赖顺序，最后是 id 自己） */
 function missingChain(mj, id, out = [], seen = new Set()) {

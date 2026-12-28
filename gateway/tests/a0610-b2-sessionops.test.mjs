@@ -498,7 +498,7 @@ test("撤销删消息：等长、同 mtime 的原子替换也不能被旧备份�
   // 生产守卫比较 mtimeNs。mtimeMs / 1000 再交给 utimes 会经过两次浮点舍入，Linux CI 上可能差几百纳秒；
   // 用 @秒.九位纳秒精确落盘，不能把生产断言放宽成容差。
   const sec = beforeNs / 1000000000n, ns = String(beforeNs % 1000000000n).padStart(9, "0");
-  const touch = spawnSync("touch", ["-m", "-d", `@${sec}.${ns}`, tmp], { encoding: "utf8" });
+  const touch = spawnSync("touch", process.platform === "darwin" ? ["-m", "-r", s.file, tmp] : ["-m", "-d", `@${sec}.${ns}`, tmp], { encoding: "utf8" });
   assert.equal(touch.status, 0, `夹具必须精确设置 mtimeNs：${touch.error || touch.stderr}`);
   fs.renameSync(tmp, s.file);
   const after = fs.statSync(s.file);

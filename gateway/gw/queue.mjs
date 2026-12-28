@@ -16,7 +16,8 @@ import { effectiveModel } from "./sessmodel.mjs";
 // 这个会话真跑时用哪家：钉的 → 项目默认 → 全局（和 run.mjs 的 pickProvider 一致；只看钉的会漏掉项目，#102 04-004）
 const runProvider = (sid, project = "") => providerById(effectiveModel(sid, null, undefined, project).provider) || PROVIDER;
 import { isLoginMode } from "./models.mjs";
-import { findSessionCopies, findSessionFile, sessionPresence, validSessionProject } from "./sessions.mjs";
+import { findSessionCopies, findSessionFile, validSessionProject } from "./session-index.mjs";
+import { sessionPresence } from "./session-trash.mjs";
 import { sealSession } from "./integrity.mjs";
 import { killRunProcs, killTree, onSafeModeChange, safeModePerm } from "./claude.mjs";
 import { forgetTasksSeen, goalCheck, goalCheckAsync, tasksCheck } from "./goal.mjs";
