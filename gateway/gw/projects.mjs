@@ -7,7 +7,8 @@ import fs from "node:fs";
 import path from "node:path";
 import crypto from "node:crypto";
 import { spawn } from "node:child_process";
-import { CFG, PATHS, log, tz } from "./config.mjs";
+import { CFG, PATHS, SID_RE, log, tz } from "./config.mjs";
+import { canUseClaudeSession } from "./session-catalog.mjs";
 import { dec, fileKind, NEXT, readJsonObj, sendJson } from "./http.mjs";
 import { invalidateSessionPeek, findSessionCopies, findSessionFile, isSessionRewinding, peekSession, validSessionProject } from "./session-index.mjs";
 import { listSessions } from "./sessions.mjs";
@@ -217,6 +218,10 @@ async function gitClone(url, dest) {
 
 /** 把一个会话挪进 / 挪出项目：jsonl 和旁边的同名目录搬到新 cwd 对应的目录，记录里的 cwd 改写，--resume 才找得到 */
 export function moveSession(sid, projectId, sourceProject = "") {
+  if (typeof sid !== "string" || !SID_RE.test(sid)) throw new Error("bad session");
+  if (sourceProject && !validSessionProject(sourceProject)) throw new Error("bad session project");
+  if (!canUseClaudeSession(sid, "nativeHistory", sourceProject))
+    throw Object.assign(new Error("unsupported_harness"), { status: 409 });
   if (!sourceProject && findSessionCopies(sid).length > 1)
     throw new Error(tz("这个会话号有多份记录，请从对话列表重新打开要操作的那一份。"));
   const found = findSessionFile(sid, undefined, sourceProject);
@@ -281,8 +286,8 @@ export async function routeProjects(req, res, u, p) {
   if (mv && req.method === "POST") {
     const b = await readJsonObj(req, res);
     if (!b) return;
-    try { return sendJson(res, 200, moveSession(decodeURIComponent(mv[1]), b.projectId || null, String(b.sourceProject || ""))); }
-    catch (e) { return sendJson(res, 400, { error: e.message }); }
+    try { return sendJson(res, 200, moveSession(dec(mv[1]), b.projectId || null, String(b.sourceProject || ""))); }
+    catch (e) { return sendJson(res, e.status === 409 ? 409 : 400, { error: e.message }); }
   }
 
   if (p === "/api/projects" && req.method === "GET") {

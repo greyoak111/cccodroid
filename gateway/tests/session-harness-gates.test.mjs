@@ -333,3 +333,56 @@ test("绑定非 Claude 会话在运行失败与同步拒跑时均推送公开错
   assert.equal(RUNS.has("bound-sync-reject"), false);
   assert.ok(defaultCatalog.bind({ ...bind2, generation: 2 }), "同步拒跑后也必须解除会话 pin");
 });
+
+test("同号多项目旁路精确分发，异构整段文本可渲染且成功只清本项目本代回执", async t => {
+  await import("../gw/run.mjs");
+  const { routeBackfill } = await import("../gw/backfill.mjs");
+  const { SETTINGS } = await import("../gw/settings-store.mjs");
+  const { onPublish } = await import("../gw/bus.mjs");
+  const { RUNS } = await import("../gw/runs.mjs");
+  const Q = await import("../gw/queue.mjs");
+  const mock = fixture("mock-project"), seen = [], events = [], sid = randomUUID();
+  const call = op => b => {
+    seen.push([op,b.projectKey]);
+    return {ok:true, project:b.projectKey};
+  };
+  mock.traits.nativeHistory = { autoTitle:call("title"), backfill:call("backfill"),
+    archiveView:call("view"), fileChapter:call("file") };
+  mock.traits.historyFork = {lineageRecord:call("lineage")};
+  defaultRegistry.register(mock);
+  for (const projectKey of ["-a","-b"]) {
+    defaultCatalog.bind({publicSessionId:sid,projectKey,harnessId:mock.id,generation:3,nativeSessionRef:"native/"+projectKey});
+  }
+  const previous = SETTINGS.titleModel, before = Q.INTERRUPTED;
+  t.after(() => { SETTINGS.titleModel = previous; Q.setInterrupted(before); });
+  t.after(onPublish(e => events.push(e)));
+  SETTINGS.titleModel = "";
+  assert.equal((await route(routeArchive,"/api/archive?session="+sid)).status,409);
+  assert.equal((await route(routeArchive,"/api/archive?session="+sid+"&project=-a")).body.project,"-a");
+  assert.equal((await route(routeArchive,"/api/archive",{session:sid, sessionProject:"-b",title:"b"})).body.project,"-b");
+  assert.equal((await route(routeBackfill,"/api/lineage/backfill",{action:"start",session:sid,project:"-a"})).body.project,"-a");
+  assert.equal((await lineageRecord(sid,"-b")).project,"-b");
+  const receipt = (id,sessionProject,generation=3) => ({id,sessionId:sid,harnessId:mock.id,sessionProject,generation});
+  assert.ok(Q.setInterrupted([receipt("draft","-a"),receipt("old","-b",2),receipt("current","-b")]));
+  const open = async () => {
+    const r = await route(Q.routeQueue, "/api/chat", {sessionId:sid,sessionProject:"-b",message:"ask"});
+    assert.equal(r.status,200);
+    return RUNS.get(r.body.id);
+  };
+  const cancelled = await open();
+  Q.abortRun(cancelled);
+  assert.equal((await cancelled.handle.done).status,"cancelled");
+  assert.equal(Q.INTERRUPTED.length,3);
+  const run = await open();
+  assert.equal((await route(routeArchive,"/api/archive",{run:run.id,project:"-a",title:"via-run"})).body.project,"-b");
+  const stream = mock.active.get("native/-b").stream;
+  stream.push({type:"text",text:"complete answer"});
+  stream.push({type:"run_end"});
+  assert.equal((await run.handle.done).status,"completed");
+  const frames = events.filter(e=>e.runId===run.id);
+  assert.deepEqual(frames.map(e=>e.type),["run_start","delta","assistant_text","run_end"]);
+  assert.equal(frames[2].text,"complete answer");
+  assert.ok(frames.every(e=>e.sessionId===sid && e.sessionProject==="-b"));
+  assert.deepEqual(Q.INTERRUPTED.map(e=>e.id),["draft","old"]);
+  assert.deepEqual(seen,[["view","-a"],["file","-b"],["backfill","-a"],["lineage","-b"],["file","-b"],["title","-b"]]);
+});

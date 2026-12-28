@@ -15,6 +15,22 @@ async function bounded(promise, deadline) {
   } finally { clearTimeout(timer); }
 }
 
+// 清理共享一个时间预算。每一步都要尝试，即便前一步同步抛错、拒绝或耗尽了预算。
+async function cleanupLease(driver, lease, deadline, { cancel, reason, iterator, error = null }) {
+  if (cancel) {
+    try { await bounded(driver.cancelTurn(lease, reason), deadline); }
+    catch (e) { error ||= message(e); }
+  }
+  try { if (iterator?.return) await bounded(iterator.return(), deadline); }
+  catch (e) { error ||= message(e); }
+  try {
+    if (await bounded(driver.drain(lease, deadline), deadline) === false) error ||= "lease not drained";
+  } catch (e) { error ||= message(e); }
+  try { await bounded(driver.release(lease, error || cancel ? "discard" : "reuse"), deadline); }
+  catch (e) { error ||= message(e); }
+  return error;
+}
+
 // 事件归属取自借出的租约。驱动可以省略信封字段，不能为别的轮次投递。
 function ownedEvent(plan, value) {
   if (!value || typeof value.type !== "string" || !value.type) throw new Error("invalid driver event");
@@ -110,13 +126,9 @@ export class RunKernel {
             try { candidate = await bounded(pending, Date.now() + cleanupMs); }
             catch (e) {
               // 迟到的租约不能启动、发帧或继续占据已取消的 runId。
-              pending.then(value => grant.discardLate(value, async late => {
-                const deadline = Date.now() + cleanupMs;
-                try {
-                  await bounded(driver.cancelTurn(late, stop.reason), deadline);
-                  await bounded(driver.drain(late, deadline), deadline);
-                } finally { await bounded(driver.release(late, "discard"), deadline); }
-              })).catch(() => { /* 已取消且无可用收件人，禁止将驱动错误转发到公共通道 */ });
+              pending.then(value => grant.discardLate(value, late =>
+                cleanupLease(driver, late, Date.now() + cleanupMs, { cancel: true, reason: stop.reason })
+              )).catch(() => { /* 已取消且无可用收件人，禁止将驱动错误转发到公共通道 */ });
               throw e;
             }
           }
@@ -146,17 +158,9 @@ export class RunKernel {
       const aborted = stop.aborted || !!end?.aborted;
       if (end?.failed || end?.isError) error = message(end.error);
       if (lease) {
-        const deadline = Date.now() + cleanupMs;
-        if (!end || aborted) {
-          try { await bounded(driver.cancelTurn(lease, stop.reason ?? "driver failure"), deadline); }
-          catch (e) { error ||= message(e); }
-        }
-        try {
-          if (iterator?.return) await bounded(iterator.return(), deadline);
-          if (await bounded(driver.drain(lease, deadline), deadline) === false) error ||= "lease not drained";
-        } catch (e) { error ||= message(e); }
-        try { await bounded(driver.release(lease, error || aborted ? "discard" : "reuse"), deadline); }
-        catch (e) { error ||= message(e); }
+        error = await cleanupLease(driver, lease, Date.now() + cleanupMs, {
+          cancel: !end || aborted, reason: stop.reason ?? "driver failure", iterator, error,
+        });
       }
       grant.finish();
       const status = aborted ? "cancelled" : error ? "failed" : "completed";

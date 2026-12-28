@@ -743,7 +743,7 @@ export function attachClaudeStream({ item, run, emit, route, P, model, cwd, mess
       if (!isCmd && !lastResult.is_error && run.sessionId) idleArm(run.sessionId, flags, run.sessionProject);
       if (!isCmd && !P.local && !lastResult.is_error) settlePathNote(run.sessionId, run.paths);
       // 新会话第一轮答完就在后台起个标题，不等第二条消息（#60，见 autotitle.mjs）；定时任务的会话不起
-      if (!isCmd && !P.local && !run.sched && !lastResult.is_error) autoTitle(run.sessionId, P, model, route);
+      if (!isCmd && !P.local && !run.sched && !lastResult.is_error) autoTitle(run.sessionId, P, model, route, run.sessionProject);
       return endRun(run, {
         durationMs: ms,
         // claude 按内置的 Anthropic 价目表算账；第三方厂商的价格差得远，报出来能高一二十倍，干脆不报

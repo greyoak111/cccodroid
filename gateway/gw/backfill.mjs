@@ -259,9 +259,9 @@ async function runSession(t) {
 }
 
 let starting = false;
-export async function startBackfill(only) {
+export async function startBackfill(only, projectKey = "") {
   if (defaultCatalog.isForeign(only))
-    return await defaultCatalog.invoke(only, "", "nativeHistory", "backfill") || { ok:false, message:"unsupported_harness" };
+    return await defaultCatalog.invoke(only, projectKey, "nativeHistory", "backfill") || { ok:false, message:"unsupported_harness" };
   if (only && !canUseClaudeSession(only)) return { ok: false, message: "unsupported_harness" };
   if (JOB.running || starting) return { ok: false, message: "running" };
   starting = true;
@@ -309,7 +309,7 @@ export async function routeBackfill(req, res, u, p) {
   if (req.method !== "POST") return sendJson(res, 405, { error: "method" });
   let b; try { b = JSON.parse((await readBody(req)) || "{}"); } catch { return sendJson(res, 400, { error: "bad json" }); }
   if (b.action === "stop") return sendJson(res, 200, stopBackfill());
-  if (b.action === "start") return sendJson(res, 200, await startBackfill(b.session ? String(b.session) : null));
+  if (b.action === "start") return sendJson(res, 200, await startBackfill(b.session ? String(b.session) : null, b.sessionProject || b.project || u.searchParams.get("project") || ""));
   return sendJson(res, 400, { error: "action" });
 }
 export { promptsFrom as _promptsFrom, summaryAt as _summaryAt };   // 测试用

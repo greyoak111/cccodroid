@@ -267,7 +267,7 @@ async function startClaudeTurn(lease) {
   const localHint = !P.local ? "" : lcust && lcust.systemPrompt ? lcust.systemPrompt
     : `You are ${model}, a small open model running locally on the user's Android device through llama.cpp (not Claude). Reply in the user's language; keep answers short.`;
   // 建档（脉络）：常驻规则 + 这一轮该不该先建档（见 archive.mjs）
-  const arch = P.local ? null : await archiveHint(run.sessionId).catch(() => null);
+  const arch = P.local ? null : await archiveHint(run.sessionId, run.sessionProject).catch(() => null);
   // 斜杠命令（/context、/cost…）不是干活，别让它中间插播说明；端侧小模型读不起也写不动长提示
   const narrate = !P.local && !message.trim().startsWith("/") ? NARRATE_HINT : "";
   const appendPrompt = [P.local ? localHint : toolsHint(), !P.nativeModels && !P.local ? TASKS_HINT : "", narrate, P.local ? "" : previewHint(cwd), P.local ? "" : integrityHint(), P.local ? "" : ruleblockHint(), arch?.rule].filter(Boolean).join("\n\n");

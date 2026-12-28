@@ -485,7 +485,7 @@
   async function lineageMenu(id, anchor, more, sourceProject = "") {
     const project = sourceProject || "";
     let r;
-    try { r = await api("/api/archive?session=" + encodeURIComponent(id)); } catch (e) { return toast(e.status === 404 ? t("这个会话还没有记录") : e.message, true); }
+    try { r = await api("/api/archive?session=" + encodeURIComponent(id) + "&project=" + encodeURIComponent(project)); } catch (e) { return toast(e.status === 404 ? t("这个会话还没有记录") : e.message, true); }
     const p2 = (n) => String(n).padStart(2, "0"), md = (ms) => { const d = new Date(ms); return p2(d.getMonth() + 1) + "-" + p2(d.getDate()); };
     const range = (a, b) => (md(a) === md(b) ? md(b) : md(a) + " – " + md(b));
     const open = sessRefInView(id, project) ? null : () => { closeDrawer(); openSession(id, null, null, { project }); };
@@ -510,7 +510,7 @@
       if (!title) return;
       // same 要原样带上：不带的话同一卷「同一件事」的标记丢了，下次刷新会被拆成两卷（0.6.9 审计 195-K.3）
       const same = !!r.chapters?.[n - 1]?.same;
-      post("/api/archive", { session: id, title, chapter: n, same }).then(() => loadSessions(), (e) => toast((e.body && e.body.errors || [e.message]).join("；"), true));
+      post("/api/archive", { session: id, project, title, chapter: n, same }).then(() => loadSessions(), (e) => toast((e.body && e.body.errors || [e.message]).join("；"), true));
     } });
     // 从脉络页（手机树）点开的：已经在脉络里，换成汇合 / 分叉 / 补记这几项
     if (more) items.push(...more); else items.push({ label: t("在脉络中查看"), icon: SM.lineage, fn: () => { closeDrawer(); openLineage(id); } });

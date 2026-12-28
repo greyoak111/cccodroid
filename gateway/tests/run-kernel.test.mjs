@@ -187,3 +187,45 @@ test("不响应取消的异步 acquire 限时退槽，迟到的租约只能丢�
   await new Promise(resolve => setImmediate(resolve));
   assert.deepEqual(d.calls, ["prepare", "cancel", "drain", "discard"]);
 });
+
+test("完整末帧后迭代器退订失败仍排空并丢弃，后续异常不覆盖首错", async () => {
+  const d = driver();
+  d.events = lease => ({
+    [Symbol.asyncIterator]() {
+      const it = lease.stream[Symbol.asyncIterator]();
+      return { next: () => it.next(), return() { d.calls.push("return"); throw new Error("first: return"); } };
+    },
+  });
+  d.drain = async () => { d.calls.push("drain"); throw new Error("second: drain"); };
+  d.release = (_lease, mode) => { d.calls.push(mode); throw new Error("third: release"); };
+  const registry = createHarnessRegistry([d]);
+  const h = createRunKernel({registry}).start(input());
+  complete(d.turns[0], "done");
+  const result = await h.done;
+  assert.equal(result.status, "failed");
+  assert.equal(result.error, "first: return");
+  assert.deepEqual(d.calls.slice(-3), ["return", "drain", "discard"]);
+  assert.equal(registry.activeCount, 0);
+});
+
+for (const late of [false, true]) test("取消抛错仍排空并丢弃租约，迟到 acquire=" + late, async () => {
+  const d = driver(), registry = createHarnessRegistry([d]);
+  let arrive, observedDeadline;
+  if (late) d.acquire = () => new Promise(resolve => { arrive = resolve; });
+  d.cancelTurn = async () => { d.calls.push("cancel"); throw new Error("cancel failed"); };
+  d.drain = (_lease, deadline) => {
+    d.calls.push("drain");
+    observedDeadline = deadline;
+    return false;
+  };
+  const h = createRunKernel({registry,drainMs:15}).startPrivate(input());
+  h.cancel();
+  assert.equal((await h.done).status, "cancelled");
+  if (late) {
+    arrive({});
+    await new Promise(resolve => setImmediate(resolve));
+  }
+  assert.ok(Number.isFinite(observedDeadline));
+  assert.deepEqual(d.calls.slice(-3), ["cancel", "drain", "discard"]);
+  assert.equal(registry.activeCount, 0);
+});

@@ -7,6 +7,7 @@ import { LLAMA_PORT, LLAMA_KEY } from "./providers.mjs";
 export { askCard, CARD, promptFiles } from "./claude-driver.mjs";
 export { promptLogLine } from "./claude-stream.mjs";
 import { autoTitle } from "./autotitle.mjs";
+import { clearInterrupted } from "./queue-journal.mjs";
 import { defaultCatalog } from "./session-catalog.mjs";
 import { clearQueue, bindRunSession, reserveLane, laneOfItem, sidForItem } from "./queue-lanes.mjs";
 import { bindRuntimePorts } from "./runtime-ports.mjs";
@@ -158,7 +159,7 @@ async function startBoundRun(item, binding) {
         if (["delta", "thinking_delta", "text"].includes(event.type) && typeof event.text === "string") {
           if (event.type !== "thinking_delta" && publicText.length < 64 << 10)
             publicText = (publicText + event.text).slice(0, 64 << 10);
-          runEmit(run, { type: event.type, sessionId, text: event.text });
+          runEmit(run, { type: event.type === "text" ? "assistant_text" : event.type, sessionId, text: event.text });
         }
       },
     });
@@ -169,7 +170,10 @@ async function startBoundRun(item, binding) {
     if (done.status === "failed" && !run.aborted) {
       runEmit(run, { type: "error", message: tr(LAST_LANG, tz("内部错误：{err}", { err: harnessId })) });
     }
-    if (done.status === "completed" && !run.sched) autoTitle(sessionId);
+    if (done.status === "completed" && !run.aborted) {
+      clearInterrupted(run);
+      if (!run.sched) autoTitle(sessionId, null, null, null, sessionProject);
+    }
     endRun(run, {
       durationMs: Date.now() - run.startedAt,
       ...(done.status === "completed" && publicText ? { resultText: publicText } : {}),

@@ -72,9 +72,9 @@ async function firstReply(file) {
 }
 
 /** 一轮正常答完时调（run.mjs）。P / model：这一轮用的那家和型号。不等结果 */
-export function autoTitle(sid, P, model, parentRoute) {
+export function autoTitle(sid, P, model, parentRoute, projectKey = "") {
   if (defaultCatalog.isForeign(sid)) {
-    if (SETTINGS.titleModel !== "off") return defaultCatalog.invoke(sid, "", "nativeHistory", "autoTitle");
+    if (SETTINGS.titleModel !== "off") return defaultCatalog.invoke(sid, projectKey, "nativeHistory", "autoTitle");
     return;
   }
   // 档案与 lineage 仍按逻辑 SID 索引；同号多副本时无法保证材料、偏移和写回属于同一份，明确跳过。
@@ -82,14 +82,14 @@ export function autoTitle(sid, P, model, parentRoute) {
   TRIED.add(sid);
   if (TRIED.size > 5000) TRIED.delete(TRIED.values().next().value);   // 只增不减；丢最早试过的，重启后还会再判一次（200-6-05）
   const route = parentRoute?.fork();
-  run(sid, P, model, route).catch((e) => log("自动起名出错：" + e.message)).finally(() => route?.release());
+  run(sid, P, model, route, projectKey).catch((e) => log("自动起名出错：" + e.message)).finally(() => route?.release());
 }
 
-async function run(sid, P, model, route) {
+async function run(sid, P, model, route, projectKey) {
   if (!canUseClaudeSession(sid) || findSessionCopies(sid).length > 1) return;
-  const rec = await lineageRecord(sid);
+  const rec = await lineageRecord(sid, projectKey);
   if (!rec || !canUseClaudeSession(sid) || rec.compacts.length || rec.turns > 2) return;   // 只管刚开头的会话；压缩过的由对话里的模型按章建档
-  const found = findSessionFile(sid);
+  const found = findSessionFile(sid, undefined, projectKey);
   if (!found) return;
   const q = await _promptsFrom(found.file, 0);
   if (!q || !canUseClaudeSession(sid)) return;
@@ -110,7 +110,7 @@ async function run(sid, P, model, route) {
     const v = validateTitle(got, LAST_LANG);
     if (v.ok) {
       if (!canUseClaudeSession(sid) || findSessionCopies(sid).length > 1) return;
-      const w = await fileChapter(sid, { title: v.title, chapter: 1, by: "auto" });
+      const w = await fileChapter(sid, { title: v.title, chapter: 1, by: "auto" }, projectKey);
       log(`自动起名${w.ok ? "" : "没存上"}「${v.title}」（${m || "默认型号"}，${r.tin}/${r.tout} token）`);
       return;
     }

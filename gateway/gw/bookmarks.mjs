@@ -12,8 +12,10 @@ import { NEXT, readJsonObj, sendJson } from "./http.mjs";
 import { NAMES, findSessionCopies, findSessionFile, peekSession, validSessionProject } from "./session-index.mjs";
 import { archivedTitle } from "./archive-store.mjs";
 import { listTrash, sessionPresence } from "./session-trash.mjs";
+import { canUseClaudeSession, defaultCatalog } from "./session-catalog.mjs";
 import { findLineOffset, transcriptItems } from "./transcript.mjs";
 
+const canBookmark = (sid, project) => canUseClaudeSession(sid, "nativeHistory", project);
 const FILE = path.join(CFG.home, "ccapp-bookmarks.json");
 const PER_SESSION = 50, TOTAL = 2000;
 const UUID_RE = /^[0-9a-f-]{8,64}$/i;
@@ -57,6 +59,7 @@ export function forgetBookmarks(sid) {
 /** cwd 改写会改变后续消息的字节偏移，跳转时用 UUID 重新定位。目标已认领的段落保留原书签。 */
 export function moveBookmarks(sid, fromProject, toProject) {
   if (!SID_RE.test(sid) || !validSessionProject(fromProject) || !validSessionProject(toProject)) return false;
+  if (!canBookmark(sid, fromProject) || !canBookmark(sid, toProject)) return false;
   if (fromProject === toProject) return true;
   if (!BM || stateUnread(FILE)) BM = readStateStrict(FILE, { shape: bmShape, fallback: () => [], max: 4 << 20 }).data;
   if (stateUnread(FILE)) return false;
@@ -106,38 +109,43 @@ const pub = (b) => ({ id: b.id, sid: b.sid, project: b.project || "", uuid: b.uu
 
 // ── 路由：/api/bookmarks（GET 列表 / POST 新增）/api/bookmarks/del ──
 export async function routeBookmarks(req, res, u, p) {
-  if (p.startsWith('/api/bookmark')) ensureBookmarks();
   if (req.method === "GET" && p === "/api/bookmarks") {
     const sid = u.searchParams.get("session");
     // 会话内：只给按钮上色用。旧无 project 书签只在单副本时可推断，多副本绝不把两份混在一起。
     if (sid) {
       const project = u.searchParams.get("project") || "";
+      if (!SID_RE.test(sid)) return sendJson(res, 400, { error: "bad session" });
       if (project && !validSessionProject(project)) return sendJson(res, 400, { error: "bad session project" });
+      if (!canBookmark(sid, project)) return sendJson(res, 409, { error: "unsupported_harness" });
+      ensureBookmarks();
       const copies = findSessionCopies(sid);
       if (!project && copies.length > 1) return sendJson(res, 409, { error: "ambiguous_session", message: tz("这个会话号有多份记录，请从对话列表重新打开要操作的那一份。") });
       const effective = project || copies[0]?.project || "";
       return sendJson(res, 200, { items: BM.filter((b) => b.sid === sid
         && ((b.project || "") === effective || (!b.project && copies.length <= 1))).map(pub) });
     }
+    // 异构会话的同号旧书签不能展示，也不能通过 Claude 历史的缺失判定把它删掉。
+    ensureBookmarks();
+    const visible = BM.filter((b) => !defaultCatalog.isForeign(b.sid));
+    if (!visible.length) return sendJson(res, 200, { items: [] });
     // 书签页：按会话带上标题；会话进了回收站的先藏着，彻底没了的顺手清掉。
     // .claude/projects 读不出来时不能当成「会话都没了」——以前一次 EIO 就把全部书签清空（195-Y.8）
     let canList = true;
     try { fs.accessSync(PATHS.projects, fs.constants.R_OK); } catch { canList = false; }
-    if (!canList) return sendJson(res, 200, { items: BM.map(pub), unreadable: true });
+    if (!canList) return sendJson(res, 200, { items: visible.map(pub), unreadable: true });
     // 回收站暂时读不全时也不能把没列出的条目当成已彻底删除。
     let trash;
     try { trash = new Set(listTrash({ strict: true }).map((t) => t.id)); }
-    catch { return sendJson(res, 200, { items: BM.map(pub), unreadable: true }); }
-    const out = [], meta = new Map(), resolved = new Map(), copiesBySid = new Map();
-    let gone = 0, anyUnreadable = false;
-    for (const b of BM) {
+    catch { return sendJson(res, 200, { items: visible.map(pub), unreadable: true }); }
+    const out = [], meta = new Map(), gone = new Set(), copiesBySid = new Map();
+    let anyUnreadable = false;
+    for (const b of visible) {
       let copies = copiesBySid.get(b.sid);
       if (!copies) { copies = findSessionCopies(b.sid); copiesBySid.set(b.sid, copies); }
       const project = b.project || (copies.length === 1 ? copies[0].project : "");
       const key = b.sid + "\0" + project;
-      resolved.set(b.id, key);
       if (!meta.has(key)) {
-        const pres = sessionPresence(b.sid);
+        const pres = sessionPresence(b.sid, b.project || "");
         if (pres === "unreadable") {
           anyUnreadable = true;
           meta.set(key, { unreadable: true, title: NAMES[b.sid] || archivedTitle(b.sid) || "" });
@@ -152,10 +160,10 @@ export async function routeBookmarks(req, res, u, p) {
         } else meta.set(key, trash.has(b.sid) ? { trashed: true } : null);
       }
       const m = meta.get(key);
-      if (!m) { gone++; continue; }
+      if (!m) { gone.add(b); continue; }
       if (!m.trashed) out.push({ ...pub(b), project, title: m.title, ...(m.ambiguous ? { ambiguous: true } : {}) });
     }
-    if (gone) { BM = BM.filter((b) => meta.get(resolved.get(b.id))); save(); }
+    if (gone.size) { BM = BM.filter((b) => !gone.has(b)); save(); }
     return sendJson(res, 200, { items: out, ...(anyUnreadable ? { unreadable: true } : {}) });
   }
   if (req.method === "POST" && p === "/api/bookmarks") {
@@ -165,6 +173,8 @@ export async function routeBookmarks(req, res, u, p) {
     const project = typeof b.project === "string" ? b.project : "";
     if (!SID_RE.test(sid)) return sendJson(res, 400, { error: "bad session" });
     if (project && !validSessionProject(project)) return sendJson(res, 400, { error: "bad session project" });
+    if (!canBookmark(sid, project)) return sendJson(res, 409, { error: "unsupported_harness" });
+    ensureBookmarks();
     const copies = findSessionCopies(sid);
     if (!project && copies.length > 1) return sendJson(res, 409, { error: "ambiguous_session", message: tz("这个会话号有多份记录，请从对话列表重新打开要操作的那一份。") });
     const found = findSessionFile(sid, undefined, project);
@@ -179,6 +189,8 @@ export async function routeBookmarks(req, res, u, p) {
       const c = await claimTail(found.file, role, b.head, b.nth);
       if (c) ({ uuid, off } = c);
     }
+    // 定位消息期间可能已经切换归属，提交书签前再核一次。
+    if (!canBookmark(sid, actualProject)) return sendJson(res, 409, { error: "unsupported_harness" });
     if (!uuid || off < 0) return sendJson(res, 404, { error: "message not found" });
     const para = Math.max(0, Math.min(10000, Math.floor(Number(b.para) || 0)));
     // 同一处（同一条消息同一段）不重复加
@@ -197,6 +209,7 @@ export async function routeBookmarks(req, res, u, p) {
   if (req.method === "POST" && p === "/api/bookmarks/del") {
     const b = await readJsonObj(req, res);
     if (!b) return;
+    ensureBookmarks();
     const ids = new Set((Array.isArray(b.ids) ? b.ids : [b.id]).map(String));
     const before = BM, n = BM.length;
     BM = BM.filter((x) => !ids.has(x.id));

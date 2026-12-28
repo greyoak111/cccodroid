@@ -166,8 +166,8 @@ async function scanOneSession(sid, file) {
 }
 
 /** 一个会话的最新索引记录（建档用：要知道它压缩过几次、每章从哪儿开始）；没有这个会话返回 null */
-export async function lineageRecord(sid) {
-  if (defaultCatalog.isForeign(sid)) return defaultCatalog.invoke(sid, "", "historyFork", "lineageRecord");
+export async function lineageRecord(sid, projectKey = "") {
+  if (defaultCatalog.isForeign(sid)) return defaultCatalog.invoke(sid, projectKey, "historyFork", "lineageRecord");
   if (!canUseClaudeSession(sid)) return null;
   await lineageRefresh();
   return lineageCached(sid);

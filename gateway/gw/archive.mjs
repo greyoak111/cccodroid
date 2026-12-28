@@ -26,14 +26,14 @@ const LANG_NAME = { zh: "Chinese", en: "English", ja: "Japanese", ko: "Korean", 
 const langName = (l) => (/^zh-(Hant|TW|HK)/i.test(l) ? "Traditional Chinese" : LANG_NAME[String(l).slice(0, 2)] || "English");
 
 /** 交一条档。who：ai / user。返回 { ok, n, no, title } 或 { ok: false, errors } */
-export async function fileChapter(sid, { title, same, status, chapter, misc, by = "ai" } = {}) {
+export async function fileChapter(sid, { title, same, status, chapter, misc, by = "ai", sessionProject = "" } = {}, projectKey = sessionProject) {
   if (defaultCatalog.isForeign(sid)) {
     const input = { title, same, status, chapter, misc, by };
-    return await defaultCatalog.invoke(sid, "", "nativeHistory", "fileChapter", input)
+    return await defaultCatalog.invoke(sid, projectKey, "nativeHistory", "fileChapter", input)
       || { ok:false, errors:["unsupported_harness"] };
   }
   if (!canUseClaudeSession(sid)) return { ok: false, errors: ["unsupported_harness"] };
-  const rec = await lineageRecord(sid);
+  const rec = await lineageRecord(sid, projectKey);
   if (!canUseClaudeSession(sid)) return { ok: false, errors: ["unsupported_harness"] };
   if (!rec) return { ok: false, errors: ["session not found"] };
   const v = validateTitle(title, LAST_LANG);
@@ -78,9 +78,9 @@ export function setMisc(sid, on) {
 }
 
 /** 章节一览 + 来源（菜单里的「脉络」、档号解析用） */
-export async function archiveView(sid) {
-  if (defaultCatalog.isForeign(sid)) return defaultCatalog.invoke(sid, "", "nativeHistory", "archiveView");
-  const rec = await lineageRecord(sid);
+export async function archiveView(sid, projectKey = "") {
+  if (defaultCatalog.isForeign(sid)) return defaultCatalog.invoke(sid, projectKey, "nativeHistory", "archiveView");
+  const rec = await lineageRecord(sid, projectKey);
   if (!rec || !canUseClaudeSession(sid)) return null;
   const entry = archiveDb().sessions[sid];
   const parent = await lineageParent(sid).catch(() => null);
@@ -93,12 +93,12 @@ export async function archiveView(sid) {
  * 提醒放系统提示末尾，flash 连续几轮都不理（10-26 真机）；作为用户消息里的 <system-reminder> 递进去才照做。
  * 端侧小模型不挂（读不起、也不需要）。sid 为空（新会话第一轮）时只有规则。
  */
-export async function archiveHint(sid) {
+export async function archiveHint(sid, projectKey = "") {
   if (sid && !canUseClaudeSession(sid)) return null;
   const lang = LAST_LANG;
   const rule = `Session archiving (cccodroid): this app keeps an archive of every session; each context compaction ends one chapter, and the session list shows the latest chapter's title. Whenever the context has just been compacted (you see a compaction summary, or a note saying so), first file the chapter that just ended, then continue your task: read ${specFile(lang)} once for the rules, then run \`node ${ARCHIVE_CLI} --title "<title>"\` (add --same if it continues the previous chapter's work; add --misc only if the whole session is a throwaway with no real work, such as checking a connection, trying out a model or a greeting; coding, debugging, running tests and investigating are real work, and when unsure leave it out). Write titles in ${langName(lang)}. If the command rejects the title, fix it as told and run it again. Don't mention archiving to the user unless asked.`;
   if (!sid) return { rule, note: "" };
-  const rec = await lineageRecord(sid).catch(() => null);
+  const rec = await lineageRecord(sid, projectKey).catch(() => null);
   if (!canUseClaudeSession(sid)) return null;
   if (!rec) return { rule, note: "" };
   const entry = archiveDb().sessions[sid];
@@ -120,7 +120,7 @@ export async function routeArchive(req, res, u, p) {
   if (p !== "/api/archive") return NEXT;
   if (req.method === "GET") {
     const sid = u.searchParams.get("session") || "";
-    const v = sid ? await archiveView(sid) : null;
+    const v = sid ? await archiveView(sid, u.searchParams.get("project") || "") : null;
     if (!v && sid && !canUseClaudeSession(sid)) return sendJson(res, 409, { error: "unsupported_harness" });
     return v ? sendJson(res, 200, v) : sendJson(res, 404, { error: "not found" });
   }
@@ -128,9 +128,11 @@ export async function routeArchive(req, res, u, p) {
   let b; try { b = JSON.parse((await readBody(req)) || "{}"); } catch { return sendJson(res, 400, { error: "bad json" }); }
   // AI 交档带的是本轮编号（环境变量 CCAPP_RUN_ID），网关换成会话号；界面上手改直接给会话号
   let sid = b.session ? String(b.session) : "", by = b.session ? "user" : "ai";
-  if (!sid && b.run) sid = RUNS.get(String(b.run))?.sessionId || "";
+  const run = !sid && b.run ? RUNS.get(String(b.run)) : null;
+  if (run) sid = run.sessionId || "";
+  const projectKey = run ? run.sessionProject || "" : b.sessionProject || b.project || u.searchParams.get("project") || "";
   if (!sid) return sendJson(res, 400, { ok: false, errors: ["cannot tell which session this is (run not found)"] });
   if (!SID.test(sid)) return sendJson(res, 400, { ok: false, errors: ["bad session id"] });
-  const r = await fileChapter(sid, { title: b.title, same: !!b.same, status: b.status, chapter: b.chapter, misc: !!b.misc, by });
+  const r = await fileChapter(sid, { title: b.title, same: !!b.same, status: b.status, chapter: b.chapter, misc: !!b.misc, by }, projectKey);
   return sendJson(res, r.ok ? 200 : r.errors?.includes("unsupported_harness") ? 409 : 422, r);
 }
