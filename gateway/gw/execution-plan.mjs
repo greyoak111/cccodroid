@@ -4,7 +4,7 @@ import { CFG, tz } from "./config.mjs";
 import { SETTINGS } from "./settings-store.mjs";
 import { PROVIDER, providerById } from "./providers.mjs";
 import { currentModelInfo } from "./claude.mjs";
-import { effortLevelsOf, normEffort } from "./models.mjs";
+import { normEffort } from "./models.mjs";
 import { sidForItem } from "./queue-lanes.mjs";
 import { findSessionCopies, findSessionFile, peekSession, sessionFileMatchesCwd, sessionProjectMatchesCwd } from "./session-index.mjs";
 import { projectById, projectDefaults, projectOfDir } from "./project-store.mjs";
@@ -94,11 +94,10 @@ export function execIntent(item, ctx) {
   if (P.nativeModels && model && !/^(claude-|opus|sonnet|haiku|fable|default|best)/i.test(model)) model = "";
   model = model.replace(/[\x00-\x1f\x7f]/g, "").slice(0, 200);
   if (!["low", "medium", "high", "xhigh", "max"].includes(effort)) effort = "";
-  if (effort && !P.local) {
-    const mi = currentModelInfo(model, P);
-    if (!effortLevelsOf(mi, P).includes(effort)) effort = normEffort(mi, effort, P) || "";
-  }
-  return { sid0, pdef0, P, model, effort };
+  // 排队复用按当前已知能力比较；真开跑还要用原始合法请求对照刚拉到的清单。
+  const requestedEffort = effort;
+  if (effort && !P.local) effort = normEffort(currentModelInfo(model, P), requestedEffort, P) || "";
+  return { sid0, pdef0, P, model, effort, requestedEffort };
 }
 /** 这一轮本该用的那家已经不在了：返回说明（不在就不跑），否则 ""。
  *  pickProvider 找不到指定的那家会一路退到全局默认——全局可能是订阅账户，会话内容、交给它的材料就换了一家发出去。

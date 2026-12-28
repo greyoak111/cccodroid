@@ -35,16 +35,22 @@ export function rememberInit(scope, init) {
 export function lastInit(scope) { return structuredClone(inits.get(modelScopeKey(scope))); }
 export function modelAlias(p, model) { return aliases.get(modelScopeKey(p, model)); }
 
-// 10 分钟清单缓存。配置指纹是桶内的额外条件，不能只看接口 id；旧配置晚到也不能替换新请求。
-// 在途合并与猜中的清单地址也按同一作用域和配置隔开。没有第二份指向全局厂商的可变清单。
+// 10 分钟清单缓存。目录、在途请求和猜中的地址按接口配置与线路隔开，一条线路只占一槽。
+// 型号是目录内的索引。整份替换让已删除的型号立即失效，迟到的旧请求不能覆盖新目录。
 const lists = new Map(), inflight = new Map(), guessed = new Map();
 let generation = 0, requestSeq = 0;
 function directoryKey(p) {
   return digest(JSON.stringify([modelScopeKey(p, ""), p.baseUrl, p.modelsUrl, p.modelsAuth,
     p.defaultModel, p.fastModel, p.contextWindow, p.fallbackModels, p.extraModels, p.catalog]));
 }
-const signature = (p, directory = directoryKey(p), model) => directory + modelScopeKey(p, model);
-export function cacheOf(p) { return lists.get(signature(p)); }
+export function cacheOf(p) {
+  const entry = lists.get(directoryKey(p));
+  if (!entry) return;
+  const { model } = modelScope(p);
+  // 权威目录只认声明过的型号；兜底数据不能用来认定某个型号已被删除。
+  if (model && ["remote", "inline", "login"].includes(entry.source) && !entry.ids.has(model)) return;
+  return entry;
+}
 export function dropModelCache() {
   generation++;
   lists.clear();
@@ -57,23 +63,15 @@ export function expireModelCache() {
   inflight.clear();
 }
 export async function loadModelList(p, force, guess, load) {
-  const directory = directoryKey(p), sig = signature(p, directory), cached = lists.get(sig), flight = sig + (guess ? ":guess" : ":configured");
+  const directory = directoryKey(p), cached = lists.get(directory), flight = directory + (guess ? ":guess" : ":configured");
   if (!force && cached?.at && Date.now() - cached.at < 600000) return { list: cached.list, source: cached.source };
   if (!force && inflight.has(flight)) return inflight.get(flight);
   const gen = generation, seq = ++requestSeq;
-  const current = () => gen === generation && !(lists.get(sig)?.seq > seq);
+  const current = () => gen === generation && !(lists.get(directory)?.seq > seq);
   const keep = (list, ttl = true, source = "fallback") => {
     if (current()) {
-      const entry = { list, at: ttl ? Date.now() : 0, seq, source };
-      // 面板发现的清单按实际存在的型号分别填桶。没有声明的模型和其余线路不能命中。
-      if (source === "remote" || source === "inline") {
-        for (const row of list.slice(0, 255)) {
-          if (!row.id) continue;
-          const key = signature(p, directory, row.id);
-          if (!(lists.get(key)?.seq > seq)) remember(lists, key, { ...entry });
-        }
-      }
-      remember(lists, sig, entry);
+      const ids = new Set(list.map(row => row.id).filter(Boolean));
+      remember(lists, directory, { list, ids, at: ttl ? Date.now() : 0, seq, source });
     }
     return { list, source };
   };

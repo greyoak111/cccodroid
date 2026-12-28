@@ -9,10 +9,16 @@ import { LAST_SESSION, RUNS } from "./runs.mjs";
 import { NEXT, sendJson, uiTag } from "./http.mjs";
 import { readPublicFrame } from "./runtime-ports.mjs";
 import { lastInit, modelScope, rememberInit } from "./model-cache.mjs";
+import { localModels } from "./local-models.mjs";
 import { cmdDescs } from "./commands.mjs";
 
 // ── 能力清单 ──────────────────────────────────────────────────────────
-const defaultScope = () => modelScope(PROVIDER, SETTINGS.model || PROVIDER.defaultModel || "");
+function selectedScope(provider, model) {
+  // 端侧不指定型号时与 ensureLlama 同步取当前目录首项。增删 GGUF 后不能沿用上次那一项。
+  const want = model || provider.defaultModel || (provider.local && localModels()[0]?.id) || "";
+  return modelScope(provider, want);
+}
+const defaultScope = () => selectedScope(PROVIDER, SETTINGS.model);
 export function setLastInit(init, scope = defaultScope()) { rememberInit(scope, init); }
 
 /** 各斜杠命令的分类与说明（用于 GUI 面板；未列出的按“转发给 claude”处理） */
@@ -66,7 +72,7 @@ function permRules() {
 }
 
 export function capabilities(scope) {
-  const displayedModel = scope ? scope.model : SETTINGS.model;
+  const useSetting = !scope && !PROVIDER.local;
   scope ||= defaultScope();
   const cached = lastInit(scope), init = cached || {};
   const cmds = (init.slash_commands || FALLBACK_COMMANDS).filter((c) => !c.startsWith("__"));
@@ -75,7 +81,7 @@ export function capabilities(scope) {
   for (const n of Object.keys(mine)) if (!cmds.includes(n)) cmds.push(n);
   return {
     ready: !!cached,
-    model: displayedModel,
+    model: useSetting ? SETTINGS.model : scope.model,
     permissionMode: SETTINGS.permissionMode,
     tools: init.tools || [],
     slashCommands: cmds.map((c) => ({
@@ -136,11 +142,11 @@ export async function routeCaps(req, res, u, p) {
   // ── 能力清单 ──
   if (req.method === "GET" && p === "/api/capabilities") {
     const q = k => u.searchParams.get(k);
-    if (!q("sid") && !q("project") && !q("provider") && !q("model")) return sendJson(res, 200, capabilities());
+    if (!q("sid") && !q("project") && !q("provider") && !u.searchParams.has("model")) return sendJson(res, 200, capabilities());
     const selected = effectiveModel(q("sid"), q("project"), { provider:q("provider"), model:q("model") }, q("sessionProject") || "");
     if (selected.error) return sendJson(res, 409, { error:selected.error });
     const provider = providerById(selected.provider) || PROVIDER;
-    return sendJson(res, 200, capabilities(modelScope(provider, selected.model || provider.defaultModel || "")));
+    return sendJson(res, 200, capabilities(selectedScope(provider, selected.model)));
   }
   // ── 运行 CLI 子命令取状态（mcp list / agents …）──
   if (req.method === "GET" && p === "/api/cli") {

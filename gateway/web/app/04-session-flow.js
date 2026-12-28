@@ -439,7 +439,7 @@
     view.cursor = r.cursor;
     if (initial) view.next = fwd && r.next < r.size ? r.next : null;
     view.title = r.title || "";
-    if (r.project) view.sessionProject = r.project;
+    if (r.project && r.project !== view.sessionProject) { view.sessionProject = r.project; refreshSessModel(); }
     if (r.cwd) view.cwd = r.cwd;   // 旧会话不在最近 150 条里时，项目 chip 靠它认（0.6.9 审计 196-显示.3）
     // 请求在途时事件流已经送来更新的目标 / 清单：历史里的是旧快照，不许盖回去（审查 #50 S2-07）
     const fresh = view.liveAt < sent;
@@ -1099,6 +1099,7 @@
         if (view.sessionId && ev.sessionId && !sessRefInView(ev.sessionId, ev.sessionProject)) return detachRun(ev.runId);
         if (!view.sessionId && ev.sessionId) { view.sessionId = ev.sessionId; view.sessionProject = ev.sessionProject || null; draftAdopt(ev.sessionId); adoptPendingModel(); saveUiState(); }
         if (ev.model) { state.model = ev.model; paintModel(ev.model); }
+        loadCaps();   // 网关已按本轮生效的接口和型号记录 init，重读当前视图对应的能力
         if (ev.permissionMode) setPermChip(ev.permissionMode);
         return;
       }

@@ -92,15 +92,16 @@ const windowsShape = (j) => {
 };
 // 旧版裸型号没有可靠的线路归属，保留原条目供降级，但新运行只读带作用域的窗口。
 let WINDOWS = readStateStrict(PATHS.windows, { shape: windowsShape, fallback: () => ({}) }).data;
-export function learnWindow(result, p = PROVIDER, model = p.model) {
+export function learnWindow(result, p = PROVIDER, model = p.model, actualModel) {
   if (!p.nativeModels) return;
+  const actual = actualModel || (model && modelAlias(p, model));
   let changed = false;
   for (const [id, u] of Object.entries((result && result.modelUsage) || {})) {
     const w = { context_window: Number(u && u.contextWindow) || 0, max_output_tokens: Number(u && u.maxOutputTokens) || 0 };
     if (!Number.isFinite(w.context_window) || w.context_window <= 0) continue;
     // 只把本轮 init 证明的映射借给本轮别名，不遍历别的厂商、线路或会话。
     const keys = [modelScopeKey(p, id)];
-    if (model && modelAlias(p, model) === id) keys.push(modelScopeKey(p, model));
+    if (model && actual === id && model !== id) keys.push(modelScopeKey(p, model));
     for (const k of keys) {
       if (JSON.stringify(WINDOWS[k]) !== JSON.stringify(w)) { WINDOWS[k] = w; changed = true; }
     }
@@ -345,12 +346,17 @@ export function inlineModels(url) {
 export function cachedModels(p = PROVIDER) {
   const list = cacheOf(p)?.list;
   if (list) return withWindows(list, p);
+  if (isLoginMode(p)) return withWindows(p.fallbackModels?.length ? p.fallbackModels : LOGIN_MODELS, p);
   const inline = inlineModels(p.modelsUrl);
   return withWindows(withConfigured(inline ? mergeKnown(inline, p.fallbackModels, true) : p.fallbackModels || [], p), p);
 }
 /** 这家的清单拉过没有（过期的也算）：拉过就不必让这一轮干等网络 */
 export function modelsCached(p = PROVIDER) {
-  return !!cacheOf(p)?.list;
+  const entry = cacheOf(p);
+  if (!entry) return false;
+  // 兜底目录可读，不代表已经知道目录外型号的能力。首轮仍给真实清单一次机会。
+  const { model } = modelScope(p);
+  return !model || entry.ids.has(model);
 }
 
 /** 厂商的 /models 多是 OpenAI 形状：不报窗口，还混着向量、语音、画图模型。

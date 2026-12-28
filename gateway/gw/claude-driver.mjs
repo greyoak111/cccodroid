@@ -8,7 +8,7 @@ import { spawn } from "node:child_process";
 import { CFG, LAST_LANG, PATHS, log, tr, tz } from "./config.mjs";
 import { SETTINGS, capList, settingsDiskCheck } from "./settings-store.mjs";
 import { PERM_MODES, providersDiskCheck } from "./providers.mjs";
-import { effortLevelsOf, fetchModels, modelsCached, normEffort } from "./models.mjs";
+import { fetchModels, modelsCached, normEffort } from "./models.mjs";
 import { captureExecutionRoute } from "./execution-route.mjs";
 import { bridgeSwitching, claudeAtLeast, claudeCmd, claudeEnv, currentModelInfo, safeModePerm, settingsArgs } from "./claude.mjs";
 import { RUNS, reserveRun, runFlag } from "./runs.mjs";
@@ -208,10 +208,7 @@ async function startClaudeTurn(lease) {
     if (!route.isDefault || !known) await fetchModels(false, P, { route }).catch(() => { /* 沿用本地清单 */ });
     else fetchModels(false, P, { route }).catch(() => { /* 后台刷新失败不阻塞 */ });
     // 清单可能刚拉到 / 刚刷新：档位按最新的表再校准一次（和以前一样，以取完清单为准）
-    if (effort) {
-      const mi = currentModelInfo(model, P);
-      if (!effortLevelsOf(mi, P).includes(effort)) effort = normEffort(mi, effort, P) || "";
-    }
+    if (lease.intent.requestedEffort) effort = normEffort(currentModelInfo(model, P), lease.intent.requestedEffort, P) || "";
   }
   // 这一轮起跑时的执行配置：后台轮次还留着进程时，队列据此判断下一条消息能不能自动塞进来（#120-2）
   run.exec = { provider: P.id, model: model || "", effort: effort || "" };

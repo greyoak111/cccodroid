@@ -312,14 +312,15 @@
 
   function openCmdPalette(filter) {
     dropReq("filepal");   // 在途的 @ 文件请求作废：整段换成 /xx 时它迟到会把命令面板盖成文件面板（审查 #52 A-CHAT-003）
+    syncCapsScope();
     const caps = state.caps;
     // 常用指令（自己存的 commands/*.md）排在最前；说明是用户自己写的，不过翻译。没在筛选时顶上放一个「管理常用指令…」
-    const now = Date.now();
-    if (!caps?.slashCommands?.length && !openCmdPalette._loading && now - (openCmdPalette._triedAt || 0) > 5000) {
-      openCmdPalette._loading = true;
-      openCmdPalette._triedAt = now;
+    const now = Date.now(), prev = state.capsAttempt;
+    if (!caps?.slashCommands?.length && !prev?.loading && now - (prev?.at || 0) > 5000) {
+      const attempt = state.capsAttempt = { loading: true, at: now };
       loadCaps().finally(() => {
-        openCmdPalette._loading = false;
+        if (state.capsAttempt !== attempt || state.capsScope !== capsQuery()) return;
+        attempt.loading = false;
         if (state.popup.mode === "cmd" && state.caps?.slashCommands?.length) {
           const caret = inputEl.selectionStart ?? inputEl.value.length;
           const m = inputEl.value.slice(0, caret).match(/(?:^|\s)\/([a-zA-Z0-9_-]*)$/);

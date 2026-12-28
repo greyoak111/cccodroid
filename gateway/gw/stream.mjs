@@ -75,14 +75,15 @@ export function toolsHint() {
 
 /** result 事件里带了各模型的上下文窗口，取来给前端的用量条用。
  *  claude 报不出来时回落到 DeepSeek /models 给的真实窗口 —— 绝不写死数值。 */
-export function contextWindowOf(result, p, model) {
-  learnWindow(result, p, model);
+export function contextWindowOf(result, p, model, actualModel) {
+  learnWindow(result, p, model, actualModel);
   const mu = result?.modelUsage || {};
   // 同一 result 可能同时含主模型和子代理，不借列表第一项的窗口。
-  const actual = model && p && modelAlias(p, model);
-  const usage = mu[model] || (actual && mu[actual]) || (!model && Object.keys(mu).length === 1 && Object.values(mu)[0]);
+  // 同一别名的并发回合可以解析到不同的完整型号。优先信任本轮自己的 init。
+  const actual = actualModel || (model && p && modelAlias(p, model));
+  const usage = (actual && mu[actual]) || mu[model] || (!model && !actual && Object.keys(mu).length === 1 && Object.values(mu)[0]);
   if (usage?.contextWindow) return usage.contextWindow;
-  return Number(currentModelInfo(model, p).context_window) || 0;
+  return Number(currentModelInfo(actualModel || model, p).context_window) || 0;
 }
 
 /** 上游 API 报错归个类，给一句中文的处理建议；认不出来给空串（照旧只显示原文） */

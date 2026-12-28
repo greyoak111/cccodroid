@@ -753,7 +753,7 @@ export function attachClaudeStream({ item, run, emit, route, P, model, cwd, mess
               // 算上子代理（result.usage 只有主会话）；流里一条都没记到时退回 result 的数
               output_tokens: run.outTok || lastResult.usage.output_tokens || 0,
               context_tokens: flags.contextTokens || 0,   // 真实占用（累计和不算）
-              context_window: contextWindowOf(lastResult, P, model || run.usageModel || undefined),
+              context_window: contextWindowOf(lastResult, P, model || undefined, run.usageModel),
             }
           : null,
         subtype: lastResult.subtype,

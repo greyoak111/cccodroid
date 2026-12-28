@@ -49,10 +49,15 @@
   };
   let smSeq = 0;
   async function refreshSessModel() {
-    const id = view.sessionId, my = ++smSeq;
+    const id = view.sessionId, my = ++smSeq, query = sidQ();
+    if (state.modelQuery !== query) {
+      state.modelQuery = query;
+      state.sessEff = state.sessModel = null;
+      provChanged(true);   // 等待新会话的有效型号期间，先撤掉上一条会话的补全
+    }
     let r = null;
     try { r = await api("/api/session-model" + (id ? "?id=" + encodeURIComponent(id) + (view.sessionProject ? "&sessionProject=" + encodeURIComponent(view.sessionProject) : "") : sidQ())); } catch {}
-    if (my !== smSeq) return;               // 切得快：只认最后一次
+    if (my !== smSeq || query !== sidQ()) return;   // 切得快：只认最后一次
     if (id) state.sessModel = (r && r.rec) || null;
     state.sessEff = r && r.provider ? r : null;
     paintModel(chipName());
@@ -60,7 +65,11 @@
     provChanged();
   }
   // 会话用的那家变了：顶栏的额度 / 余额跟着换
-  function provChanged() { if (QB.cur && QB.cur.id !== curProv()) qbLoad(false).catch(() => {}); }
+  function provChanged(pending = false) {
+    if (pending) { syncCapsScope(); return; }
+    if (!state.caps || state.capsScope !== capsQuery()) loadCaps();
+    if (QB.cur && QB.cur.id !== curProv()) qbLoad(false).catch(() => {});
+  }
   // 新会话拿到会话号：暂存的选择就是它记下的（网关在 init 时已记上），不必再问一遍
   function adoptPendingModel() {
     if (!state.pendingModel) return;
@@ -770,27 +779,43 @@
   });
 
   // ── 能力面板 ──────────────────────────────────────────────────────
-  function cacheCapsFromInit(ev) {
-    state.caps = state.caps || {}; state.capsErr = "";
-    state.caps.tools = ev.tools || state.caps.tools || [];
-    state.caps.skills = ev.skills || state.caps.skills || [];
-    state.caps.agents = ev.agents || state.caps.agents || [];
-    state.caps.mcpServers = ev.mcpServers || state.caps.mcpServers || [];
-    state.caps.slashCommands = (ev.slashCommands || []).filter((c) => !String(c).startsWith("__"))
-      .map((c) => (typeof c === "string" ? { name: c, cat: t("其他"), desc: "" } : c));
-    renderCaps();
+  // 同一会话可以换接口、换型号。有效选择还没回来时只传会话地址，由网关解析项目默认值。
+  function capsQuery() {
+    const q = new URLSearchParams(sidQ());
+    const selected = state.sessEff || (own()?.model != null ? own() : null);
+    if (selected?.provider) q.set("provider", selected.provider);
+    if (selected?.model != null) q.set("model", selected.model || selected.defaultModel || "");
+    q.delete("effort");
+    const query = q.toString();
+    return query ? "?" + query : "";
+  }
+  function clearCaps() {
+    state.caps = null;
+    state.capsErr = "";
+    if (state.popup.mode === "cmd") hidePopup();
+  }
+  function syncCapsScope() {
+    const query = capsQuery();
+    if (state.capsScope !== query) {
+      state.capsScope = query;
+      state.capsAttempt = null;
+      dropReq("caps");
+      clearCaps();
+      renderCaps();
+    }
+    return query;
   }
 
   async function loadCaps() {
-    const ok = latest("caps");
+    const query = syncCapsScope(), ok = latest("caps");
     try {
-      const query = sidQ();
       const r = await api("/api/capabilities" + query);
-      if (!ok() || query !== sidQ()) return;
+      if (!ok() || query !== capsQuery()) return;
       state.caps = r; state.capsErr = "";
       renderCaps();
     } catch (e) {
-      if (!ok()) return;
+      if (!ok() || query !== capsQuery()) return;
+      if (e.status === 409) clearCaps();
       // 一次都没拿到过：说清楚读取失败、给重试，别只剩空标题（审查 F-008）
       state.capsErr = e.message || "?";
       renderCaps();
@@ -831,6 +856,8 @@
   function renderCaps() {
     if (!pageVisible("caps")) return;   // 聊天补全仍在启动时取得清单，只推迟整页 DOM。
     if (!state.caps && state.capsErr) {
+      setPageSub("caps", "");
+      for (const id of ["caps-cmds", "caps-tools", "caps-skills", "caps-agents", "caps-mcp", "caps-plugins", "caps-permline"]) $(id).textContent = "";
       $("cap-tiles").innerHTML = `<div class="tile big"><span class="k">${esc(t("能力清单读取失败：{msg}", { msg: state.capsErr }))}</span><button class="btn sm ghost" id="caps-retry">${esc(t("重试"))}</button></div>`;
       return;
     }
