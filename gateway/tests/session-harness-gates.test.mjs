@@ -299,3 +299,37 @@ test("只有显式方法可以接管旁路，调用只带本驱动身份，过�
   };
   assert.equal(await archiveView(sid), null);
 });
+
+test("绑定非 Claude 会话在运行失败与同步拒跑时均推送公开错误帧并清槽解钉", async (t) => {
+  const { startRun } = await import("../gw/run.mjs");
+  const { RUNS } = await import("../gw/runs.mjs");
+  const { onPublish } = await import("../gw/bus.mjs");
+  const events = [];
+  t.after(onPublish((e) => events.push(e)));
+
+  // 1) 运行中途驱动异常结束：推送公开 error + run_end(failed:true)，不泄漏内部错误细节且正常解钉
+  const failDriver = fixture("mock-fail-turn");
+  defaultRegistry.register(failDriver);
+  const sid1 = randomUUID(), ref1 = "secret-ref/" + sid1;
+  const bind1 = defaultCatalog.bind({ publicSessionId: sid1, projectKey: "-p", nativeSessionRef: ref1, harnessId: failDriver.id });
+  const p1 = startRun({ id: "bound-fail-1", sessionId: sid1, sessionProject: "-p", message: "boom" });
+  const lease1 = failDriver.active.get(ref1);
+  lease1.stream.fail(new Error("internal-secret-detail-" + ref1));
+  await p1;
+  assert.equal(RUNS.has("bound-fail-1"), false);
+  assert.ok(defaultCatalog.bind({ ...bind1, generation: 2 }), "结束后必须解除会话 pin");
+  const f1 = events.filter((e) => e.runId === "bound-fail-1");
+  assert.deepEqual(f1.map((e) => e.type), ["run_start", "delta", "error", "run_end"]);
+  assert.equal(f1.at(-1).failed, true);
+  assert.equal(f1.at(-1).resultText, undefined);
+  assert.doesNotMatch(JSON.stringify(f1), /secret-ref|internal-secret-detail/);
+
+  // 2) 同步启动前能力校验不满足（缺 resumableSession）：直调 startRun 也不得残留僵尸 RUNS 或锁死会话 pin
+  const noResume = { ...fixture("mock-no-resume"), traits: {} };
+  defaultRegistry.register(noResume);
+  const sid2 = randomUUID();
+  const bind2 = defaultCatalog.bind({ publicSessionId: sid2, projectKey: "-p", nativeSessionRef: "ref2", harnessId: noResume.id });
+  await assert.rejects(startRun({ id: "bound-sync-reject", sessionId: sid2, sessionProject: "-p", message: "hi" }), /unsupported trait resumableSession/);
+  assert.equal(RUNS.has("bound-sync-reject"), false);
+  assert.ok(defaultCatalog.bind({ ...bind2, generation: 2 }), "同步拒跑后也必须解除会话 pin");
+});

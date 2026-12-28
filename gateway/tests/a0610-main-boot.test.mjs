@@ -42,9 +42,34 @@ test("端口被旧网关占着：重复拉起的这个退出，旧网关的运�
   assert.equal(fs.existsSync(mark) ? fs.readFileSync(mark, "utf8") : null, body, "旧网关的运行标记被改了：\n" + out);
   assert.equal(fs.readFileSync(malformed, "utf8"), "{");
   assert.equal(fs.existsSync(path.join(home, ".gateway-token")),false);
+  assert.equal(fs.existsSync(path.join(home, ".cccodroid-gateway.lock")), false, "端口未抢到前不得在 HOME 落锁文件");
   assert.equal(fs.readFileSync(flag, "utf8"), String(process.pid), "重复网关不能改写活跃网关的 .run-active");
   assert.equal(fs.existsSync(next), false, "监听成功前不得恢复重试、重排闹钟或写 sched-next");
   assert.equal(fs.readFileSync(path.join(home, "ccapp-sched.json"), "utf8"), schedBody, "监听成功前不得改写调度账本");
+});
+
+test("不同端口争用同一已加锁 HOME：优雅退出码 1 且不导入业务状态或改盘", async (t) => {
+  const { acquireHomeLease } = await import("../gw/home-lease.mjs");
+  const lockedHome = fs.mkdtempSync(path.join(process.env.CCAPP_TMP, "boot-homelock-"));
+  t.after(() => fs.rmSync(lockedHome, { recursive: true, force: true }));
+  const mark = path.join(lockedHome, "ccapp-run-mark.json");
+  const malformed = path.join(lockedHome, "ccapp-settings.json");
+  fs.writeFileSync(mark, "keep-mark");
+  fs.writeFileSync(malformed, "{");
+  const lease = acquireHomeLease(lockedHome);
+  t.after(() => lease.release());
+  const env = { ...process.env, CCAPP_HOME: lockedHome, HOME: lockedHome, CCAPP_LOG: path.join(lockedHome, "gateway.log"), CCAPP_CLAUDE: path.join(lockedHome, "missing-claude") };
+  delete env.NODE_TEST_CONTEXT; delete env.CCAPP_TEST;
+  const child = spawn(process.execPath, [SERVER, "0"], { env, stdio: ["ignore", "pipe", "pipe"] });
+  let out = "";
+  child.stdout.on("data", (d) => { out += d; }); child.stderr.on("data", (d) => { out += d; });
+  const code = await new Promise((r) => { const timer = setTimeout(() => { child.kill("SIGKILL"); r("timeout"); }, 10000); child.on("exit", (c) => { clearTimeout(timer); r(c); }); });
+  assert.equal(code, 1, out);
+  assert.match(out, /HOME 目录独占锁获取失败\s+HOME_LOCK_BUSY/, out);
+  assert.doesNotMatch(out, /at acquireHomeLease/, "锁忙应优雅报错退出，不抛未捕获调用栈");
+  assert.equal(fs.readFileSync(mark, "utf8"), "keep-mark");
+  assert.equal(fs.readFileSync(malformed, "utf8"), "{");
+  assert.equal(fs.existsSync(path.join(lockedHome, ".gateway-token")), false);
 });
 
 test("端口冲突后收到 SIGTERM：未就绪网关的退出钩子也不能销掉活跃状态", async () => {

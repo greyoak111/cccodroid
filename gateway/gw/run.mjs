@@ -11,7 +11,7 @@ import { defaultCatalog } from "./session-catalog.mjs";
 import { clearQueue, bindRunSession, reserveLane, laneOfItem, sidForItem } from "./queue-lanes.mjs";
 import { bindRuntimePorts } from "./runtime-ports.mjs";
 import { sessionRunError, privSessionKey, pickProvider, execIntent, lostProvider } from "./execution-plan.mjs";
-import { log, tz } from "./config.mjs";
+import { LAST_LANG, log, tr, tz } from "./config.mjs";
 import { SETTINGS } from "./settings-store.mjs";
 import { RUNS, runList, reserveRun, runFlag, notePublicSession } from "./runs.mjs";
 import { SWALLOW_HOOKS } from "./streamfix.mjs";
@@ -151,18 +151,35 @@ async function startBoundRun(item, binding) {
     notePublicSession(sessionId, run.text);
     publishState();
     runEmit(run, { type: "run_start", text: run.text, sessionId, cid: run.cid, follow: run.follow, startedAt: run.startedAt });
+    let publicText = "";
     const handle = defaultKernel.start({ runId: item.id, harnessId, binding, turn: item, requiredTraits: ["resumableSession"] }, {
       onEvent(event) {
         // 目前公开非 Claude 接缝只接纳文本帧。禁止驱动伪造状态、权限卡和其他会话的首尾。
-        if (["delta", "thinking_delta", "text"].includes(event.type) && typeof event.text === "string")
+        if (["delta", "thinking_delta", "text"].includes(event.type) && typeof event.text === "string") {
+          if (event.type !== "thinking_delta" && publicText.length < 64 << 10)
+            publicText = (publicText + event.text).slice(0, 64 << 10);
           runEmit(run, { type: event.type, sessionId, text: event.text });
+        }
       },
     });
     run.handle = handle;
     run.readyAbort = { abort: () => handle.cancel() };
     const done = await handle.done;
     if (done.status === "cancelled") run.aborted = true;
+    if (done.status === "failed" && !run.aborted) {
+      runEmit(run, { type: "error", message: tr(LAST_LANG, tz("内部错误：{err}", { err: harnessId })) });
+    }
     if (done.status === "completed" && !run.sched) autoTitle(sessionId);
-    endRun(run, { durationMs: Date.now() - run.startedAt, ...(done.status === "failed" ? { failed: true } : {}) });
+    endRun(run, {
+      durationMs: Date.now() - run.startedAt,
+      ...(done.status === "completed" && publicText ? { resultText: publicText } : {}),
+      ...(done.status === "failed" ? { failed: true } : {}),
+    });
+  } catch (e) {
+    if (RUNS.get(run.id) === run && !run.ended) {
+      runEmit(run, { type: "error", message: tr(LAST_LANG, tz("内部错误：{err}", { err: harnessId })) });
+      endRun(run, { durationMs: Date.now() - run.startedAt, failed: true });
+    }
+    throw e;
   } finally { unpin(); }
 }

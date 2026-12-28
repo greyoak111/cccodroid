@@ -1,6 +1,20 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { inspect, cycles, compare } from "./gw-lint-rules.mjs";
+import { spawnSync } from "node:child_process";
+import { fileURLToPath } from "node:url";
+
+if (!process.execArgv.includes("--expose-internals")) {
+  const self = fileURLToPath(import.meta.url);
+  if (!process.env.NODE_TEST_CONTEXT) {
+    const p = spawnSync(process.execPath, ["--expose-internals", "--test", self, ...process.argv.slice(2)], { stdio: "inherit" });
+    process.exit(p.status ?? 1);
+  }
+  test("gw-lint-rules (子进程开启 --expose-internals)", () => {
+    const p = spawnSync(process.execPath, ["--expose-internals", "--test", self], { encoding: "utf8" });
+    assert.equal(p.status, 0, p.stderr || p.stdout);
+  });
+} else {
+const { inspect, cycles, compare } = await import("./gw-lint-rules.mjs");
 const scan = text => inspect("gw/a.mjs", text);
 test("重导出与动态导入一起算环，未知目标封闭失败", () => {
   const a = scan('export {b} from "./b.mjs";');
@@ -44,3 +58,4 @@ test("逆向口只能由指定层具名绑定，禁止任意导出或透传服�
   assert.equal(inspect("gw/run.mjs", src+'bind(services)').errors.length, 1);
   assert.ok(inspect("gw/runtime-ports.mjs", 'export const extra = () => {};').errors.some(s => s.includes("非法端口导出")));
 });
+}

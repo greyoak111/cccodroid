@@ -43,3 +43,24 @@ test("两个真实进程争用同一 HOME，强杀持锁进程后内核立即释
   fs.unlinkSync(file); fs.symlinkSync("target",file);
   assert.throws(() => acquireHomeLease(home));
 });
+
+test("锁工具候选回退：首候选缺失时顺延下一固定候选；一旦报忙立即阻断不得借下一候选绕过", t => {
+  const home = fs.mkdtempSync(path.join(process.env.CCAPP_TMP, "lease-fallback-"));
+  t.after(() => fs.rmSync(home, { recursive: true, force: true }));
+  const realCandidate = process.platform === "darwin"
+    ? { tool: "/usr/bin/lockf", args: ["-s", "-t", "0", "3"], env: {}, busy: 75 }
+    : { tool: fs.existsSync("/system/bin/flock") ? "/system/bin/flock" : fs.existsSync("/usr/bin/flock") ? "/usr/bin/flock" : "/bin/flock", args: ["-n", "3"], env: {}, busy: 1 };
+  const missing = { tool: path.join(home, "missing-lock-tool"), args: ["-n", "3"], env: {}, busy: 1 };
+  const fakePass = { tool: process.execPath, args: ["-e", "process.exit(0)"], env: {}, busy: 1 };
+  const busyFirst = { tool: process.execPath, args: ["-e", "process.exit(75)"], env: {}, busy: 75 };
+
+  const lease = acquireHomeLease(home, { candidates: [missing, realCandidate] });
+  try {
+    assert.throws(
+      () => acquireHomeLease(home, { candidates: [busyFirst, fakePass] }),
+      (err) => err?.code === "HOME_LOCK_BUSY" && err?.status === 75,
+    );
+  } finally {
+    lease.release();
+  }
+});

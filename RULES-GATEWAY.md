@@ -4,7 +4,7 @@
 
 ```
 node scripts/gw-lint.mjs
-node --expose-internals --test scripts/gw-lint-rules.test.mjs
+node scripts/gw-lint-rules.test.mjs
 ```
 
 - L3 进程入口与装配 → L2 调度与业务 → L1 领域服务与适配器 → L0 基础设施。同层保持有向无环，顺向直接 import。路径清单见 scripts/gw-layers.json。静态重导出、字面量动态 import 一起检查。仅启动入口、守卫和外置 PGP 的固定路径有专门解析规则。
@@ -29,7 +29,7 @@ node --expose-internals --test scripts/gw-lint-rules.test.mjs
 
 ## 启动与逆向调用
 
-入口只把真实 HOME 的锁文件描述符映射给锁工具的 fd 3。普通子进程的同号描述符可用于独立管道，不能复用锁描述符。锁文件永久保留，内核在进程退出后释放锁。主地址开始监听后才加载业务图。冷启动中的请求先收到 503。清单拒载沿 boot 的导入链退出，保留宿主识别的退出码 3。
+入口在主地址监听成功后才建目录并把真实 HOME 的锁文件描述符映射给锁工具的 fd 3，拿锁成功后才加载业务图。普通子进程的同号描述符可用于独立管道，不能复用锁描述符。锁文件永久保留，内核在进程退出后释放锁。冷启动中的请求先收到 503。清单拒载沿 boot 的导入链退出，保留宿主识别的退出码 3。
 
 装配时同步登记以下八个口。重复登记、未登记、封口后再登记均失败。直接导入模块的单元测试如需调用逆向口，应显式导入对应装配方。生产入口在恢复前调用 sealRuntimePorts()。
 
