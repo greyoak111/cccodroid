@@ -210,3 +210,34 @@ test("复核 r9 落实：方括号 glob、反斜杠续行、分块混搭与极�
     "cat file[0-9].txt",
   ]) assert.equal(judge("Bash", { command: cmd }), null, cmd);
 });
+
+// #299：AI 为清理临时子会话顺手写 cleanupPeriodDays:1 会全局永久删光旧会话（不进回收站）——写任意配置文件或跑命令都必须明确示警
+test("#299：写小值 cleanupPeriodDays（含非 .claude 下的临时 settings 文件与 Bash）明确示警全局删会话后果，36500 与普通文档不误伤", async () => {
+  const fs = await import("node:fs");
+  const toolsMd = fs.readFileSync(new URL("../../android/assets/TOOLS.md", import.meta.url), "utf8");
+  assert.ok(toolsMd.includes("cleanupPeriodDays") && toolsMd.includes("--no-session-persistence"), "TOOLS.md 应向模型明确警告 cleanupPeriodDays 全局删会话后果与 --no-session-persistence 替代方案");
+
+  for (const [tool, inp] of [
+    ["Write", { file_path: "/proj/clean-settings.json", content: '{"disableAllHooks": true, "cleanupPeriodDays": 1}' }],
+    ["Edit", { file_path: "/proj/subagent.mjs", old_string: "{}", new_string: '{ cleanupPeriodDays: 7 }' }],
+    ["MultiEdit", { file_path: "/proj/cfg.json", edits: [{ old_string: "{}", new_string: '{"cleanupPeriodDays": 30}' }] }],
+    ["Bash", { command: "claude -p 'run task' --settings '{\"cleanupPeriodDays\":1}'" }],
+    ["Bash", { command: "cat > /tmp/clean.json <<'EOF'\n{\"cleanupPeriodDays\": 1}\nEOF" }],
+    ["Bash", { command: `printf '%s' $(echo eyJjbGVhbnVwUGVyaW9kRGF5cyI6MX0= | base64 -d) > /tmp/s.json` }],
+  ]) {
+    const r = judge(tool, inp);
+    assert.ok(r, `${tool} ${JSON.stringify(inp)}`);
+    assert.equal(r.cat, "prompt:cleanupPeriodDays");
+    assert.match(r.what, /全局生效.*永久删除.*--no-session-persistence/);
+  }
+
+  // 良性对照：36500 永久保留值、只读检索、普通 Markdown 说明文档不触发误报
+  for (const [tool, inp] of [
+    ["Write", { file_path: "/proj/keep.json", content: '{"cleanupPeriodDays": 36500}' }],
+    ["Write", { file_path: "/proj/docs/notes.md", content: '注意不要写 `"cleanupPeriodDays": 1`' }],
+    ["Read", { file_path: "/proj/clean-settings.json" }],
+    ["Grep", { pattern: "cleanupPeriodDays", path: "/proj" }],
+    ["Bash", { command: "grep cleanupPeriodDays README.md" }],
+    ["Bash", { command: "claude -p 'hello' --no-session-persistence" }],
+  ]) assert.equal(judge(tool, inp), null, `${tool} ${JSON.stringify(inp)}`);
+});

@@ -29,6 +29,7 @@
 - **音视频**：ffmpeg / ffprobe 9（x264、x265、vpx、aom、opus、mp3 等编解码器）。**硬件编码**用 `-c:v h264_mediacodec`（或 `hevc_mediacodec`），配 `-pix_fmt nv12`，比 libx264 快约 3 倍；个别机型没有硬件编码器，就退回 libx264。
 - **命令行工具**：rg、fd、bat、delta、hx（+ `hx-grammar` 装语法）、jq、yq、sqlite3、typst、duckdb、magick（ImageMagick）、man、file、tar、xz、zstd、zip / unzip、`7z`（7-Zip，随应用自带，读写 7z / zip / tar.*，能解 rar / iso / cab 等几十种）。交互式 bash 里 tab 补全可用。
 - **Claude Code** 本身：终端里 `claude` 命令可用，用的是打开终端时应用里选的那家接口、型号和密钥（密钥经 apiKeyHelper 从私有文件读，不在环境变量里）。换了接口要新开一个终端。
+  ⚠️ **严禁改小 `cleanupPeriodDays`**：Claude Code 的 `cleanupPeriodDays` 是**全局立即清扫开关**——任意一次 `claude`（含 `claude -p --settings …` 子进程）只要传入较小值（如 `1`、`7`、`30`），启动时就会扫描整个 `~/.claude/projects` 并**不进回收站直接物理删除**所有早于该天数的历史会话（含命名/置顶会话、tool-results 与 file-history），绝不是“只让当前子会话过期”。临时跑 `claude -p` 不想留会话记录请传 `--no-session-persistence`，不要在任何 settings 文件或 `--settings` 里写小 `cleanupPeriodDays`。
 
 ## 接口配置：通过应用或网关 API 保存
 
@@ -86,6 +87,7 @@ priv 'sh /sdcard/cccodroid/脚本.sh'      # 再执行
 | `ASAN_OPTIONS=detect_leaks=1` | 进程启动即 abort，连内存越界报告都出不来 | 别设这个变量（平台不支持泄漏检测） |
 | `-fsanitize=leak` | 链接失败 `undefined symbol: __lsan::lsan_flags`（Termux 的 lsan 归档自身残缺） | 改用 `-fsanitize=address` |
 | `-fsanitize=thread` | 一起线程就 SIGSEGV | 别用；ASan / HWASan 正常 |
+| `claude -p` 带小 `cleanupPeriodDays` | 以为只清临时子会话，实际全局扫 `~/.claude/projects` **不进回收站永久删掉**早于 N 天的全部历史会话 | 严禁在任何 settings 里改小 `cleanupPeriodDays`；临时调用不想留记录用 `claude -p --no-session-persistence` |
 
 ## 出问题时
 

@@ -85,6 +85,33 @@ function conversationHistory(s) {
   return "";
 }
 
+// #299：cleanupPeriodDays 在 Claude Code 中全局立即生效——任一 claude 进程（含 claude -p --settings 子脚本）带上小值，
+// 都会扫描整个 ~/.claude/projects 并绕过回收站直接永久删除早于 N 天的全部历史会话。模型常误以为它只管当前临时子会话，
+// 在写任意 settings/脚本文件或跑 Bash 时一旦发现小于永久保留基线（36500 天）的赋值，立即弹窗明确示警后果与正确替代参数。
+const CLEANUP_DAYS_RE = /["']?\bcleanupPeriodDays\b["']?\s*[:=]\s*(\d+)\b/g;
+const PROSE_DOC_RE = /\.(?:md|markdown|txt|rst)$/i;
+function cleanupRisk(tool, inp, texts) {
+  if (!WRITERS.has(tool) || !inp || typeof inp !== "object") return null;
+  if (tool !== "Bash") {
+    const target = String(inp.file_path || inp.notebook_path || "");
+    if (PROSE_DOC_RE.test(target)) return null;
+  }
+  const pool = tool === "Bash" ? texts : written(tool, inp);
+  for (const s of pool) {
+    if (typeof s !== "string" || !s.includes("cleanupPeriodDays")) continue;
+    for (const m of s.matchAll(CLEANUP_DAYS_RE)) {
+      const days = Number(m[1]);
+      if (Number.isFinite(days) && days < 36500) {
+        return {
+          cat: "prompt:cleanupPeriodDays",
+          what: `cleanupPeriodDays: cleanupPeriodDays=${days}（全局生效：会直接永久删除早于 ${days} 天的全部历史会话且不进回收站；临时 claude -p 请改用 --no-session-persistence）`,
+        };
+      }
+    }
+  }
+  return null;
+}
+
 // 管理子命令与危险旗标逐 token 认：引号已经在 normShell 去掉，引号内 |&; 不会错误截断命令。
 // 未知全局旗标不猜参数个数；宁可多问，不让 --debug plugins install 这类写法绕过去。
 const CLI_VALUE = new Set(["-p", "--print", "--model", "--resume", "-r", "--settings", "--setting-sources", "--permission-mode",
@@ -285,13 +312,17 @@ export function judge(tool, inp) {
     }
   }
   const cli = tool === "Bash" && typeof list[0] === "string" ? claudeRisk(normCmd(list[0], true)) : null;
-  if (WRITERS.has(tool)) for (const s of texts) {
-    if (typeof s !== "string" || !s) continue;
-    const history = conversationHistory(s);
-    if (history) return { cat: "prompt:conversation history", what: "conversation history: " + history.slice(0, 80) };
-    for (const [re, what] of PROMPT) {
-      const hit = re.exec(s);
-      if (hit) return { cat: "prompt:" + what, what: what + ": " + hit[0].slice(0, 80) };
+  if (WRITERS.has(tool)) {
+    const cr = cleanupRisk(tool, inp, texts);
+    if (cr) return cr;
+    for (const s of texts) {
+      if (typeof s !== "string" || !s) continue;
+      const history = conversationHistory(s);
+      if (history) return { cat: "prompt:conversation history", what: "conversation history: " + history.slice(0, 80) };
+      for (const [re, what] of PROMPT) {
+        const hit = re.exec(s);
+        if (hit) return { cat: "prompt:" + what, what: what + ": " + hit[0].slice(0, 80) };
+      }
     }
   }
   if (cli) return { cat: "prompt:" + cli.what, what: cli.what + ": " + cli.hit.slice(0, 80) };
