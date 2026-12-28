@@ -3,64 +3,13 @@ import path from "node:path";
 import { CFG, PATHS, log } from "./config.mjs";
 import { isObj, readStateStrict, saveState } from "./statefile.mjs";
 import { SETTINGS } from "./settings-store.mjs";
-import { PROVIDER, fetchKeyed, keyOf, modelsUrlOk, providerBrief, providerById } from "./providers.mjs";
-import { NEXT, fetchJsonCapped, sendJson } from "./http.mjs";
-import { localModels } from "./local.mjs";
-import { effectiveModel } from "./sessmodel.mjs";
-import { effectiveAutoCompact } from "./stream.mjs";
-
-// ── 模型清单（按厂商拉，10 分钟缓存，失败用该厂商的 fallback）─────────
-// MODELS 是全局生效那家的清单（老代码直接读它）；每家各自的缓存在 CACHE（0.3.16 起各会话可以用不同的家）
-export let MODELS = null, MODELS_AT = 0, MODELS_FOR = null;
-const CACHE = new Map();   // 厂商 id → { list, at, sig }
-// 清单按「这家此刻的配置」存取：保存前拿到的旧接口对象晚些才去拉，拉回来也只记在旧指纹名下，新配置读不到（#77 复核 M1）。
-// MODELS_FOR 存的也是指纹：切了全局接口，上一家的 MODELS 不会被当成新家的
-// 前提：接口对象的字段不原地改（改配置都走 upsertProvider / applyProvider 整体换新对象），否则 WeakMap 里的指纹会过时
-const SIGS = new WeakMap();
-function sigOf(p) {
-  let s = SIGS.get(p);
-  if (s === undefined) { s = JSON.stringify([p.id, p.baseUrl, p.modelsUrl, p.modelsAuth, p.defaultModel, p.fastModel, p.contextWindow, p.fallbackModels, p.extraModels]); SIGS.set(p, s); }
-  return s;
-}
-
-/** 把不同厂商的 /models 响应归一成同一种形状。
- *  两家形状不同：DeepSeek 用 context_window/max_output_tokens/effort.supported_levels，
- *  官方 /v1/models 用 max_input_tokens/max_tokens/capabilities.*（能力位里带 supported 标记）。 */
-export function normalizeModels(j) {
-  const raw = Array.isArray(j && j.data) ? j.data
-            : Array.isArray(j && j.models) ? j.models : [];
-  return raw.filter((m) => m && m.id).map((m) => {
-    const caps = m.capabilities || {};
-    // 官方形状：effort 档位散在 capabilities.effort 底下，键名就是档位名
-    // 只收形状对的：档位进命令行，supported_levels 不是数组的话 includes 直接抛错（v0514 复核）
-    const LV = ["low", "medium", "high", "xhigh", "max"];
-    let effort = m.effort && typeof m.effort === "object" && Array.isArray(m.effort.supported_levels)
-      ? { supported_levels: m.effort.supported_levels.filter((x) => LV.includes(x)), default_level: LV.includes(m.effort.default_level) ? m.effort.default_level : null }
-      : null;
-    if (!effort && caps.effort && typeof caps.effort === "object") {
-      const lv = ["low", "medium", "high", "xhigh", "max"]
-        .filter((k) => caps.effort[k] && caps.effort[k].supported);
-      if (lv.length) effort = { supported_levels: lv, default_level: null };
-    }
-    // 只认已知的输入类型：这串会显示在界面上，厂商 / 第三方接口返回什么都不能原样透传（审查 v0.5.5 Web-M1）
-    const rawMods = Array.isArray(m.input_modalities) ? m.input_modalities
-      : m.modalities && Array.isArray(m.modalities.input) ? m.modalities.input : null;
-    let mods = rawMods ? rawMods.filter((x) => ["text", "image", "audio", "video", "pdf", "document", "file"].includes(x)) : null;
-    if (!mods || !mods.length) {
-      const img = caps.image_input && caps.image_input.supported;
-      mods = img ? ["text", "image"] : ["text"];
-    }
-    // id / 名字限长：清单可以是导入配置里的内嵌 data:，选中的 id 会进 claude 的命令行（v0514 复核）
-    return {
-      id: String(m.id).slice(0, 200),
-      name: String(m.name || m.display_name || m.id).slice(0, 200),
-      context_window: Number(m.context_window || m.contextWindow || m.max_input_tokens || m.limit?.context || m.context_length) || 0,
-      max_output_tokens: Number(m.max_output_tokens || m.maxOutputTokens || m.max_tokens || m.limit?.output) || 0,
-      input_modalities: mods,
-      effort,
-    };
-  });
-}
+import { PROVIDER, fetchKeyed, keyOf, modelsUrlOk, providerBrief } from "./providers.mjs";
+import { fetchJsonCapped } from "./http.mjs";
+import { localModels } from "./local-models.mjs";
+import { MODEL_ID_RE, extraModelsOf, normalizeModels, okWindow } from "./model-codec.mjs";
+import { cacheOf, expireModelCache, loadModelList, modelAlias, modelScope, modelScopeKey } from "./model-cache.mjs";
+export { MODEL_ID_RE, extraModelsOf, normalizeModels, expireModelCache };
+export { dropModelCache } from "./model-cache.mjs";
 
 /** 走官方账户登录（且没填密钥）时：凭据只归 claude 自己管。
  *  Anthropic 条款：第三方不得收集、保存或中转 claude.ai 凭据/会话令牌，登录须走官方流程。
@@ -128,11 +77,11 @@ export function effortLevelsOf(model, p = PROVIDER) {
   return Array.isArray(lv) ? lv.filter((x) => CLAUDE_EFFORT.includes(x)) : [];
 }
 
-// 从 result.modelUsage 学到的真实窗口（按模型 id 记，落盘）—— 官方账户拿不到 /models，只能这样补
+// 从 result.modelUsage 学到的真实窗口（按四元组记，落盘）—— 官方账户拿不到 /models，只能这样补
 // 文件是合法原语（null / 数字）时以前 learnWindow 往它身上写属性直接 TypeError，在 child close 回调里把网关带走（P1-16 / 195-Z.9）
 const windowsShape = (j) => {
   if (!isObj(j)) return undefined;
-  const out = {};
+  const out = Object.create(null);
   for (const [k, v] of Object.entries(j)) {
     if (!isObj(v)) continue;
     const cw = Number(v.context_window);
@@ -141,26 +90,30 @@ const windowsShape = (j) => {
   }
   return out;
 };
+// 旧版裸型号没有可靠的线路归属，保留原条目供降级，但新运行只读带作用域的窗口。
 let WINDOWS = readStateStrict(PATHS.windows, { shape: windowsShape, fallback: () => ({}) }).data;
-export function learnWindow(result, p = PROVIDER) {
+export function learnWindow(result, p = PROVIDER, model = p.model) {
   if (!p.nativeModels) return;
   let changed = false;
   for (const [id, u] of Object.entries((result && result.modelUsage) || {})) {
     const w = { context_window: Number(u && u.contextWindow) || 0, max_output_tokens: Number(u && u.maxOutputTokens) || 0 };
-    if (!w.context_window) continue;
-    // 别名也记一份（opus → claude-opus-5-5 是 init 里看到的），下次列表里别名那项也有窗口
-    for (const k of [id, ...Object.keys(ALIAS_SEEN).filter((a) => ALIAS_SEEN[a] === id)]) {
+    if (!Number.isFinite(w.context_window) || w.context_window <= 0) continue;
+    // 只把本轮 init 证明的映射借给本轮别名，不遍历别的厂商、线路或会话。
+    const keys = [modelScopeKey(p, id)];
+    if (model && modelAlias(p, model) === id) keys.push(modelScopeKey(p, model));
+    for (const k of keys) {
       if (JSON.stringify(WINDOWS[k]) !== JSON.stringify(w)) { WINDOWS[k] = w; changed = true; }
     }
   }
   if (changed) saveState(PATHS.windows, WINDOWS);
 }
-/** 别名（opus）学不到窗口 —— modelUsage 里记的是全名；别名就借 init 报过的那个全名 */
-export const ALIAS_SEEN = {};
-export function withWindows(list) {
+export function withWindows(list, p = PROVIDER) {
+  const scope = modelScope(p);
   return list.map((m) => {
-    const w = WINDOWS[m.id];
-    return w && !m.context_window ? { ...m, ...w } : m;
+    if (m.context_window) return m;
+    // 运行中的别名可能被重新钉住，旧别名指向别的型号时不能借用旧窗口。
+    const w = WINDOWS[modelScopeKey(scope, modelAlias(scope, m.id) || m.id)];
+    return w ? { ...m, ...w } : m;
   });
 }
 
@@ -249,8 +202,6 @@ export function applyCatalog(list, cat, keys) {
   });
 }
 
-// 目录有 6 MB，国内常要好几秒、甚至撞上超时：不让模型清单干等。没有就后台去拉，先出不带窗口的清单；
-// 拉到后让清单缓存过期，下次打开设置就补上。过期的旧目录照用，后台换新
 /** 自定义接口在设置里写的默认/快速模型：上游不给清单时也列出来，面板里点得到（#66 第 5 项）。
  *  窗口用用户在接口设置里声明的 contextWindow（只给这两个型号补），没声明就是 0 = 不知道，不瞎编（#67） */
 export function withConfigured(list, p) {
@@ -264,23 +215,8 @@ export function withConfigured(list, p) {
   const more = extraModelsOf(p).filter((e) => !out.some((m) => m.id === e.id));
   return more.length ? [...out, ...more.map((e) => one(e.id, e.contextWindow || cw))] : out;
 }
-const okWindow = (n) => Number.isInteger(n) && n >= 1024 && n <= 16777216;
-// 模型名由上游决定：除了英文，也有第三方调用用中文、方括号标价格（如「中转的中转:[特价C]claude-fable-5」）。
-// 只挡空白、逗号和控制 / 格式字符（换行、零宽、双向覆盖），其余交给上游；长度仍限 128。
-export const MODEL_ID_RE = /^[^\s,\p{Cc}\p{Cf}]{1,128}$/u;
-/** 接口卡里另加的型号：[{ id, contextWindow }]。配置能分享导入、也能手改，按形状过一遍，最多 64 个 */
-export function extraModelsOf(p) {
-  const seen = new Set(), out = [];
-  for (const e of Array.isArray(p && p.extraModels) ? p.extraModels : []) {
-    const id = e && typeof e.id === "string" ? e.id.trim() : "";
-    if (!MODEL_ID_RE.test(id) || seen.has(id)) continue;
-    seen.add(id);
-    out.push({ id, contextWindow: okWindow(Number(e.contextWindow)) ? Number(e.contextWindow) : 0 });
-    if (out.length >= 64) break;
-  }
-  return out;
-}
 
+// 目录没有或过期时后台更新，下一次开清单会补窗口。
 // 先 withConfigured 再 withCatalog：用户在接口设置里明说的窗口优先于公共目录按名字猜的（#102 04-001）。
 // withConfigured 补出来的型号（configured）目录不碰：声明了就用声明的，没声明就是不知道（#67）
 function withCatalog(list, p) {
@@ -291,39 +227,12 @@ function withCatalog(list, p) {
   return done.map((m) => m.context_window === -1 ? { ...m, context_window: 0 } : m);
 }
 
-// 清空 / 让它过期：别的模块改不了这几个变量（ES 模块的导入是只读的），走这两个函数
-// 代次：接口配置一改就加一。改之前发出去、改之后才回来的清单请求只交给当时的调用方，不再写回缓存（#77）
-let CACHE_GEN = 0, REQ_SEQ = 0;
-const MODELS_INFLIGHT = new Map();
-export function dropModelCache() { CACHE_GEN++; MODELS = null; MODELS_AT = 0; MODELS_FOR = null; CACHE.clear(); MODELS_INFLIGHT.clear(); }
-export function expireModelCache() { CACHE_GEN++; MODELS_AT = 0; for (const c of CACHE.values()) c.at = 0; MODELS_INFLIGHT.clear(); }   // 在途的旧结果别把过期的又续上（复核 L1）
-
-/** p：哪家（缺省 = 全局生效的）。按家各缓存 10 分钟；全局那家的结果同时放进 MODELS。
- *  guess：自定义端口没填清单地址时去猜 /models。只在用户打开清单（面板、/model）时猜：开跑前要等清单，
- *  连不上的端口逐个试要白等好几个 15 秒 */
-export async function fetchModels(force, p = PROVIDER, { guess = false, withSource = false } = {}) {
-  const gen = CACHE_GEN, r = await fetchModelsOf(p, force, guess);
-  const list = r.list;
-  // 全局那份跟着按家缓存走：并发刷新时缓存里留的是后发起的那次（见 keep），这里不按完成顺序另写一份
-  if (gen === CACHE_GEN && p.id === PROVIDER.id) { const c = CACHE.get(p.id); MODELS = c && c.sig === sigOf(p) ? c.list : list; MODELS_AT = Date.now(); MODELS_FOR = sigOf(p); }
-  // 启动校验用 withSource 区分真实清单与兜底；普通调用方仍只拿数组。
-  return withSource ? r : list;
-}
-async function fetchModelsOf(p, force, guess) {
-  const sig = sigOf(p), c0 = CACHE.get(p.id), c = c0 && c0.sig === sig ? c0 : null, gen = CACHE_GEN, seq = ++REQ_SEQ;
-  // 同一配置两次刷新重叠、先发的后回来：不许盖掉后发的结果（#102 04-002）
-  // source 默认 fallback：以后新增分支若忘了标来源，也不能被启动校验当成真实清单。
-  const keep = (list, ttl = true, source = "fallback") => {
-    const cur = CACHE.get(p.id);
-    if (gen === CACHE_GEN && !(cur && cur.sig === sig && cur.seq > seq)) CACHE.set(p.id, { list, at: ttl ? Date.now() : 0, sig, seq, source });
-    return { list, source };
-  };
-  if (!force && c && c.at && Date.now() - c.at < 600000) return { list: c.list, source: c.source || "cache" };
-  if (p.local) return keep(localModels(), false, "local");   // 端侧：模型目录里有什么就是什么（每次现扫，刚放进去的文件马上能选）
-  if (isLoginMode(p)) return keep((p.fallbackModels && p.fallbackModels.length) ? p.fallbackModels : LOGIN_MODELS, true, "login");
-  const fkey = `${p.id}|${sig}|${guess ? 1 : 0}|${gen}`;
-  if (!force && MODELS_INFLIGHT.has(fkey)) return MODELS_INFLIGHT.get(fkey);
-  const run = (async () => {
+/** guess 只在用户打开清单时启用，避免启动一轮等待多次探测。 */
+export async function fetchModels(force, p = PROVIDER, { guess = false, withSource = false, route } = {}) {
+  if (route) p = route.provider;
+  const r = await loadModelList(p, force, guess, async ({ cached: c, keep, hit, noteGuess }) => {
+    if (p.local) return keep(localModels(), false, "local");   // 每次现扫，刚放进去的文件马上能选
+    if (p.login && !(route ? route.keyOf() : keyOf(p))) return keep(p.fallbackModels?.length ? p.fallbackModels : LOGIN_MODELS, true, "login");
     // 写在配置里的内嵌清单（data:application/json,…）：本地解析，不发请求、不带密钥，网络那边的同主机限制不用放宽（#57）
     const inline = inlineModels(p.modelsUrl);
     if (inline) {
@@ -331,7 +240,7 @@ async function fetchModelsOf(p, force, guess) {
       if (list.length) return keep(list, true, "inline");
     }
 
-    const key = keyOf(p);
+    const key = route ? route.keyOf() : keyOf(p);
     // 一次拉取：头按 modelsAuth 配；拉到像样的清单返回 list，否则 null（失败原因记日志）
     const pull = async (url) => {
       try {
@@ -362,30 +271,26 @@ async function fetchModelsOf(p, force, guess) {
     if (p.modelsUrl && (key || p.modelsAuth === "none") && modelsUrlOk(p)) {
       const list = await pull(p.modelsUrl);
       if (list) return keep(list, true, "remote");
-    } else if (!p.modelsUrl && p.custom && key && (guess || GUESSED.has(sig))) {
+    } else if (!p.modelsUrl && p.custom && key && (guess || hit)) {
       // 自定义端口没填清单地址：按接口地址猜几个同主机的 /models（第三方端口多半同时开着 OpenAI 形状的清单）。
       // 只试和接口同主机同端口的地址（照样过 modelsUrlOk），密钥不会被带去别处；猜中的记在这份配置名下，下次直接用
-      const hit = GUESSED.get(sig);
       for (const url of hit ? [hit] : guessModelsUrls(p.baseUrl)) {
         if (!modelsUrlOk({ baseUrl: p.baseUrl, modelsUrl: url })) continue;
         const list = await pull(url);
-        if (list) { GUESSED.set(sig, url); return keep(list, true, "remote"); }
+        if (list) { noteGuess(url); return keep(list, true, "remote"); }
       }
-      if (hit) GUESSED.delete(sig);
+      if (hit) noteGuess(null);
     }
     // 该猜而这次没猜（开跑前那次）：先用兜底清单，但不记 10 分钟，用户打开清单时照样去猜
-    const skipped = !p.modelsUrl && p.custom && key && !guess && !GUESSED.has(sig);
+    const skipped = !p.modelsUrl && p.custom && key && !guess && !hit;
     const base = c && c.list ? c.list
       : withConfigured((p.fallbackModels || []).map((m) => ({ context_window: 0, max_output_tokens: 0, input_modalities: ["text"], effort: null, ...m })), p);
     keep(base, !skipped, c && c.source ? c.source : "fallback");
     // 本次没拉到真实清单：即使复用了旧缓存，也只把这次结果标成 fallback，启动校验不得据此改配置。
     return { list: base, source: "fallback" };
-  })().finally(() => { if (MODELS_INFLIGHT.get(fkey) === run) MODELS_INFLIGHT.delete(fkey); });
-  if (!force) MODELS_INFLIGHT.set(fkey, run);
-  return run;
+  });
+  return withSource ? r : r.list;
 }
-// 自定义端口猜中的清单地址（按配置指纹记；改了配置指纹就变，重新猜）
-const GUESSED = new Map();
 /** 由接口地址猜清单地址：去掉末尾的 /anthropic、/v1 之类，拼 /v1/models、/models；再试主机根上的 /v1/models */
 export function guessModelsUrls(baseUrl) {
   let u; try { u = new URL(String(baseUrl || "")); } catch { return []; }
@@ -436,19 +341,16 @@ export function inlineModels(url) {
   } catch { return null; }
 }
 
-function cacheOf(p) { const c = CACHE.get(p.id); return c && c.sig === sigOf(p) ? c : null; }
 /** 已缓存的那家清单（不发请求）；没拉过就是目录里写的（配了内嵌清单就用它，冷启动也拿得到窗口） */
 export function cachedModels(p = PROVIDER) {
-  const c = cacheOf(p);
-  const list = (c && c.list) || (MODELS_FOR === sigOf(p) && MODELS);
-  if (list) return withWindows(list);
+  const list = cacheOf(p)?.list;
+  if (list) return withWindows(list, p);
   const inline = inlineModels(p.modelsUrl);
-  return withWindows(withConfigured(inline ? mergeKnown(inline, p.fallbackModels, true) : p.fallbackModels || [], p));
+  return withWindows(withConfigured(inline ? mergeKnown(inline, p.fallbackModels, true) : p.fallbackModels || [], p), p);
 }
 /** 这家的清单拉过没有（过期的也算）：拉过就不必让这一轮干等网络 */
 export function modelsCached(p = PROVIDER) {
-  const c = cacheOf(p);
-  return !!((c && c.list) || (MODELS_FOR === sigOf(p) && MODELS));
+  return !!cacheOf(p)?.list;
 }
 
 /** 厂商的 /models 多是 OpenAI 形状：不报窗口，还混着向量、语音、画图模型。
@@ -492,49 +394,4 @@ export function defaultCompactLine(win, p) {
 export function compactLineOf(set, win, p) {
   if (!set) return null;
   return win > 0 ? Math.min(set, win) : set;
-}
-
-// ── 路由：/api/models ──
-export async function routeModels(req, res, u, p) {
-  // ── DeepSeek 模型清单 ──
-  if (req.method === "GET" && p === "/api/models") {
-    // ?sid=：按这个会话记下的接口 / 模型 / 档位回（0.3.16 起每个会话各用各的）；不给就是全局默认
-    // ?model= / ?effort= / ?provider=：还没会话号的新会话在面板里先选了（前端暂存，随第一条消息带走），按选的回
-    // ?browse=接口：面板里点开别的接口看它的模型（只换清单，current 仍是这个会话的）
-    const sid = u.searchParams.get("sid") || "", q = (k) => (u.searchParams.has(k) ? u.searchParams.get(k) : null);
-    const now = effectiveModel(sid, q("project"), { provider: q("provider"), model: q("model"), effort: q("effort") }, q("sessionProject") || "");
-    const pp = providerById(now.provider) || PROVIDER;
-    const bp = (u.searchParams.get("browse") && providerById(u.searchParams.get("browse"))) || pp;
-    const ms = withWindows(await fetchModels(u.searchParams.get("refresh") === "1", bp, { guess: true }));
-    const own = withWindows(bp === pp ? ms : cachedModels(pp));
-    // 只认同名：指定了（或那家有默认型号）却不在清单里，能力和窗口就是不知道，别借第一项的（#82，和 currentModelInfo 一致）
-    const want = now.model || pp.defaultModel;
-    const cur = (want ? own.find((m) => m.id === want) : own[0]) || {};
-    return sendJson(res, 200, {
-      models: ms,
-      current: now.model || null,
-      // 给前端判"这家用不用得着挑模型"：官方账户不挑就是用它的默认
-      provider: pp.id,                       // 这个会话用的那家
-      listProvider: bp.id,                   // models 是哪家的
-      globalProvider: PROVIDER.id,
-      providers: providerList(),
-      nativeModels: !!bp.nativeModels,
-      defaultModel: bp.defaultModel || null,
-      effort: now.effortRun || null,          // 真跑时的档位（跟来的档位那家不支持时已换过）
-      effortLevels: effortLevelsOf(cur, pp),
-      effortKnown: !!(cur.effort && Array.isArray(cur.effort.supported_levels)),
-      // 官方没给默认档就回 null；Claude Code／服务端自己决定，不猜 high。
-      effortDefault: (cur.effort && cur.effort.default_level) || null,
-      // 真实窗口 —— 前端用量条和门限都按它算，不写死
-      contextWindow: Number(cur.context_window) || 0,
-      maxOutputTokens: Number(cur.max_output_tokens) || 0,
-      autoCompactWindow: effectiveAutoCompact(),
-      // 真正生效的压缩线：已知窗口时不超过窗口；未知窗口保留用户设置，界面另显“窗口未知”。
-      // 界面别把 528k 当成压缩线报（#67）。设置页的输入框仍显示 autoCompactWindow
-      compactLine: compactLineOf(effectiveAutoCompact(), Number(cur.context_window) || 0, pp) ?? defaultCompactLine(Number(cur.context_window) || 0, pp),
-      // 没设、由网关给了默认线（第三方型号）：设置页的滑块按它画，别再说「交给 claude」
-      compactDefault: effectiveAutoCompact() ? null : defaultCompactLine(Number(cur.context_window) || 0, pp),
-    });
-  }
-  return NEXT;
 }

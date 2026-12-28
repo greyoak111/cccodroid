@@ -1,7 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { LAST_LANG, tr, tz } from "./config.mjs";
-import { promptTokens } from "./stream.mjs";
+import { promptTokens } from "./model-codec.mjs";
 import { isInjected } from "./integrity.mjs";
 
 // ── 读会话记录：分页翻 transcript、子代理 ─────────────────────────────

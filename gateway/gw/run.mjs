@@ -7,9 +7,11 @@ import crypto from "node:crypto";
 import { spawn } from "node:child_process";
 import { CFG, LAST_LANG, PATHS, log, tr, tz, permModeAction } from "./config.mjs";
 import { SETTINGS, capList, settingsDiskCheck } from "./settings-store.mjs";
-import { PERM_MODES, PROVIDER, billAfterRun, keyOf, noteTokenDelta, providerById, providersDiskCheck } from "./providers.mjs";
-import { ALIAS_SEEN, effortLevelsOf, fetchModels, isLoginMode, modelsCached, normEffort } from "./models.mjs";
-import { bridgeSwitching, claudeAtLeast, claudeCmd, claudeEnv, currentModelInfo, ensureBridge, safeModePerm, settingsArgs } from "./claude.mjs";
+import { PERM_MODES, PROVIDER, billAfterRun, noteTokenDelta, providerById, providersDiskCheck } from "./providers.mjs";
+import { effortLevelsOf, fetchModels, modelsCached, normEffort } from "./models.mjs";
+import { captureExecutionRoute } from "./execution-route.mjs";
+import { modelScope } from "./model-cache.mjs";
+import { bridgeSwitching, claudeAtLeast, claudeCmd, claudeEnv, currentModelInfo, safeModePerm, settingsArgs } from "./claude.mjs";
 import { tasksCheck } from "./goal.mjs";
 import { setLastInit } from "./caps.mjs";
 import { RUNS, SESSIONS, rememberSession, runFlag, runList } from "./runs.mjs";
@@ -180,8 +182,11 @@ function bindRunSession(run) {
 }
 
 export async function startRun(item) {
-  const { sid0, pdef0, P } = pickProvider(item);
-  const KEY = keyOf(P);
+  // 在占槽和首个异步操作之前一次性决定接口、认证与模型，后续只读本轮快照。
+  const selected = pickProvider(item), { sid0, pdef0 } = selected;
+  let { model, effort } = execIntent(item, selected);
+  const route = captureExecutionRoute(selected.P, { model });
+  const P = route.provider;
   const run = {
     id: item.id,
     text: item.message,
@@ -205,6 +210,8 @@ export async function startRun(item) {
   // 进程起来之前（拉模型、问设备工具、读建档提示都要等）用户改权限模式：先记下来，起进程时按最新的那个启动；
   // 起来后由下面真的 setMode 接手（审查 v0.5.20 02-001：以前这段时间收紧会被开头读的旧模式盖掉，新进程照样全部放行）
   run.setMode = (mode) => { mode = safeModePerm(mode); run.permMode = mode; return true; };
+  run.releaseRoute = route.release;
+  run.sameRoute = route.matches;
   run.lane = laneOfItem(item);
   RUNS.set(run.id, run);                 // 同步占槽，中间不许有 await
   RUN_LANE.set(run.id, run.lane);
@@ -219,6 +226,7 @@ export async function startRun(item) {
   run.emit = emit;
   emit({ type: "run_start", text: run.text, sessionId: run.sessionId, follow: run.follow, cid: run.cid, startedAt: run.startedAt, ...(run.auto ? { auto: run.auto } : {}) });
   publishState();
+  if (run.aborted || run.ended) return endRun(run, {});
 
   const message = run.text;
   const identityError = sessionRunError(item);
@@ -244,7 +252,7 @@ export async function startRun(item) {
     emit({ type: "error", message: tr(LAST_LANG, tz("{name} 原来选的线路「{ep}」已经不在了。请到设置里重选线路，并重新填这条线路的密钥。", { name: P.label || P.id, ep: P.endpointLost })) });
     return endRun(run, { failed: true });
   }
-  if (!KEY && !P.login) {
+  if (!route.keyOf() && !P.login) {
     emit({ type: "error", message: tr(LAST_LANG, tz("未配置 API 密钥。请在设置里填入 {name} 的密钥。", { name: P.label || P.id })) });
     return endRun(run, { failed: true });
   }
@@ -254,9 +262,10 @@ export async function startRun(item) {
     return endRun(run, { failed: true });
   }
   if (run.aborted) return endRun(run, {});
-  // 正在换厂商、桥还没换完上游：等它换完再连（200-7-08）
+  // 保留切换期间的启动屏障（200-7-08）。等待完成也不重读全局上游和密钥。
   const sw = bridgeSwitching();
   if (sw) { await sw; if (run.aborted || run.ended) return endRun(run, {}); }
+  // 受管桥仍按当前租约的固定端点做 readiness，开发端旧 DNS 桥的可变上游不参与执行。
   run.readyAbort = new AbortController();
   try {
     await ensureManagedBridge(P, { signal: run.readyAbort.signal });
@@ -265,11 +274,6 @@ export async function startRun(item) {
     return endRun(run, { failed: !run.aborted });
   } finally { run.readyAbort = null; }
   if (run.aborted) return endRun(run, {});
-  if (P.id === PROVIDER.id && !isLoginMode() && !(await ensureBridge())) {   // 别家直连，不经桥
-    emit({ type: "error", message: tr(LAST_LANG, tz("本地 DNS 桥启动失败，无法连接 API。")) });
-    return endRun(run, { failed: true });
-  }
-  if (run.aborted) return endRun(run, { failed: true });   // 等桥的时候就被停了
 
   const cwd0 = cwdOf(item, run.sessionId);
   if (typeof cwd0 !== "string") {
@@ -283,15 +287,13 @@ export async function startRun(item) {
   run.cwd = cwd;
   const pdef = projectDefaults(item.projectId ? projectById(item.projectId) : projectOfDir(cwd));
   if (!item.permissionMode && pdef.perm) item.permissionMode = pdef.perm;
-  // 模型 / 思考强度的取值顺序见 execIntent（这里的取值和队列判断能否复用空闲进程时用的是同一份）
-  let { model, effort } = execIntent(item, { sid0, pdef0: pdef, P });
   // 别家的清单拉一次（10 分钟缓存）：窗口、档位映射要用。思考强度是跟着全局 / 项目来的、这家模型不支持时，换成它支持的
   // 全局那家也一样：没打开过设置 / 型号清单时冷缓存里没有窗口，claude 只能按 200k 跑（#57）。拉过的就后台刷新，不让这一轮干等
   if (!P.local) {
     // 已经知道这个型号的窗口（拉过清单、或配置里的内嵌清单 / fallbackModels 写了）就不等：离线时首轮别干等 15 秒（v0514 复核）
     const known = modelsCached(P) || Number(currentModelInfo(model, P).context_window) > 0;
-    if (P.id !== PROVIDER.id || !known) await fetchModels(false, P).catch(() => {});
-    else fetchModels(false, P).catch(() => {});
+    if (!route.isDefault || !known) await fetchModels(false, P, { route }).catch(() => { /* 沿用本地清单 */ });
+    else fetchModels(false, P, { route }).catch(() => { /* 后台刷新失败不阻塞 */ });
     // 清单可能刚拉到 / 刚刷新：档位按最新的表再校准一次（和以前一样，以取完清单为准）
     if (effort) {
       const mi = currentModelInfo(model, P);
@@ -364,7 +366,7 @@ export async function startRun(item) {
   // 这两段在起进程紧前写成文件再交（见 promptFiles）
   // claude 没有 --output-style 参数（传了直接 unknown option，整条消息失败）；它是 settings 里的 outputStyle。
   // 密钥读取器也在这里（见 settingsArgs）
-  argv.push(...settingsArgs(P));
+  const settingsAt = argv.length;   // 保留参数次序，等确认和核验通过再落租约文件
   if (effort) argv.push("--effort", effort);
   // 设置和这一条各自有上限，合起来再按总长截一次（10-31 复核：两边都顶满能超 ARG_MAX，这一轮 spawn 直接 E2BIG）
   const allowed = capList([...(SETTINGS.allowedTools || []), ...(Array.isArray(item.allowedTools) ? item.allowedTools : [])], 400, 512, 8192);
@@ -389,7 +391,8 @@ export async function startRun(item) {
 
   // 接口勾了「图片随消息发」：消息里提到的图片再各带一份 image 块（太大的先缩，要等，所以放在起进程前）
   let imgs0 = [];
-  if (!isCmd && wantsInline(P)) { const env = claudeEnv({ model, provider: P }); imgs0 = await inlineImages(message, P, { tmpDir: env.TMPDIR, env }); }
+  if (run.aborted || run.ended) return endRun(run, {});
+  if (!isCmd && wantsInline(P)) { const env = claudeEnv({ model, route }); imgs0 = await inlineImages(message, P, { tmpDir: env.TMPDIR, env }); }
   // 会话封签（见 integrity.mjs）：上一轮之后记录在应用外被改过、或是导入的，这一轮告诉模型别把那段历史当成自己说过的。
   // 起进程前核对：claude --resume 一起来就可能往文件里写
   const sfile = () => run.sessionId ? findSessionFile(String(run.sessionId), run.cwd, run.sessionProject)?.file : null;   // 按这一轮的目录和选中的副本找
@@ -513,13 +516,14 @@ export async function startRun(item) {
   if (run.aborted || run.ended) { log("⏹ 起进程前已停止"); return endRun(run, { durationMs: 0 }); }
   try { promptFiles(argv, run.id, appendPrompt, subPrompt); }
   catch (e) { emit({ type: "error", message: tr(LAST_LANG, tz("系统提示没写成文件，这一轮没有启动：{msg}", { msg: e.message })) }); return endRun(run, { failed: true }); }
+  argv.splice(settingsAt, 0, ...settingsArgs(P, route));
   const [cmd0, args0] = claudeCmd(argv);
   // 外面套着 seccomp 监督器时，claude 是监督器的子进程：监督器把它的 pid 从 fd 3 报上来（不可转储的 claude 在 /proc 里看不见，作证要用，见 privWitness）
   const wrapped = cmd0 !== PATHS.claudeLoader;
   const child = spawn(cmd0, args0, {
     cwd,
     // CCAPP_RUN_ID / CCAPP_GW_PORT：建档命令 cc-archive 靠它们告诉网关「这是哪一轮」；CCAPP_GW_PID 给 leftover.mjs 认是不是本网关起的
-    env: { ...claudeEnv({ model, provider: P }), CCAPP_RUN_ID: String(run.id), CCAPP_GW_PORT: String(CFG.port), CCAPP_GW_PID: String(process.pid), ...((run.privTok = privToken(run)) ? { CCAPP_PRIV_SESS: run.privTok } : {}), ...(wrapped ? { ENOSYS_RUN_PIDFD: "3" } : {}) },
+    env: { ...claudeEnv({ model, route }), CCAPP_RUN_ID: String(run.id), CCAPP_GW_PORT: String(CFG.port), CCAPP_GW_PID: String(process.pid), ...((run.privTok = privToken(run)) ? { CCAPP_PRIV_SESS: run.privTok } : {}), ...(wrapped ? { ENOSYS_RUN_PIDFD: "3" } : {}) },
     stdio: wrapped ? ["pipe", "pipe", "pipe", "pipe"] : ["pipe", "pipe", "pipe"],
     detached: true,            // 当进程组长，中断时好整组带走（见 killTree）
   });
@@ -833,7 +837,7 @@ export async function startRun(item) {
     }
     if (run.aborted || run.ended) return;
     if (!run.tInit) { run.tInit = Date.now(); emit({ type: "phase", phase: "connect", from: "init" }); }
-    setLastInit(init);
+    setLastInit(init, modelScope(P, model));
     run.newSession = !run.sessionId;
     run.sessionId = init.session_id;
     rememberPrivilege(run);
@@ -853,7 +857,6 @@ export async function startRun(item) {
       // 网关长跑不重启时别一直涨（0.6.9 审计 200-6-05 剩下的一半，v4pro 复核）。只拿来判断「本次起过的会话」，淘汰掉的退回查文件在不在
       if (SESSIONS.size > 5000) SESSIONS.delete(SESSIONS.keys().next().value);
     }
-    if (model && init.model && model !== init.model) ALIAS_SEEN[model] = init.model;
     emit({
       type: "init",
       sessionId: init.session_id,

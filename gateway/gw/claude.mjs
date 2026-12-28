@@ -4,10 +4,9 @@ import os from "node:os";
 import path from "node:path";
 import { spawn } from "node:child_process";
 import { CFG, GLIBC_PRELOAD, LAST_LANG, NO_BRIDGE, PATHS, PREFIX, glibcEnv, log, sleep, tz } from "./config.mjs";
-import { SETTINGS, outputStyles } from "./settings-store.mjs";
-import { PROVIDER, keyOf } from "./providers.mjs";
+import { SETTINGS, effectiveAutoCompact, outputStyles } from "./settings-store.mjs";
+import { KEY_FILE, PROVIDER, keyOf } from "./providers.mjs";
 import { cachedModels, defaultCompactLine } from "./models.mjs";
-import { effectiveAutoCompact } from "./stream.mjs";
 import { fixedBaseUrl } from "./streamfix.mjs";
 import { archiveHooks } from "./archive-core.mjs";
 import { fileURLToPath } from "node:url";
@@ -393,10 +392,10 @@ export function ensureLoaderBin(envLike = process.env, { extraDirs = [] } = {}) 
 }
 
 export function claudeEnv(o = {}) {
-  const want = o.model !== undefined ? o.model : SETTINGS.model;
-  const p = o.provider || PROVIDER;
-  const other = p.id !== PROVIDER.id;
-  const key = keyOf(p);
+  const route = o.route;
+  const want = o.model !== undefined ? o.model : route ? route.scope.model : SETTINGS.model;
+  const p = route ? route.provider : o.provider || PROVIDER;
+  const key = route ? route.keyOf() : keyOf(p);
   const info = currentModelInfo(want, p);
   const basePath = PREFIX ? [process.env.CCAPP_BIN && path.join(process.env.CCAPP_BIN, "..", "pre"), path.join(PREFIX, "bin"), path.join(CFG.home, ".cccodroid", "bin"), process.env.CCAPP_BIN, "/system/bin", "/system/xbin"].filter(Boolean).join(":") : [
     path.join(PATHS.toolchain, "payload", "bin"),
@@ -438,7 +437,8 @@ export function claudeEnv(o = {}) {
     LD_LIBRARY_PATH: PREFIX ? "" : PATHS.nodeLib,   // 只给 node 用；glibc 走 --library-path
     // 前缀布局下 glibc 的 resolv.conf 是齐的，不需要本地桥：直连厂商
     // 别家（会话钉的不是全局那家）也直连：桥只有一个上游，跟着全局走；claude（Bun）自己解析 DNS，用不着桥
-    ANTHROPIC_BASE_URL: NO_BRIDGE || other ? (p.baseUrl || "") : `http://127.0.0.1:${CFG.bridgePort}`,
+    // 有执行租约的请求只走固定上游。旧桥只为未绑定租约的管理命令和终端保留。
+    ANTHROPIC_BASE_URL: route || NO_BRIDGE || p.id !== PROVIDER.id ? (p.baseUrl || "") : `http://127.0.0.1:${CFG.bridgePort}`,
     CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1",
     // 自带的 ripgrep 按 /proc/self/exe 找，经加载器起的 claude 那是加载器本身：Grep / Glob 不报错、一律「没找到」（2.1.311 实测）。
     // 改用 PATH 里的 rg：工具包装了「命令行增强」用它的，没装落到 app/bin/rg（经加载器以 argv0=rg 调 claude 自带的那份）
@@ -562,6 +562,8 @@ export function claudeEnv(o = {}) {
   // extraEnv 是厂商配置里的不可信字段，最后再清一次封口变量：上面的 sealEnv() 在它之前跑，
   // 不这样这里能把 managed settings / 插件 seed 目录重新打开（审查 11-05）
   sealEnv(env);
+  // apiKeyEnv 指定的变量也可能被 process.env 继承，不能随 Bash / MCP 子进程扩散。
+  if (route?.credentialEnv) delete env[route.credentialEnv];
   return glibcEnv(env);
 }
 
@@ -760,10 +762,6 @@ export function descendants(root) {
   return out;
 }
 
-/** 每次起 claude 都带的 --settings：输出风格 + 密钥读取器 + 会话保留期。
- *  apiKeyHelper 的输出 claude 会同时放进 x-api-key 与 Authorization: Bearer，两种认证风格都覆盖。 */
-const KEY_FILE = path.join(CFG.home, ".cache", "ccapp-key");
-
 /** 安全模式：配置弄坏了（钩子、插件、MCP、CLAUDE.md…）跑不起来时，用 claude 自带的 --safe-mode 起：
  *  所有自定义项一概不加载，登录、密钥、会话、模型照旧。不挪、不改任何文件，关掉就恢复原样。
  *  开关是一个标记文件 —— 界面打不开时，安卓壳的启动页也能直接写它。 */
@@ -806,9 +804,10 @@ export function readLedger(n = 100) {
   } catch (e) { if (e.code === "ENOENT") return []; throw e; }   // 还没记过账才是空；读不了要报错，别装成「没有记录」（审查 #52 D-07）
 }
 
-/** p：这一轮用的那家（缺省 = 全局生效的）。密钥文件按家分开 —— 几家同时在跑时，
- *  claude 每次要钥匙都现读文件，共用一个文件会读到别家的 */
-export function settingsArgs(p = PROVIDER) {
+/** 每次起 claude 都带 --settings，apiKeyHelper 同时支持 x-api-key 和 Authorization: Bearer。
+ *  运行走独立租约，未绑定租约的管理命令沿用旧的按接口隔离的文件。 */
+export function settingsArgs(p = PROVIDER, route) {
+  if (route) p = route.provider;
   const st = {};
   const safe = safeMode();
   // 只认列得出来的（内置 + 用户目录）：旧设置里存着工作区那份的名字，这里不再传（输出风格目录的安全报告）
@@ -829,6 +828,11 @@ export function settingsArgs(p = PROVIDER) {
   }
   // 会话保留期：项目目录的 settings.json 写个小数字会压过用户级的，--settings 压得住它（D10，见 retention.mjs）
   st.cleanupPeriodDays = sessionRetention().days;
+  if (route) {
+    const file = route.helperFile();
+    if (file) st.apiKeyHelper = "cat '" + file.replaceAll("'", "'\\''") + "'";
+    return [...(safe ? ["--safe-mode"] : []), "--settings", JSON.stringify(st)];
+  }
   const key = keyOf(p);
   const file = p.id === PROVIDER.id ? KEY_FILE : KEY_FILE + "-" + String(p.id).replace(/[^\w.-]/g, "_");
   if (key) {
@@ -860,14 +864,6 @@ export function termKeyFile(p = PROVIDER) {
   } catch (e) { log("写终端密钥文件失败: " + e.message); return ""; }
 }
 
-/** 接口删掉后清掉它留在 .cache 里的密钥文件（FIND-052）：按 id 一份、终端一份；
- *  正在用的那家文件名不带 id，删的是当前接口时也要清（否则已删接口的 Key 一直留在盘上）。 */
-export function clearKeyCache(id, active) {
-  const safe = String(id).replace(/[^\w.-]/g, "_");
-  const files = [KEY_FILE + "-" + safe, KEY_FILE + "-term-" + safe];
-  if (active) files.push(KEY_FILE);
-  for (const f of files) { try { fs.unlinkSync(f); } catch {} }
-}
 
 /** 跑一次 claude 并收集全部 stdout（用于取 CLI 状态类输出） */
 /** 起 claude 之前核程序本身（claudeseal.mjs）：对不上返回给人看的原因，能起返回 ""。

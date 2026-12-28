@@ -7,11 +7,12 @@ import { AUTH_CACHE } from "./login.mjs";
 import { LAST_SESSION, RUNS } from "./runs.mjs";
 import { NEXT, sendJson, uiTag } from "./http.mjs";
 import { readPublicFrame } from "./runtime-ports.mjs";
+import { lastInit, modelScope, rememberInit } from "./model-cache.mjs";
 import { cmdDescs } from "./commands.mjs";
 
 // ── 能力清单 ──────────────────────────────────────────────────────────
-let LAST_INIT = null;          // 最近一次 init 事件（含 tools / slash_commands / skills / agents）
-export const setLastInit = (v) => { LAST_INIT = v; };
+const defaultScope = () => modelScope(PROVIDER, SETTINGS.model || PROVIDER.defaultModel || "");
+export function setLastInit(init, scope = defaultScope()) { rememberInit(scope, init); }
 
 /** 各斜杠命令的分类与说明（用于 GUI 面板；未列出的按“转发给 claude”处理） */
 const COMMAND_META = {
@@ -63,14 +64,14 @@ function permRules() {
   return r;
 }
 
-function capabilities() {
-  const init = LAST_INIT || {};
+export function capabilities(scope = defaultScope()) {
+  const cached = lastInit(scope), init = cached || {};
   const cmds = (init.slash_commands || FALLBACK_COMMANDS).filter((c) => !c.startsWith("__"));
   // 常用指令（commands/*.md）：说明从文件头读；刚建好、claude 还没重新报 init 的也先列上
   const mine = cmdDescs();
   for (const n of Object.keys(mine)) if (!cmds.includes(n)) cmds.push(n);
   return {
-    ready: !!LAST_INIT,
+    ready: !!cached,
     model: SETTINGS.model,
     permissionMode: SETTINGS.permissionMode,
     tools: init.tools || [],

@@ -12,7 +12,8 @@ import { normalizeBridgeEndpoint, saveBridgeConfig } from "../gw/bridge-config.m
 import { PROVIDER, PROVIDERS_CFG, upsertProvider } from "../gw/providers.mjs";
 import { SETTINGS } from "../gw/settings-store.mjs";
 import { RUNS } from "../gw/runs.mjs";
-import { cachedModels, fetchModels, routeModels } from "../gw/models.mjs";
+import { cachedModels, fetchModels } from "../gw/models.mjs";
+import { routeModels } from "../gw/sessmodel.mjs";
 import { claudeEnv } from "../gw/claude.mjs";
 
 const home = process.env.CCAPP_HOME, prefix = process.env.CCAPP_PREFIX;

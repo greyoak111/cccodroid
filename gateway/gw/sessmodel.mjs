@@ -10,8 +10,8 @@ import { CFG, log, tz } from "./config.mjs";
 import { isObj, loadState, readStateStrict, saveState, stateUnread } from "./statefile.mjs";
 import { NEXT, readJsonObj, sendJson } from "./http.mjs";
 import { PROVIDER, providerById } from "./providers.mjs";
-import { SETTINGS } from "./settings-store.mjs";
-import { cachedModels, effortLevelsOf, normEffort } from "./models.mjs";
+import { SETTINGS, effectiveAutoCompact } from "./settings-store.mjs";
+import { cachedModels, compactLineOf, defaultCompactLine, effortLevelsOf, fetchModels, normEffort, providerList, withWindows } from "./models.mjs";
 import { projectById, projectDefaults, projectOfDir } from "./projects.mjs";
 import { findSessionCopies, findSessionFile, peekSession, validSessionProject } from "./sessions.mjs";
 import { onShutdown } from "./crashguard.mjs";
@@ -199,6 +199,51 @@ export async function routeSessModel(req, res, u, p) {
     if (b.reset) clearSessModel(sid, sessionProject); else setSessModel(sid, patch, null, sessionProject);
     if (!flushSessModel()) { DB = before; return sendJson(res, 500, { ok: false, error: "write_failed", message: tz("没保存上：存储满了或没有权限") }); }
     return sendJson(res, 200, { ok: true, ...effectiveModel(sid, null, undefined, sessionProject) });
+  }
+  return NEXT;
+}
+
+// ── 路由：/api/models ──
+export async function routeModels(req, res, u, p) {
+  // ── DeepSeek 模型清单 ──
+  if (req.method === "GET" && p === "/api/models") {
+    // ?sid=：按这个会话记下的接口 / 模型 / 档位回（0.3.16 起每个会话各用各的）；不给就是全局默认
+    // ?model= / ?effort= / ?provider=：还没会话号的新会话在面板里先选了（前端暂存，随第一条消息带走），按选的回
+    // ?browse=接口：面板里点开别的接口看它的模型（只换清单，current 仍是这个会话的）
+    const sid = u.searchParams.get("sid") || "", q = (k) => (u.searchParams.has(k) ? u.searchParams.get(k) : null);
+    const now = effectiveModel(sid, q("project"), { provider: q("provider"), model: q("model"), effort: q("effort") }, q("sessionProject") || "");
+    const pp = providerById(now.provider) || PROVIDER;
+    const bp = (u.searchParams.get("browse") && providerById(u.searchParams.get("browse"))) || pp;
+    const ms = withWindows(await fetchModels(u.searchParams.get("refresh") === "1", bp, { guess: true }), bp);
+    const own = bp === pp ? ms : cachedModels(pp);
+    // 只认同名：指定了（或那家有默认型号）却不在清单里，能力和窗口就是不知道，别借第一项的（#82，和 currentModelInfo 一致）
+    const want = now.model || pp.defaultModel;
+    const cur = (want ? own.find((m) => m.id === want) : own[0]) || {};
+    return sendJson(res, 200, {
+      models: ms,
+      current: now.model || null,
+      // 给前端判"这家用不用得着挑模型"：官方账户不挑就是用它的默认
+      provider: pp.id,                       // 这个会话用的那家
+      listProvider: bp.id,                   // models 是哪家的
+      globalProvider: PROVIDER.id,
+      providers: providerList(),
+      nativeModels: !!bp.nativeModels,
+      defaultModel: bp.defaultModel || null,
+      effort: now.effortRun || null,          // 真跑时的档位（跟来的档位那家不支持时已换过）
+      effortLevels: effortLevelsOf(cur, pp),
+      effortKnown: !!(cur.effort && Array.isArray(cur.effort.supported_levels)),
+      // 官方没给默认档就回 null；Claude Code／服务端自己决定，不猜 high。
+      effortDefault: (cur.effort && cur.effort.default_level) || null,
+      // 真实窗口 —— 前端用量条和门限都按它算，不写死
+      contextWindow: Number(cur.context_window) || 0,
+      maxOutputTokens: Number(cur.max_output_tokens) || 0,
+      autoCompactWindow: effectiveAutoCompact(),
+      // 真正生效的压缩线：已知窗口时不超过窗口；未知窗口保留用户设置，界面另显“窗口未知”。
+      // 界面别把 528k 当成压缩线报（#67）。设置页的输入框仍显示 autoCompactWindow
+      compactLine: compactLineOf(effectiveAutoCompact(), Number(cur.context_window) || 0, pp) ?? defaultCompactLine(Number(cur.context_window) || 0, pp),
+      // 没设、由网关给了默认线（第三方型号）：设置页的滑块按它画，别再说「交给 claude」
+      compactDefault: effectiveAutoCompact() ? null : defaultCompactLine(Number(cur.context_window) || 0, pp),
+    });
   }
   return NEXT;
 }

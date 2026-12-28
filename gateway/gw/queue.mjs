@@ -27,7 +27,7 @@ import { execIntent, forgetRunSessionState, lostProvider, pickProvider, sessionR
 import { cleanMergeFrom } from "./merge.mjs";
 import { LOCAL_CMD_RE } from "./modelcmd.mjs";
 import { tamperPending } from "./tamper.mjs";
-import { RATE_LIMITS } from "./stream.mjs";
+import { RATE_LIMITS } from "./login.mjs";
 
 // 全局权限事件也必须带每轮真实模式：受限轮次不会被全局提权，重放旧事件时不能把它们误写成全局值。
 const permRunModes = () => Object.fromEntries([...RUNS].flatMap(([id, r]) => typeof r?.permMode === "string" && r.permMode ? [[id, r.permMode]] : []));
@@ -556,6 +556,7 @@ export function endRun(run, fields = {}) {
   if (run.limitTimer) clearTimeout(run.limitTimer);
   flushPend(run);
   run.ended = true;
+  run.releaseRoute?.();
   RUNS.delete(run.id);
   for (const h of END_HOOKS) { try { h(run, fields); } catch (e) { log("结束钩子出错: " + e.message); } }
   if (!RUNS.size && !QUEUE.some((q) => !q.held)) runFlag(false);
@@ -831,9 +832,11 @@ function tryInject(run, item) {
  *  没记下配置的轮次一律不复用（照常排队），宁可慢一步也不静默用错配置。 */
 function sameExec(run, item) {
   if (!run.exec) return false;
-  let now;
-  try { now = execIntent(item); } catch { return false; }
-  return now.P.id === run.exec.provider && now.model === run.exec.model && now.effort === run.exec.effort;
+  try {
+    const now = execIntent(item);
+    return now.P.id === run.exec.provider && now.model === run.exec.model && now.effort === run.exec.effort &&
+      (!run.sameRoute || run.sameRoute(now.P));
+  } catch { return false; }
 }
 
 // ── /api/chat 请求级幂等（FIND-048/036）──────────────────────────────

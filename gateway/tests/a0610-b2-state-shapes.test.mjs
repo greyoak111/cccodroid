@@ -34,12 +34,17 @@ const archive = await import("../gw/archive-store.mjs");
 const { _schedForTest: S } = await import("../gw/sched.mjs");
 const usage = await import("../gw/usage.mjs");
 const models = await import("../gw/models.mjs");
+const { modelScopeKey } = await import("../gw/model-cache.mjs");
 const sessmodel = await import("../gw/sessmodel.mjs");
 const lineageStore = await import("../gw/lineage-store.mjs");
 const bookmarks = await import("../gw/bookmarks.mjs");
 const integrity = await import("../gw/integrity.mjs");
 const projtrust = await import("../gw/projtrust.mjs");
 const sessions = await import("../gw/sessions.mjs");
+assert.equal(badOf("ccapp-sched.json"), 0, "只读导入不迁移");
+(await import("../gw/statefile.mjs")).recoverPendingStates();
+(await import("../gw/sched.mjs")).seedMonthly();
+usage.startUsage();
 
 test("archive：sessions 是数组（不是普通对象）→ 留底 .bad-*、从空档案起（P1-9、195-Z.7 同族）", () => {
   assert.deepEqual(archive.archiveDb().sessions, {});
@@ -64,7 +69,7 @@ test("usage：hours 是数组 → 留底后按空对象起，写入仍是普通�
 test("model-windows：文件是 null → learnWindow 不抛、新窗口写得进（P1-16、195-Z.9、197-9.3）", () => {
   assert.doesNotThrow(() => models.learnWindow({ modelUsage: { m1: { contextWindow: 1234, maxOutputTokens: 99 } } }, { nativeModels: true }));
   const j = readJson("ccapp-model-windows.json");
-  assert.equal(j.m1.context_window, 1234);
+  assert.equal(j[modelScopeKey({ nativeModels: true }, "m1")].context_window, 1234);
   assert.equal(badOf("ccapp-model-windows.json"), 1);
 });
 
@@ -86,8 +91,8 @@ test("lineage：edges 是数组 → 留底后按普通对象起，主父写得�
 });
 
 test("bookmarks：文件不是数组 → 留底 .bad-*，不从空表静默覆盖（195-Z.8）", () => {
-  assert.equal(badOf("ccapp-bookmarks.json"), 1);
   assert.equal(bookmarks.forgetBookmarks("没有的会话"), true);
+  assert.equal(badOf("ccapp-bookmarks.json"), 1);
 });
 
 test("封签表语法坏 → 留底 .bad-*，新封签照常写（195-Z.3）", () => {

@@ -2,14 +2,16 @@ import fs from "node:fs";
 import path from "node:path";
 import { scanText } from "./breach.mjs";
 import { CFG, HERE, LAST_LANG, PREFIX, tr, tz } from "./config.mjs";
-import { SETTINGS } from "./settings-store.mjs";
-import { isLoginMode, learnWindow } from "./models.mjs";
+import { learnWindow } from "./models.mjs";
+import { modelAlias } from "./model-cache.mjs";
+import { promptTokens } from "./model-codec.mjs";
 import { currentModelInfo } from "./claude.mjs";
-import { AUTH_CACHE, authStatus } from "./login.mjs";
+import { noteRateLimit } from "./login.mjs";
 import { envFacts } from "./envfacts.mjs";
 import { APP } from "./appfiles.mjs";
-import { publish } from "./bus.mjs";
-import { writeAtomic } from "./statefile.mjs";
+export { promptTokens };
+export { AC_BOUNDS, clampAutoCompact, effectiveAutoCompact } from "./settings-store.mjs";
+export { RATE_LIMITS, clearRateLimits } from "./login.mjs";
 
 // ── 系统提示补充、claude 流事件翻译、订阅额度 ─────────────────────────
 /** 给 claude 的工具说明。两种布局装的东西不一样，各说各的，别把没有的命令告诉它 */
@@ -74,23 +76,15 @@ export function toolsHint() {
 /** result 事件里带了各模型的上下文窗口，取来给前端的用量条用。
  *  claude 报不出来时回落到 DeepSeek /models 给的真实窗口 —— 绝不写死数值。 */
 export function contextWindowOf(result, p, model) {
-  learnWindow(result, p);
-  try {
-    const mu = result.modelUsage || {};
-    for (const k of Object.keys(mu)) {
-      if (mu[k] && mu[k].contextWindow) return mu[k].contextWindow;
-    }
-  } catch {}
+  learnWindow(result, p, model);
+  const mu = result?.modelUsage || {};
+  // 同一 result 可能同时含主模型和子代理，不借列表第一项的窗口。
+  const actual = model && p && modelAlias(p, model);
+  const usage = mu[model] || (actual && mu[actual]) || (!model && Object.keys(mu).length === 1 && Object.values(mu)[0]);
+  if (usage?.contextWindow) return usage.contextWindow;
   return Number(currentModelInfo(model, p).context_window) || 0;
 }
 
-/** 生效的自动压缩窗口。
- *  设这个值有两条路：网关设置面板（进 SETTINGS，靠环境变量下发），
- *  或者在对话里打 `/autocompact 400k`（那条命令写进的是 Claude Code 自己的
- *  ~/.claude/settings.json，网关这边看不见）。两条都要认，否则界面上的刻度会失真。 */
-// claude 2.1.311 只认 100k～1M 的压缩线，越界的按边界算（H3t：below_minimum → 1e5）。界面照这个显示，别按 20k 画满格（195-O.2）
-export const AC_BOUNDS = [1e5, 1e6];
-export const clampAutoCompact = (n) => Math.min(AC_BOUNDS[1], Math.max(AC_BOUNDS[0], Math.round(n)));
 /** 上游 API 报错归个类，给一句中文的处理建议；认不出来给空串（照旧只显示原文） */
 export function apiErrorHint(raw) {
   const s = String(raw || ""), code = Number((/\bAPI Error:?\s*(\d{3})\b/i.exec(s) || /\b(?:status|HTTP)\s*(\d{3})\b/i.exec(s) || [])[1]) || 0;
@@ -111,23 +105,6 @@ function autoSafetyUnavailable(raw) {
   return /^Auto mode is unavailable: its safety check does not run for this session, so .+ was not run\./.test(String(raw || ""));
 }
 
-export function effectiveAutoCompact() {
-  if (SETTINGS.autoCompactWindow) return clampAutoCompact(SETTINGS.autoCompactWindow);
-  try {
-    const j = JSON.parse(fs.readFileSync(path.join(CFG.home, ".claude", "settings.json"), "utf8"));
-    const n = Number(j.autoCompactWindow);
-    if (Number.isFinite(n) && n > 0) return clampAutoCompact(n);
-  } catch {}
-  return null;
-}
-
-/** 一次 API 调用的【提示词总量】= 那一刻的上下文占用。
- *  三部分相加才是完整提示词：未命中缓存的 + 命中缓存的 + 本次写入缓存的。
- *  ⚠️ 千万不要拿 result 事件里的 usage 当上下文用 —— 那是整轮所有调用的累计和，
- *  一轮里几十次工具调用加起来能报出比窗口还大好几倍的数字。 */
-export const promptTokens = (u) => u
-  ? (u.input_tokens || 0) + (u.cache_read_input_tokens || 0) + (u.cache_creation_input_tokens || 0)
-  : 0;
 
 /** 兼容接口往往到流末尾才补齐输入用量；开头除了 0，还可能先报非零但偏小的数。 */
 function contextUsage(u, flags, sse, atStart = false) {
@@ -364,46 +341,4 @@ export function translate(ev, { sse, onInit, onResult, onReplay, flags, provider
     default:
       break;
   }
-}
-
-/** 订阅额度（5 小时 / 每周）。
- *  claude 每轮都会在 stream-json 里报一条 rate_limit_event，unifiedWindows 里就是两个窗口的占用比例和重置时间。
- *  网关只是记下 claude 自己吐出来的这条 —— 不拿令牌去查任何接口。
- *  所以额度要「发过一条消息」之后才有，之后每轮刷新；记下当时的账户，换账户就不显示旧数。 */
-const RL_FILE = path.join(CFG.home, ".cache", "ccapp-ratelimits.json");
-export let RATE_LIMITS = (() => { try { return JSON.parse(fs.readFileSync(RL_FILE, "utf8")); } catch { return null; } })();
-export function clearRateLimits() { RATE_LIMITS = null; try { fs.unlinkSync(RL_FILE); } catch {} }
-function noteRateLimit(info, p) {
-  const w = info && info.unifiedWindows;
-  if (!w || !isLoginMode(p)) return;    // 这一轮用的是登录态那家才记（全局可能是别家）
-  const win = (x) => x && Number.isFinite(+x.utilization)
-    // utilization 是占用比例（claude 的 schema 说明：通常 0–1，真用超了会 >1）——一律换成百分数，超额度如实显示 120%（0.6.9 审计 197-5.7）
-    ? { used: Math.round(+x.utilization * 1000) / 10, resetsAt: x.resetsAt || null }
-    : null;
-  const now = Date.now(), email = AUTH_CACHE?.v?.email || null;
-  // 分模型的周窗口（Opus / Sonnet 各自的周额度）：unifiedWindows 里没有，只在它成了当前最紧的那个窗口时，
-  // 由事件顶层的 rateLimitType + utilization 报出来（同样是 0–1 比例）。报过就记着，到重置时间才丢；
-  // 换了账户不沿用（用户定：只用现成事件，不为此另开网络请求）
-  const prev = RATE_LIMITS && RATE_LIMITS.modelWeek && (!email || !RATE_LIMITS.email || RATE_LIMITS.email === email) ? RATE_LIMITS.modelWeek : {};
-  const modelWeek = {};
-  for (const [k, v] of Object.entries(prev)) if (v && (!v.resetsAt || v.resetsAt * 1000 > now)) modelWeek[k] = v;
-  const mk = { seven_day_opus: "opus", seven_day_sonnet: "sonnet" }[info.rateLimitType];
-  if (mk && Number.isFinite(+info.utilization)) modelWeek[mk] = { used: Math.round(+info.utilization * 1000) / 10, resetsAt: info.resetsAt || null };
-  RATE_LIMITS = {
-    at: now,
-    email,
-    status: info.status || null,
-    fiveHour: win(w.five_hour), sevenDay: win(w.seven_day),
-    ...(Object.keys(modelWeek).length ? { modelWeek } : {}),
-  };
-  saveRateLimits();
-  publish({ type: "quota" });       // 前端看得见额度的地方即时重画，不用切页面
-  // 账户缓存是冷的就补查一次，把这份额度钉到账户上（换账户后不显示旧数）
-  if (!RATE_LIMITS.email) authStatus().then((v) => { if (RATE_LIMITS && v.email) { RATE_LIMITS.email = v.email; saveRateLimits(); } }).catch(() => {});
-}
-function saveRateLimits() {
-  try {
-    fs.mkdirSync(path.dirname(RL_FILE), { recursive: true });
-    writeAtomic(RL_FILE, JSON.stringify(RATE_LIMITS));
-  } catch {}
 }

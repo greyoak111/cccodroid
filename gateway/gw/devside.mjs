@@ -204,19 +204,6 @@ export function startDevChecks() {
   }
 }
 
-/** 开发端的 priv 状态：真跑一次 priv 'id -u'（rish → Shizuku），拿到 2000/0 才算就绪 */
-export function devPrivStatus() {
-  return new Promise((ok) => {
-    execFile("priv", ["id -u"], { timeout: 8000, env: process.env }, (e, out, err) => {
-      const uid = String(out || "").trim();
-      if (uid === "2000" || uid === "0") return ok({ state: "ok", installed: true, running: true, granted: true, uid: +uid, wireless: false, paired: true, dev: true });
-      const msg = String(err || out || (e && e.message) || "").trim();
-      ok({ state: /not running|binder|没在运行|isn't running/i.test(msg) ? "not_running" : "no_permission", installed: true, running: false, granted: false,
-        wireless: false, paired: true, dev: true, message: msg.slice(0, 200) });
-    });
-  });
-}
-
 async function devApp(op, b) {
   if (op === "upd_status") {
     if (!devUpd.claude.current) devUpd.claude.current = await claudeVersionOf(PATHS.claude);

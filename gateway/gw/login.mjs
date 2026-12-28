@@ -8,7 +8,8 @@ import { RUNS } from "./runs.mjs";
 import { providerById } from "./providers.mjs";
 import { NEXT, readJsonObj, sendJson } from "./http.mjs";
 import { toFront } from "./local.mjs";
-import { RATE_LIMITS, clearRateLimits } from "./stream.mjs";
+import { publish } from "./bus.mjs";
+import { writeAtomic } from "./statefile.mjs";
 
 // ── 账户登录（OAuth 全程由 claude 自己完成；网关只转递地址，不碰凭据）────────
 //
@@ -235,4 +236,46 @@ export async function routeLogin(req, res, u, p) {
     return sendJson(res, 200, { ok: r.code === 0, output: r.out.slice(-500) });
   }
   return NEXT;
+}
+
+/** 订阅额度（5 小时 / 每周）。
+ *  claude 每轮都会在 stream-json 里报一条 rate_limit_event，unifiedWindows 里就是两个窗口的占用比例和重置时间。
+ *  网关只是记下 claude 自己吐出来的这条 —— 不拿令牌去查任何接口。
+ *  所以额度要「发过一条消息」之后才有，之后每轮刷新；记下当时的账户，换账户就不显示旧数。 */
+const RL_FILE = path.join(CFG.home, ".cache", "ccapp-ratelimits.json");
+export let RATE_LIMITS = (() => { try { return JSON.parse(fs.readFileSync(RL_FILE, "utf8")); } catch { return null; } })();
+export function clearRateLimits() { RATE_LIMITS = null; try { fs.unlinkSync(RL_FILE); } catch { /* 额度快照是可重建的缓存 */ } }
+export function noteRateLimit(info, p) {
+  const w = info && info.unifiedWindows;
+  if (!w || !isLoginMode(p)) return;    // 这一轮用的是登录态那家才记（全局可能是别家）
+  const win = (x) => x && Number.isFinite(+x.utilization)
+    // utilization 是占用比例（claude 的 schema 说明：通常 0–1，真用超了会 >1）——一律换成百分数，超额度如实显示 120%（0.6.9 审计 197-5.7）
+    ? { used: Math.round(+x.utilization * 1000) / 10, resetsAt: x.resetsAt || null }
+    : null;
+  const now = Date.now(), email = AUTH_CACHE?.v?.email || null;
+  // 分模型的周窗口（Opus / Sonnet 各自的周额度）：unifiedWindows 里没有，只在它成了当前最紧的那个窗口时，
+  // 由事件顶层的 rateLimitType + utilization 报出来（同样是 0–1 比例）。报过就记着，到重置时间才丢；
+  // 换了账户不沿用（用户定：只用现成事件，不为此另开网络请求）
+  const prev = RATE_LIMITS && RATE_LIMITS.modelWeek && (!email || !RATE_LIMITS.email || RATE_LIMITS.email === email) ? RATE_LIMITS.modelWeek : {};
+  const modelWeek = {};
+  for (const [k, v] of Object.entries(prev)) if (v && (!v.resetsAt || v.resetsAt * 1000 > now)) modelWeek[k] = v;
+  const mk = { seven_day_opus: "opus", seven_day_sonnet: "sonnet" }[info.rateLimitType];
+  if (mk && Number.isFinite(+info.utilization)) modelWeek[mk] = { used: Math.round(+info.utilization * 1000) / 10, resetsAt: info.resetsAt || null };
+  RATE_LIMITS = {
+    at: now,
+    email,
+    status: info.status || null,
+    fiveHour: win(w.five_hour), sevenDay: win(w.seven_day),
+    ...(Object.keys(modelWeek).length ? { modelWeek } : {}),
+  };
+  saveRateLimits();
+  publish({ type: "quota" });       // 前端看得见额度的地方即时重画，不用切页面
+  // 账户缓存是冷的就补查一次，把这份额度钉到账户上（换账户后不显示旧数）
+  if (!RATE_LIMITS.email) authStatus().then((v) => { if (RATE_LIMITS && v.email) { RATE_LIMITS.email = v.email; saveRateLimits(); } }).catch(() => { /* 额度事件不依赖登录状态查询 */ });
+}
+function saveRateLimits() {
+  try {
+    fs.mkdirSync(path.dirname(RL_FILE), { recursive: true });
+    writeAtomic(RL_FILE, JSON.stringify(RATE_LIMITS));
+  } catch { /* 额度快照是可重建的缓存 */ }
 }

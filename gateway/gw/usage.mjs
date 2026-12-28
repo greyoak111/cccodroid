@@ -6,7 +6,6 @@ import { execFile, spawn } from "node:child_process";
 import { CFG, LIVE, HERE, PATHS, PREFIX, log, tz } from "./config.mjs";
 import { claudeEnv, killTree, readLedger } from "./claude.mjs";
 import { NEXT, readJsonObj, sendJson } from "./http.mjs";
-import { devPrivStatus } from "./devside.mjs";
 import { isInjected } from "./integrity.mjs";
 import { isObj, readStateStrict, saveState, writeAtomic } from "./statefile.mjs";
 import { onShutdown } from "./crashguard.mjs";
@@ -588,6 +587,19 @@ export function deviceMcpConfig() {
   const f = path.join(HERE, "bin", "device-mcp.mjs");
   if (!PREFIX || !fs.existsSync(f)) return null;
   return JSON.stringify({ mcpServers: { device: { type: "stdio", command: process.execPath, args: [f] } } });
+}
+
+/** 开发端的 priv 状态：真跑一次 priv 'id -u'（rish → Shizuku），拿到 2000/0 才算就绪 */
+function devPrivStatus() {
+  return new Promise((ok) => {
+    execFile("priv", ["id -u"], { timeout: 8000, env: process.env }, (e, out, err) => {
+      const uid = String(out || "").trim();
+      if (uid === "2000" || uid === "0") return ok({ state: "ok", installed: true, running: true, granted: true, uid: +uid, wireless: false, paired: true, dev: true });
+      const msg = String(err || out || (e && e.message) || "").trim();
+      ok({ state: /not running|binder|没在运行|isn't running/i.test(msg) ? "not_running" : "no_permission", installed: true, running: false, granted: false,
+        wireless: false, paired: true, dev: true, message: msg.slice(0, 200) });
+    });
+  });
 }
 
 export function privCall(req, timeoutMs = 20000) {

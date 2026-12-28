@@ -34,9 +34,9 @@ test("S1..S5: pre-deletion salvage patches are present in cccodroid-only modules
   const sessops = readRel("gateway/gw/sessionops.mjs");
   assert.match(sessops, /ucPending\(sealed\(\)\s*\?\s*UC_SEALED\s*:\s*null\)/);
 
-  // S5: stream.mjs writes rate limits via writeAtomic
-  const stream = readRel("gateway/gw/stream.mjs");
-  assert.match(stream, /writeAtomic\(RL_FILE,/);
+  // S5: login.mjs writes rate limits via writeAtomic
+  const login = readRel("gateway/gw/login.mjs");
+  assert.match(login, /writeAtomic\(RL_FILE,/);
 });
 
 test("S3 behavioral: custom.mjs treeUsage accounts for logical size on sparse files and ignores symlinks", async () => {

@@ -17,7 +17,10 @@ function scenario(files, code) {
   const home = path.join(ROOT, "h" + ++seq);
   fs.mkdirSync(home, { recursive: true });
   for (const [f, v] of Object.entries(files)) fs.writeFileSync(path.join(home, f), typeof v === "string" ? v : JSON.stringify(v));
-  const src = `const P = await import(${JSON.stringify(path.join(GW, "providers.mjs"))}); ${code}; process.exit(0);`;
+  const src = `const P = await import(${JSON.stringify(path.join(GW, "providers.mjs"))});
+    (await import(${JSON.stringify(path.join(GW, "statefile.mjs"))})).recoverPendingStates();
+    P.initializeProviderFiles();
+    ${code}; process.exit(0);`;
   const r = spawnSync(process.execPath, ["--input-type=module", "-e", src], {
     env: { ...process.env, CCAPP_HOME: home, HOME: home, CCAPP_WORKSPACE: path.join(home, "ws"), CCAPP_PREFIX: "" }, encoding: "utf8", timeout: 30000 });
   return { rc: r.status, out: r.stdout.trim().split("\n").pop(), err: r.stderr, home };
