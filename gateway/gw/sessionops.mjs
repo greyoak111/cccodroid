@@ -1,3 +1,4 @@
+import { onSessionRemoved } from "./runtime-ports.mjs";
 import fs from "node:fs";
 import path from "node:path";
 import zlib from "node:zlib";
@@ -12,7 +13,7 @@ import { agentsDir } from "./agents.mjs";
 import { claudeBlocked, claudeCmd, claudeEnv, killTree } from "./claude.mjs";
 import { sealed } from "./edition.mjs";
 import { sessionRetention } from "./retention.mjs";
-import { LAST_SESSION, TRASH_HOOKS, forgetSession, runOfSession } from "./runs.mjs";
+import { LAST_SESSION, forgetSession, runOfSession } from "./runs.mjs";
 import { forgetChild, recordPrimary } from "./lineage-store.mjs";
 import { lineageForget } from "./lineage.mjs";
 import { checkSession, forgetSeal, neutralizeMarkers, resealAfterEdit, sealSession, isInjected } from "./integrity.mjs";
@@ -695,11 +696,7 @@ function updateTrashTable(table, save, id, value) {
   return false;
 }
 function notifyTrash(id) {
-  let failure;
-  for (const f of TRASH_HOOKS) {
-    try { f(id); } catch (e) { failure ??= e; log(`回收后续处理出错：${e.message}`); }
-  }
-  if (failure) throw failure;
+  onSessionRemoved({ phase:"trash", id });
 }
 function completeTrash(slot, meta) {
   const { id, project, tx } = meta;
@@ -1162,7 +1159,6 @@ function removeCleanupFile(file, want, strict = false, tree) {
 }
 async function purgeUnlocked(id, { allowRebase = false } = {}) {
   // 加载后再读状态。下面的检查、写意图、实际清理不让出事件循环。
-  const [{ forgetSessModel }, { forgetBookmarks }] = await Promise.all([import("./sessmodel.mjs"), import("./bookmarks.mjs")]);
   const slot = slotOf(id);
   let meta = reconcileSlot(id, false);
   if (!meta) return false;
@@ -1206,7 +1202,7 @@ async function purgeUnlocked(id, { allowRebase = false } = {}) {
   syncDir(slot);
   if (!meta.tx.detached) {
     for (const [f, want, tree] of meta.tx.files) removeCleanupFile(f, want, false, tree);
-    for (const [name, forget] of [["archive", archiveForget], ["bookmarks", forgetBookmarks], ["session model", forgetSessModel], ["seal", forgetSeal], ["lineage", forgetChild]]) {
+    for (const [name, forget] of [["archive", archiveForget], ["session", id => onSessionRemoved({ phase:"purge", id })], ["seal", forgetSeal], ["lineage", forgetChild]]) {
       if (!forget(id)) throw trashError("write_failed", `回收站清理失败 ${id}: ${name}`);
     }
     if (stateUnread(ORPHAN_FILE) && !loadOrphans()) throw trashError("write_failed", `回收站清理失败 ${id}: orphan messages`);

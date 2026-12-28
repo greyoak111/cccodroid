@@ -1,3 +1,4 @@
+import { scheduledSessions } from "./sched-ledger.mjs";
 // 脉络 · 网关这一侧：扫全部会话（含回收站）、增量缓存、给前端的 /api/lineage。
 // 推断逻辑在 lineage-core.mjs；显式记录（分叉 / 回退时写）在 lineage-store.mjs。规划见 claude-workspace/session-lineage-plan.md。
 //
@@ -211,9 +212,8 @@ export async function lineageGraph() {
   const db = lineageDb(), adb = archiveDb().sessions;
   const parents = parentsNow();
   const { projectOfDir } = await import("./projects.mjs");
-  const { schedSessions } = await import("./sched.mjs");
   const { realWorkspace } = await import("./sessionops.mjs");
-  const sched = schedSessions(), ws = [CFG.workspace, realWorkspace()];
+  const sched = scheduledSessions(NAMES), ws = [CFG.workspace, realWorkspace()];
   const nodes = [];
   for (const r of RECS.values()) {
     const m = META.get(r.id) || {}, entry = adb[r.id] || null;

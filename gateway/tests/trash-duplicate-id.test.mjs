@@ -1,3 +1,4 @@
+import "../gw/queue.mjs";
 // 同一会话 ID 被复制到多个项目目录时，删除/恢复必须覆盖全部副本，不能互相卡住。
 import "../gw/config.mjs";
 import { test, after } from "node:test";

@@ -12,7 +12,6 @@ import { termEnv } from "./terminal.mjs";
 import { compIndex, compIndexCache, compRun, sha256File } from "./components.mjs";
 import { readSmallFile } from "./saferead.mjs";
 import { guarded } from "./crashguard.mjs";
-import { END_HOOKS, runEmit } from "./queue.mjs";
 import { privCall } from "./usage.mjs";
 import { ucAppBegin, ucAppWrote } from "./userconf.mjs";
 
@@ -32,12 +31,12 @@ export const LL = { child: null, file: "", id: "", sig: "", gpu: false, state: "
 // 另一轮收不到预填进度、服务崩了也不知道为什么；换模型时那根指针还可能指着已经结束的一轮，
 // 误判成没人用，把别人正在答题的服务停掉（稳定性报告 FIND-009）。改成记所有还没结束的端侧轮次。
 const LL_RUNS = new Set();
-let llRunsHooked = false;
-/** 这一轮开始用端侧模型：记下来，这一轮结束时由 END_HOOKS 摘掉 */
+
+/** 这一轮开始用端侧模型：记下来，每次读取前清理已结束轮次 */
 export function localRunAttach(run) {
   if (!run) return;
   LL_RUNS.add(run);
-  if (!llRunsHooked) { llRunsHooked = true; END_HOOKS.push((r) => LL_RUNS.delete(r)); }
+
 }
 function liveRuns() {
   for (const r of LL_RUNS) if (r.ended || r.aborted) LL_RUNS.delete(r);
@@ -62,9 +61,12 @@ function awaitWithRunAbort(promise, run) {
   });
 }
 /** 把一条端侧提示发给所有还在用它的轮次；emit 可换实现（测试用） */
-export function localRunNote(key, text, emit = runEmit) {
+export function localRunNote(key, text, emit = (r, ev) => r.emit?.(ev)) {
   const runs = liveRuns();
-  for (const r of runs) emit(r, { type: "note", key, text });
+  for (const r of runs) {
+    if (r.localNote) r.localNote(key, text);
+    else emit(r, { type: "note", key, text });
+  }
   return runs.length;
 }
 const LOCAL_MODE_FILE = path.join(CFG.home, ".cccodroid", "local-mode.json");
@@ -345,7 +347,7 @@ export function startLocal() {
     if (LIVE) llamaReap();
     setInterval(guarded("llama idle", () => {
       if (!LL.child) return;
-      if (RUNS.size) { LL.lastUse = Date.now(); return; }
+      if (RUNS.size || liveRuns().length) { LL.lastUse = Date.now(); return; }
       if (Date.now() - LL.lastUse > LLAMA_IDLE_MS) llamaStop("空闲");
     }), 60e3).unref?.();
   }

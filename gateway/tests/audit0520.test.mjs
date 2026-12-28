@@ -1,3 +1,4 @@
+import "../gw/queue.mjs";
 // v0.5.20 十路审查（#95–#110）的回归测试：一条一个，编号对应 issue 里的条目号
 import "../gw/config.mjs";
 import { test, after } from "node:test";

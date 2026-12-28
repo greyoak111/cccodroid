@@ -1,3 +1,4 @@
+import { bindRuntimePorts, sealRuntimePorts } from "./runtime-ports.mjs";
 // ─────────────────────────────────────────────────────────────────────
 //  server.mjs —— Claude CLI 的 HTTP + SSE 网关
 //
@@ -116,7 +117,10 @@ import { startWorkIsland, stopWorkIslandSync } from "./work-island.mjs";
 const ROUTES = [routeClaude, routeFeedback, routeUsage, routeCaps, routeProviders, routeSettings, routeProjects, routeBookmarks, routeFonts, commandRoutes(builtinCommands), routeUi, routeSched, routeSessModel, routeBackfill, routeMerge, routeProfile, routeLineage, routeArchive, routeSessions, routeExtensions, routeModels, routeTerminal, routeComponents, routeModules, routeOrphans, routeStorage, routeDocsRoots, routeCustom, routeGit, routeLocal, routeOffice, routePdfTools, routeArc, routeFiles, routePreview, routeBus, routeQueue, routeDevside, routeLogin, routeRun, routeNotices, routeReconcile];
 
 // ── 路由 ──────────────────────────────────────────────────────────────
+bindRuntimePorts({ isRuntimeBusy: () => RUNS.size > 0 || [...TERMS.values()].some(t => t.alive) });
+
 export function startGateway(server) {
+  sealRuntimePorts();
   enableFileLog();
   consumeBootNotices();
   initializeAppFiles();

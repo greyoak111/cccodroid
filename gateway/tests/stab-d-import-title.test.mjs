@@ -1,3 +1,4 @@
+import "../gw/queue.mjs";
 // FIND-014：导入后自定义标题没保存上时，接口要如实告诉前端（以前 200 完事，重启后标题回退）
 import "../gw/config.mjs";
 import { test, after } from "node:test";

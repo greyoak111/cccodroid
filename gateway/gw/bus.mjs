@@ -1,7 +1,7 @@
 import { LIVE, log } from "./config.mjs";
-import { RUNS, runList } from "./runs.mjs";
+import { runList } from "./runs.mjs";
 import { NEXT, sendJson, uiTag, writePaced } from "./http.mjs";
-import { flushPend, snapshot } from "./queue.mjs";
+import { readPublicFrame } from "./runtime-ports.mjs";
 import { onTamper, tamperAck, tamperPending } from "./tamper.mjs";
 
 // ── 事件总线 ──────────────────────────────────────────────────────────
@@ -168,7 +168,7 @@ export async function routeBus(req, res, u, p) {
     const m = lastId.match(/^([0-9a-z]+)\.(\d+)$/);
     const since = m && m[1] === BOOT ? Number(m[2]) : -1;
     // 先把攒着的增量发出去再判断续不续得上：反过来的话 flush 可能正好把 since 的下一条挤出环，hello 却说续得上（审查 #50 S2-06）
-    for (const r of RUNS.values()) flushPend(r);
+    readPublicFrame({ flush:true });
     const first = BUS.ring[0];
     const resume = since >= 0 && since <= BUS.seq && (since === BUS.seq || (first && first.seq <= since + 1));
     const notifyClient = u.searchParams.get("notify") === "1";
@@ -196,7 +196,7 @@ export async function routeBus(req, res, u, p) {
     const cid = `${BOOT}-${(++cidSeq).toString(36)}`;
     // 要补发的先按条取成快照（这一刻的样子；之后的增量走下面的队列），再按对端的接收速度逐条写：
     // 以前拼成一整个字符串一次写出，整轮重放几十 MB 时就是双份内存，对端不收还全堆在缓冲里（审查 v0513b 低-4）
-    const head = "retry: 1500\n\n" + `data: ${JSON.stringify({ type: "hello", boot: BOOT, cid, busSeq: BUS.seq, resume, ...(resume ? { catchup } : {}), uiTag: uiTag(), ...snapshot(), ...helloExtra })}\n\n`;
+    const head = "retry: 1500\n\n" + `data: ${JSON.stringify({ type: "hello", boot: BOOT, cid, busSeq: BUS.seq, resume, ...(resume ? { catchup } : {}), uiTag: uiTag(), ...readPublicFrame(), ...helloExtra })}\n\n`;
     const tail = `id: ${BOOT}.${BUS.seq}\ndata: {"type":"sync"}\n\n`;
     let lines;
     if (resume) {
@@ -269,7 +269,7 @@ export async function routeBus(req, res, u, p) {
     const attached = !!c && BUS.clients.has(c) && !c.destroyed && !c.writableEnded;
     return sendJson(res, 200, { attached, writable: attached ? c.writableLength : 0, queued: attached ? (c.__qb || 0) + (c.__inflightBytes || 0) : 0 });
   }
-  if (req.method === "GET" && p === "/api/state") return sendJson(res, 200, { ...snapshot(), busBoot: BOOT, busSeq: BUS.seq });
+  if (req.method === "GET" && p === "/api/state") return sendJson(res, 200, { ...readPublicFrame(), busBoot: BOOT, busSeq: BUS.seq });
   if (req.method === "POST" && p === "/api/tamper/ack") {
     tamperAck(u.searchParams.get("id"));
     return sendJson(res, 200, { ok: true, tamper: tamperPending() });

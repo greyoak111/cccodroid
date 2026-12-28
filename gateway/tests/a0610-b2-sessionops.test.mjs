@@ -1,3 +1,4 @@
+import "../gw/queue.mjs";
 // 0.6.10 车道 b2：会话删除 / 回收站 / 恢复 / 导出导入 / 彻底删除（195-A.1/A.5/A.7/A.10/A.14、197-2.2/2.3/2.4、197-9.9、200-8-04、196-真机.1/2、195-Y.2/Y.3/Y.5/Y.6）
 import "../gw/config.mjs";
 import { test, after } from "node:test";
@@ -101,6 +102,7 @@ async function request(route, method, url, body) {
 // 子进程只用 runner 的临时 HOME/前缀：真实换名后在指定位置退出，绕过异常回滚，模拟中断。
 function interrupt(sid, action, method, file) {
   const code = `import fs from 'node:fs';
+    await import(${JSON.stringify(new URL("../gw/queue.mjs", import.meta.url).href)});
     const ops = await import(${JSON.stringify(new URL("../gw/sessionops.mjs", import.meta.url).href)});
     const [sid, action, method, file] = JSON.parse(process.argv[1]);
     const run = fs[method];

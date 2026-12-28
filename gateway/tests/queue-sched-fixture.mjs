@@ -36,6 +36,7 @@ export function fixture(t, { sched = false, queueFirst = false } = {}) {
       const gw = ${JSON.stringify(gw)};
       if (!${queueFirst}) await import(new URL('providers.mjs', gw));
       const Q = await import(new URL('queue.mjs', gw));
+      await import(new URL('run.mjs', gw));
       const { _schedForTest: S, routeSched } = ${sched} ? await import(new URL('sched.mjs', gw)) : {};
       const { RUNS, maxParallel } = await import(new URL('runs.mjs', gw));
       const { onPublish } = await import(new URL('bus.mjs', gw));

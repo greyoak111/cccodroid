@@ -1,3 +1,4 @@
+import { isRuntimeBusy } from "./runtime-ports.mjs";
 // 网关在跑的时候核对 files/app（安装包铺下来的那份）。起网关前应用已逐文件核过一遍（AppFiles.java），
 // 但网关一跑就是几天，这期间被改的东西不用等重启就生效：界面脚本每次请求现读（改了能替用户点「允许」）、
 // TOOLS.md 每轮拼进系统提示、建档规范模型会自己去读、bin/claude 终端里直接跑、pre/ 在 PATH 最前。
@@ -163,8 +164,7 @@ export function initializeAppFiles() {
       // 等空闲再退：正在跑的回话和终端不打断。退出后 GatewayService 一秒后重拉，起之前按安装包还原
       idleTimer = setInterval(async () => {
         try {
-          const [{ RUNS }, { TERMS }] = await Promise.all([import("./runs.mjs"), import("./terminal.mjs")]);
-          if (RUNS.size || [...TERMS.values()].some((t) => t.alive)) return;
+          if (isRuntimeBusy()) return;
           log("[应用文件] 空闲了，重启网关还原");
           process.kill(process.pid, "SIGTERM");
         } catch (e) {

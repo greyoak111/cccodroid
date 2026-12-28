@@ -1,3 +1,7 @@
+import { bindRuntimePorts } from "./runtime-ports.mjs";
+import { cwdOf, cwdPath, sessionRunError, privSessionKey, privToken, rememberPrivilege, pickProvider, execIntent, lostProvider } from "./execution-plan.mjs";
+export { sessionRunError, privSessionKey, pickProvider, execIntent, lostProvider };
+export { forgetRunSessionState } from "./execution-plan.mjs";
 import fs from "node:fs";
 import crypto from "node:crypto";
 import { spawn } from "node:child_process";
@@ -55,63 +59,11 @@ const HUMAN_TOOLS = new Set(["AskUserQuestion", "ExitPlanMode"]);
 // 空闲中后台任务自己跑完、claude 却一直没起新一轮：这么久没动静才关 stdin 收尾（我们发过 stop_task 的 6 秒）。环境变量只给测试用
 const IDLE_CLOSE_MS = Number(process.env.CCAPP_IDLE_CLOSE_MS) || 120000;
 
-/** 这一轮在哪个目录跑：显式指定 → 接着的会话当初的 cwd（--resume 只在同一 cwd 下找得到）→ 项目目录 → 工作区 */
-const isDirSync = (d) => { try { return fs.statSync(d).isDirectory(); } catch { return false; } };
-// 指定了目录（请求带的、会话记着的、项目的）却不在了（被删、改名、存储卡拔了）：返回 lost，这一轮不跑。
-// 以前悄悄换到工作区去跑，项目的权限 / 型号照套，读的却是工作区的 CLAUDE.md（0.6.9 审计 195-K.1）
-function cwdOf(item, sessionId) {
-  let found = null;
-  if (sessionId) {
-    const copies = findSessionCopies(String(sessionId));
-    if (!item.sessionProject && copies.length > 1) return { ambiguous: true };
-    found = item.sessionProject ? findSessionFile(String(sessionId), undefined, item.sessionProject) : copies[0];
-    if (!found && item.sessionProject) return { missingSession: true };
-    if (found && !sessionFileMatchesCwd(found)) return { sessionMismatch: true };
-    // 恢复标记和定时轮次会自带 cwd：它必须仍指向选中副本的存储项目，不能绕过上面的身份检查去 --resume 另一份。
-    if (found && item.cwd && !sessionProjectMatchesCwd(found.project, item.cwd)) return { sessionMismatch: true };
-  }
-  if (item.cwd) return isDirSync(item.cwd) ? item.cwd : { lost: item.cwd };
-  if (found) {
-    const c = peekSession(found.file).cwd;
-    if (c) return isDirSync(c) ? c : { lost: c };
-  }
-  if (item.projectId) { const p = projectById(item.projectId); if (p) return isDirSync(p.path) ? p.path : { lost: p.path }; }
-  return fs.existsSync(CFG.workspace) ? CFG.workspace : CFG.home;
-}
-const cwdPath = (c) => (typeof c === "string" ? c : null);
-export function sessionRunError(item) {
-  const sid = sidForItem(item);
-  if (!sid) return "";
-  const c = cwdOf(item, sid);
-  if (c.ambiguous) return tz("这个会话号有多份记录，请从对话列表重新打开要操作的那一份。");
-  if (c.sessionMismatch) return tz("这份会话记录不在它工作目录对应的存储位置，只能查看或导出。先用“移到项目…”把它放回原项目，再续聊或回退。");
-  if (c.missingSession) return tz("选中的会话副本已经不在了，请刷新会话列表。");
-  return "";
-}
 
 // ── 跑一轮 ────────────────────────────────────────────────────────────
 // 和 HTTP 请求完全脱钩：前端断了也接着跑，结果照样落进 transcript、照样广播。
 // 这一轮用哪家：定时任务指定的 → 新会话首条带来的选择（pin）→ 这个会话钉的 → 项目默认 → 全局生效的。
 // 整轮都按它（地址、密钥、模型名规则）。/api/chat 入口查 Key 也用它，两边才不会各认一家（审查 #49 P2-4）
-// 特权命令「这个会话都允许」：每个会话一个随机口令，经环境变量 CCAPP_PRIV_SESS 跟着这个会话的每一轮 claude 走，
-// 应用在确认框里勾了「本会话都允许」就记下它（只在内存里，应用或网关重启即失效）。无人值守（定时任务）的轮次不带，
-// 用户点头时没看着的任务不该沾光
-const PRIV_TOK = new Map();
-export function privSessionKey(run) {
-  return run.sessionId ? String(run.sessionId) + "\0" + String(run.cwd || run.sessionProject || "") : "";
-}
-export function forgetRunSessionState(sid) {
-  if (!sid) return;
-  for (const k of PRIV_TOK.keys()) if (k === sid || k.startsWith(sid + "\0")) PRIV_TOK.delete(k);
-}
-function privToken(run) {
-  if (run.unattended) return "";
-  const key = privSessionKey(run);
-  const tok = (key && PRIV_TOK.get(key)) || crypto.randomBytes(16).toString("hex");
-  if (key) PRIV_TOK.set(key, tok);
-  if (PRIV_TOK.size > 500) PRIV_TOK.delete(PRIV_TOK.keys().next().value);
-  return tok;
-}
 
 /**
  * 给应用作证（Priv.java chainToken）：发起特权请求的进程往上数，碰到一个看不见的祖先 anc（不可转储的 claude 或网关自己，
@@ -131,45 +83,6 @@ export function privWitness(anc, top) {
 // 工具确认进日志只记参数多长，不记原文：命令、路径、网址可能带着用户的业务内容，诊断包里不该有（审查 v0.5.20 08-001）
 const argLen = (inp) => { const v = String(inp?.command || inp?.file_path || inp?.url || ""); return v ? `(${v.length} 字)` : ""; };
 
-export function pickProvider(item) {
-  // 跟的那条被撤销了也照样接上车道上首条跑出来的会话（#120-1），不然会另起一个会话
-  const sid0 = sidForItem(item);
-  const pdef0 = projectDefaults(item.projectId ? projectById(item.projectId) : projectOfDir(cwdPath(cwdOf(item, sid0))));
-  const rec0 = sessModel(sid0, item.sessionProject || "");
-  return { sid0, pdef0, P: (item.provider && providerById(item.provider))
-    || (item.pin && item.pin.provider && providerById(item.pin.provider))
-    || (rec0 && rec0.model != null ? sessProvider(sid0, item.sessionProject || "") : null)
-    || (pdef0.provider && providerById(pdef0.provider))
-    || sessProvider(sid0, item.sessionProject || "") };
-}
-
-/** 这条消息按现在的设置新起一轮会用哪家、哪个模型、哪个思考强度（startRun 里取值那段的同步副本）。
- *  空闲的后台进程要被自动复用时，队列拿它和那一轮起跑时的取值比对（#120-2）：用户刚在面板里换了接口/模型，
- *  下一条普通消息就不能再悄悄交给旧进程。清单还没拉过时档位可能算得比真跑时保守，不一致只会让它照常排队，不会错塞。 */
-export function execIntent(item, ctx) {
-  const { sid0, pdef0, P } = ctx || pickProvider(item);
-  // 模型 / 思考强度的取值顺序：本次请求指定（定时任务）→ 新会话首条带来的选择（pin）→ 这个会话单独选过的
-  // → 项目默认 → 全局默认（设置页）→ 该厂商自己的默认。选过的 "" 表示「接口默认」，也算选过
-  // ⚠️ 不能回落到 CFG.model：那是全局兜底（deepseek-flash），只有内置厂商能碰。
-  // 首条带来的接口和会话现在的不是同一家时，会话记下的模型名不作数
-  const own0 = sessModel(sid0, item.sessionProject || ""), pin = item.pin || {};
-  const own = own0 && (own0.model == null || own0.provider === P.id) ? own0 : null;
-  const ownM = pin.model != null ? pin.model : own && own.model != null ? own.model : null;
-  const ownE = pin.effort != null ? pin.effort : own && own.effort != null ? own.effort : null;
-  let effort = item.effort || (ownE != null ? ownE : pdef0.effort || SETTINGS.effort) || "";
-  // 项目默认的模型名是给项目那家的（没指定家就是全局那家），全局默认的是给全局那家的；对不上的不作数，走这家自己的默认
-  const fallM = (P.id === (pdef0.provider || PROVIDER.id) ? pdef0.model : "") || (P.id === PROVIDER.id ? SETTINGS.model : "");
-  let model = (item.model || (ownM != null ? ownM : fallM) || P.defaultModel || (P.explicit ? "" : CFG.model) || "").trim();
-  // 原生厂商只认 claude 自家的模型名；别家的名字（切厂商前留下的）宁可不传，交给 claude 自己选
-  if (P.nativeModels && model && !/^(claude-|opus|sonnet|haiku|fable|default|best)/i.test(model)) model = "";
-  model = model.replace(/[\x00-\x1f\x7f]/g, "").slice(0, 200);
-  if (!["low", "medium", "high", "xhigh", "max"].includes(effort)) effort = "";
-  if (effort && !P.local) {
-    const mi = currentModelInfo(model, P);
-    if (!effortLevelsOf(mi, P).includes(effort)) effort = normEffort(mi, effort, P) || "";
-  }
-  return { sid0, pdef0, P, model, effort };
-}
 
 /** 起进程前的确认卡多久没人答就停下（#171）：没人答时这一轮一直占着 RUNS，挡住「重启网关」，切走的新对话还找不回来。
  *  测试里改小 */
@@ -241,19 +154,6 @@ function exitHint(code, signal) {
 // 保留的是最后一段 stderr，这里也取末尾：报错原因通常在最后（FIND-045）
 const exitDetail = (stderr) => String(stderr || "").split("\n").filter((l) => !/^\[claude-code:unrecognized_model\]/.test(l.trim())).join("\n").trim().slice(-1200);
 
-/** 这一轮本该用的那家已经不在了：返回说明（不在就不跑），否则 ""。
- *  pickProvider 找不到指定的那家会一路退到全局默认——全局可能是订阅账户，会话内容、交给它的材料就换了一家发出去。
- *  顺序同 pickProvider：定时任务指定的 → 新会话首条带来的 → 会话钉的 → 项目默认 */
-export function lostProvider(item, sid0, pdef0) {
-  const gone = (id) => typeof id === "string" && id && !providerById(id);
-  if (item.provider) return gone(item.provider) ? tz("指定的接口「{id}」不存在，这一轮没有发出去。", { id: item.provider }) : "";
-  if (item.pin && item.pin.provider) return gone(item.pin.provider) ? tz("指定的接口「{id}」不存在，这一轮没有发出去。", { id: item.pin.provider }) : "";
-  const s = sessLostProvider(sid0, item.sessionProject || "");
-  if (s) return tz("这个会话原来用的接口「{id}」已经删掉了，这一轮没有发出去。在模型面板里换一家再发。", { id: s });
-  if (sessModel(sid0, item.sessionProject || "")) return "";
-  if (pdef0 && gone(pdef0.provider)) return tz("项目默认的接口「{id}」已经删掉了，这一轮没有发出去。到项目设置里重新选个接口。", { id: pdef0.provider });
-  return "";
-}
 
 // streamfix 人工补尾时按请求头里的会话号找到那一轮，留一句提示：回答真被截断时用户看得见、能让它继续。
 // kind = "error"：说完之后才来的报错被吞掉（195-U.4）；"truncated"：上游没给消息级收尾就断了，尾巴是我们补的（BUG-R01）
@@ -316,6 +216,7 @@ export async function startRun(item) {
   if (run.sessionId) { bindRunSession(run); idleDisarm(run.sessionId); }
   if (run.sessionId) markIncomplete(run.sessionId, run.id);   // 这一轮开跑：先记上，拿到结果再清（FIND-040）
   const emit = (ev) => runEmit(run, ev);
+  run.emit = emit;
   emit({ type: "run_start", text: run.text, sessionId: run.sessionId, follow: run.follow, cid: run.cid, startedAt: run.startedAt, ...(run.auto ? { auto: run.auto } : {}) });
   publishState();
 
@@ -935,14 +836,13 @@ export async function startRun(item) {
     setLastInit(init);
     run.newSession = !run.sessionId;
     run.sessionId = init.session_id;
+    rememberPrivilege(run);
     noteManaged(run.sessionId);              // 应用里开的会话（含 --resume）：记一笔，列表才不会归进杂项
     markIncomplete(run.sessionId, run.id);   // 新会话：拿到会话号就记上（FIND-040）
     run.usageModel = init.model || run.usageModel;
     // 新会话的 run_start 发出时还没有会话号：回填进日志，别的视图切过来、整轮重放时才认得出这是它的
     for (const e of run.log || []) if (e.type === "run_start" && !e.sessionId) e.sessionId = run.sessionId;
     bindRunSession(run);
-    const privKey = privSessionKey(run);
-    if (run.privTok && privKey && !PRIV_TOK.has(privKey)) PRIV_TOK.set(privKey, run.privTok);   // 新会话：有了会话号才挂上
     while (RUN_SESSIONS.size > 500) RUN_SESSIONS.delete(RUN_SESSIONS.keys().next().value);
     rememberSession(run.sessionId);
     if (item.pin) setSessModel(run.sessionId, item.pin, item.projectId, item.sessionProject || "");   // 新会话首条带来的选择：有了会话号就记上
@@ -1451,3 +1351,5 @@ export function promptFiles(argv, runId, main, sub) {
   }
   if (sub) argv.push("--append-subagent-system-prompt-file", runPromptFile(runId, sub));
 }
+
+bindRuntimePorts({ dispatchReserved: startRun });

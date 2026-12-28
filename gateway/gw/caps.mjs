@@ -6,7 +6,7 @@ import { bridgeAlive, runClaude, safeMode } from "./claude.mjs";
 import { AUTH_CACHE } from "./login.mjs";
 import { LAST_SESSION, RUNS } from "./runs.mjs";
 import { NEXT, sendJson, uiTag } from "./http.mjs";
-import { QUEUE } from "./queue.mjs";
+import { readPublicFrame } from "./runtime-ports.mjs";
 import { cmdDescs } from "./commands.mjs";
 
 // ── 能力清单 ──────────────────────────────────────────────────────────
@@ -121,8 +121,7 @@ export async function routeCaps(req, res, u, p) {
       busy: RUNS.size > 0,
       running: RUNS.size,
       // 挂起的（点了停止、被系统中断的）不会自己发出去，不算「有活要干」：外壳据 queued 判断能不能换工具包
-      queued: QUEUE.filter((q) => !q.held).length,
-      held: QUEUE.filter((q) => q.held).length,
+      ...readPublicFrame({ counts:true }),
       safeMode: safeMode(),
       hasLedger: !!process.env.CCAPP_LEDGER,
       uiTag: uiTag(),

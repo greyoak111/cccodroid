@@ -1,3 +1,4 @@
+import { retireIdle } from "./runtime-ports.mjs";
 import fs from "node:fs";
 import path from "node:path";
 import crypto from "node:crypto";
@@ -484,14 +485,13 @@ export function sessionPresence(id) {
 // ── 路由：/api/sessions/search /api/sessions /api/sessions/trash /api/trash /api/trash/restore /api/trash/purge /api/sessions/export /api/sessions/import /api/session/ ──
 /** 只剩后台任务的 idle 轮：先结束它、等它收尾，再删 / 回退 / 删消息（195-A.3）。
  *  真正在生成的返回 false（调用方回 409）。复用 queue.abortRun（和「排队消息要槽位时结束空闲轮」同一口径）；
- *  动态 import 避免 sessions ↔ queue 顶层成环。进程被杀后 close 才来（abortRun 有 5+2 秒兜底），等它从 RUNS 消失再动文件 */
+ *  经 P4 让队列收尾。进程被杀后 close 才来（abortRun 有 5+2 秒兜底），等它从 RUNS 消失再动文件 */
 async function idleRetired(id) {
   const live = runOfSession(id);
   if (!live) return true;
   if (!live.idle) return false;
   try {
-    const { abortRun } = await import("./queue.mjs");
-    if (!abortRun(live, { hold: false })) return true;
+    if (!retireIdle(live)) return true;
   } catch (e) { log("结束空闲轮失败：" + e.message); return false; }
   const until = Date.now() + 8000;
   while (runOfSession(id) && Date.now() < until) await new Promise((r) => setTimeout(r, 100));

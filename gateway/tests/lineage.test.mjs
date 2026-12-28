@@ -1,3 +1,4 @@
+import "../gw/queue.mjs";
 // 脉络（gw/lineage-core.mjs + lineage.mjs）：读会话、推断亲缘、增量缓存、分叉时的显式记录
 import "../gw/config.mjs";   // 放最前：没走 scripts/test.mjs（没有临时 home）就在这里拦下，下面一行都不跑
 import { test } from "node:test";

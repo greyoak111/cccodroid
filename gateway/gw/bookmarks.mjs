@@ -7,7 +7,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { CFG, PATHS, log, tz } from "./config.mjs";
-import { isObj, loadState, readStateStrict, saveState, stateUnread } from "./statefile.mjs";
+import { isObj, loadState, saveState, stateUnread } from "./statefile.mjs";
 import { NEXT, readJsonObj, sendJson } from "./http.mjs";
 import { NAMES, findSessionCopies, findSessionFile, peekSession, sessionPresence, validSessionProject } from "./sessions.mjs";
 import { archivedTitle } from "./archive-store.mjs";
@@ -32,7 +32,10 @@ const bmShape = (j) => {
     }))
     .slice(-TOTAL);
 };
-let BM = readStateStrict(FILE, { shape: bmShape, fallback: () => [], max: 4 << 20 }).data;
+let BM;
+function ensureBookmarks() {
+  BM ??= loadState(FILE, { shape: bmShape, fallback: () => [], max: 4 << 20 }).data;
+}
 function save() {
   const ok = saveState(FILE, BM, { pretty: false });
   if (!ok) log("书签保存失败（存储满了或没有权限）");
@@ -41,6 +44,7 @@ function save() {
 /** 会话彻底删掉时清掉它的书签（195-A.7） */
 export function forgetBookmarks(sid) {
   if (!sid) return true;
+  ensureBookmarks();
   if (stateUnread(FILE)) BM = loadState(FILE, { shape: bmShape, fallback: () => [], max: 4 << 20 }).data;
   if (stateUnread(FILE)) return false;
   const before = BM;
@@ -78,6 +82,7 @@ const pub = (b) => ({ id: b.id, sid: b.sid, project: b.project || "", uuid: b.uu
 
 // ── 路由：/api/bookmarks（GET 列表 / POST 新增）/api/bookmarks/del ──
 export async function routeBookmarks(req, res, u, p) {
+  if (p.startsWith('/api/bookmark')) ensureBookmarks();
   if (req.method === "GET" && p === "/api/bookmarks") {
     const sid = u.searchParams.get("session");
     // 会话内：只给按钮上色用。旧无 project 书签只在单副本时可推断，多副本绝不把两份混在一起。

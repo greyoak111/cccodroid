@@ -1,3 +1,8 @@
+import { bindRuntimePorts, dispatchReserved } from "./runtime-ports.mjs";
+import { QUEUE, RESUMED, wasResumed, RUN_LANE, RUN_SESSIONS, laneOfItem, sidOfLane, sidForItem } from "./queue-lanes.mjs";
+export { QUEUE, wasResumed, RUN_LANE, RUN_SESSIONS, laneOfItem, sidForItem };
+import { forgetBookmarks } from "./bookmarks.mjs";
+import { forgetSessModel } from "./sessmodel.mjs";
 import fs from "node:fs";
 import crypto from "node:crypto";
 import path from "node:path";
@@ -18,7 +23,7 @@ import { forgetTasksSeen, goalCheck, goalCheckAsync, tasksCheck } from "./goal.m
 import { LAST_SESSION, RUNS, SESSIONS, TRASH_HOOKS, isGatewayReady, latestRun, maxParallel, runFlag, runList } from "./runs.mjs";
 import { NEXT, readJsonObj, sendJson } from "./http.mjs";
 import { BOOT, publish } from "./bus.mjs";
-import { execIntent, forgetRunSessionState, lostProvider, pickProvider, sessionRunError, startRun } from "./run.mjs";
+import { execIntent, forgetRunSessionState, lostProvider, pickProvider, sessionRunError } from "./execution-plan.mjs";
 import { cleanMergeFrom } from "./merge.mjs";
 import { LOCAL_CMD_RE } from "./modelcmd.mjs";
 import { tamperPending } from "./tamper.mjs";
@@ -44,36 +49,6 @@ onSafeModeChange((on) => {
   publish({ type: "perm_mode", mode: eff, runModes: permRunModes() });
 });
 
-// ── 生成与排队 ────────────────────────────────────────────────────────
-export const QUEUE = [];                 // 等着跑的消息：{ id, message, sessionId, follow, model, permissionMode, addDirs, at }
-const RESUMED = new WeakSet();           // 解除挂起与仅挪到队首有不同含义；不把这个操作标记写进运行状态
-export const wasResumed = (item) => RESUMED.has(item);
-export const RUN_SESSIONS = new Map();   // runId → sessionId（新会话要等 init 才知道自己的会话号）
-export const RUN_LANE = new Map();       // runId → 车道（跟在它后面排队的消息走同一条车道）
-
-// ── 车道：同一个会话里的消息严格按顺序一条条跑，不同会话可以同时跑 ──
-//   "s:<会话号>"  发给已有会话的
-//   "n:<runId>"   新会话还没拿到会话号：以第一条消息的 runId 为名，后面跟着发的（follow）都进这条车道
-function laneOf(item) {
-  if (item.follow && RUN_LANE.get(item.follow)) return RUN_LANE.get(item.follow);
-  // 跟着的那条自己还在排队、没起跑（RUN_LANE 里还没有它）：沿用它的车道，不然另开一条、变成两个会话（审查 #50 S2-03）
-  const q = item.follow && QUEUE.find((x) => x.id === item.follow);
-  if (q) return laneOfItem(q);
-  return item.sessionId ? "s:" + item.sessionId : "n:" + (item.follow || item.id);
-}
-export const laneOfItem = (q) => q.lane || (q.lane = laneOf(q));
-function sidOfLane(lane) {
-  if (lane.startsWith("s:")) return lane.slice(2);
-  const direct = RUN_SESSIONS.get(lane.slice(2));
-  if (direct) return direct;
-  // 兼容根 run 没建会话、后续 run 才拿到会话号的旧车道：根没被回填时，沿同车道的 run 映射找回。
-  // 新轮次会在 init 时回填根（run.mjs bindRunSession），所以这里只需兜住旧状态与故障窗口。
-  for (const [rid, sid] of RUN_SESSIONS) if (RUN_LANE.get(rid) === lane) return sid;
-  return null;
-}
-/** 这条消息真正该续的会话：明确给了 → 跟着的那条已经跑出了会话号 → 车道上记着的会话号（#120-1：
- *  跟的那条被撤销、从没启动时 RUN_SESSIONS 里没有它，但车道 n:<首条 runId> 还记着首条跑出来的会话，别因此另起一个会话） */
-export const sidForItem = (item) => item.sessionId || (item.follow && RUN_SESSIONS.get(item.follow)) || sidOfLane(laneOfItem(item)) || null;
 /** 这条车道上正在跑的那一轮（没有就 null）。新会话 init 之后会话号和车道名对得上 */
 function laneRun(lane) {
   const sid = sidOfLane(lane);
@@ -752,7 +727,7 @@ export function pump() {
     }
     blocked.add(key);
     const item = QUEUE.splice(i, 1)[0];
-    startRun(item).catch((e) => {                   // startRun 同步占槽，RUNS.size 立刻算上它
+    dispatchReserved(item).catch((e) => {                   // startRun 同步占槽，RUNS.size 立刻算上它
       log(`run 异常: ${e.stack || e.message}`);
       const r = RUNS.get(item.id);
       if (r) {
@@ -990,3 +965,30 @@ export async function routeQueue(req, res, u, p) {
   }
   return NEXT;
 }
+
+function onSessionRemoved({ phase, id }) {
+  if (phase === "purge") {
+    if (!forgetBookmarks(id)) throw new Error("bookmarks");
+    if (!forgetSessModel(id)) throw new Error("session model");
+    return true;
+  }
+  if (phase !== "trash") throw new Error("invalid session removal");
+  let failure;
+  for (const f of TRASH_HOOKS) {
+    try { f(id); } catch (e) { failure ??= e; log(`回收后续处理出错：${e.message}`); }
+  }
+  if (failure) throw failure;
+  return true;
+}
+bindRuntimePorts({
+  readPublicFrame({ flush, counts } = {}) {
+    if (flush) { for (const run of RUNS.values()) flushPend(run); return; }
+    if (counts) {
+      const held = QUEUE.filter(q => q.held).length;
+      return { queued: QUEUE.length - held, held };
+    }
+    return snapshot();
+  },
+  retireIdle: run => abortRun(run, { hold:false }),
+  onSessionRemoved,
+});
