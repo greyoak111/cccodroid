@@ -1,0 +1,91 @@
+// 仅供开发机检查。借用 Node 自带的解析器，缺失时硬失败，绝不执行待审源码。
+import { createRequire, isBuiltin } from "node:module";
+import { createHash } from "node:crypto";
+import path from "node:path";
+const { parse } = createRequire(import.meta.url)("internal/deps/acorn/acorn/dist/acorn");
+const digest = s => createHash("sha256").update(s.replace(/\s+/g, " ")).digest("hex").slice(0, 20);
+const functionNode = n => /Function/.test(n?.type);
+const mutates = /^(?:(?:writeFile|appendFile|truncate|rename|unlink|rm|rmdir|mkdir|mkdtemp|chmod|chown|copyFile|symlink|link|utimes|spawn|execFile|fork|exec|open)Sync|writeFile|appendFile|rename|rm|unlink|mkdir|chmod|copyFile|createWriteStream|spawn|execFile|fork|setTimeout|setInterval|setImmediate|saveState|keepBad|writeAtomic|recoverState|loadState|listen|Worker)$/;
+function children(node, visit) {
+  for (const v of Object.values(node)) {
+    if (Array.isArray(v)) { for (const c of v) if (c?.type) visit(c, node); }
+    else if (v?.type) visit(v, node);
+  }
+}
+export function inspect(file, text) {
+  const ast = parse(text, { ecmaVersion:"latest", sourceType:"module", locations:true });
+  const slice = n => text.slice(n.start, n.end);
+  const edges = [], effects = [], catches = [], errors = [], defs = new Map(), aliases = new Map();
+  const at = n => file + ":" + n.loc.start.line;
+  function scan(n, parent) {
+    if (n.type === "ImportDeclaration") for (const s of n.specifiers) if (s.imported) aliases.set(s.local.name, s.imported.name);
+    if (n.source && /^(?:ImportDeclaration|ImportExpression|ExportNamedDeclaration|ExportAllDeclaration)$/.test(n.type)) {
+      let spec = n.source.value;
+      if (n.type === "ImportExpression" && !spec) {
+        const expr = slice(n.source);
+        if (file === "gw/config.mjs" && expr === "f" && /for \(const f of \[path.join\(HERE, "bin", "pgp.mjs"\), path.join\(HERE, "..", "devkit", "pgp.mjs"\)\]\) if \(fs.existsSync\(f\)\) return import\(f\)/.test(text)) return;
+        if (file === "boot.mjs" && expr === "pathToFileURL(server).href") spec = "./server.mjs";
+        if (file === "guard/cc-guard.mjs" && expr === 'new URL("../gw/breach.mjs", import.meta.url)') spec = "../gw/breach.mjs";
+      }
+      if (spec?.startsWith(".")) edges.push({ to:path.posix.join(path.posix.dirname(file), spec), dynamic:n.type === "ImportExpression" });
+      else if (!spec || !isBuiltin(spec)) errors.push(at(n) + " 不可解析的依赖 " + slice(n.source));
+    }
+    const block = n.type === "CatchClause" ? n.body :
+      n.type === "CallExpression" && n.callee.property?.name === "catch" ? n.arguments[0]?.body : null;
+    if (block?.type === "BlockStatement" && !block.body.length && !/[\p{L}\p{N}]{2}/u.test(slice(block))) {
+      catches.push({ at:at(n), key:file + "#" + digest(n.type === "CatchClause" ? slice(parent.block) : slice(n.callee.object)) });
+    }
+    children(n, scan);
+  }
+  scan(ast);
+  for (const stmt of ast.body) {
+    const n = stmt.declaration || stmt;
+    if (n.type === "FunctionDeclaration") defs.set(n.id.name, n);
+    for (const d of n.declarations || []) if (functionNode(d.init)) defs.set(d.id.name,d.init);
+  }
+  // 跟随同文件的直接调用、立即执行函数和同步集合回调。延迟回调不在导入阶段执行。
+  const seen = new Set();
+  function eager(n) {
+    if (!n || functionNode(n) || seen.has(n)) return;
+    seen.add(n);
+    if (n.type === "CallExpression" || n.type === "NewExpression") {
+      const name = n.callee.name || n.callee.property?.name;
+      const op = aliases.get(name) || name;
+      if (mutates.test(op) && !(op === "openSync" && n.arguments[1]?.value === "r"))
+        effects.push({ at:at(n), key:file + "#" + op + "#" + digest(slice(n)) });
+      if (functionNode(n.callee)) eager(n.callee.body);
+      if (n.callee.name) eager(defs.get(name)?.body);
+      if (/^(map|filter|some|find|forEach|reduce|every|flatMap)$/.test(name)) {
+        const cb = n.arguments[0];
+        eager((functionNode(cb) ? cb : defs.get(cb?.name))?.body);
+      }
+    }
+    children(n, eager);
+  }
+  if (file.startsWith("gw/")) eager(ast);
+  return { edges, effects, catches, errors };
+}
+
+// 强连通分量内的每条边都计入棘轮，避免只比较环的个数而掩盖环扩大。
+export function cycles(graph, mixed) {
+  const reach = new Map();
+  for (const root of graph.keys()) {
+    const found = new Set(), pending = [root];
+    while (pending.length) for (const e of graph.get(pending.pop()) || []) {
+      if ((!mixed && e.dynamic) || found.has(e.to)) continue;
+      found.add(e.to); pending.push(e.to);
+    }
+    reach.set(root, found);
+  }
+  return [...graph].flatMap(([from, edges]) => edges.filter(e =>
+    (mixed || !e.dynamic) && reach.get(e.to)?.has(from)).map(e => from + " -> " + e.to));
+}
+
+export function compare(items, baseline) {
+  const left = new Map(Object.entries(baseline));
+  return items.filter(({key}) => {
+    if (!left.get(key)) return true;
+    left.set(key, left.get(key) - 1);
+    return false;
+  });
+}
