@@ -71,11 +71,11 @@ async function runStartup(result, settings = { model: "user-pick", effort: "medi
   const provider = { id: "custom-startup-p01", nativeModels: false };
   let saves = 0, options = null;
   const logs = [];
-  const fn = new Function("PROVIDER", "SETTINGS", "fetchModels", "normEffort", "saveSettings", "log",
+  const fn = new Function("PROVIDER", "SETTINGS", "fetchModels", "normEffort", "updateSettings", "log",
     `"use strict"; return (async () => {${body}\n})();`);
   await fn(provider, settings, async (force, p, opts) => {
     assert.equal(force, true); assert.equal(p, provider); options = opts; return result;
-  }, () => "normalized", () => { saves++; }, (s) => logs.push(s));
+  }, () => "normalized", patch => { saves++; Object.assign(settings,patch); return true; }, (s) => logs.push(s));
   return { settings, saves, logs, options };
 }
 

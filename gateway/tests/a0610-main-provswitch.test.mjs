@@ -24,7 +24,7 @@ test("只清没单独指定接口的；指定了接口的、本来就跟随的�
   const db = JSON.parse(fs.readFileSync(path.join(CFG.home, "ccapp-sched.json"), "utf8"));
   assert.deepEqual(db.tasks.map((t) => t.model), ["", "own-m"]);
   const src = fs.readFileSync(new URL("../gw/settings.mjs", import.meta.url), "utf8");
-  const at = src.indexOf("SETTINGS.model = null;");
+  const at = src.indexOf("patch.model = null;");
   assert.ok(at > 0 && src.slice(at, at + 1400).includes("clearFollowingModels()") && src.slice(at, at + 1400).includes("clearFollowingTaskModels()"));
 });
 

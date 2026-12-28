@@ -1,8 +1,7 @@
 import { LAST_LANG, log, tr, tz } from "./config.mjs";
-import { SETTINGS, saveSettings } from "./settings-store.mjs";
+import { effectiveAutoCompact, updateSettings } from "./settings-store.mjs";
 import { PROVIDER, providerById } from "./providers.mjs";
 import { defaultCompactLine, effortLevelsOf, fetchModels, normEffort } from "./models.mjs";
-import { effectiveAutoCompact } from "./stream.mjs";
 import { effectiveModel, setSessModel } from "./sessmodel.mjs";
 
 // 本地命令不经过 sendJson：在 reply 前按最近一次请求的界面语言即时翻译（#280）。
@@ -32,15 +31,10 @@ export async function handleLocalCommand(name, arg, reply, sid, stopped = () => 
     const n = effectiveModel(sid, null, undefined, sessionProject), nowP = providerById(n.provider) || PROVIDER;
     if (nowP.id !== P.id || n.model !== now.model || n.effort !== now.effort) return false;
     if (sid) { setSessModel(sid, patch, null, sessionProject); return true; }
-    const prevModel = SETTINGS.model, prevEffort = SETTINGS.effort;
-    if (patch.model !== undefined) SETTINGS.model = patch.model || null;
-    if (patch.effort !== undefined) SETTINGS.effort = patch.effort || null;
-    if (!saveSettings()) {
-      SETTINGS.model = prevModel;
-      SETTINGS.effort = prevEffort;
-      return "write_failed";
-    }
-    return true;
+    const changes = {};
+    if (patch.model !== undefined) changes.model = patch.model || null;
+    if (patch.effort !== undefined) changes.effort = patch.effort || null;
+    return updateSettings(changes) || "write_failed";
   };
   const staleReply = (tag, res) => reply(
     res === "write_failed"
@@ -79,8 +73,7 @@ export async function handleLocalCommand(name, arg, reply, sid, stopped = () => 
       n = Math.round(Number(m[1]) * (m[2] === "m" ? 1e6 : m[2] === "k" ? 1e3 : 1));
       if (n < 10000) return reply(L("{n} 太小了，压缩线至少 10k。", { n: fmt(n) }), "autocompact");
     }
-    SETTINGS.autoCompactWindow = n;
-    const persisted = saveSettings();
+    const persisted = updateSettings({ autoCompactWindow: n }, { keepOnFailure: true });
     log(`⌘ /autocompact → ${n || "(默认)"}`);
     return reply(
       (n ? L("自动压缩线已设为 **{n} tokens**，下一轮起生效。", { n: fmt(n) }) : L("自动压缩线已恢复默认（由 claude 按模型窗口决定），下一轮起生效。")) +

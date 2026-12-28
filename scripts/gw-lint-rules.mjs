@@ -12,6 +12,10 @@ function children(node, visit) {
     else if (v?.type) visit(v, node);
   }
 }
+const writers = {
+  RUNS:"runs", SESSIONS:"runs", QUEUE:"queue-lanes", RUN_SESSIONS:"queue-lanes", RUN_LANE:"queue-lanes",
+  SETTINGS:"settings-store", NAMES:"session-index", PINS:"session-index", PEEK_CACHE:"session-index",
+};
 export function inspect(file, text) {
   const ast = parse(text, { ecmaVersion:"latest", sourceType:"module", locations:true });
   const slice = n => text.slice(n.start, n.end);
@@ -29,6 +33,16 @@ export function inspect(file, text) {
       }
       if (spec?.startsWith(".")) edges.push({ to:path.posix.join(path.posix.dirname(file), spec), dynamic:n.type === "ImportExpression" });
       else if (!spec || !isBuiltin(spec)) errors.push(at(n) + " 不可解析的依赖 " + slice(n.source));
+    }
+    const write = ["AssignmentExpression", "UpdateExpression"].includes(n.type) || n.operator === "delete"
+      ? n.left || n.argument : n.type === "CallExpression" &&
+        /^(?:set|add|delete|clear|push|pop|splice|unshift|shift|sort|reverse|fill)$/.test(n.callee.property?.name)
+        ? n.callee : n.callee?.object?.name === "Object" && n.callee.property?.name === "assign" ? n.arguments[0] : null;
+    if (write?.type === "MemberExpression" || write?.type === "Identifier") {
+      const local = write.object?.name || write.name;
+      const name = aliases.get(local) || local;
+      if (Object.hasOwn(writers, name) && aliases.has(local) && file !== "gw/" + writers[name] + ".mjs")
+        errors.push(at(n) + " 状态越权写入 " + name);
     }
     const block = n.type === "CatchClause" ? n.body :
       n.type === "CallExpression" && n.callee.property?.name === "catch" ? n.arguments[0]?.body : null;

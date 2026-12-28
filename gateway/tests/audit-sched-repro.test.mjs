@@ -375,6 +375,7 @@ test("Sched-CE7 回归：时钟回拨后的启动重排不早于 lastFiredAt", a
   f.put('ccapp-sched.json', { tasks: [{ id: 'audit-ce7-start', name: 'rollback', prompt: 'audit', on: true,
     freq: { kind: 'daily', time: '09:00' }, nextAt: NOW + 86400000, lastFiredAt, busy: 'run', session: 'new', notify: 'none' }] });
   f.boot(`
+    (await import(new URL('sched.mjs', gw))).refreshSchedule();
     const task = S.DB.tasks.find((t) => t.id === 'audit-ce7-start');
     assert.equal(task.nextAt, Date.UTC(2026, 10, 28, 9, 0, 0));
     assert.ok(task.nextAt > task.lastFiredAt);
@@ -405,6 +406,7 @@ test("FZ-P1-3：损坏的 weekly.days 不让启动重排或 nextAt 抛错", asyn
     freq: { kind: 'weekly', time: '09:00', days: 2 }, nextAt: NOW + 86400000 }], monthlySeeded: true });
   f.boot(`
     const { nextAt } = await import(new URL('sched.mjs', gw));
+    (await import(new URL('sched.mjs', gw))).refreshSchedule();
     const damaged = S.DB.tasks.find((x) => x.id === 'audit-weekly-shape');
     assert.equal(damaged.nextAt, null, '启动重排应把非数组 days 安全排成 null');
     for (const days of [1, true, {}, '1']) {

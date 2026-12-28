@@ -67,11 +67,12 @@ test("09-002 cc-mem run 跑着时关掉内存管家：之后的巡检不再停�
   fixture({ lru: lru([[401, "com.ex.r"]]), procs: procs([[401, ["com.ex.r"]]]) });
   // 被包的命令睡 7 秒：开跑清一次；关掉开关后巡检（每 2 秒）不该再停
   const child = spawn(process.execPath, [path.join(dir, "cc-mem.mjs"), "run", "--", "sleep", "7"], { env, stdio: ["ignore", "ignore", "pipe"] });
+  const exited = new Promise((resolve) => child.once("exit", resolve));
   let err = ""; child.stderr.on("data", (d) => { err += d; });
-  for (let i = 0; i < 100 && !/开始执行/.test(err); i++) await new Promise((r) => setTimeout(r, 100));
+  for (let i = 0; i < 100 && child.exitCode == null && !/开始执行/.test(err); i++) await new Promise((r) => setTimeout(r, 100));
   settings(false);
   const n0 = (log().match(/force-stop/g) || []).length;
-  const code = await new Promise((r) => child.on("exit", r));
+  const code = await exited;
   assert.equal(code, 0, err);
   assert.equal(n0, 1, "开跑清了一次");
   assert.equal((log().match(/force-stop/g) || []).length, 1, "关掉之后没再停：" + log());

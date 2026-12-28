@@ -98,8 +98,10 @@ test("Group B/C invariants: queue non-escalation & fail-closed START_GUARDS, rec
   assert.match(reconcile, /finally \{\s*OWNED = null;\s*GONE_CACHE = null;\s*\}/);
 
   const settings = readRel("gateway/gw/settings.mjs");
-  assert.match(settings, /const prevSettings = structuredClone\(SETTINGS\);/);
-  assert.match(settings, /if \(!saveSettings\(\)\)/);
+  const store = readRel("gateway/gw/settings-store.mjs");
+  assert.match(settings, /if \(!updateSettings\(patch\)\)/);
+  assert.match(store, /const saved = writeSettings\(\{ \.\.\.SETTINGS, \.\.\.changes \}\);/);
+  assert.match(store, /if \(saved \|\| keepOnFailure\) Object\.assign\(SETTINGS, changes\);/);
 });
 
 test("http.mjs readJsonObj rejects invalid JSON and non-object JSON with 400", async () => {

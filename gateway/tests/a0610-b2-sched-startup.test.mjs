@@ -12,7 +12,9 @@ fs.writeFileSync(path.join(CFG.home, "ccapp-sched.json"), JSON.stringify({
   dailyBudget: 0, missed: [], sids: [], lastTick: 0, allowLogin: false, spent: {}, monthly: {}, monthlySeeded: true,
 }));
 
-const { _schedForTest: S } = await import("../gw/sched.mjs");
+const { _schedForTest: S, refreshSchedule } = await import("../gw/sched.mjs");
+assert.equal(S.DB.tasks[0].nextAt, old);
+refreshSchedule();
 // 共用临时 home：把这条测试任务从盘上摘掉，别让后面的定时任务测试看见它
 after(() => {
   try {

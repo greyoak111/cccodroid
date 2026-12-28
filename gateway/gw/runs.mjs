@@ -60,8 +60,8 @@ function acquireFlagLock() {
       fs.writeFileSync(fd, token); fs.closeSync(fd); fd = null;
       return token;
     } catch {
-      if (fd != null) try { fs.closeSync(fd); } catch {}
-      try { if (fs.readFileSync(RUN_LOCK, "utf8") === token) fs.rmSync(RUN_LOCK, { force: true }); } catch {}
+      if (fd != null) try { fs.closeSync(fd); } catch { /* 保留原加锁异常 */ }
+      try { if (fs.readFileSync(RUN_LOCK, "utf8") === token) fs.rmSync(RUN_LOCK, { force: true }); } catch { /* 仅尝试删除自己的残锁，失败时沿用存活探测 */ }
       return null;
     }
   }
@@ -73,7 +73,7 @@ function withFlagLock(fn) {
   try { return fn(); }
   finally {
     // 只释放自己的锁；内容已变说明锁被外部动过，不能再 unlink 新主人的锁。
-    try { if (fs.readFileSync(RUN_LOCK, "utf8") === token) fs.rmSync(RUN_LOCK, { force: true }); } catch {}
+    try { if (fs.readFileSync(RUN_LOCK, "utf8") === token) fs.rmSync(RUN_LOCK, { force: true }); } catch { /* 锁已释放或更换，不能删除他人锁 */ }
   }
 }
 
@@ -123,7 +123,7 @@ export let LAST_SESSION = (() => {
   try {
     const j = JSON.parse(fs.readFileSync(LAST_SESSION_FILE, "utf8"));
     if (j && j.id) return { id: String(j.id), at: Number(j.at) || 0 };
-  } catch {}
+  } catch { /* 无最近会话时从欢迎页启动 */ }
   return null;
 })();
 export function rememberSession(id) {
@@ -136,4 +136,20 @@ export function forgetSession() {
   try { fs.rmSync(LAST_SESSION_FILE, { force: true }); } catch { return false; }
   LAST_SESSION = null;
   return true;
+}
+
+export function reserveRun(run) {
+  if (RUNS.has(run.id)) throw new Error("duplicate run id");
+  RUNS.set(run.id, run);
+}
+export function releaseRun(run) {
+  if (RUNS.get(run.id) === run) RUNS.delete(run.id);
+}
+export function forgetPublicSession(id) { SESSIONS.delete(id); }
+export function notePublicSession(id, message) {
+  if (!SESSIONS.has(id)) {
+    SESSIONS.set(id, { id: id, title: message.slice(0, 60), createdAt: Date.now() });
+    // 网关长跑不重启时别一直涨（0.6.9 审计 200-6-05 剩下的一半，v4pro 复核）。只拿来判断「本次起过的会话」，淘汰掉的退回查文件在不在
+    if (SESSIONS.size > 5000) SESSIONS.delete(SESSIONS.keys().next().value);
+  }
 }

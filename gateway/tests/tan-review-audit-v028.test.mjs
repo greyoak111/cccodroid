@@ -92,8 +92,9 @@ test("P1-3: queue.mjs forceEnd 等待异步 forceFinish 完成且清理脱树进
   assert.match(qSrc, /forgetTasksSeen\(id\)/);
   assert.match(qSrc, /auto:\s*"idle",\s*internal:\s*true/);
   assert.doesNotMatch(rSrc, /key:\s*"seal-note"/, "prep.notes 恢复 v0.8.3 仅记后台日志，不刷未翻译聊天横幅");
-  const idxSplice = qSrc.indexOf("if (sidForItem(QUEUE[k]) === id) QUEUE.splice(k, 1)");
-  const idxDelRunSess = qSrc.indexOf("if (sid === id) RUN_SESSIONS.delete(rid)");
+  const lanes = rd("gateway/gw/queue-lanes.mjs");
+  const idxSplice = lanes.indexOf("if (sidForItem(QUEUE[k]) === id) QUEUE.splice(k, 1)");
+  const idxDelRunSess = lanes.indexOf("if (sid === id) RUN_SESSIONS.delete(rid)");
   assert.ok(idxSplice > 0 && idxDelRunSess > idxSplice, "TRASH_HOOKS 先过滤 QUEUE 再删 RUN_SESSIONS");
   assert.match(qSrc, /if \(pending && typeof pending\.then === "function"\)/);
 });

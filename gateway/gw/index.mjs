@@ -60,7 +60,8 @@ import http from "node:http";
 import fs from "node:fs";
 import path from "node:path";
 import { enableFileLog, CFG, PATHS, PREFIX, log, reqLang } from "./config.mjs";
-import { SETTINGS, routeSettings, saveSettings } from "./settings.mjs";
+import { routeSettings } from "./settings.mjs";
+import { SETTINGS, updateSettings } from "./settings-store.mjs";
 import { API_KEY, PROVIDER, routeProviders } from "./providers.mjs";
 import { fetchModels, normEffort } from "./models.mjs";
 import { listSessions, routeSessions } from "./sessions.mjs";
@@ -305,9 +306,7 @@ export function startGateway(server) {
       if (!ms.length || !SETTINGS.model) return;
       if (!ms.some((m) => m.id === SETTINGS.model)) {
         const old = SETTINGS.model;
-        SETTINGS.model = ms[0].id;
-        SETTINGS.effort = normEffort(ms[0], SETTINGS.effort);
-        saveSettings();
+        if (!updateSettings({ model: ms[0].id, effort: normEffort(ms[0], SETTINGS.effort) })) return;
         log(`⚠️ 模型 "${old}" 不在 [${PROVIDER.id}] 清单里，已改回 ${SETTINGS.model}`);
       }
     } catch (e) { log(`模型校验失败: ${e.message}`); }

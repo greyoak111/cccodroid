@@ -49,6 +49,15 @@ export const SETTINGS = {
   ghProxy: false,
 };
 
+// 设置回执只带认识的字段：设置文件能手改、能从旧版 / 分享的预置带过来，里面可能有类凭据字段。
+// 以前直接展开 SETTINGS，GET 和保存回执会把它们原样送回界面（FIND-052）。
+const VIEW_KEYS = ["model", "permissionMode", "guard", "addDirs", "outputStyle", "effort", "allowedTools", "disallowedTools",
+  "autoCompactWindow", "provider", "memGuard", "autoClean", "maxParallel", "staticCompat", "idleCompaction", "workIsland",
+  "localMode", "titleModel", "hiddenProviders", "remoteNotices", "ghProxy", "permNotice", "permMigrated"];
+export function publicSettings() {
+  return structuredClone(Object.fromEntries(VIEW_KEYS.filter((k) => Object.hasOwn(SETTINGS, k)).map((k) => [k, SETTINGS[k]])));
+}
+
 /** 字符串数组：只留字符串，条数、每条长度、总长（字）都有上限 */
 export function capList(a, n, len, total = Infinity) {
   const out = [];
@@ -72,8 +81,9 @@ function loadSettings() {
   const st = readStateStrict(PATHS.settings, { shape: (j) => (isObj(j) ? j : undefined), max: 4 << 20 });
   const had = !st.missing && !st.bad;
   if (had) {
-    Object.assign(SETTINGS, st.data);
-    try { DISK_H = hashOf(readSmallFile(PATHS.settings, 4 << 20)); } catch { /* 无可用原文摘要时不进行磁盘比对 */ }
+    // 保留旧版未知字段供下一次落盘，但不允许手改配置改变对象原型。
+    for (const [k, v] of Object.entries(st.data)) if (k !== "__proto__") SETTINGS[k] = v;
+    try { DISK_H = hashOf(readSmallFile(PATHS.settings, 4 << 20)); } catch { /* 无原文摘要时跳过磁盘比对 */ }
   }
   // 旧版没限过：已经存进去的超长列表在这里截住，别让它每一轮把 claude 的命令行撑爆（审查 v0513b 低-3）
   // 条数、每条长度之外还要管总长：64×4096 加上工具名单能超过 ARG_MAX（128 KB），每轮 spawn 都 E2BIG（10-31 复核）
@@ -109,11 +119,11 @@ function loadSettings() {
 }
 
 /** 写盘成功返回 true；失败记日志并返回 false（调用方要如实告诉用户，别报「已保存」——#122-3） */
-export function saveSettings() {
+function writeSettings(snapshot) {
   try {
     fs.mkdirSync(path.dirname(PATHS.settings), { recursive: true });
     // 先写临时文件再换名：写到一半被杀，下次读到半个 JSON 会回落默认，下一次保存就把密钥覆盖没了（审查 中1）
-    const out = JSON.stringify(SETTINGS, null, 2);
+    const out = JSON.stringify(snapshot, null, 2);
     if (!writeAtomic(PATHS.settings, out)) return false;    // fsync 后再换名，失败已记日志
     DISK_H = hashOf(out);
     return true;
@@ -122,6 +132,39 @@ export function saveSettings() {
     return false;
   }
 }
+export function saveSettings() { return writeSettings(SETTINGS); }
+
+function writeProxyFlag(file, enabled) {
+  if (enabled) {
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    if (!writeAtomic(file, "1\n", { mode: 0o600 })) throw new Error("write .gh-proxy failed");
+  } else fs.rmSync(file, { force: true });
+}
+
+/** 所有业务写者提交经过各自校验的补丁。同步保存候选快照，再一次性发布给现有读者。
+ * keepOnFailure 只用于明确承诺本次运行内生效的命令，或已有另一份权威记录提交的场景。
+ * 由原生端先提交代理开关时传 syncProxy:false，避免跨进程重复改写该文件。 */
+export function updateSettings(patch, { keepOnFailure = false, syncProxy = true } = {}) {
+  if (!isObj(patch) || Object.keys(patch).some((k) => !VIEW_KEYS.includes(k) || k === "guard" || k === "permMigrated")) return false;
+  const changes = structuredClone(patch);
+  const flag = syncProxy && CFG.runtime && Object.hasOwn(changes, "ghProxy") ? path.join(CFG.runtime, ".gh-proxy") : "";
+  let oldFlag = false;
+  if (flag) {
+    try {
+      try { oldFlag = fs.statSync(flag).isFile(); }
+      catch (e) { if (e.code !== "ENOENT") throw e; }
+      writeProxyFlag(flag, changes.ghProxy);
+    } catch (e) { log("写入 .gh-proxy 失败: " + e.message); return false; }
+  }
+  const saved = writeSettings({ ...SETTINGS, ...changes });
+  if (saved || keepOnFailure) Object.assign(SETTINGS, changes);
+  else if (flag) {
+    try { writeProxyFlag(flag, oldFlag); }
+    catch (e) { log("写入 .gh-proxy 失败: " + e.message); }
+  }
+  return saved;
+}
+
 loadSettings();
 
 /** 网关跑着时设置以内存为准、只有网关写盘：盘上那份和最后读写的对不上，就是别人改的 —— 写回去，返回 true（调用方记留痕） */

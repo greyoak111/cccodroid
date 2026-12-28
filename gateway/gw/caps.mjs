@@ -1,6 +1,6 @@
 import fs from "node:fs";
 import { CFG, PATHS, PREFIX } from "./config.mjs";
-import { SETTINGS } from "./settings-store.mjs";
+import { SETTINGS, publicSettings } from "./settings-store.mjs";
 import { API_KEY, PROVIDER, providerBrief } from "./providers.mjs";
 import { bridgeAlive, runClaude, safeMode } from "./claude.mjs";
 import { AUTH_CACHE } from "./login.mjs";
@@ -86,7 +86,7 @@ export function capabilities(scope = defaultScope()) {
     outputStyle: init.output_style || "default",
     version: init.claude_code_version || "",
     rules: permRules(),
-    settings: SETTINGS,
+    settings: publicSettings(),
   };
 }
 

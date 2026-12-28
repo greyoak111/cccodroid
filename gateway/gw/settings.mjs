@@ -12,15 +12,10 @@ import { clearFollowingTaskModels } from "./sched.mjs";
 import { idleDisarmAll, publishState, pump, setPermMode, strList } from "./queue.mjs";
 
 export { SETTINGS, saveSettings } from "./settings-store.mjs";
-import { SETTINGS, clampAutoCompact, saveSettings, outputStyles } from "./settings-store.mjs";
+import { SETTINGS, clampAutoCompact, outputStyles, publicSettings, updateSettings } from "./settings-store.mjs";
 import { ghProxyEnabled } from "./pget.mjs";
 
-// 设置回执只带认识的字段：设置文件能手改、能从旧版 / 分享的预置带过来，里面可能有类凭据字段。
-// 以前直接展开 SETTINGS，GET 和保存回执会把它们原样送回界面（FIND-052）。
-const VIEW_KEYS = ["model", "permissionMode", "guard", "addDirs", "outputStyle", "effort", "allowedTools", "disallowedTools",
-  "autoCompactWindow", "provider", "memGuard", "autoClean", "maxParallel", "staticCompat", "idleCompaction", "workIsland",
-  "localMode", "titleModel", "hiddenProviders", "remoteNotices", "ghProxy", "permNotice", "permMigrated"];
-const settingsView = () => ({ ...Object.fromEntries(VIEW_KEYS.filter((k) => k in SETTINGS).map((k) => [k, SETTINGS[k]])), ghProxy: ghProxyEnabled() });
+const settingsView = () => ({ ...publicSettings(), ghProxy: ghProxyEnabled() });
 
 // ── 路由：/api/settings ──
 export async function routeSettings(req, res, u, p) {
@@ -93,40 +88,21 @@ export async function routeSettings(req, res, u, p) {
       }
       // 输出风格只收列出来的那些（内置两种 + 用户目录里的）：直发请求也选不了工作区里别人放的文件
       if (b.outputStyle && !outputStyles().some((o) => o.id === b.outputStyle)) return sendJson(res, 400, { error: "unknown outputStyle" });
-      // 先完成可能失败的 .gh-proxy 磁盘写入，避免已改动内存 SETTINGS / permissionMode 后中途 500 留下半套状态（FIND-051）
-      let ghProxyTouched = false;
-      const prevGhProxy = ghProxyEnabled();
-      const ghProxyFile = CFG.runtime ? path.join(CFG.runtime, ".gh-proxy") : "";
-      if ("ghProxy" in b && CFG.runtime) {
-        const want = !!b.ghProxy;
-        try {
-          fs.mkdirSync(CFG.runtime, { recursive: true });
-          if (want) {
-            if (!writeAtomic(ghProxyFile, "1\n")) throw new Error("write .gh-proxy failed");
-          } else {
-            fs.rmSync(ghProxyFile, { force: true });
-          }
-          ghProxyTouched = true;
-        } catch (e) {
-          log("写入 .gh-proxy 失败: " + e.message);
-          return sendJson(res, 500, { ok: false, error: tz("设置没能写入磁盘；本次运行内可能仍按新值生效，重启后恢复旧值（详情见网关日志）") });
-        }
-      }
-      const prevSettings = structuredClone(SETTINGS);
-      for (const k of ["model", "outputStyle", "effort", "titleModel"]) if (k in b) SETTINGS[k] = b[k] || null;
+      const patch = {}, prevPerm = SETTINGS.permissionMode;
+      for (const k of ["model", "outputStyle", "effort", "titleModel"]) if (k in b) patch[k] = b[k] || null;
       const nextPerm = "permissionMode" in b ? String(b.permissionMode || "default") : null;
-      const permChanged = nextPerm !== null && nextPerm !== SETTINGS.permissionMode && PERM_MODES.includes(nextPerm);
-      if (permChanged) SETTINGS.permissionMode = nextPerm;
-      if (b.permNotice === false) SETTINGS.permNotice = false;
+      const permChanged = nextPerm !== null && nextPerm !== prevPerm && PERM_MODES.includes(nextPerm);
+      if (permChanged) patch.permissionMode = nextPerm;
+      if (b.permNotice === false) patch.permNotice = false;
       // 条数、长度都有上限：每一轮都要拼进 claude 的命令行，塞几万条会 E2BIG，claude 再也起不来、重启也好不了（审查 v0513b 低-3）
-      if (Array.isArray(b.addDirs)) SETTINGS.addDirs = strList(b.addDirs, 64, 4096, 16384);
+      if (Array.isArray(b.addDirs)) patch.addDirs = strList(b.addDirs, 64, 4096, 16384);
       // 正在用的那家不许藏（界面已经锁了，这里再挡一道直发的请求）
-      if (Array.isArray(b.hiddenProviders)) SETTINGS.hiddenProviders = strList(b.hiddenProviders, 64, 64).filter((id) => id !== PROVIDER.id);
-      if (Array.isArray(b.allowedTools)) SETTINGS.allowedTools = strList(b.allowedTools, 200, 512, 8192);
-      if (Array.isArray(b.disallowedTools)) SETTINGS.disallowedTools = strList(b.disallowedTools, 200, 512, 8192);
+      if (Array.isArray(b.hiddenProviders)) patch.hiddenProviders = strList(b.hiddenProviders, 64, 64).filter((id) => id !== PROVIDER.id);
+      if (Array.isArray(b.allowedTools)) patch.allowedTools = strList(b.allowedTools, 200, 512, 8192);
+      if (Array.isArray(b.disallowedTools)) patch.disallowedTools = strList(b.disallowedTools, 200, 512, 8192);
       if (b.memGuard && typeof b.memGuard === "object") {
         const g = SETTINGS.memGuard || {};
-        SETTINGS.memGuard = {
+        patch.memGuard = {
           enabled: "enabled" in b.memGuard ? !!b.memGuard.enabled : !!g.enabled,
           whitelist: Array.isArray(b.memGuard.whitelist)
             ? [...new Set(b.memGuard.whitelist.map((x) => String(x).trim()).filter((x) => /^[A-Za-z][\w]*(\.[\w]+)+$/.test(x)))]
@@ -134,16 +110,16 @@ export async function routeSettings(req, res, u, p) {
         };
       }
 
-      if ("staticCompat" in b) SETTINGS.staticCompat = !!b.staticCompat;
+      if ("staticCompat" in b) patch.staticCompat = !!b.staticCompat;
       // 敏感操作再确认没有关闭口子：设置接口不提供全局关掉这一层的能力，要放行走确认卡片逐次允许
-      if ("idleCompaction" in b) SETTINGS.idleCompaction = !!b.idleCompaction;
-      if ("workIsland" in b) SETTINGS.workIsland = !!b.workIsland;
-      if ("remoteNotices" in b) SETTINGS.remoteNotices = !!b.remoteNotices;
-      if ("ghProxy" in b) SETTINGS.ghProxy = !!b.ghProxy;
+      if ("idleCompaction" in b) patch.idleCompaction = !!b.idleCompaction;
+      if ("workIsland" in b) patch.workIsland = !!b.workIsland;
+      if ("remoteNotices" in b) patch.remoteNotices = !!b.remoteNotices;
+      if ("ghProxy" in b) patch.ghProxy = !!b.ghProxy;
       // 存储的自动清理（D10）：开关 + 频次（每天 / 每周 / 每月）
       if (b.autoClean && typeof b.autoClean === "object") {
         const a = SETTINGS.autoClean || {};
-        SETTINGS.autoClean = {
+        patch.autoClean = {
           enabled: "enabled" in b.autoClean ? !!b.autoClean.enabled : a.enabled !== false,
           every: ["day", "week", "month"].includes(b.autoClean.every) ? b.autoClean.every : (["day", "week", "month"].includes(a.every) ? a.every : "week"),
         };
@@ -152,35 +128,27 @@ export async function routeSettings(req, res, u, p) {
       let pumpMore = false;
       if ("maxParallel" in b) {
         const n = Math.round(Number(b.maxParallel));
-        SETTINGS.maxParallel = Number.isFinite(n) ? Math.max(1, Math.min(MAX_PARALLEL_CAP, n)) : 3;
+        patch.maxParallel = Number.isFinite(n) ? Math.max(1, Math.min(MAX_PARALLEL_CAP, n)) : 3;
         pumpMore = true;
       }
 
       // 自动压缩窗口：数字就设，空/0 就清除（交回给 claude 自己决定）
       if ("autoCompactWindow" in b) {
         const n = Number(b.autoCompactWindow);
-        SETTINGS.autoCompactWindow = Number.isFinite(n) && n > 0 ? clampAutoCompact(n) : null;   // 存 claude 实际会用的值（195-O.2）
+        patch.autoCompactWindow = Number.isFinite(n) && n > 0 ? clampAutoCompact(n) : null;   // 存 claude 实际会用的值（195-O.2）
       }
 
       const wantProvider = "provider" in b ? (b.provider ? String(b.provider) : null) : undefined;
       const switchingProvider = wantProvider !== undefined && wantProvider !== PROVIDER.id;
       if (switchingProvider) {
-        SETTINGS.provider = wantProvider;
-        SETTINGS.model = null;          // 别把上一家的模型名带过去
+        patch.provider = wantProvider;
+        patch.model = null;          // 别把上一家的模型名带过去
         // 自动起名的型号同理：界面上还补进新清单显示选中，autotitle 却因为型号不在这一家的清单里静默不用
         // （0.6.9 审计 195-E.6）。清掉后回落到本轮模型，用户要就重新选
-        SETTINGS.titleModel = null;
+        patch.titleModel = null;
       }
 
-      if (!saveSettings()) {
-        for (const k of Object.keys(SETTINGS)) delete SETTINGS[k];
-        Object.assign(SETTINGS, prevSettings);
-        if (ghProxyTouched && ghProxyFile) {
-          try {
-            if (prevGhProxy) writeAtomic(ghProxyFile, "1\n");
-            else fs.rmSync(ghProxyFile, { force: true });
-          } catch {}
-        }
+      if (!updateSettings(patch)) {
         return sendJson(res, 500, { error: tz("设置没能写入磁盘；本次运行内可能仍按新值生效，重启后恢复旧值（详情见网关日志）") });
       }
 
@@ -200,7 +168,8 @@ export async function routeSettings(req, res, u, p) {
       }
       if ("staticCompat" in b) { try { customRefresh(); } catch {} }
       if ("idleCompaction" in b && !SETTINGS.idleCompaction) idleDisarmAll();
-      if (permChanged) { SETTINGS.permissionMode = prevSettings.permissionMode; setPermMode(nextPerm, { persist: false }); }
+      // 热切可能等待网络。期间的新权限设置优先，禁止把旧值临时写回再广播。
+      if (permChanged && SETTINGS.permissionMode === nextPerm) setPermMode(nextPerm, { persist: false, previous: prevPerm });
       if (pumpMore) setImmediate(() => { publishState(); pump(); });
       if ("workIsland" in b) {
         import("./work-island.mjs")

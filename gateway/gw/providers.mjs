@@ -3,7 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { CFG, PATHS, PREFIX, log, tz } from "./config.mjs";
-import { SETTINGS, saveSettings } from "./settings-store.mjs";
+import { SETTINGS, updateSettings } from "./settings-store.mjs";
 import { MODEL_ID_RE, extraModelsOf } from "./model-codec.mjs";
 import { dropModelCache } from "./model-cache.mjs";
 import { BUILTIN_PROVIDER, PROVIDER_CATALOG } from "./provider-catalog.mjs";
@@ -715,18 +715,15 @@ export async function routeProviders(req, res, u, p) {
     // 预置厂商删不掉，只清空用户字段（密钥等）；自定义的整条删掉
     delete PROVIDERS_RAW.providers[id];
     const resetSettings = !PRESETS[id] && SETTINGS.provider === id;
-    const settingsOld = resetSettings ? { provider: SETTINGS.provider, model: SETTINGS.model } : null;
-    if (resetSettings) { SETTINGS.provider = null; SETTINGS.model = null; }
     try {
       saveProvidersRaw();
     } catch (e) {
       // 写盘失败：把它放回内存里的原始表，和磁盘（没变）保持一致；这样再删一次还是这家，不会 404，
       // 也不会被之后保存别的接口时顺手写死（#122-5）
       if (previous === undefined) delete PROVIDERS_RAW.providers[id]; else PROVIDERS_RAW.providers[id] = previous;
-      if (settingsOld) { SETTINGS.provider = settingsOld.provider; SETTINGS.model = settingsOld.model; }
       throw e;
     }
-    if (resetSettings) saveSettings();   // 接口已经删掉了；设置即使没写进去，加载时也会按「那家不在了」回落
+    if (resetSettings) updateSettings({ provider: null, model: null }, { keepOnFailure: true });   // 接口已经删掉了；设置即使没写进去，加载时也会按「那家不在了」回落
     applyProvider();
     dropModelCache();
     // claude 每次要钥匙都读 .cache 里的密钥文件；接口都删了，缓存不能继续留着（FIND-052）

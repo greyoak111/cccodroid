@@ -8,7 +8,7 @@ import { ledger } from "./claude.mjs";
 import { onSealUnknown } from "./claudeseal.mjs";
 import { NEXT, fetchText, readJsonObj, sendJson } from "./http.mjs";
 import { ghProxyEnabled } from "./pget.mjs";
-import { SETTINGS, saveSettings } from "./settings-store.mjs";
+import { updateSettings } from "./settings-store.mjs";
 import { writeAtomic } from "./statefile.mjs";
 import { termEnv } from "./terminal.mjs";
 import { ccMem, privCall } from "./usage.mjs";
@@ -230,20 +230,8 @@ async function devApp(op, b) {
       }
       devUpd.auto = b.auto;
     }
-    if (typeof b.ghProxy === "boolean") {
-      if (CFG.runtime) {
-        try {
-          fs.mkdirSync(CFG.runtime, { recursive: true });
-          const gf = path.join(CFG.runtime, ".gh-proxy");
-          if (b.ghProxy) {
-            if (!writeAtomic(gf, "1\n", { mode: 0o600 })) throw new Error("write .gh-proxy failed");
-          } else {
-            fs.rmSync(gf, { force: true });
-          }
-        } catch (e) { return { ok: false, message: e.message }; }
-      }
-      SETTINGS.ghProxy = b.ghProxy;
-      saveSettings();
+    if (typeof b.ghProxy === "boolean" && !updateSettings({ ghProxy: b.ghProxy })) {
+      return { ok: false, message: "write .gh-proxy failed" };
     }
     // 换渠道 = 明说要那个渠道的版本：查完对不上就直接换（自动更新关着也换）
     if ((b.channel === "stable" || b.channel === "latest") && b.channel !== devUpd.channel) {
@@ -387,8 +375,7 @@ export async function routeDevside(req, res, u, p) {
     // 激活 / 打开自动激活要等用户在原生对话框里点（最多 60 秒），和 keepalive 一样放长；装 APK 还要先把包拷进暂存再等确认
     const out = await privCall({ ...b, op }, op === "shz_activate" || op === "shz_autostart" || op === "shz_adb_keepalive" ? 65000 : op === "apk_install" ? 120000 : undefined);
     if (op === "upd_set" && typeof b.ghProxy === "boolean" && (!out || out.ok !== false)) {
-      SETTINGS.ghProxy = b.ghProxy;
-      saveSettings();
+      updateSettings({ ghProxy: b.ghProxy }, { syncProxy: false, keepOnFailure: true });
     }
     return sendJson(res, 200, out);
   }

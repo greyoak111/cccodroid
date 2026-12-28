@@ -24,3 +24,9 @@ test("逐处空 catch 指纹不受行号影响，不得拿旧额度换新位置�
   assert.equal(compare(scan(code.replace("cleanup","save")).catches,budget).length,1);
   assert.equal(scan('try {} catch { /* 可选缓存 */ } p.catch(()=>{})').catches.length,1);
 });
+test("状态写者以实际导入名核验，改别名也不能绕过", () => {
+  const source = 'import { RUNS as active } from "./runs.mjs";';
+  assert.equal(scan(source+'active.get("id")').errors.length,0);
+  assert.equal(scan(source+'active.delete("id")').errors.length,1);
+  assert.equal(scan('import { SETTINGS } from "./settings-store.mjs"; SETTINGS.model = "a"').errors.length,1);
+});

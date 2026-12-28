@@ -2,7 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { spawn, execFile } from "node:child_process";
 import { CFG, LIVE, HERE, PREFIX, log, tz } from "./config.mjs";
-import { SETTINGS, saveSettings } from "./settings-store.mjs";
+import { SETTINGS, updateSettings } from "./settings-store.mjs";
 import { LLAMA_KEY_FILE, LLAMA_PORT } from "./providers.mjs";
 import { expireModelCache } from "./models.mjs";
 import { ensureShell, killTree } from "./claude.mjs";
@@ -541,9 +541,7 @@ export async function routeLocal(req, res, u, p) {
   if (req.method === "POST" && p === "/api/local") {
     const b = JSON.parse((await readBody(req)) || "{}");
     if (b.mode === "chat" || b.mode === "custom") {
-      const prev = SETTINGS.localMode;
-      SETTINGS.localMode = b.mode;
-      if (!saveSettings()) { SETTINGS.localMode = prev; return sendJson(res, 500, { error: tz("设置写盘失败，模式没有切换") }); }
+      if (!updateSettings({ localMode: b.mode })) return sendJson(res, 500, { error: tz("设置写盘失败，模式没有切换") });
     }
     if (b.stop) llamaStop("用户停止");
     return sendJson(res, 200, llamaInfo());

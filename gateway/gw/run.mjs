@@ -1,3 +1,4 @@
+import { bindRunSession, reserveLane, requeueUndelivered, clearQueue } from "./queue-lanes.mjs";
 import { bindRuntimePorts } from "./runtime-ports.mjs";
 import { cwdOf, cwdPath, sessionRunError, privSessionKey, privToken, rememberPrivilege, pickProvider, execIntent, lostProvider } from "./execution-plan.mjs";
 export { sessionRunError, privSessionKey, pickProvider, execIntent, lostProvider };
@@ -14,11 +15,11 @@ import { modelScope } from "./model-cache.mjs";
 import { bridgeSwitching, claudeAtLeast, claudeCmd, claudeEnv, currentModelInfo, safeModePerm, settingsArgs } from "./claude.mjs";
 import { tasksCheck } from "./goal.mjs";
 import { setLastInit } from "./caps.mjs";
-import { RUNS, SESSIONS, rememberSession, runFlag, runList } from "./runs.mjs";
+import { RUNS, notePublicSession, reserveRun, rememberSession, runFlag, runList } from "./runs.mjs";
 import { SWALLOW_HOOKS } from "./streamfix.mjs";
 import { NEXT, readJsonObj, sendJson } from "./http.mjs";
 import { clearIncomplete, markIncomplete } from "./incomplete.mjs";
-import { END_HOOKS, INTERRUPTED, QUEUE, RUN_LANE, RUN_SESSIONS, abortRun, clearInterrupted, endRun, holdLane, idleArm, idleDisarm, laneOfItem, permView, publishState, runEmit, runTag, saveRunMark, setInterrupted, setPermMode, sidForItem } from "./queue.mjs";
+import { END_HOOKS, INTERRUPTED, abortRun, clearInterrupted, endRun, holdLane, idleArm, idleDisarm, laneOfItem, permView, publishState, runEmit, runTag, saveRunMark, setInterrupted, setPermMode, sidForItem } from "./queue.mjs";
 import { LOCAL_CMD_RE, handleLocalCommand } from "./modelcmd.mjs";
 import { ensureLlama, localCustomActive, localRunAttach } from "./local.mjs";
 import { deviceMcpConfig, privCall, usageAdd, usageIsPrompt, usageMeter } from "./usage.mjs";
@@ -168,19 +169,6 @@ SWALLOW_HOOKS.push((sid, msg, kind) => {
     runEmit(run, { type: "note", key: "sfx-swallow", text: tz("上游在回答结尾报了错（{msg}），已按说完处理；如果回答不完整，发一句「继续」", { msg }) });
 });
 
-function bindRunSession(run) {
-  if (!run.sessionId) return;
-  RUN_SESSIONS.set(run.id, run.sessionId);
-  // follow 链沿用第一条的 n:<root>。首条没建会话、后续轮次才拿到 sid 时，也必须回填根，
-  // 否则根失效后 n:<root> 与 s:<sid> 会漏看彼此的占用，停止和撤销中间项也会失去会话归属。
-  if (run.lane?.startsWith("n:")) {
-    const root = run.lane.slice(2);
-    // 既有根也刷新到新近一端；否则满 500 时循环淘汰可能立刻删掉当前车道根。
-    RUN_SESSIONS.delete(root);
-    RUN_SESSIONS.set(root, run.sessionId);
-  }
-}
-
 export async function startRun(item) {
   // 在占槽和首个异步操作之前一次性决定接口、认证与模型，后续只读本轮快照。
   const selected = pickProvider(item), { sid0, pdef0 } = selected;
@@ -213,13 +201,8 @@ export async function startRun(item) {
   run.releaseRoute = route.release;
   run.sameRoute = route.matches;
   run.lane = laneOfItem(item);
-  RUNS.set(run.id, run);                 // 同步占槽，中间不许有 await
-  RUN_LANE.set(run.id, run.lane);
-  if (RUN_LANE.size > 1000) for (const k of [...RUN_LANE.keys()].slice(0, 500)) if (!RUNS.has(k)) RUN_LANE.delete(k);
-  runFlag(true);
-  // 在被中断的那个会话里又跑起来了（点了「继续」或者直接接着聊）：等这一轮真答出来再撤中断提示。
-  // 以前一开跑就撤，「继续」起不来、空完成时卡片已经没了，用户不知道没跑（0.6.9 审计 195-R.1）。跑着时界面本来就不显示这张卡
-  run.intrPending = !!run.sessionId && INTERRUPTED.some((e) => e.sessionId === run.sessionId);
+  reserveRun(run);
+  reserveLane(run);
   if (run.sessionId) { bindRunSession(run); idleDisarm(run.sessionId); }
   if (run.sessionId) markIncomplete(run.sessionId, run.id);   // 这一轮开跑：先记上，拿到结果再清（FIND-040）
   const emit = (ev) => runEmit(run, ev);
@@ -847,16 +830,11 @@ export async function startRun(item) {
     // 新会话的 run_start 发出时还没有会话号：回填进日志，别的视图切过来、整轮重放时才认得出这是它的
     for (const e of run.log || []) if (e.type === "run_start" && !e.sessionId) e.sessionId = run.sessionId;
     bindRunSession(run);
-    while (RUN_SESSIONS.size > 500) RUN_SESSIONS.delete(RUN_SESSIONS.keys().next().value);
     rememberSession(run.sessionId);
     if (item.pin) setSessModel(run.sessionId, item.pin, item.projectId, item.sessionProject || "");   // 新会话首条带来的选择：有了会话号就记上
     if (item.mergeFrom && !item.sessionId) { recordExtra(run.sessionId, item.mergeFrom); item.mergeFrom = null; }   // 汇合：当场记来源（事后推断不出来）
     saveRunMark();                       // 标记里补上会话号：被杀之后「继续」要靠它 --resume
-    if (!SESSIONS.has(init.session_id)) {
-      SESSIONS.set(init.session_id, { id: init.session_id, title: message.slice(0, 60), createdAt: Date.now() });
-      // 网关长跑不重启时别一直涨（0.6.9 审计 200-6-05 剩下的一半，v4pro 复核）。只拿来判断「本次起过的会话」，淘汰掉的退回查文件在不在
-      if (SESSIONS.size > 5000) SESSIONS.delete(SESSIONS.keys().next().value);
-    }
+    notePublicSession(init.session_id, message);
     emit({
       type: "init",
       sessionId: init.session_id,
@@ -1161,23 +1139,7 @@ export async function startRun(item) {
 
   // 收尾时把没送达的插话/斜杠命令退回队列。抽成函数，强制收尾路径（queue.abortRun）也要用，
   // 否则 5 秒兜底直接 endRun 会把已经写进 stdin 的消息静默丢掉（审查 11-05）
-  const requeuePending = () => {
-    // 调用方明确要求清空时，未送达输入也一并丢弃，不能在收尾时悄悄加回来。
-    if (run.dropQueue) { run.pendingInject = []; run.slashFlight = []; return; }
-    if (run.pendingInject.length) {
-      log(`插话 ${run.pendingInject.length} 条没来得及送达，退回队首`);
-      // 用户点停止才挂起退回的插话；定时任务的时长 / 费用上限只停当前轮，用户的下一条照常可跑。
-      // 若此前已经 holdLane，则 laneHeld 仍优先，后到的系统限额不能把用户主动停止解除掉。
-      QUEUE.unshift(...run.pendingInject.map((it) => ({ ...it, injected: false, held: !!(((run.aborted && !run.retired) && !run.keepQueue) || run.laneHeld) })));
-      run.pendingInject = [];
-    }
-    // 没办完的斜杠命令也退回（复核 v067b-2）。可能已经办了一半（比如压缩完了没等到 result）：一律挂起，等用户点 ⚡ 再发
-    if (run.slashFlight.length) {
-      log(`斜杠命令 ${run.slashFlight.length} 条没等到结果，挂起退回队首`);
-      QUEUE.unshift(...run.slashFlight.map((it) => ({ ...it, injected: false, held: true })));
-      run.slashFlight = [];
-    }
-  };
+  const requeuePending = () => requeueUndelivered(run);
   run.requeuePending = requeuePending;
 
   const finish = async (code, signal) => {
@@ -1329,7 +1291,7 @@ export async function routeRun(req, res, u, p) {
   if (req.method === "POST" && p === "/api/abort") {
     const b = await readJsonObj(req, res);
     if (!b) return;
-    if (b.clearQueue) QUEUE.length = 0;
+    if (b.clearQueue) clearQueue();
     // 带 id 只停那一轮；不带 id（旧前端）停掉全部
     const stop = (run) => { if (run && b.clearQueue) run.dropQueue = true; return abortRun(run, { userStopped: true }); };
     const killed = b.id ? stop(RUNS.get(String(b.id))) : runList().map(stop).some(Boolean);
