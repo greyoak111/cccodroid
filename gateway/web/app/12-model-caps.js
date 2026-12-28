@@ -784,8 +784,9 @@
   async function loadCaps() {
     const ok = latest("caps");
     try {
-      const r = await api("/api/capabilities");
-      if (!ok()) return;
+      const query = sidQ();
+      const r = await api("/api/capabilities" + query);
+      if (!ok() || query !== sidQ()) return;
       state.caps = r; state.capsErr = "";
       renderCaps();
     } catch (e) {

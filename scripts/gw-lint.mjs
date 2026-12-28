@@ -36,6 +36,8 @@ for (const [name, entries] of Object.entries({staticCycles,mixedCycles,upwards})
 }
 for (const r of effects) errors.push("effect " + r.at + " " + r.key);
 for (const r of compare(catches, baseline.catches)) errors.push("catch " + r.at + " " + r.key);
+if (catches.length !== Object.values(baseline.catches).reduce((a,b) => a + b, 0))
+  errors.push("空 catch 数量与基线不一致，请核销已收口项");
 if (process.argv.includes("--inspect-graph")) console.log(JSON.stringify({graph:[...graph],staticCycles,mixedCycles,upwards,effects,catches}));
 else {
   console.log(JSON.stringify(stat));

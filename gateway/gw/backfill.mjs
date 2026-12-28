@@ -4,6 +4,7 @@
 // 调用：claude -p，走全局默认的接口和模型（用户 10-26 定的，不另挑便宜型号）；不留会话记录、不给工具、不起 MCP，
 //      在空的私有目录里跑。一个会话的章一次问完（太多就分批），题名过 validateTitle，不合格的带着原因再问一次。
 // 记 by:"backfill"——最弱的来源，AI 建档、用户改名都能盖过它；跑的时候有人刚给某章起了名就跳过那章。
+import { canUseClaudeSession, defaultCatalog } from "./session-catalog.mjs";
 import fs from "node:fs";
 import path from "node:path";
 import { spawn } from "node:child_process";
@@ -103,7 +104,7 @@ export async function backfillTargets() {
   const g = await lineageGraph();
   const out = [];
   for (const n of [...g.nodes].sort((a, b) => b.lastTs - a.lastTs)) {
-    if (n.trashed || n.brief || n.misc || n.sched || findSessionCopies(n.id).length > 1) continue;
+    if (!canUseClaudeSession(n.id) || n.trashed || n.brief || n.misc || n.sched || findSessionCopies(n.id).length > 1) continue;
     const last = n.chapters.length;
     const chs = n.chapters.filter((c) => !c.title && !(c.n === last && n.running)).map((c) => c.n);
     if (chs.length) out.push({ id: n.id, title: n.title, chapters: chs, total: last });
@@ -165,17 +166,19 @@ export function parseTitles(text) {
 const WORK = path.join(CFG.home, ".cache", "ccapp-backfill");
 /** 问一次。o.provider / o.model：自动起名用对话那家（autotitle.mjs）；不给就是补档，走全局默认、子进程挂在 JOB 上好停 */
 export async function ask(prompt, o = {}) {
+  if (o.sid && !canUseClaudeSession(o.sid)) return { error: "unsupported_harness" };
   // 起 claude 就会加载用户级配置：有没确认的改动先别起（发行版亦核 UC_SEALED，与 run.mjs 对齐）
   if (ucPending(sealed() ? UC_SEALED : null)) return { error: tz("Claude Code 的用户级配置有改动还没确认。先发一条消息，在弹出的卡片里确认后再试。") };
   const blocked = await claudeBlocked();
   if (blocked) return { error: blocked };
+  if (o.sid && !canUseClaudeSession(o.sid)) return { error: "unsupported_harness" };
   if (!o.provider && JOB.stop) return { error: "stopped" };   // 核验那一下里用户点了停止：别再起（调用方先看 JOB.stop，这条不记错）
   return new Promise((resolve) => {
     fs.mkdirSync(WORK, { recursive: true });
     const P = o.provider || PROVIDER, own = !o.provider;
-    const [cmd, args] = claudeCmd([...settingsArgs(P), "-p", "--no-session-persistence", "--tools", "", "--strict-mcp-config",
+    const [cmd, args] = claudeCmd([...settingsArgs(P, o.route), "-p", "--no-session-persistence", "--tools", "", "--strict-mcp-config",
       "--system-prompt", systemPrompt(), "--output-format", "json", ...(o.model ? ["--model", o.model] : [])]);
-    const child = spawn(cmd, args, { cwd: WORK, env: own ? claudeEnv() : claudeEnv({ model: o.model || "", provider: P }), stdio: ["pipe", "pipe", "pipe"], detached: true });
+    const child = spawn(cmd, args, { cwd: WORK, env: own ? claudeEnv() : claudeEnv({ model: o.model || "", provider: P, route: o.route }), stdio: ["pipe", "pipe", "pipe"], detached: true });
     if (own) JOB.child = child;
     let out = "", err = "", done = false;
     const fin = (r) => { if (done) return; done = true; clearTimeout(timer); if (own) JOB.child = null; resolve(r); };
@@ -204,13 +207,14 @@ const jobState = () => { const { child, stop, ...s } = JOB; return s; };
 const tick = () => publish({ type: "backfill", ...jobState() });
 
 async function runSession(t) {
-  if (findSessionCopies(t.id).length > 1) { JOB.skipped += t.chapters.length; JOB.done += t.chapters.length; return; }
+  if (!canUseClaudeSession(t.id) || findSessionCopies(t.id).length > 1) { JOB.skipped += t.chapters.length; JOB.done += t.chapters.length; return; }
   const found = findSessionFile(t.id), rec = lineageCached(t.id);
   if (!found || !rec) { JOB.skipped += t.chapters.length; JOB.done += t.chapters.length; return; }
   const entry = archiveDb().sessions[t.id] || {};
   const titleOf = (n) => entry.chapters?.[n]?.title || null;
   const items = [];
   for (const n of t.chapters) {
+    if (!canUseClaudeSession(t.id)) { JOB.skipped += t.chapters.length; JOB.done += t.chapters.length; return; }
     const open = n === t.total;
     const src = open ? await promptsFrom(found.file, n >= 2 ? rec.compacts[n - 2].off : 0)
       : digestSummary(await summaryAt(found.file, rec.compacts[n - 1].off));
@@ -228,14 +232,14 @@ async function runSession(t) {
     if (JOB.stop) return;
     let todo = b, fix = null;
     for (let round = 0; round < 2 && todo.length && !JOB.stop; round++) {
-      const r = await ask(userPrompt(t.title, todo, fix));
+      const r = await ask(userPrompt(t.title, todo, fix), { sid: t.id });
       if (JOB.stop) return;   // 用户点了停止：掐断的这一批不算失败，也不记错误
       if (r.error) { JOB.error = r.error; log("补档调用失败：" + r.error); break; }
       JOB.tin += r.tin; JOB.tout += r.tout;
       const got = parseTitles(r.text), next = [];
       fix = {};
       for (const it of todo) {
-        if (archiveDb().sessions[t.id]?.chapters?.[it.n]?.title) { JOB.skipped++; JOB.done++; continue; }   // 跑的时候有人起了名
+        if (!canUseClaudeSession(t.id) || archiveDb().sessions[t.id]?.chapters?.[it.n]?.title) { JOB.skipped++; JOB.done++; continue; }   // 跑的时候有人起了名
         const v = validateTitle(got[it.n], LAST_LANG);
         if (!v.ok) { fix[it.n] = { title: got[it.n] || "", errors: v.errors }; next.push(it); continue; }
         const w = await fileChapter(t.id, { title: v.title, chapter: it.n, by: "backfill" });
@@ -256,6 +260,9 @@ async function runSession(t) {
 
 let starting = false;
 export async function startBackfill(only) {
+  if (defaultCatalog.isForeign(only))
+    return await defaultCatalog.invoke(only, "", "nativeHistory", "backfill") || { ok:false, message:"unsupported_harness" };
+  if (only && !canUseClaudeSession(only)) return { ok: false, message: "unsupported_harness" };
   if (JOB.running || starting) return { ok: false, message: "running" };
   starting = true;
   try { return await start(only); } finally { starting = false; }

@@ -1,5 +1,6 @@
 // Batch 2 前端共性回移植回归测试：流式渲染、步骤组 rAF 合批、DOCX Worker 沙箱、CSP、splitRefs O(N)、权限卡容错与 SSE 探活
 import "../gw/config.mjs";
+import "../gw/queue.mjs";  // 装配 /api/state 和 /api/status 的公共状态读口
 import { test, after } from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";

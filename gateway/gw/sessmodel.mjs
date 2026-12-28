@@ -5,6 +5,7 @@
 // 接口（provider）也按会话：单独选过模型（含 "" = 接口默认）的会话钉在记下的那家，全局切了接口它也照旧用那家；
 // 只选过思考强度的（model 为 null）模型和接口都跟着全局默认。记下的那家被删了，这条就当没有。
 // 存储：home/ccapp-session-models.json  { 会话号: { model, effort, provider, at } }，留最近 3000 条。
+import { canUseClaudeSession, defaultCatalog } from "./session-catalog.mjs";
 import path from "node:path";
 import { CFG, log, tz } from "./config.mjs";
 import { isObj, loadState, readStateStrict, saveState, stateUnread } from "./statefile.mjs";
@@ -16,6 +17,7 @@ import { projectById, projectDefaults, projectOfDir } from "./project-store.mjs"
 import { findSessionCopies, findSessionFile, peekSession, validSessionProject } from "./session-index.mjs";
 import { onShutdown } from "./crashguard.mjs";
 
+const canPin = (sid, project = "") => canUseClaudeSession(sid, "modelDiscovery", project);
 const FILE = path.join(CFG.home, "ccapp-session-models.json");
 // 文件是 [] 或原语时：数组写进去的键会被 JSON.stringify 丢掉（钉选全没）、原语上写属性直接抛 TypeError（195-Z.6 / 197-9.4）
 const sessShape = (j) => {
@@ -51,6 +53,7 @@ export function flushSessModel() { clearTimeout(saveT); saveT = 0; return saveNo
 onShutdown("会话模型", flushSessModel);   // 退出流程 runShutdown() 会调；不再靠 server.mjs 记得（196-状态写.2）
 /** 会话彻底删掉时清掉它钉的模型/接口（196-真机.1） */
 export function forgetSessModel(sid) {
+  if (sid && !canPin(sid)) return false;
   if (stateUnread(FILE)) DB = loadState(FILE, { shape: sessShape, fallback: () => ({}) }).data;
   if (stateUnread(FILE)) return false;
   if (!sid) return true;
@@ -66,7 +69,7 @@ export function forgetSessModel(sid) {
 // 同 SID 的手工副本可以属于不同项目，模型/接口选择不能再互相串。普通单副本仍兼容旧的 SID 键。
 const modelKey = (sid, project) => project ? sid + "\0" + project : sid;
 function sessRecord(sid, project = "") {
-  if (!sid) return null;
+  if (!sid || !canPin(sid, project)) return null;
   if (project && DB[modelKey(sid, project)]) return DB[modelKey(sid, project)];
   if (findSessionCopies(String(sid)).length > 1) return null;
   return DB[sid] || null;
@@ -86,12 +89,13 @@ export function sessLostProvider(sid, project = "") {
 }
 /** 这个会话用哪家：钉了模型就是记下的那家，否则全局生效的那家 */
 export function sessProvider(sid, project = "") {
+  if (sid && !canPin(sid, project)) return null;
   const r = sessModel(sid, project);
   return (r && r.model != null && providerById(r.provider)) || PROVIDER;
 }
 /** 记下（只改给了的字段）。model 为 "" 表示「接口默认」，也是一种选择 */
 export function clearSessModel(sid, project = "") {
-  if (!sid) return;
+  if (!sid || !canPin(sid, project)) return;
   const copies = findSessionCopies(String(sid)).length;
   // 旧客户端不知道 project。只有磁盘上确实至多一份时，它说的 reset 才能同时清旧 SID 键和复合键；
   // 多副本仍由路由 409，函数自身也不提供“清全部”的旁路。
@@ -108,7 +112,7 @@ export function clearSessModel(sid, project = "") {
   if (copies <= 1 && DB[sid]) { delete DB[sid]; save(); }
 }
 export function setSessModel(sid, patch, projectId, sessionProject = "") {
-  if (!sid || (!sessionProject && findSessionCopies(String(sid)).length > 1)) return;
+  if (!sid || !canPin(sid, sessionProject) || (!sessionProject && findSessionCopies(String(sid)).length > 1)) return;
   const old = sessModel(sid, sessionProject) || {};
   // 没指明接口：沿用这个会话现在真跑的那家（钉过的那家 → 项目默认 → 全局生效的），别把项目会话钉回全局（#78）。
   // projectId：新会话首条记 pin 时会话文件可能还没落盘，按文件反推不出项目，由调用方给（复核 M2）
@@ -134,6 +138,7 @@ function projectFor(sid, projectId, sessionProject = "") {
  *  over：新会话还没会话号，前端暂存的选择 { provider, model, effort }。
  *  effortRun：真跑时的思考强度 —— 跟来的档位那家模型不支持时，换成它支持的（标签上显示这个） */
 export function effectiveModel(sid, projectId, over, sessionProject = "") {
+  if (sid && !canPin(sid, sessionProject)) return { provider: null, rec: null, own: false, error: "unsupported_harness" };
   let r = sessModel(sid, sessionProject), pending = false;
   if (over && (over.provider || over.model != null || over.effort != null)) {
     pending = true;
@@ -178,6 +183,10 @@ export async function routeSessModel(req, res, u, p) {
     const q = (k) => (u.searchParams.has(k) ? u.searchParams.get(k) : null);
     const id = q("id") || "", sessionProject = q("sessionProject") || "";
     if (sessionProject && !validSessionProject(sessionProject)) return sendJson(res, 400, { error: "sessionProject" });
+    if (id && !canPin(id, sessionProject)) {
+      const data = await defaultCatalog.invoke(id, sessionProject, "modelDiscovery", "readModel");
+      return data ? sendJson(res, 200, data) : sendJson(res, 409, { error: "unsupported_harness" });
+    }
     if (id && !sessionProject && findSessionCopies(id).length > 1) return sendJson(res, 409, { error: "ambiguous_session", message: tz("这个会话号有多份记录，请从对话列表重新打开要操作的那一份。") });
     return sendJson(res, 200, effectiveModel(id, q("project"), { provider: q("provider"), model: q("model"), effort: q("effort") }, sessionProject));
   }
@@ -190,6 +199,12 @@ export async function routeSessModel(req, res, u, p) {
     if (!b.id) return sendJson(res, 400, { error: "id" });
     const sid = String(b.id), sessionProject = typeof b.sessionProject === "string" ? b.sessionProject : "";
     if (sessionProject && !validSessionProject(sessionProject)) return sendJson(res, 400, { error: "sessionProject" });
+    if (!canPin(sid, sessionProject)) {
+      // 不转交 Claude 提供商或凭据。非 Claude 的接口绑定由相应驱动持有。
+      const result = !b.provider && await defaultCatalog.invoke(sid, sessionProject, "modelDiscovery", "setModel",
+        b.reset ? { reset:true } : patch);
+      return result ? sendJson(res, result.ok ? 200 : 409, result) : sendJson(res, 409, { error: "unsupported_harness" });
+    }
     if (!sessionProject && findSessionCopies(sid).length > 1) return sendJson(res, 409, { error: "ambiguous_session", message: tz("这个会话号有多份记录，请从对话列表重新打开要操作的那一份。") });
     if (typeof b.provider === "string" && b.provider) {
       if (!providerById(b.provider)) return sendJson(res, 400, { error: "provider" });
@@ -212,6 +227,7 @@ export async function routeModels(req, res, u, p) {
     // ?browse=接口：面板里点开别的接口看它的模型（只换清单，current 仍是这个会话的）
     const sid = u.searchParams.get("sid") || "", q = (k) => (u.searchParams.has(k) ? u.searchParams.get(k) : null);
     const now = effectiveModel(sid, q("project"), { provider: q("provider"), model: q("model"), effort: q("effort") }, q("sessionProject") || "");
+    if (now.error) return sendJson(res, 409, { error: now.error });
     const pp = providerById(now.provider) || PROVIDER;
     const bp = (u.searchParams.get("browse") && providerById(u.searchParams.get("browse"))) || pp;
     const ms = withWindows(await fetchModels(u.searchParams.get("refresh") === "1", bp, { guess: true }), bp);

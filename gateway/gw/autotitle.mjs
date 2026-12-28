@@ -4,6 +4,7 @@
 // 型号：设置里的「自动起名」（titleModel）：空 = 跟这个对话同一家同一型号；"off" = 不自动起，回到第二轮由对话里的模型建档；
 //      指定的型号是全局那家清单里的，只对用全局那家的会话生效（不在这家现在的清单里也不用），钉在别家的会话仍用它自己的型号。
 // 记 by:"auto"：AI 建档、用户改名都能盖过它；问回来时已经有人起了名就不写。失败了这次网关运行内不再试，第二轮的建档提醒照旧兜底。
+import { canUseClaudeSession, defaultCatalog } from "./session-catalog.mjs";
 import { LAST_LANG, log } from "./config.mjs";
 import { SETTINGS } from "./settings-store.mjs";
 import { PROVIDER } from "./providers.mjs";
@@ -71,38 +72,44 @@ async function firstReply(file) {
 }
 
 /** 一轮正常答完时调（run.mjs）。P / model：这一轮用的那家和型号。不等结果 */
-export function autoTitle(sid, P, model) {
+export function autoTitle(sid, P, model, parentRoute) {
+  if (defaultCatalog.isForeign(sid)) {
+    if (SETTINGS.titleModel !== "off") return defaultCatalog.invoke(sid, "", "nativeHistory", "autoTitle");
+    return;
+  }
   // 档案与 lineage 仍按逻辑 SID 索引；同号多副本时无法保证材料、偏移和写回属于同一份，明确跳过。
-  if (!sid || !P || P.local || findSessionCopies(sid).length > 1 || TRIED.has(sid) || SETTINGS.titleModel === "off" || titled(sid) || archiveDb().sessions[sid]?.misc) return;
+  if (!sid || !P || P.local || !canUseClaudeSession(sid) || findSessionCopies(sid).length > 1 || TRIED.has(sid) || SETTINGS.titleModel === "off" || titled(sid) || archiveDb().sessions[sid]?.misc) return;
   TRIED.add(sid);
   if (TRIED.size > 5000) TRIED.delete(TRIED.values().next().value);   // 只增不减；丢最早试过的，重启后还会再判一次（200-6-05）
-  run(sid, P, model).catch((e) => log("自动起名出错：" + e.message));
+  const route = parentRoute?.fork();
+  run(sid, P, model, route).catch((e) => log("自动起名出错：" + e.message)).finally(() => route?.release());
 }
 
-async function run(sid, P, model) {
-  if (findSessionCopies(sid).length > 1) return;
+async function run(sid, P, model, route) {
+  if (!canUseClaudeSession(sid) || findSessionCopies(sid).length > 1) return;
   const rec = await lineageRecord(sid);
-  if (!rec || rec.compacts.length || rec.turns > 2) return;   // 只管刚开头的会话；压缩过的由对话里的模型按章建档
+  if (!rec || !canUseClaudeSession(sid) || rec.compacts.length || rec.turns > 2) return;   // 只管刚开头的会话；压缩过的由对话里的模型按章建档
   const found = findSessionFile(sid);
   if (!found) return;
   const q = await _promptsFrom(found.file, 0);
-  if (!q) return;
+  if (!q || !canUseClaudeSession(sid)) return;
   const reply = await firstReply(found.file).catch(() => "");
   // 指定的型号得在这家现在的清单里：换了全局接口后，旧值别带给新那家（撞名就会用一个没给它选过的型号计费 —— v0515 复核低-3）
+  if (!canUseClaudeSession(sid)) return;
   const tm = SETTINGS.titleModel;
   const m = tm && P.id === PROVIDER.id && cachedModels(P).some((x) => x.id === tm) ? tm : model || "";
-  if (P.id === PROVIDER.id && !isLoginMode() && !(await ensureBridge())) return;
+  if (!route && P.id === PROVIDER.id && !isLoginMode() && !(await ensureBridge())) return;
   const item = { n: 1, open: true, src: q, reply, prev: null };
   let fix = null;
   for (let round = 0; round < 2; round++) {
-    if (findSessionCopies(sid).length > 1) return;
-    const r = await ask(userPrompt("", [item], fix), { provider: P, model: m });
+    if (!canUseClaudeSession(sid) || findSessionCopies(sid).length > 1) return;
+    const r = await ask(userPrompt("", [item], fix), { sid, provider: P, model: m, route });
     if (r.error) { log("自动起名调用失败：" + r.error); return; }
-    if (titled(sid)) return;   // 问的时候 AI 建了档或用户改了名
+    if (!canUseClaudeSession(sid) || titled(sid)) return;   // 问的时候 AI 建了档或用户改了名
     const got = parseTitles(r.text)[1];
     const v = validateTitle(got, LAST_LANG);
     if (v.ok) {
-      if (findSessionCopies(sid).length > 1) return;
+      if (!canUseClaudeSession(sid) || findSessionCopies(sid).length > 1) return;
       const w = await fileChapter(sid, { title: v.title, chapter: 1, by: "auto" });
       log(`自动起名${w.ok ? "" : "没存上"}「${v.title}」（${m || "默认型号"}，${r.tin}/${r.tout} token）`);
       return;

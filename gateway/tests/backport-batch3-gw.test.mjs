@@ -28,10 +28,10 @@ test("S1..S5: pre-deletion salvage patches are present in cccodroid-only modules
   assert.match(custom, /Math\.max\(\(st\.blocks \|\| 0\) \* 512, st\.size \|\| 0\)/);
   assert.match(custom, /treeUsage/);
 
-  // S4a & S4b: backfill.mjs and sessionops.mjs#rewindFiles pass UC_SEALED when sealed()
+  // S4a & S4b: backfill.mjs and session-rewind.mjs#rewindFiles pass UC_SEALED when sealed()
   const backfill = readRel("gateway/gw/backfill.mjs");
   assert.match(backfill, /ucPending\(sealed\(\)\s*\?\s*UC_SEALED\s*:\s*null\)/);
-  const sessops = readRel("gateway/gw/sessionops.mjs");
+  const sessops = readRel("gateway/gw/session-rewind.mjs");
   assert.match(sessops, /ucPending\(sealed\(\)\s*\?\s*UC_SEALED\s*:\s*null\)/);
 
   // S5: login.mjs writes rate limits via writeAtomic

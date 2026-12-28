@@ -1,5 +1,6 @@
+import { defaultCatalog } from "./session-catalog.mjs";
 import { clearQueue, dropSessionLane, queueFirst, queueLast, takeQueued } from "./queue-lanes.mjs";
-import { RECOVER_WARNS, INTERRUPTED, dropInterrupted, holdForStorage, interruptionDirty, saveRunMark, setInterrupted } from "./queue-journal.mjs";
+import { RECOVER_WARNS, INTERRUPTED, dropInterrupted, holdForStorage, restoreInterruptedSnapshot, interruptionDirty, saveRunMark, setInterrupted } from "./queue-journal.mjs";
 import { runTag, runEmit, flushPend } from "./run-events.mjs";
 export { RECOVER_WARNS, INTERRUPTED, saveRunMark, setInterrupted, runTag, runEmit, flushPend };
 export { _resetRunMarkForTest, clearInterrupted, forgetRecoveryHandoff, RECOVER_HOOKS, recoverRunMark } from "./queue-journal.mjs";
@@ -155,6 +156,16 @@ TRASH_HOOKS.push((id) => {
 export const START_GUARDS = [];
 function checkStartable(q, mutate = true) {
   const options = { dryRun: !mutate };
+  if (q.harnessId) {
+    // 尚未重新绑定的恢复项继续挂起，尤其不能作为同号 Claude 任务放行。
+    let bound;
+    try { bound = defaultCatalog.resolve(sidForItem(q), q.sessionProject || ""); }
+    catch { bound = null; }
+    if (bound?.harnessId !== q.harnessId || bound.generation !== q.generation) {
+      if (mutate) q.held = true;
+      return "hold";
+    }
+  }
   for (const g of START_GUARDS) {
     try {
       if (g(q, options) === false) return "drop";
@@ -186,8 +197,10 @@ export function endRun(run, fields = {}) {
   if (!RUNS.size && !QUEUE.some((q) => !q.held)) runFlag(false);
   // at：真正结束的时刻。断线后增量补发的 run_end 晚到几分钟，回复用时不能按收到的时刻算（#142-4）
   publish({ type: "run_end", at: Date.now(), runId: run.id, sessionId: run.sessionId, sessionProject: run.sessionProject || "", aborted: !!run.aborted, ...(run.auto ? { auto: run.auto } : {}), ...(run.sched ? { sched: true } : {}), ...fields });
-  goalCheckAsync(run.sessionId, run.sessionProject || "").catch(() => { /* 后台进度探测可下次重试 */ });
-  tasksCheck(run.sessionId, run.sessionProject || "");
+  if (!run.harnessId && (!run.sessionId || defaultCatalog.isClaude(run.sessionId, run.sessionProject || ""))) {
+    goalCheckAsync(run.sessionId, run.sessionProject || "").catch(() => { /* 后台进度探测可下次重试 */ });
+    tasksCheck(run.sessionId, run.sessionProject || "");
+  }
   run.log = [];
   run.logBytes = 0;
   run._toolUpdIdx?.clear();
@@ -281,6 +294,7 @@ function autoCompactOff() {
   try { return JSON.parse(fs.readFileSync(path.join(CFG.home, ".claude", "settings.json"), "utf8")).autoCompactEnabled === false; } catch { return false; }
 }
 export function idleArm(sid, flags, sessionProject = "") {
+  if (sid && !defaultCatalog.isClaude(sid, sessionProject)) return;
   idleDisarm(sid);
   if (!sessionProject && findSessionCopies(sid).length > 1) return;   // 身份不明的同号副本不做后台改写
   const ctx = flags.mainCtx || 0;
@@ -343,7 +357,7 @@ export function pump() {
     // 这次运行里起过的会话不算：claude 写记录文件比 init 晚，刚开的会话接着排的消息不能当成删了
     const qsid = sidForItem(q);
     if (qsid) {
-      const at = sessionPresence(qsid);
+      const at = sessionPresence(qsid, q.sessionProject || "");
       if (at === "missing" && !SESSIONS.has(qsid)) {
         log(`  会话 ${qsid} 已不在，丢掉它排着的一条消息`);
         takeQueued(i); publishState(); continue;
@@ -400,6 +414,13 @@ export function enqueue(body, commitHandoff, { requireDurable = false } = {}) {
       allowedTools: body.allowedTools || null, disallowedTools: body.disallowedTools || null, timeoutMs: body.timeoutMs || 0, limitCost: +body.limitCost || 0 } : {}),
     ...(body.auto ? { auto: body.auto } : {}),
   };
+  const target = sidForItem(item);
+  if (target && !defaultCatalog.isClaude(target, sessionProject)) {
+    const binding = defaultCatalog.resolve(target, sessionProject);
+    item.sessionProject = binding.projectKey;
+    item.harnessId = binding.harnessId;
+    item.generation = binding.generation;
+  }
   // 定时计划等自动投递必须先有崩溃恢复副本；有人工重试入口的普通聊天仍保持原来的尽力落盘语义。
   // 有交接回调时先把待发项落盘，再销掉计划收据。两步都成功之前不广播、不运行。
   if (commitHandoff || requireDurable) {
@@ -455,6 +476,7 @@ function tryInject(run, item) {
  *  用户在面板里换了接口 / 模型 / 思考强度后保存已经生效；再把消息塞进旧进程就等于还按旧配置跑。
  *  没记下配置的轮次一律不复用（照常排队），宁可慢一步也不静默用错配置。 */
 function sameExec(run, item) {
+  if (run.harnessId || item.harnessId) return false;
   if (!run.exec) return false;
   try {
     const now = execIntent(item);
@@ -520,22 +542,28 @@ export async function routeQueue(req, res, u, p) {
     // 看这条消息要用的那家（新会话首条选的 / 会话钉的 / 全局的），不是只看全局
     const q0 = { sessionId: b.sessionId ? String(b.sessionId) : null, sessionProject, follow: b.follow || null, projectId: b.projectId ? String(b.projectId) : null,
       pin: !b.sessionId && b.pin && typeof b.pin.provider === "string" ? { provider: b.pin.provider } : null };
-    const identityError = sessionRunError(q0);
-    if (identityError) return sendJson(res, 409, { error: "ambiguous_session", message: identityError });
-    const pk = pickProvider(q0), bp = pk.P;
-    // 要用的那家不在了（写错、删了）：当场拒，不悄悄换成全局默认那家发出去（起跑时 startRun 还会再挡一次）
-    const lost = lostProvider(q0, pk.sid0, pk.pdef0);
-    if (lost) return sendJson(res, 409, { error: "provider_gone", message: lost });
-    if (!keyOf(bp) && !bp.login && !/^\/(model|models|effort|autocompact)\b/i.test(String(b.message).trim())) {
-      return sendJson(res, 503, {
-        error: "no_api_key",
-        message: tz("「{name}」还没填 Key。到 设置 → 接口 里填好保存，或换一个接口。", { name: bp.label || bp.id }),
-      });
+    for (const k of ["sessionId", "follow"]) if (b[k] != null && b[k] !== "" && !SID_OK.test(String(b[k]))) return sendJson(res, 400, { error: "bad " + k });
+    const target = sidForItem(q0);
+    if (target && !defaultCatalog.isClaude(target, sessionProject)) {
+      if (!defaultCatalog.supports(target, "resumableSession", sessionProject))
+        return sendJson(res, 409, { error: "unsupported_harness" });
+    } else {
+      const identityError = sessionRunError(q0);
+      if (identityError) return sendJson(res, 409, { error: "ambiguous_session", message: identityError });
+      const pk = pickProvider(q0), bp = pk.P;
+      // 要用的那家不在了（写错、删了）：当场拒，不悄悄换成全局默认那家发出去（起跑时 startRun 还会再挡一次）
+      const lost = lostProvider(q0, pk.sid0, pk.pdef0);
+      if (lost) return sendJson(res, 409, { error: "provider_gone", message: lost });
+      if (!keyOf(bp) && !bp.login && !/^\/(model|models|effort|autocompact)\b/i.test(String(b.message).trim())) {
+        return sendJson(res, 503, {
+          error: "no_api_key",
+          message: tz("「{name}」还没填 Key。到 设置 → 接口 里填好保存，或换一个接口。", { name: bp.label || bp.id }),
+        });
+      }
     }
     if (QUEUE.length >= 50) return sendJson(res, 429, { error: "queue_full", message: tz("排队的消息太多了。") });
     // 字段都有上限（审查 v0513b 低-3）：排队 50 条 × 不限长的正文能把内存吃满；会话号这类直接进 claude 的参数
     if (String(b.message).length > MSG_MAX) return sendJson(res, 413, { error: "too_long", message: tz("这条消息太长了（超过 200 万字），改成文件发吧。") });
-    for (const k of ["sessionId", "follow"]) if (b[k] != null && b[k] !== "" && !SID_OK.test(String(b[k]))) return sendJson(res, 400, { error: "bad " + k });
     const item = enqueue({ ...b, internal: false, auto: undefined });   // auto（空闲压缩轮）也只许网关自己设（审查 10-30 第九份 后端低8）
     const out = { ok: true, id: item.id, injected: !!item.injected, started: RUNS.has(item.id) };
     if (idem) { IDEM.set(idem, { at: Date.now(), hash: fingerprint, res: out }); idemPrune(); }
@@ -550,7 +578,7 @@ export async function routeQueue(req, res, u, p) {
     const pub = publishState();   // 回执文件写不进时，运行标记里的中断快照是第二份权威（兜底）
     // 两份权威都落不了盘就回滚内存并报 500：界面别把「下次启动还会回来」的卡片报成已忽略（复核 P2-1）
     if (!saved && !pub) {
-      INTERRUPTED = prev;
+      restoreInterruptedSnapshot(prev);
       publish({ type: "state", ...snapshot() });
       return sendJson(res, 500, { ok: false, error: "write_failed", message: tz("没保存上：存储满了或没有权限") });
     }

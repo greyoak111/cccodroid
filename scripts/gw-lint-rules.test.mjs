@@ -30,3 +30,17 @@ test("状态写者以实际导入名核验，改别名也不能绕过", () => {
   assert.equal(scan(source+'active.delete("id")').errors.length,1);
   assert.equal(scan('import { SETTINGS } from "./settings-store.mjs"; SETTINGS.model = "a"').errors.length,1);
 });
+
+test("异步 exec 与别名必须纳管，正则 exec 不会误报", () => {
+  const code = 'import cp, {exec as run} from "node:child_process"; cp.exec("a"); run("b"); /a/.exec("a");';
+  assert.equal(scan(code).effects.length, 2);
+  assert.equal(scan('import {INTERRUPTED as list} from "./queue-journal.mjs"; list = [];').errors.length, 1);
+});
+
+test("逆向口只能由指定层具名绑定，禁止任意导出或透传服务表", () => {
+  const src = 'import {bindRuntimePorts as bind} from "./runtime-ports.mjs";';
+  assert.equal(scan(src+'bind({dispatchReserved: run})').errors.length, 1);
+  assert.equal(inspect("gw/run.mjs", src+'bind({dispatchReserved: run})').errors.length, 0);
+  assert.equal(inspect("gw/run.mjs", src+'bind(services)').errors.length, 1);
+  assert.ok(inspect("gw/runtime-ports.mjs", 'export const extra = () => {};').errors.some(s => s.includes("非法端口导出")));
+});

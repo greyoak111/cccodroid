@@ -4,6 +4,7 @@
 import path from "node:path";
 import { CFG, log } from "./config.mjs";
 import { isObj, loadState, saveState } from "./statefile.mjs";
+import { canUseClaudeSession } from "./session-catalog.mjs";
 
 const FILE = path.join(CFG.home, "ccapp-lineage.json");
 let DB = null;
@@ -43,6 +44,7 @@ export const lineageSaveOk = () => lastSaveOk;
 /** 分叉 / 回退时记主父。at：子会话里最后一条和父会话共有的消息（分叉点） */
 export function recordPrimary(child, parent, at, kind = "fork") {
   if (!child || !parent || child === parent) return true;
+  if (!canUseClaudeSession(child) || !canUseClaudeSession(parent)) return false;
   const db = lineageDb();
   db.edges[child] = { ...(db.edges[child] || {}), primary: { id: parent, at: at || null, kind } };
   return save();
@@ -54,6 +56,8 @@ export function recordPrimary(child, parent, at, kind = "fork") {
 export const EXTRA_MAX = 32;
 export function recordExtra(child, list) {
   if (!child || !Array.isArray(list)) return 0;
+  // 批次里若含异构来源，整批拒绝，不能只写其中一部分再报告成功。
+  if (!canUseClaudeSession(child) || list.some((x) => x?.id && !canUseClaudeSession(x.id))) return 0;
   let n = 0;
   const db = lineageDb(), cur = db.edges[child] || {};
   const extra = (cur.extra || []).slice();
@@ -73,6 +77,7 @@ export function recordExtra(child, list) {
 /** 去掉一条附加父（补记错了） */
 export function dropExtra(child, id) {
   if (!child || !id) return false;
+  if (!canUseClaudeSession(child) || !canUseClaudeSession(id)) return false;
   const db = lineageDb(), cur = db.edges[child] || (db.edges[child] = {});
   if (cur.extra) cur.extra = cur.extra.filter((x) => x.id !== id);
   // 同时记一笔「别按落款连它」：落款在会话正文里删不掉，导进来的记录、伪造的落款都能凭空连出汇合线（审查 v0513b 低-25）
@@ -83,6 +88,7 @@ export function dropExtra(child, id) {
 
 /** 会话彻底删掉时清掉它作为「子」的记录（它作为别人的父的记录留着：子会话那边画成「源自已删除的会话」） */
 export function forgetChild(child) {
+  if (!canUseClaudeSession(child)) return false;
   const db = lineageDb();
   if (!DB) return false;
   if (!Object.hasOwn(db.edges, child)) return true;

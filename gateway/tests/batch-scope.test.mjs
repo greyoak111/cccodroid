@@ -1,5 +1,6 @@
 // 会话页的批量动作只作用于看得见的（#176）：杂项一键清理、导出 / 删除所选；批量回收分开报「正在生成」和「已经不在了」
 import "../gw/config.mjs";
+import "../gw/queue.mjs";  // 装配事件快照与回收交接端口
 import { test, after } from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";

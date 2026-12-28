@@ -1,3 +1,4 @@
+import { defaultCatalog } from "./session-catalog.mjs";
 import fs from "node:fs";
 import path from "node:path";
 import { CFG, PATHS, SID_RE, log } from "./config.mjs";
@@ -126,7 +127,7 @@ function peekSessionRaw(file) {
 export const validSessionProject = (p) => typeof p === "string" && p.length > 0 && p.length <= 220 &&
   p !== "." && p !== ".." && !/[/\\\0]/.test(p);
 export function findSessionCopies(id) {
-  if (!SID_RE.test(id)) return [];
+  if (!SID_RE.test(id) || !defaultCatalog.isClaude(id)) return [];
   let dirs = [];
   try { dirs = fs.readdirSync(PATHS.projects, { withFileTypes: true }).filter((d) => d.isDirectory()); }
   catch { return []; }
@@ -140,7 +141,7 @@ export function findSessionCopies(id) {
 /** 找会话记录。project 是列表/搜索返回的存储目录名：给了就只认这一份，缺失也绝不退回别的副本。
  *  cwd 只用于按 Claude --resume 的目录优先定位；两者都没给时保留旧的目录顺序供逻辑 SID 状态操作使用。 */
 export function findSessionFile(id, cwd, project = "") {
-  if (!SID_RE.test(id)) return null;   // 防目录穿越
+  if (!SID_RE.test(id) || !defaultCatalog.isClaude(id, project)) return null;   // 防目录穿越
   if (project) {
     if (!validSessionProject(project)) return null;
     const full = path.join(PATHS.projects, project, id + ".jsonl");

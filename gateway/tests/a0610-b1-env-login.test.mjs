@@ -1,5 +1,6 @@
 // 环境实况 / 对账 / 反馈 / 封口 / 登录状态（0.6.9 审计 195-M.1/M.3/M.4/M.5/M.7/M.9、G.3、R.8）
 import "../gw/config.mjs";
+import "../gw/queue.mjs";  // 装配 /api/state 和 /api/status 的公共状态读口
 import { after, test } from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";

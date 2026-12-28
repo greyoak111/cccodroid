@@ -6,6 +6,7 @@ import { scheduledSessions } from "./sched-ledger.mjs";
 // 开发端 900 MB 的会话从头扫一遍约 15 秒，所以不能每次重启都重扫；落盘后重启只读新追加的部分。
 // 会话记录（jsonl）一个字节都不改。
 import fs from "node:fs";
+import { canUseClaudeSession, defaultCatalog } from "./session-catalog.mjs";
 import path from "node:path";
 import { CFG, PATHS, log } from "./config.mjs";
 import { isObj, loadState, saveState } from "./statefile.mjs";
@@ -47,7 +48,7 @@ function loadCache() {
   let dropped = 0;
   for (const x of r.data.recs) {
     if (!recShapeOk(x)) { dropped++; continue; }
-    RECS.set(x.id, { ...emptyRecord(x.id), ...x });
+    if (canUseClaudeSession(x.id)) RECS.set(x.id, { ...emptyRecord(x.id), ...x });
   }
   // 丢掉坏条目后让下次保存把干净版本写回去（重新扫描时补全；不是立刻写，别把别的条目冲掉）
   if (dropped) { dirty = true; log(`脉络：缓存里有 ${dropped} 条形状不对，丢弃并按会话记录重建`); }
@@ -74,7 +75,7 @@ function listFiles() {
     const file = path.join(TRASH_DIR, id, id + ".jsonl");
     if (fs.existsSync(file)) out.push({ id, file, project: null, trashed: true });
   }
-  return out;
+  return out.filter((f) => canUseClaudeSession(f.id));
 }
 
 /** 刷新索引：大小、开头都没变的会话直接用缓存；变了的只读新追加的部分 */
@@ -83,7 +84,9 @@ async function refresh() {
   const files = listFiles(), alive = new Set();
   PROG.total = files.length; PROG.done = 0;
   for (const f of files) {
-    alive.add(f.id); PROG.done++;
+    PROG.done++;
+    if (!canUseClaudeSession(f.id)) continue;
+    alive.add(f.id);
     let st; try { st = fs.statSync(f.file); } catch { continue; }
     META.set(f.id, { file: f.file, project: f.project, trashed: f.trashed, mtime: st.mtimeMs });
     const prev = RECS.get(f.id);
@@ -94,12 +97,13 @@ async function refresh() {
     const fv = FORGOT.get(f.id) || 0;
     try {
       const rec = await scanSession(f.file, prev);
+      if (!canUseClaudeSession(f.id)) { META.delete(f.id); continue; }
       rec.mtime = st.mtimeMs;
       if ((FORGOT.get(f.id) || 0) === fv) { RECS.set(f.id, rec); dirty = true; gen++; }
     }
     catch (e) { log(`脉络：读 ${f.id.slice(0, 8)} 失败：${e.message}`); }
   }
-  for (const id of [...RECS.keys()]) if (!alive.has(id)) { RECS.delete(id); META.delete(id); dirty = true; gen++; }
+  for (const id of [...RECS.keys()]) if (!alive.has(id) || !canUseClaudeSession(id)) { RECS.delete(id); META.delete(id); dirty = true; gen++; }
   saveCache();
 }
 
@@ -107,6 +111,7 @@ async function refresh() {
  *  不扔的话，改写后又聊得比原来长，增量扫描会当成纯追加，章节的字节位置全错（审查 v0513b 低-27） */
 const FORGOT = new Map();   // 会话号 → 扔过几次索引（在途的扫描据此作废）
 export function lineageForget(sid) {
+  if (!canUseClaudeSession(sid)) return;
   loadCache();
   // 要立刻落盘：只清内存的话，进程在下次 refresh 前被杀，重启后又拿旧缓存按旧 off 增量续读，
   // 改写过的 cwd/消息就会永久留在索引里（移到项目后显示旧项目、轮数重复）。
@@ -115,7 +120,7 @@ export function lineageForget(sid) {
 }
 
 /** 索引与亲缘边的代次戳：变了才需要重算整张图（剖面按它缓存各会话的子边） */
-export function lineageStamp() { return gen + ":" + JSON.stringify(lineageDb().edges).length + ":" + Object.keys(NAMES).length + ":" + NAMES_REV; }
+export function lineageStamp() { return gen + ":" + JSON.stringify(lineageDb().edges).length + ":" + Object.keys(NAMES).length + ":" + NAMES_REV + ":" + defaultCatalog.revision; }
 
 /** 并发请求共用一次刷新 */
 export function lineageRefresh() {
@@ -124,19 +129,20 @@ export function lineageRefresh() {
 }
 
 /** 会话记录文件（回收站里的不给：汇合、取材料只对活着的会话） */
-export function lineageFile(sid) { const m = META.get(sid); return m && !m.trashed ? m.file : null; }
+export function lineageFile(sid) { const m = META.get(sid); return m && !m.trashed && canUseClaudeSession(sid) ? m.file : null; }
 
 /** 不刷新、只读已有缓存的索引记录（会话页每翻一页都要用，首次整理大户要十几秒，不能等） */
-export function lineageCached(sid) { loadCache(); return RECS.get(sid) || null; }
+export function lineageCached(sid) { if (!canUseClaudeSession(sid)) return null; loadCache(); return RECS.get(sid) || null; }
 
 /** 会话页用：只补扫这一个会话（FIND-019）。缓存可能停在最近一次压缩之前，分隔条就只剩通用文案；
  *  这里按索引里记的偏移把新追加的部分读进来（通常只有几十 KB），不必等 /api/lineage 整体刷新。
  *  没有缓存记录就不扫（首次整理大户要十几秒，打开会话不能等它），照旧等脉络页整理完。 */
 const SESSION_SCANS = new Map();   // sid → 在途的补扫，同一会话并发打开只扫一次
 export function lineageForSession(sid, file) {
+  if (!canUseClaudeSession(sid)) return Promise.resolve(null);
   const flying = SESSION_SCANS.get(sid);
   if (flying) return flying;
-  const job = scanOneSession(sid, file).finally(() => SESSION_SCANS.delete(sid));
+  const job = scanOneSession(sid, file).then((r) => canUseClaudeSession(sid) ? r : null).finally(() => SESSION_SCANS.delete(sid));
   SESSION_SCANS.set(sid, job);
   return job;
 }
@@ -151,6 +157,7 @@ async function scanOneSession(sid, file) {
   const fv = FORGOT.get(sid) || 0;
   try {
     const r = await scanSession(f, rec);
+    if (!canUseClaudeSession(sid)) return null;
     r.mtime = st.mtimeMs;
     // 扫的途中会话被改写/删掉并 forget 了：这份结果是旧样子，不能写回去（同 refresh）
     if ((FORGOT.get(sid) || 0) === fv) { RECS.set(sid, r); dirty = true; gen++; saveCache(); }
@@ -160,8 +167,10 @@ async function scanOneSession(sid, file) {
 
 /** 一个会话的最新索引记录（建档用：要知道它压缩过几次、每章从哪儿开始）；没有这个会话返回 null */
 export async function lineageRecord(sid) {
+  if (defaultCatalog.isForeign(sid)) return defaultCatalog.invoke(sid, "", "historyFork", "lineageRecord");
+  if (!canUseClaudeSession(sid)) return null;
   await lineageRefresh();
-  return RECS.get(sid) || null;
+  return lineageCached(sid);
 }
 
 function parentsNow() {
@@ -172,9 +181,11 @@ function parentsNow() {
 
 /** 一个会话的来源（主父）：{ id, title, kind, at, ts, trashed, missing }；没有来源返回 null */
 export async function lineageParent(sid) {
+  if (!canUseClaudeSession(sid)) return null;
   await lineageRefresh();
+  if (!canUseClaudeSession(sid)) return null;
   const e = parentsNow().get(sid);
-  if (!e) return null;
+  if (!e || !canUseClaudeSession(e.parent)) return null;
   const me = RECS.get(sid), p = RECS.get(e.parent), i = me && e.at ? me.uu.indexOf(e.at) : -1;
   return {
     id: e.parent, kind: e.kind || null, at: e.at || null, ts: i >= 0 ? me.ts[i] : 0,
@@ -196,7 +207,7 @@ export function lineageByShort(short) {
   if (!META.size) for (const f of listFiles()) { try { META.set(f.id, { file: f.file, project: f.project, trashed: f.trashed, mtime: fs.statSync(f.file).mtimeMs }); } catch {} }
   const adb = archiveDb().sessions, out = [];
   for (const r of RECS.values()) {
-    if (!r.id.startsWith(short) || META.get(r.id)?.trashed || !META.get(r.id)) continue;
+    if (!r.id.startsWith(short) || !canUseClaudeSession(r.id) || META.get(r.id)?.trashed || !META.get(r.id)) continue;
     const cv = chapterView(r, adb[r.id] || null), name = NAMES[r.id] ? NAMES[r.id].replace(FORK_TAIL, "") : "";
     out.push({ id: r.id, rec: r, file: META.get(r.id).file, title: name || cv.sessionTitle || lastQ(r) || "", chapters: cv.chapters });
   }
@@ -215,6 +226,7 @@ export async function lineageGraph() {
   const sched = scheduledSessions(NAMES), ws = [CFG.workspace, realWorkspace()];
   const nodes = [];
   for (const r of RECS.values()) {
+    if (!canUseClaudeSession(r.id)) continue;
     const m = META.get(r.id) || {}, entry = adb[r.id] || null;
     const cv = chapterView(r, entry);
     const name = NAMES[r.id] ? NAMES[r.id].replace(FORK_TAIL, "") : "";
@@ -266,9 +278,11 @@ export async function lineageGraph() {
     edges.push({ child: r.id, parent: x.id, at: x.at, ts: x.ts, kind: "read", source: "inferred", early: x.turn < 3, n: x.n });
   }
   // 一问一答（规划书 §12）：≤2 轮、没压缩过、没亲缘、不在跑 —— 连通测试、「你好」就走的那种。只在图上和杂项一起默认收起，不写杂项标记
-  const touched = new Set(edges.flatMap((e) => [e.child, e.parent]));
+  // 显式亲缘还包含已不在 RECS 里的来源，两端都需检查归属。
+  const visibleEdges = edges.filter((e) => canUseClaudeSession(e.child) && canUseClaudeSession(e.parent));
+  const touched = new Set(visibleEdges.flatMap((e) => [e.child, e.parent]));
   for (const n of nodes) n.brief = n.turns <= 2 && n.chapters.length === 1 && !touched.has(n.id) && !n.running && !n.sched && !n.pinned;
-  return { nodes, edges };
+  return { nodes, edges: visibleEdges };
 }
 
 export async function routeLineage(req, res, u, p) {

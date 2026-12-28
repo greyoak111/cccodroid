@@ -64,7 +64,7 @@ function writeRunMark(interrupted) {
       // text 以前截 4000 字、别的都不存：没建会话的「重发」长消息后半截悄悄没了，项目 / 模型 / 权限也回落全局（195-AA.5）。
       // 现在存到 64K（更长的标 textCut，界面要说），连同发送参数 req、定时任务身份 sched（AA.3）
       ...(interrupted ? { interrupted } : {}), ...(recoveryHandoffs.length ? { schedHandoffs: recoveryHandoffs } : {}),
-      runs: live.map((r) => ({ id: r.id, sessionId: r.sessionId, ...(r.sessionProject ? { sessionProject: r.sessionProject } : {}), ...(r.cwd ? { cwd: r.cwd } : {}), text: r.text.slice(0, TEXT_KEEP), ...(r.text.length > TEXT_KEEP ? { textCut: true } : {}),
+      runs: live.map((r) => ({ id: r.id, sessionId: r.sessionId, ...(r.harnessId ? { harnessId:r.harnessId, generation:r.generation } : {}), ...(r.sessionProject ? { sessionProject: r.sessionProject } : {}), ...(r.cwd ? { cwd: r.cwd } : {}), text: r.text.slice(0, TEXT_KEEP), ...(r.text.length > TEXT_KEEP ? { textCut: true } : {}),
         startedAt: r.startedAt, ...(r.req && Object.keys(r.req).length ? { req: r.req } : {}), ...(r.sched ? { sched: r.sched } : {}),
         // 有副作用、还没等到结果的工具（FIND-039/049）：恢复后由「继续」卡提示，界面才知道哪些操作不能当没发生
         ...(r.sideTools?.size ? { sideTools: [...r.sideTools.values()].slice(-20) } : {}),
@@ -95,8 +95,12 @@ const diskInterrupted = readStateStrict(INTR_FILE, { shape: intrList, fallback: 
 // 非法标识不需要探测历史文件。合法标识等回收站事务恢复完成再判定。
 const validInterrupted = diskInterrupted.filter(e => !e.sessionId || SID_RE.test(e.sessionId));
 export let INTERRUPTED = validInterrupted.length === diskInterrupted.length ? diskInterrupted : validInterrupted;
+let filteredOnBoot = false;
 function filterInterrupted() {
-  const filtered = INTERRUPTED.filter(e => !e.sessionId || sessionPresence(e.sessionId) !== "missing");
+  // 只在启动识别上一任留下的旧卡。恢复重放时刚生成的中断记录可能尚无 JSONL。
+  if (filteredOnBoot) return;
+  filteredOnBoot = true;
+  const filtered = INTERRUPTED.filter(e => !e.sessionId || e.harnessId || sessionPresence(e.sessionId) !== "missing");
   if (filtered.length !== INTERRUPTED.length) INTERRUPTED = filtered;
 }
 // 加载时滤掉的中断卡也要落盘；否则恢复同号会话后旧卡会回来。
@@ -112,6 +116,7 @@ function persistInterrupted() {
   } catch { return warnRunMarkWrite(); }
 }
 /** 落盘成功回 true（写到一半被杀不留半个 JSON：临时文件 + fsync + 换名） */
+export function restoreInterruptedSnapshot(previous) { INTERRUPTED = previous; }
 export function setInterrupted(list) {
   INTERRUPTED = intrList(list);
   return persistInterrupted();
@@ -165,7 +170,7 @@ export function recoverRunMark() {
   // 被结束的那几轮没走收尾，会话记录没重新封签：下一轮会被当成「在应用外被改过」去提醒模型（0.6.9 审计 195-A.8）。
   // 起进程时拍的底存在标记里：记录只是在那之后往后追加了（claude 自己写的），照常封签；前面被改了才标 edited
   for (const r of Array.isArray(m.runs) ? m.runs : []) {
-    if (!r || !r.sessionId || !r.sealBase || !Number.isFinite(r.sealBase.size) || typeof r.sealBase.hash !== "string") continue;
+    if (!r || r.harnessId || !r.sessionId || !r.sealBase || !Number.isFinite(r.sealBase.size) || typeof r.sealBase.hash !== "string") continue;
     try { const f = findSessionFile(String(r.sessionId), typeof r.cwd === "string" ? r.cwd : undefined, r.sessionProject || "")?.file; if (f) sealSession(String(r.sessionId), f, { base: r.sealBase }); } catch (e) { log(`[封签] ${e.message}`); }
   }
   // 已完成的轮次也能替排队项补全会话号，但不生成中断卡。
@@ -194,7 +199,7 @@ export function recoverRunMark() {
     markedInterrupted = INTERRUPTED;
     committed = persistInterrupted();
     // 旧版本留下的运行标记里没有这个标记：接着补上（FIND-040）
-    for (const e of fresh) if (e.sessionId) markIncomplete(e.sessionId, e.id);
+    for (const e of fresh) if (e.sessionId && !e.harnessId) markIncomplete(e.sessionId, e.id);
   }
   restoreQueue(queued);
   // 投递证据也包括已完成的轮次、恢复时因会话不存在而丢掉的队列项；不依赖中断回执写成功。
@@ -210,7 +215,7 @@ export function recoverRunMark() {
 function restoreQueue(queued) {
   for (const q of queued) {
     const sid = q.sessionId || RUN_SESSIONS.get(q.follow) || (typeof q.lane === "string" && sidOfLane(q.lane));
-    const at = sid && sessionPresence(sid);
+    const at = !q.harnessId && sid && sessionPresence(sid, q.sessionProject || "");
     // 确认删除后才清理；临时读错不能把唯一的待发正文从磁盘抹掉。
     if (at === "missing") { log(`  会话 ${sid} 已不在，丢掉它排着的一条消息`); continue; }
     if (QUEUE.some((x) => x.id === q.id)) continue;

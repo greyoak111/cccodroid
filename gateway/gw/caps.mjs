@@ -1,7 +1,8 @@
 import fs from "node:fs";
 import { CFG, PATHS, PREFIX } from "./config.mjs";
 import { SETTINGS, publicSettings } from "./settings-store.mjs";
-import { API_KEY, PROVIDER, providerBrief } from "./providers.mjs";
+import { effectiveModel } from "./sessmodel.mjs";
+import { API_KEY, PROVIDER, providerBrief, providerById } from "./providers.mjs";
 import { bridgeAlive, runClaude, safeMode } from "./claude.mjs";
 import { AUTH_CACHE } from "./login.mjs";
 import { LAST_SESSION, RUNS } from "./runs.mjs";
@@ -64,7 +65,9 @@ function permRules() {
   return r;
 }
 
-export function capabilities(scope = defaultScope()) {
+export function capabilities(scope) {
+  const displayedModel = scope ? scope.model : SETTINGS.model;
+  scope ||= defaultScope();
   const cached = lastInit(scope), init = cached || {};
   const cmds = (init.slash_commands || FALLBACK_COMMANDS).filter((c) => !c.startsWith("__"));
   // 常用指令（commands/*.md）：说明从文件头读；刚建好、claude 还没重新报 init 的也先列上
@@ -72,7 +75,7 @@ export function capabilities(scope = defaultScope()) {
   for (const n of Object.keys(mine)) if (!cmds.includes(n)) cmds.push(n);
   return {
     ready: !!cached,
-    model: SETTINGS.model,
+    model: displayedModel,
     permissionMode: SETTINGS.permissionMode,
     tools: init.tools || [],
     slashCommands: cmds.map((c) => ({
@@ -132,7 +135,12 @@ export async function routeCaps(req, res, u, p) {
   }
   // ── 能力清单 ──
   if (req.method === "GET" && p === "/api/capabilities") {
-    return sendJson(res, 200, capabilities());
+    const q = k => u.searchParams.get(k);
+    if (!q("sid") && !q("project") && !q("provider") && !q("model")) return sendJson(res, 200, capabilities());
+    const selected = effectiveModel(q("sid"), q("project"), { provider:q("provider"), model:q("model") }, q("sessionProject") || "");
+    if (selected.error) return sendJson(res, 409, { error:selected.error });
+    const provider = providerById(selected.provider) || PROVIDER;
+    return sendJson(res, 200, capabilities(modelScope(provider, selected.model || provider.defaultModel || "")));
   }
   // ── 运行 CLI 子命令取状态（mcp list / agents …）──
   if (req.method === "GET" && p === "/api/cli") {

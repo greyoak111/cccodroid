@@ -1,3 +1,4 @@
+import { defaultCatalog } from "./session-catalog.mjs";
 import fs from "node:fs";
 import path from "node:path";
 import crypto from "node:crypto";
@@ -39,7 +40,7 @@ function dirBytes(dir) {
 // purging 一旦落盘就不可恢复，条目保留到文件和状态表都清理成功。
 const TRASH_PHASES = new Set(["moving", "notify", "ready", "restoring", "purging"]);
 const SID_BUSY = new Map();   // 跨异步解包 / 批量清理；同步搬移不让出事件循环
-export const validTrashId = (id) => typeof id === "string" && id !== ".edits" && SID_RE.test(id);
+export const validTrashId = (id) => typeof id === "string" && id !== ".edits" && SID_RE.test(id) && !defaultCatalog.isForeign(id);
 const validProject = (name) => typeof name === "string" && /^(?!\.+$)[A-Za-z0-9._-]{1,255}$/.test(name);
 const validName = (name) => typeof name === "string" && name && name !== "." && name !== ".." && !/[/\\\0]/.test(name);
 const isEditFor = (name, id) => name.startsWith(id + ".") && /^\d+\.jsonl$/.test(name.slice(id.length + 1));
@@ -342,8 +343,9 @@ export function trashPresence(id) {
 export const inTrash = (id) => trashPresence(id) === "present";
 
 /** 恢复待发消息时用：existsSync 把读错也当作不存在。没能检查完项目目录时宁可保留消息。 */
-export function sessionPresence(id) {
+export function sessionPresence(id, project = "") {
   if (typeof id !== "string" || !SID_RE.test(id)) return "missing";
+  if (!defaultCatalog.isClaude(id, project)) return defaultCatalog.supports(id, "resumableSession", project) ? "present" : "unreadable";
   let dirs;
   try { dirs = fs.readdirSync(PATHS.projects, { withFileTypes: true }); }
   catch { return "unreadable"; }

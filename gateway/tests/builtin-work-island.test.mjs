@@ -1,5 +1,6 @@
 // 内置工作岛（全厂商通用 Android 16+ Live Updates + 悬浮胶囊兜底 + 网关 SSE 推送）回归测试
 import "../gw/config.mjs";
+import "../gw/queue.mjs";  // 装配事件快照与回收交接端口
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";

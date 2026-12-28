@@ -104,12 +104,13 @@ test("网关：没压缩过的会话从第 2 轮起提醒起题名；新会话�
   assert.equal((await archiveHint(null)).note, "");
 });
 
-test("命令行 cc-archive：带本轮编号交档，网关认出会话；不合格退出码 1 并说明", async () => {
+test("命令行 cc-archive：带本轮编号交档，网关认出会话；不合格退出码 1 并说明", async t => {
   const { routeArchive } = await import("../gw/archive.mjs");
   const { RUNS } = await import("../gw/runs.mjs");
   const sid = session(4, 1);
   RUNS.set("run-arch-1", { id: "run-arch-1", sessionId: sid });
-  const { toolProof, localAddr, BOOT, sigOk } = await import("../gw/access.mjs");
+  const { toolProof, localAddr, BOOT, sigOk, initializeAccess } = await import("../gw/access.mjs");
+  initializeAccess();
   let sawToken = false;
   // 和 server.mjs 一样答 /__proof：cc-archive 先确认对面是真网关才交令牌（11-03 审查 L-6）。
   // 照应用里的样子答：界面那条证明用应用随机数派生的钥匙，终端工具算不出（这里给一串对不上的），工具只能走 for=tool（11-04）
@@ -124,6 +125,7 @@ test("命令行 cc-archive：带本轮编号交档，网关认出会话；不合
     routeArchive(req, res, u, u.pathname);
   });
   await new Promise((r) => srv.listen(0, "127.0.0.1", r));
+  t.after(() => { srv.close(); RUNS.delete("run-arch-1"); });
   const port = srv.address().port;
   const cli = path.join(HERE, "..", "archive", "cc-archive.mjs");
   const env = { ...process.env, CCAPP_RUN_ID: "run-arch-1", CCAPP_GW_PORT: String(port) };

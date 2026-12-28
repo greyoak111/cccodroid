@@ -1,3 +1,4 @@
+import { defaultCatalog } from "./session-catalog.mjs";
 import fs from "node:fs";
 import path from "node:path";
 import { CFG, LIVE } from "./config.mjs";
@@ -207,10 +208,11 @@ export function startGoalPolling() {
     goalTicking = true;
     (async () => {
       for (const r of [...RUNS.values()]) {
+        if (defaultCatalog.isForeign(r.sessionId)) continue;
         const project = r.sessionProject || "";
         await goalCheckAsync(r.sessionId, project); tasksCheck(r.sessionId, project);
       }
-    })().catch(() => {}).finally(() => { goalTicking = false; });
+    })().catch(() => { /* 下一次轮询按最新会话重试 */ }).finally(() => { goalTicking = false; });
   }, 4000);
   goalTimer.unref?.();
 }
@@ -218,7 +220,7 @@ export function startGoalPolling() {
 // 任务清单（TaskCreate / TaskUpdate）：claude 存在 ~/.claude/tasks/<会话号>/<编号>.json，--resume 沿用同一会话号，所以每轮换进程也接得上
 const TASKS_DIR = path.join(CFG.home, ".claude", "tasks");
 export function tasksOf(sid) {
-  if (!sid || !/^[0-9a-f-]{36}$/.test(sid)) return null;
+  if (!sid || !/^[0-9a-f-]{36}$/.test(sid) || defaultCatalog.isForeign(sid)) return null;
   const d = path.join(TASKS_DIR, sid);
   let names; try { names = fs.readdirSync(d).filter((n) => /^\d+\.json$/.test(n)); } catch { return null; }
   const list = [];

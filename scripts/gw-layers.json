@@ -109,6 +109,7 @@
   "gw/sched-time.mjs": 1,
   "gw/sched.mjs": 2,
   "gw/seal.mjs": 1,
+  "gw/session-catalog.mjs": 1,
   "gw/session-edit.mjs": 2,
   "gw/session-index.mjs": 1,
   "gw/session-rewind.mjs": 1,

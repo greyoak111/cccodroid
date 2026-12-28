@@ -5,15 +5,19 @@ import path from "node:path";
 const { parse } = createRequire(import.meta.url)("internal/deps/acorn/acorn/dist/acorn");
 const digest = s => createHash("sha256").update(s.replace(/\s+/g, " ")).digest("hex").slice(0, 20);
 const functionNode = n => /Function/.test(n?.type);
-const mutates = /^(?:(?:writeFile|appendFile|truncate|rename|unlink|rm|rmdir|mkdir|mkdtemp|chmod|chown|copyFile|symlink|link|utimes|spawn|execFile|fork|exec|open)Sync|writeFile|appendFile|rename|rm|unlink|mkdir|chmod|copyFile|createWriteStream|spawn|execFile|fork|setTimeout|setInterval|setImmediate|saveState|keepBad|writeAtomic|recoverState|loadState|listen|Worker)$/;
+const mutates = /^(?:(?:writeFile|appendFile|truncate|rename|unlink|rm|rmdir|mkdir|mkdtemp|chmod|chown|copyFile|symlink|link|utimes|spawn|execFile|fork|exec|open)Sync|writeSync|writeFile|appendFile|rename|rm|unlink|mkdir|chmod|copyFile|createWriteStream|truncate|rmdir|mkdtemp|chown|symlink|link|utimes|spawn|execFile|fork|setTimeout|setInterval|setImmediate|saveState|keepBad|writeAtomic|recoverState|loadState|listen|Worker)$/;
 function children(node, visit) {
   for (const v of Object.values(node)) {
     if (Array.isArray(v)) { for (const c of v) if (c?.type) visit(c, node); }
     else if (v?.type) visit(v, node);
   }
 }
+const portOwners = {
+  isRuntimeBusy:"index", readPublicFrame:"queue", dispatchReserved:"run", retireIdle:"queue",
+  guardScheduledStart:"sched", recoverScheduledHandoffs:"sched", settleScheduledRun:"sched", onSessionRemoved:"queue",
+};
 const writers = {
-  RUNS:"runs", SESSIONS:"runs", QUEUE:"queue-lanes", RUN_SESSIONS:"queue-lanes", RUN_LANE:"queue-lanes",
+  INTERRUPTED:"queue-journal", RUNS:"runs", SESSIONS:"runs", QUEUE:"queue-lanes", RUN_SESSIONS:"queue-lanes", RUN_LANE:"queue-lanes",
   SETTINGS:"settings-store", NAMES:"session-index", PINS:"session-index", PEEK_CACHE:"session-index",
 };
 export function inspect(file, text) {
@@ -21,7 +25,19 @@ export function inspect(file, text) {
   const slice = n => text.slice(n.start, n.end);
   const edges = [], effects = [], catches = [], errors = [], defs = new Map(), aliases = new Map();
   const at = n => file + ":" + n.loc.start.line;
+  if (file === "gw/runtime-ports.mjs") {
+    const required = new Set(["bindRuntimePorts", "sealRuntimePorts", ...Object.keys(portOwners)]);
+    for (const stmt of ast.body) if (stmt.type.startsWith("Export")) {
+      const decl = stmt.declaration;
+      const names = decl?.declarations?.map(d => d.id.name) || [decl?.id?.name];
+      for (const key of names) if (!required.delete(key)) errors.push(at(stmt) + " 非法端口导出 " + key);
+    }
+    for (const key of required) errors.push(file + " 缺少端口 " + key);
+  }
+  const processModules = new Set();
   function scan(n, parent) {
+    if (n.type === "ImportDeclaration" && /^(node:)?child_process$/.test(n.source.value))
+      for (const s of n.specifiers) processModules.add(s.local.name);
     if (n.type === "ImportDeclaration") for (const s of n.specifiers) if (s.imported) aliases.set(s.local.name, s.imported.name);
     if (n.source && /^(?:ImportDeclaration|ImportExpression|ExportNamedDeclaration|ExportAllDeclaration)$/.test(n.type)) {
       let spec = n.source.value;
@@ -33,6 +49,15 @@ export function inspect(file, text) {
       }
       if (spec?.startsWith(".")) edges.push({ to:path.posix.join(path.posix.dirname(file), spec), dynamic:n.type === "ImportExpression" });
       else if (!spec || !isBuiltin(spec)) errors.push(at(n) + " 不可解析的依赖 " + slice(n.source));
+    }
+    if (n.type === "CallExpression" && aliases.get(n.callee.name) === "bindRuntimePorts") {
+      const ports = n.arguments[0];
+      if (ports?.type !== "ObjectExpression") errors.push(at(n) + " 端口必须具名装配");
+      else for (const prop of ports.properties) {
+        const key = prop.key?.name;
+        if (prop.computed || !Object.hasOwn(portOwners, key) || file !== "gw/" + portOwners[key] + ".mjs")
+          errors.push(at(prop) + " 逆向端口归属错误 " + key);
+      }
     }
     const write = ["AssignmentExpression", "UpdateExpression"].includes(n.type) || n.operator === "delete"
       ? n.left || n.argument : n.type === "CallExpression" &&
@@ -65,7 +90,8 @@ export function inspect(file, text) {
     if (n.type === "CallExpression" || n.type === "NewExpression") {
       const name = n.callee.name || n.callee.property?.name;
       const op = aliases.get(name) || name;
-      if (mutates.test(op) && !(op === "openSync" && (n.arguments[1]?.value === "r" || /^fs\.constants\.O_RDONLY(?: \| fs\.constants\.O_(?:NOFOLLOW|NONBLOCK))*$/.test(n.arguments[1] && slice(n.arguments[1])))))
+      const asyncExec = op === "exec" && processModules.has(n.callee.object?.name || n.callee.name);
+      if ((asyncExec || mutates.test(op)) && !(op === "openSync" && (n.arguments[1]?.value === "r" || /^fs\.constants\.O_RDONLY(?: \| fs\.constants\.O_(?:NOFOLLOW|NONBLOCK))*$/.test(n.arguments[1] && slice(n.arguments[1])))))
         effects.push({ at:at(n), key:file + "#" + op + "#" + digest(slice(n)) });
       if (functionNode(n.callee)) eager(n.callee.body);
       if (n.callee.name) eager(defs.get(name)?.body);

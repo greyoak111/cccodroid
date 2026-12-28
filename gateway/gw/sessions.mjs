@@ -1,3 +1,4 @@
+import { defaultCatalog } from "./session-catalog.mjs";
 import { retireIdle } from "./runtime-ports.mjs";
 import fs from "node:fs";
 import path from "node:path";
@@ -86,6 +87,7 @@ export function listSessions(limit = 150) {
     // 只认普通文件：以 .jsonl 结尾的目录以前会被当成会话，peek 每次读它都漏一个 fd，最终 EMFILE
     try { files = fs.readdirSync(dir, { withFileTypes: true }).filter((d) => d.isFile() && d.name.endsWith(".jsonl")).map((d) => d.name); } catch { continue; }
     for (const f of files) {
+      if (defaultCatalog.isForeign(f.slice(0, -6))) continue;
       const full = path.join(dir, f);
       let st;
       try { st = fs.statSync(full); } catch { continue; }
@@ -275,6 +277,7 @@ async function searchSessionsNow(q) {
     let names = [];
     try { names = fs.readdirSync(dir, { withFileTypes: true }).filter((d) => d.isFile() && d.name.endsWith(".jsonl")).map((d) => d.name); } catch { continue; }
     for (const f of names) {
+      if (defaultCatalog.isForeign(f.slice(0, -6))) continue;
       const full = path.join(dir, f);
       try { const st = fs.statSync(full); files.push({ id: f.slice(0, -6), file: full, mtime: st.mtimeMs, size: st.size, ino: st.ino }); } catch {}
     }
@@ -424,6 +427,7 @@ export async function routeSessions(req, res, u, p) {
     if (!/^[A-Za-z0-9_-]{1,80}$/.test(id || "")) return sendJson(res, 400, { error: "bad session id" });
     const project = String(u.searchParams.get("project") || "");
     if (project && !validSessionProject(project)) return sendJson(res, 400, { error: "bad session project" });
+    if (defaultCatalog.isForeign(id)) return sendJson(res, 409, { error: "unsupported_harness" });
     const found = findSessionFile(id, undefined, project);
     const ambiguous = !project && findSessionCopies(id).length > 1;
     const rejectAmbiguous = () => {

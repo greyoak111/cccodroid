@@ -6,15 +6,17 @@ import { createLocalDriver } from "./local-driver.mjs";
 import { LLAMA_PORT, LLAMA_KEY } from "./providers.mjs";
 export { askCard, CARD, promptFiles } from "./claude-driver.mjs";
 export { promptLogLine } from "./claude-stream.mjs";
-import { clearQueue } from "./queue-lanes.mjs";
+import { autoTitle } from "./autotitle.mjs";
+import { defaultCatalog } from "./session-catalog.mjs";
+import { clearQueue, bindRunSession, reserveLane, laneOfItem, sidForItem } from "./queue-lanes.mjs";
 import { bindRuntimePorts } from "./runtime-ports.mjs";
 import { sessionRunError, privSessionKey, pickProvider, execIntent, lostProvider } from "./execution-plan.mjs";
 import { log, tz } from "./config.mjs";
 import { SETTINGS } from "./settings-store.mjs";
-import { RUNS, runList } from "./runs.mjs";
+import { RUNS, runList, reserveRun, runFlag, notePublicSession } from "./runs.mjs";
 import { SWALLOW_HOOKS } from "./streamfix.mjs";
 import { NEXT, readJsonObj, sendJson } from "./http.mjs";
-import { abortRun, publishState, runEmit, setPermMode } from "./queue.mjs";
+import { abortRun, endRun, publishState, runEmit, setPermMode } from "./queue.mjs";
 import { ensureLlama } from "./local.mjs";
 import { localAddr, witnessMac } from "./access.mjs";
 export { sessionRunError, privSessionKey, pickProvider, execIntent, lostProvider };
@@ -59,7 +61,8 @@ export async function routeRun(req, res, u, p) {
     const b = await readJsonObj(req, res);
     if (!b) return;
     // 不带 runId（通知里的「拒绝」）就按请求号找它属于哪一轮
-    const run = b.runId ? RUNS.get(String(b.runId)) || null : runList().find((r) => r.perms && r.perms.has(String(b.id || ""))) || null;
+    const candidates = b.runId ? [RUNS.get(String(b.runId))] : runList().filter(r => r.perms?.has(String(b.id || "")));
+    const run = candidates.length === 1 ? candidates[0] : null;
     if (!run || !run.answerPerm) return sendJson(res, 409, { error: "gone", message: tz("这一轮已经结束了") });
     const answer = (id, fields) => run.handle ? run.handle.answerPermission({ id, ...fields }) : run.answerPerm(id, fields);
     if (!answer(String(b.id || ""), {
@@ -112,7 +115,12 @@ if (!defaultRegistry.has(LOCAL_HARNESS)) defaultRegistry.register(createLocalDri
 
 // 保留原 startRun 的同步占槽与异步启动语义，handle.done 仅在真实末帧结算。
 export async function startRun(item) {
-  const handle = defaultKernel.start({ runId:item.id, harnessId:CLAUDE_HARNESS, turn:item }, {
+  // follow 的车道根由原始消息决定，解析后的 sessionId 不能覆盖 n:<root>。
+  laneOfItem(item);
+  const sid = sidForItem(item);
+  const binding = sid ? defaultCatalog.resolve(sid, item.sessionProject || "") : null;
+  if (binding && binding.harnessId !== CLAUDE_HARNESS) return startBoundRun(item, binding);
+  const handle = defaultKernel.start({ runId:item.id, harnessId:CLAUDE_HARNESS, binding, turn:item }, {
     onEvent({ harnessId, ...event }) {
       const run = RUNS.get(item.id);
       if (run && event.type !== "run_end") runEmit(run, event);
@@ -124,3 +132,37 @@ export async function startRun(item) {
   if (!ready.ok) throw new Error(ready.error);
 }
 bindRuntimePorts({ dispatchReserved: startRun });
+
+// 只有网关已绑定的公开地址可分派。客户端不能通过请求体指定驱动或原生引用。
+// 驱动只产生标准帧，公开地址、首尾帧、车道、状态和中断快照由队列掌管。
+async function startBoundRun(item, binding) {
+  const { publicSessionId: sessionId, projectKey: sessionProject, harnessId, generation } = binding;
+  const run = {
+    id: item.id, cid: item.cid, text: item.message, follow: item.follow, lane: laneOfItem(item),
+    sessionId, sessionProject, harnessId, generation, startedAt: Date.now(),
+    perms: new Map(), log: [], logBytes: 0, sched: item.sched,
+  };
+  const unpin = defaultCatalog.pin(binding);
+  try {
+    reserveRun(run);
+    reserveLane(run);
+    bindRunSession(run);
+    runFlag(true);
+    notePublicSession(sessionId, run.text);
+    publishState();
+    runEmit(run, { type: "run_start", text: run.text, sessionId, cid: run.cid, follow: run.follow, startedAt: run.startedAt });
+    const handle = defaultKernel.start({ runId: item.id, harnessId, binding, turn: item, requiredTraits: ["resumableSession"] }, {
+      onEvent(event) {
+        // 目前公开非 Claude 接缝只接纳文本帧。禁止驱动伪造状态、权限卡和其他会话的首尾。
+        if (["delta", "thinking_delta", "text"].includes(event.type) && typeof event.text === "string")
+          runEmit(run, { type: event.type, sessionId, text: event.text });
+      },
+    });
+    run.handle = handle;
+    run.readyAbort = { abort: () => handle.cancel() };
+    const done = await handle.done;
+    if (done.status === "cancelled") run.aborted = true;
+    if (done.status === "completed" && !run.sched) autoTitle(sessionId);
+    endRun(run, { durationMs: Date.now() - run.startedAt, ...(done.status === "failed" ? { failed: true } : {}) });
+  } finally { unpin(); }
+}

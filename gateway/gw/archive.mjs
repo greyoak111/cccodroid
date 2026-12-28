@@ -7,6 +7,7 @@
 //   跑到一半自动压缩的，由 SessionStart:compact 钩子补一句「刚压缩过」—— 只陈述事实，不下指令。
 // 交档：AI 在 Bash 里跑 archive/cc-archive.mjs → POST /api/archive（带网关令牌、本轮编号）→ 这里按规范校验，
 //   不合格把原因退回去，AI 改了再交。
+import { canUseClaudeSession, defaultCatalog } from "./session-catalog.mjs";
 import path from "node:path";
 import { HERE, LAST_LANG, log, tz } from "./config.mjs";
 import { NEXT, readBody, sendJson } from "./http.mjs";
@@ -26,7 +27,14 @@ const langName = (l) => (/^zh-(Hant|TW|HK)/i.test(l) ? "Traditional Chinese" : L
 
 /** 交一条档。who：ai / user。返回 { ok, n, no, title } 或 { ok: false, errors } */
 export async function fileChapter(sid, { title, same, status, chapter, misc, by = "ai" } = {}) {
+  if (defaultCatalog.isForeign(sid)) {
+    const input = { title, same, status, chapter, misc, by };
+    return await defaultCatalog.invoke(sid, "", "nativeHistory", "fileChapter", input)
+      || { ok:false, errors:["unsupported_harness"] };
+  }
+  if (!canUseClaudeSession(sid)) return { ok: false, errors: ["unsupported_harness"] };
   const rec = await lineageRecord(sid);
+  if (!canUseClaudeSession(sid)) return { ok: false, errors: ["unsupported_harness"] };
   if (!rec) return { ok: false, errors: ["session not found"] };
   const v = validateTitle(title, LAST_LANG);
   const st = normStatus(status);
@@ -59,6 +67,7 @@ export async function fileChapter(sid, { title, same, status, chapter, misc, by 
 
 /** 归入 / 移出杂项（用户在菜单里点的）。会话不用建过档 */
 export function setMisc(sid, on) {
+  if (!canUseClaudeSession(sid)) return { ok: false, error: "unsupported_harness" };
   const db = archiveDb();
   const before = db.sessions[sid] ? structuredClone(db.sessions[sid]) : undefined;
   const entry = db.sessions[sid] || (db.sessions[sid] = { title: null, chapters: {} });
@@ -70,10 +79,12 @@ export function setMisc(sid, on) {
 
 /** 章节一览 + 来源（菜单里的「脉络」、档号解析用） */
 export async function archiveView(sid) {
+  if (defaultCatalog.isForeign(sid)) return defaultCatalog.invoke(sid, "", "nativeHistory", "archiveView");
   const rec = await lineageRecord(sid);
-  if (!rec) return null;
+  if (!rec || !canUseClaudeSession(sid)) return null;
   const entry = archiveDb().sessions[sid];
   const parent = await lineageParent(sid).catch(() => null);
+  if (!canUseClaudeSession(sid)) return null;
   return { id: sid, renamed: NAMES[sid] || null, misc: miscOf(entry, rec.size, rec.compacts.length), parent, ...chapterView(rec, entry) };
 }
 
@@ -83,10 +94,12 @@ export async function archiveView(sid) {
  * 端侧小模型不挂（读不起、也不需要）。sid 为空（新会话第一轮）时只有规则。
  */
 export async function archiveHint(sid) {
+  if (sid && !canUseClaudeSession(sid)) return null;
   const lang = LAST_LANG;
   const rule = `Session archiving (cccodroid): this app keeps an archive of every session; each context compaction ends one chapter, and the session list shows the latest chapter's title. Whenever the context has just been compacted (you see a compaction summary, or a note saying so), first file the chapter that just ended, then continue your task: read ${specFile(lang)} once for the rules, then run \`node ${ARCHIVE_CLI} --title "<title>"\` (add --same if it continues the previous chapter's work; add --misc only if the whole session is a throwaway with no real work, such as checking a connection, trying out a model or a greeting; coding, debugging, running tests and investigating are real work, and when unsure leave it out). Write titles in ${langName(lang)}. If the command rejects the title, fix it as told and run it again. Don't mention archiving to the user unless asked.`;
   if (!sid) return { rule, note: "" };
   const rec = await lineageRecord(sid).catch(() => null);
+  if (!canUseClaudeSession(sid)) return null;
   if (!rec) return { rule, note: "" };
   const entry = archiveDb().sessions[sid];
   const C = rec.compacts.length, has = (k) => !!entry?.chapters?.[k]?.title;
@@ -100,6 +113,7 @@ export async function routeArchive(req, res, u, p) {
   if (p === "/api/archive/misc" && req.method === "POST") {
     let b; try { b = JSON.parse((await readBody(req)) || "{}"); } catch { return sendJson(res, 400, { error: "bad json" }); }
     if (!SID.test(String(b.session || ""))) return sendJson(res, 400, { error: "bad session" });
+    if (!canUseClaudeSession(String(b.session))) return sendJson(res, 409, { ok: false, error: "unsupported_harness" });
     const r = setMisc(String(b.session), !!b.misc);
     return sendJson(res, r.ok ? 200 : 500, r);
   }
@@ -107,6 +121,7 @@ export async function routeArchive(req, res, u, p) {
   if (req.method === "GET") {
     const sid = u.searchParams.get("session") || "";
     const v = sid ? await archiveView(sid) : null;
+    if (!v && sid && !canUseClaudeSession(sid)) return sendJson(res, 409, { error: "unsupported_harness" });
     return v ? sendJson(res, 200, v) : sendJson(res, 404, { error: "not found" });
   }
   if (req.method !== "POST") return sendJson(res, 405, { error: "method" });
@@ -117,5 +132,5 @@ export async function routeArchive(req, res, u, p) {
   if (!sid) return sendJson(res, 400, { ok: false, errors: ["cannot tell which session this is (run not found)"] });
   if (!SID.test(sid)) return sendJson(res, 400, { ok: false, errors: ["bad session id"] });
   const r = await fileChapter(sid, { title: b.title, same: !!b.same, status: b.status, chapter: b.chapter, misc: !!b.misc, by });
-  return sendJson(res, r.ok ? 200 : 422, r);
+  return sendJson(res, r.ok ? 200 : r.errors?.includes("unsupported_harness") ? 409 : 422, r);
 }
