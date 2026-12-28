@@ -2,15 +2,15 @@
   // 入口是提问 / 回复底下那排键（不放长按，长按留给复制文段）；侧栏「书签」页统一管理。
   // 落点 = 消息 uuid + 第几段：长回复只记开头等于白记，点书签时视口顶部还在这条消息里就记那一段。
   // 另有一个不占按钮的「上次读到」：切走时不在底部就记下视口顶部那一段，切回来落回去；滑到底就作废。只存本机。
-  const BMK = { sid: null, items: [] };   // 当前会话的书签，给按钮上色用
+  const BMK = { sid: null, project: "", items: [] };   // 当前会话的书签，给按钮上色用
   async function loadMarks() {
-    const sid = view.sessionId;
+    const sid = view.sessionId, project = view.sessionProject || "";
     const ok = latest("marks");
-    BMK.sid = sid; BMK.items = [];
+    BMK.sid = sid; BMK.project = project; BMK.items = [];
     if (!sid) return;
     try {
-      const r = await api("/api/bookmarks?session=" + encodeURIComponent(sid));
-      if (ok() && view.sessionId === sid) { BMK.items = r.items || []; paintMarks(); }
+      const r = await api("/api/bookmarks?session=" + encodeURIComponent(sid) + "&project=" + encodeURIComponent(project));
+      if (ok() && sessRefInView(sid, project)) { BMK.items = r.items || []; paintMarks(); }
     } catch {}
   }
   const isUserMsg = (msg) => msg.classList.contains("user");
@@ -68,14 +68,14 @@
   const bmBusy = new WeakSet();
   async function toggleMark(msg) {
     if (bmBusy.has(msg)) return;
-    const sid = view.sessionId;
+    const sid = view.sessionId, project = view.sessionProject || "";
     if (!sid) return toast(t("这个会话还没存下来，答完一轮再加书签"), true);
     bmBusy.add(msg);
     try {
       const uu = msgUuids(msg), mine = BMK.items.filter((b) => uu.includes(b.uuid));
       if (mine.length) {   // 已经有：再点一下取消
         try { await post("/api/bookmarks/del", { ids: mine.map((b) => b.id) }); } catch (e) { return toast(e.message, true); }
-        if (view.sessionId === sid) {
+        if (sessRefInView(sid, project)) {
           const drop = new Set(mine.map((b) => b.id));
           BMK.items = BMK.items.filter((b) => !drop.has(b.id));
           paintMarks(msg); bmTick(msg);
@@ -105,19 +105,19 @@
       if (unsure) return toast(t("后方有相同消息尚未落盘，请等当前轮次结束后再加书签"), true);
       try {
         const r = await post("/api/bookmarks", {
-          session: sid, uuid, hint: Number(msg.closest(".page")?.dataset.from) || 0, para: paraIndex(msg, tg.box, tg.para),
+          session: sid, project, uuid, hint: Number(msg.closest(".page")?.dataset.from) || 0, para: paraIndex(msg, tg.box, tg.para),
           role: user ? "user" : "assistant", head, nth,
           excerpt: ((tg.el && tg.el.innerText) || src).trim().slice(0, 120),
         });
         // 刚答完的回复界面上没有 uuid：网关认领到了就补上，之后按钮状态、再点取消都靠它
         if (!uuid && r.item) (user ? msg : tg.box).dataset.uuid = r.item.uuid;
-        if (sid === view.sessionId && r.item) {
+        if (sessRefInView(sid, project) && r.item) {
           if (!BMK.items.some((x) => x.id === r.item.id)) BMK.items.push(r.item);
           paintMarks(msg); bmTick(msg);
         }
         toast(t("已加书签"));
       } catch (e) {
-        toast(e.status === 409 ? t("这个会话的书签已满 {n} 个，先删掉一些", { n: (e.body && e.body.limit) || 50 })
+        toast(e.status === 409 && e.body?.error === "full" ? t("这个会话的书签已满 {n} 个，先删掉一些", { n: (e.body && e.body.limit) || 50 })
           : e.status === 404 ? t("没在会话记录里找到这条消息，稍后再试") : e.message, true);
       }
     } finally { bmBusy.delete(msg); }
@@ -142,23 +142,23 @@
   function saveLastRead() {
     const sid = view.sessionId;
     if (!sid || view.loading) return;
-    const m = lrMap();
-    if (stick && view.next == null) { if (!m[sid]) return; delete m[sid]; }
+    const m = lrMap(), key = sessRefKey(sid, view.sessionProject);
+    if (stick && view.next == null) { if (!m[key]) return; delete m[key]; }
     else {
       const tg = viewTopMark();
       if (!tg) {
         // 视口顶部是刚推来的实时消息（还没有 uuid），记不成锚点；旧锚点必须清掉，
         // 不然切回来会跳到更早的旧位置（0.6.9 审计 195-K.5）
-        if (m[sid]) { delete m[sid]; try { localStorage.setItem(LR_KEY, JSON.stringify(m)); } catch {} }
+        if (m[key]) { delete m[key]; try { localStorage.setItem(LR_KEY, JSON.stringify(m)); } catch {} }
         return;
       }
-      m[sid] = { ...tg, at: Date.now() };
+      m[key] = { ...tg, at: Date.now() };
       const ks = Object.keys(m);
       if (ks.length > 40) ks.sort((x, y) => m[x].at - m[y].at).slice(0, ks.length - 40).forEach((k) => delete m[k]);
     }
     try { localStorage.setItem(LR_KEY, JSON.stringify(m)); } catch {}
   }
-  const lastReadOf = (sid) => { const r = lrMap()[sid]; return r && r.uuid ? { uuid: r.uuid, para: r.para || 0, off: r.off || 0, quiet: true } : null; };
+  const lastReadOf = (sid, project = view.sessionProject) => { const r = lrMap()[sessRefKey(sid, project)]; return r && r.uuid ? { uuid: r.uuid, para: r.para || 0, off: r.off || 0, quiet: true } : null; };
 
   // ── 侧栏「书签」页 ──
   const BM_DEL = '<path d="M6.5 6.5l11 11M17.5 6.5l-11 11"/>';
@@ -179,12 +179,12 @@
     if (!items.length) { box.innerHTML = warn + `<div class="panel">${emptyRow(t("暂无书签。点击消息下方的书签图标即可添加。"))}</div>`; box._items = []; return; }
     // 按会话分组，组的先后看组里最新的那个
     const groups = new Map();
-    for (const b of items) { if (!groups.has(b.sid)) groups.set(b.sid, []); groups.get(b.sid).push(b); }
-    const titleOf = (sid, fb) => ((state.sessions || []).find((s) => s.id === sid) || {}).title || fb || t("（无标题）");
-    box.innerHTML = warn + [...groups].map(([sid, bs]) => `<div class="pj-sec"><span class="grow">${esc(titleOf(sid, bs[0].title))}</span></div>
-      <div class="panel">${bs.map((b) => `<div class="row pj-row bm-row" data-bm="${esc(b.id)}"><div class="grow"><div class="t1 bm-ex">${esc(b.excerpt || "…")}</div>
+    for (const b of items) { const key = sessRefKey(b.sid, b.project); if (!groups.has(key)) groups.set(key, []); groups.get(key).push(b); }
+    const titleOf = (b, fb) => ((state.sessions || []).find((s) => s.id === b.sid && (s.project || "") === (b.project || "")) || {}).title || fb || t("（无标题）");
+    box.innerHTML = warn + [...groups].map(([, bs]) => { const first = bs[0]; return `<div class="pj-sec"><span class="grow">${esc(titleOf(first, first.title))}</span></div>
+      <div class="panel">${bs.map((b) => `<div class="row pj-row bm-row" data-bm="${esc(b.id)}"${b.ambiguous ? ' data-ambiguous="1"' : ""}><div class="grow"><div class="t1 bm-ex">${esc(b.excerpt || "…")}</div>
         <div class="muted pj-sub">${esc((b.role === "user" ? t("提问") : t("回复")) + " · " + relTime(b.at))}</div></div>
-        <button class="bm-del" data-del="${esc(b.id)}" aria-label="${esc(t("删除"))}"><svg viewBox="0 0 24 24">${BM_DEL}</svg></button></div>`).join("")}</div>`).join("");
+        <button class="bm-del" data-del="${esc(b.id)}" aria-label="${esc(t("删除"))}"><svg viewBox="0 0 24 24">${BM_DEL}</svg></button></div>`).join("")}</div>`; }).join("");
     box._items = items;
   }
   /** 删掉一条：那行往旁边滑走淡掉，重画后其余的行从原位置顺势挪到新位置（只动 transform，不动高度） */
@@ -213,6 +213,7 @@
     }
     const row = e.target.closest("[data-bm]"); if (!row) return;
     const b = items.find((x) => x.id === row.dataset.bm); if (!b) return;
+    if (b.ambiguous) return toast(t("这个会话号有多份记录，请从对话列表重新打开要操作的那一份。"), true);
     closeDrawer();
-    openSession(b.sid, null, { uuid: b.uuid, off: b.off, para: b.para });
+    openSession(b.sid, null, { uuid: b.uuid, off: b.off, para: b.para }, { project: b.project || "" });
   });

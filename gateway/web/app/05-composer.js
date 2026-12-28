@@ -67,7 +67,7 @@
       renameBusy = typed;
       const rgen = view.gen;
       try {
-        await api(`/api/session/${encodeURIComponent(view.sessionId)}/rename`, {
+        await api(sessApi(view.sessionId, "rename"), {
           method: "POST", headers: { "content-type": "application/json" },
           body: JSON.stringify({ title: typed.slice(8).trim() }),
         });
@@ -117,6 +117,7 @@
           message: text,
           idem,     // 网关按它在窗口内去重：重发回原 run，不另起一条（FIND-048/036）
           sessionId: view.sessionId,
+          sessionProject: view.sessionId ? view.sessionProject || "" : "",
           // 新会话还没拿到会话号时连发：告诉网关"跟在上一条后面"，它会接到同一个会话里
           follow: view.sessionId ? null : view.lastRunId,
           projectId: view.sessionId ? null : view.projectId || null,     // 新会话：在项目目录里跑

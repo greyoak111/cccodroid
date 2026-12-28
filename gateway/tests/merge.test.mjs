@@ -5,6 +5,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import crypto from "node:crypto";
+import vm from "node:vm";
 import { cleanMergeFrom, material, parseMergeSig, routeMerge, turnsFromLines } from "../gw/merge.mjs";
 
 const id = () => crypto.randomUUID();
@@ -149,6 +150,27 @@ test("脉络卡片「从这里分叉」：latest 不指轮，整段抄过去并�
   const E = id(); put(E, [{ type: "assistant", uuid: id(), sessionId: E, timestamp: iso(1), message: { role: "assistant", content: [{ type: "text", text: "hi" }] } }]);
   assert.equal(forkSession(E, "", 0, { latest: true }).ok, false);
 });
+
+test("脉络 latest 分叉把节点 project 带到请求和打开新分叉", async () => {
+  const src = fs.readFileSync(new URL("../web/app/18e-lineage-merge.js", import.meta.url), "utf8");
+  const a = src.indexOf("  async function linFork(id)"), b = src.indexOf("  // ── 向导", a);
+  assert.ok(a >= 0 && b > a);
+  const calls = { api: [], post: [], open: [] };
+  const box = {
+    LIN: { g: { nodes: [{ id: "same", project: "project-b" }] } },
+    sessApi: (...args) => { calls.api.push(args); return "/api/session/same/fork?project=project-b"; },
+    post: async (...args) => { calls.post.push(args); return { id: "forked", kept: 3, project: "project-b" }; },
+    openSession: (...args) => calls.open.push(args), loadSessions() {}, toast() {}, t: (s) => s,
+  };
+  vm.runInNewContext(src.slice(a, b) + "\nglobalThis.f = linFork;", box);
+  await box.f("same");
+  assert.deepEqual(calls.api, [["same", "fork", "project-b"]]);
+  assert.equal(calls.post[0][0], "/api/session/same/fork?project=project-b");
+  assert.equal(calls.post[0][1].latest, true);
+  assert.equal(calls.open[0][0], "forked");
+  assert.equal(calls.open[0][3].project, "project-b");
+});
+
 
 test("档号引用：附那一章的压缩摘要；进行中 / 超出 / 找不到给一句说明；汇合落款不算", async () => {
   const { refNote, refNoteSync } = await import("../gw/merge.mjs");

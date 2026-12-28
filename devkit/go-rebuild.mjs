@@ -78,8 +78,18 @@ function defaultJobs() {
   return String(value);
 }
 
+const expectedVersion = "go" + rec.version.replace(/^\d+:/, "").replace(/-\d+$/, "");
 const bootstrap = path.resolve(opt("bootstrap", process.env.GOROOT_BOOTSTRAP || capture("go", ["env", "GOROOT"])));
-if (!fs.statSync(path.join(bootstrap, "bin/go"), { throwIfNoEntry: false })?.isFile()) throw new Error(`bootstrap 不存在或不完整：${bootstrap}`);
+const bootstrapGo = path.join(bootstrap, "bin/go");
+if (!fs.statSync(bootstrapGo, { throwIfNoEntry: false })?.isFile()) throw new Error(`bootstrap 不存在或不完整：${bootstrap}`);
+// plan 是冻结目标；引导工具链也必须是同一版，否则 CI 的固定 setup-go 漂移后仍会悄悄产出不同 provenance。
+const bootstrapEnv = { ...process.env, GOTOOLCHAIN: "local", GOENV: "off" };
+delete bootstrapEnv.GOROOT;
+const bootstrapText = capture(bootstrapGo, ["version"], { env: bootstrapEnv });
+const bootstrapMatch = /^go version (go\S+) /.exec(bootstrapText);
+if (!bootstrapMatch) throw new Error(`无法识别 bootstrap Go 版本：${bootstrapText}`);
+const bootstrapVersion = bootstrapMatch[1];
+if (bootstrapVersion !== expectedVersion) throw new Error(`bootstrap Go 版本不符：${bootstrapVersion} != ${expectedVersion}（请同步 CI setup-go 与冻结 plan）`);
 
 const deb = fetchDeb();
 const outExists = fs.existsSync(out);
@@ -101,7 +111,6 @@ try {
   const original = path.join(work, "original-go");
   fs.cpSync(goRoot, original, { recursive: true, verbatimSymlinks: true });
 
-  const expectedVersion = "go" + rec.version.replace(/^\d+:/, "").replace(/-\d+$/, "");
   const actualVersion = fs.readFileSync(path.join(goRoot, "VERSION"), "utf8").split("\n")[0].trim();
   if (actualVersion !== expectedVersion) throw new Error(`Go 版本不符：${actualVersion} != ${expectedVersion}`);
   run("patch", ["--silent", "-p1", "-i", patchFile], { cwd: goRoot });
@@ -216,7 +225,7 @@ func main() {
     }
   }
   const info = {
-    format: 4, package: "golang", version: rec.version, goVersion: actualVersion,
+    format: 4, package: "golang", version: rec.version, goVersion: actualVersion, bootstrapVersion,
     debSha256: rec.sha256, patchSha256: hashFile(patchFile),
     goos: "android", goarch: "arm64", internalLink: true,
     runtimeArgvFix: "android-arm64-goargs-system-linker64",

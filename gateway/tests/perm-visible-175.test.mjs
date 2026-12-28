@@ -11,15 +11,38 @@ const T = (k, o) => k.replace(/\{(\w+)\}/g, (_, n) => (o || {})[n]);
 
 test("整页盖着时来了确认请求：提醒一次，点「查看」打开那个会话；没开整页不打扰", () => {
   const acts = [], opened = [];
-  const box = { Set, srv: { runs: [{ id: "r1", sessionId: "B" }] }, view: { sessionId: "A" }, curPage: "settings", t: T,
-    toastAct: (m, b, fn) => acts.push([m, fn]), openSession: (id) => opened.push(id), closePage() {} };
+  const view = { sessionId: "A", sessionProject: "pa" };
+  const box = { Set, srv: { runs: [{ id: "r1", sessionId: "B", sessionProject: "pb" }] }, view, curPage: "settings", t: T,
+    sessRefInView: (id, project = "") => id === view.sessionId && (project || "") === (view.sessionProject || ""),
+    toastAct: (m, b, fn) => acts.push([m, fn]), openSession: (...args) => opened.push(args), closePage() {} };
   vm.runInNewContext("let curPage = globalThis.curPage;" + take(src, "  const ASK_SEEN = new Set();", "  function pendingPerms()") + "\nglobalThis.f = askNotice;", box);
   box.f([{ id: "p1", runId: "r1" }]);
   box.f([{ id: "p1", runId: "r1" }]);
   assert.equal(acts.length, 1, "同一个请求只提醒一次");
   assert.equal(acts[0][0], "Claude 在等你确认");
   acts[0][1]();
-  assert.deepEqual(opened, ["B"]);
+  assert.equal(opened.length, 1);
+  assert.equal(opened[0][0], "B");
+  assert.equal(opened[0][1], null);
+  assert.equal(opened[0][2], null);
+  assert.equal(opened[0][3].project, "pb");
+});
+
+test("同 SID 不同副本的确认：点「查看」必须打开请求所属 project，不能只看 SID 当作当前会话", () => {
+  const acts = [], opened = [];
+  const view = { sessionId: "same", sessionProject: "pa" };
+  const box = { Set, srv: { runs: [{ id: "rb", sessionId: "same", sessionProject: "pb" }] }, view, curPage: "settings", t: T,
+    sessRefInView: (id, project = "") => id === view.sessionId && (project || "") === (view.sessionProject || ""),
+    revealChat() {}, toastAct: (m, b, fn) => acts.push(fn), openSession: (...args) => opened.push(args) };
+  vm.runInNewContext("let curPage = globalThis.curPage;" + take(src, "  const ASK_SEEN = new Set();", "  function pendingPerms()") + "\nglobalThis.f = askNotice;", box);
+  box.f([{ id: "pb1", runId: "rb" }]);
+  assert.equal(acts.length, 1, "另一副本等确认时，当前 A 不能把它吞掉");
+  acts[0]();
+  assert.equal(opened.length, 1);
+  assert.equal(opened[0][0], "same");
+  assert.equal(opened[0][1], null);
+  assert.equal(opened[0][2], null);
+  assert.equal(opened[0][3].project, "pb");
 });
 
 test("perm_mode 事件：在跑轮次的模式快照跟着改，并重排等着的计划卡", () => {

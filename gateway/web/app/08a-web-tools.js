@@ -49,7 +49,7 @@
     return out;
   }
   const webToolItems = () => webToolEntries().filter((x) => x.enabled);
-  const webToolSave = (items) => uiSet("webTools", items.length ? items : null);
+  const webToolSave = (items, op) => uiSet("webTools", items.length ? items : null, { webToolsOp: op });
   function webToolNavHtml() {
     return webToolItems().map((x) => `<button class="nav-item nav-web-tool" data-web-tool="${x.id}" title="${esc(x.name + " · " + x.url)}"><svg viewBox="0 0 24 24">${WT_ICONS[x.icon]}</svg><span>${esc(x.name)}</span></button>`).join("");
   }
@@ -109,7 +109,7 @@
     if (!old && !confirm(t("确认添加侧栏入口「{name}」？\n打开：{url}\n\n页面在独立浏览器中运行，不继承 cccodroid 的会话 Cookie。", { name, url }))) return;
     const next = { id: old ? old.id : "w" + Date.now().toString(36) + Math.random().toString(36).slice(2, 8), name, url, icon, enabled: $("wt-enabled").checked };
     if (old) items[items.indexOf(old)] = next; else items.push(next);
-    webToolSave(items); webToolHideForm(); renderWebToolSettings(); renderWebToolNav();
+    webToolSave(items, { op: old ? "update" : "add", id: next.id, item: next }); webToolHideForm(); renderWebToolSettings(); renderWebToolNav();
   }
   $("wt-add")?.addEventListener("click", () => webToolShowForm(""));
   $("wt-cancel")?.addEventListener("click", webToolHideForm);
@@ -126,13 +126,13 @@
     } else if (act === "up" && i > 0) [items[i - 1], items[i]] = [items[i], items[i - 1]];
     else if (act === "down" && i + 1 < items.length) [items[i + 1], items[i]] = [items[i], items[i + 1]];
     else return;
-    webToolSave(items); renderWebToolSettings(); renderWebToolNav();
+    webToolSave(items, act === "del" ? { op: "delete", id } : { op: "move", id, dir: act === "up" ? -1 : 1 }); renderWebToolSettings(); renderWebToolNav();
   });
   $("wt-list")?.addEventListener("change", (e) => {
     if (!e.target.matches("[data-wt-enabled]")) return;
     const id = e.target.closest("[data-wt]").dataset.wt, items = webToolEntries(), x = items.find((x) => x.id === id);
     if (!x) return;
-    x.enabled = e.target.checked; webToolSave(items); renderWebToolNav();
+    x.enabled = e.target.checked; webToolSave(items, { op: "setEnabled", id, enabled: x.enabled }); renderWebToolNav();
   });
   document.addEventListener("cc:ui", (e) => {
     if (e.detail.key !== "webTools") return;

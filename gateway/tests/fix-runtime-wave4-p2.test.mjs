@@ -136,7 +136,7 @@ test("A-10: goalStateOfAsync 缓存一致性、usageImport 单文件容错、bri
     const a2 = await goalStateOfAsync(file);
     assert.equal(a2?.condition, "BRAVO_COND");
     assert.equal(typeof goalCheckAsync, "function");
-    assert.ok(readRepo("gateway/gw/queue.mjs").includes("goalCheckAsync(run.sessionId).catch("));
+    assert.ok(readRepo("gateway/gw/queue.mjs").includes('goalCheckAsync(run.sessionId, run.sessionProject || "").catch('));
     assert.ok(readRepo("gateway/gw/sessions.mjs").includes("await goalStateOfAsync(found.file)"));
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
@@ -174,7 +174,7 @@ test("A-10: goalStateOfAsync 缓存一致性、usageImport 单文件容错、bri
   assert.ok(ps.includes('if (name === "trash") loadTrash();'));
   assert.ok(ps.includes('if (name === "bookmarks") loadBookmarks();'));
   assert.match(readRepo("gateway/web/app/15-pages.js"), /setBaseRead = Promise\.resolve\(\)/);
-  assert.match(readRepo("gateway/web/app/03b-agents.js"), /if \(view\.sessionId !== sid \|\| view\.gen !== gen\) return;/);
+  assert.match(readRepo("gateway/web/app/03b-agents.js"), /if \(view\.sessionId !== sid \|\| \(view\.sessionProject \|\| ""\) !== project \|\| view\.gen !== gen\) return;/);
   assert.match(readRepo("gateway/web/app/10b-storage.js"), /if \(!setVisible\("storage", visit\)\) return;\s*\n\s*stLater\(800, visit\);/);
   assert.match(readRepo("gateway/web/app/18-pdf-tools.js"), /PT\.errs >= 10/);
 });

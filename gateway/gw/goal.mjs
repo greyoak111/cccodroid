@@ -92,15 +92,16 @@ function scanGoal(file, size) {
   }
 }
 // 跑着的时候每 4 秒异步分块看一眼（防重叠 + 不堵事件循环），变了才推；每轮结束再补看一次（见 endRun），最后那次达成不会漏
-const GOAL_SEEN = new Map();   // 会话号 → 上次推出去的 JSON
-export function goalCheck(sid) {
-  const f = sid && findSessionFile(sid);
+const GOAL_SEEN = new Map();   // SID + 存储项目目录 → 上次推出去的 JSON
+const seenKey = (sid, project = "") => sid + "\0" + (project || "");
+export function goalCheck(sid, project = "") {
+  const f = sid && findSessionFile(sid, undefined, project);
   if (!f) return;
-  const g = goalStateOf(f.file), j = JSON.stringify(g);
-  if (GOAL_SEEN.get(sid) === j) return;
-  GOAL_SEEN.set(sid, j);
+  const g = goalStateOf(f.file), j = JSON.stringify(g), key = seenKey(sid, f.project);
+  if (GOAL_SEEN.get(key) === j) return;
+  GOAL_SEEN.set(key, j);
   if (GOAL_SEEN.size > 200) GOAL_SEEN.delete(GOAL_SEEN.keys().next().value);
-  publish({ type: "goal", sessionId: sid, goal: g });
+  publish({ type: "goal", sessionId: sid, sessionProject: f.project || "", goal: g });
 }
 async function scanGoalAsync(file, size) {
   let last = null, lastAt = 0, setAt = null, checks = 0, done = false, cleared = false;
@@ -186,23 +187,26 @@ export async function goalStateOfAsync(file) {
   if (GOAL_CACHE.size > 200) GOAL_CACHE.delete(GOAL_CACHE.keys().next().value);
   return g;
 }
-export async function goalCheckAsync(sid) {
-  const f = sid && findSessionFile(sid);
+export async function goalCheckAsync(sid, project = "") {
+  const f = sid && findSessionFile(sid, undefined, project);
   if (!f) return;
   const g = await goalStateOfAsync(f.file);
   if (g === undefined) return;
-  const j = JSON.stringify(g);
-  if (GOAL_SEEN.get(sid) === j) return;
-  GOAL_SEEN.set(sid, j);
+  const j = JSON.stringify(g), key = seenKey(sid, f.project);
+  if (GOAL_SEEN.get(key) === j) return;
+  GOAL_SEEN.set(key, j);
   if (GOAL_SEEN.size > 200) GOAL_SEEN.delete(GOAL_SEEN.keys().next().value);
-  publish({ type: "goal", sessionId: sid, goal: g });
+  publish({ type: "goal", sessionId: sid, sessionProject: f.project || "", goal: g });
 }
 let goalTicking = false;
 if (LIVE) setInterval(() => {
   if (goalTicking) return;
   goalTicking = true;
   (async () => {
-    for (const r of [...RUNS.values()]) { await goalCheckAsync(r.sessionId); tasksCheck(r.sessionId); }
+    for (const r of [...RUNS.values()]) {
+      const project = r.sessionProject || "";
+      await goalCheckAsync(r.sessionId, project); tasksCheck(r.sessionId, project);
+    }
   })().catch(() => {}).finally(() => { goalTicking = false; });
 }, 4000).unref?.();
 
@@ -227,16 +231,19 @@ export function tasksOf(sid) {
   return list.slice(0, 60);
 }
 const TASKS_SEEN = new Map();
-export function tasksCheck(sid) {
+export function tasksCheck(sid, project = "") {
   if (!sid) return;
-  const t = tasksOf(sid), j = JSON.stringify(t);
-  if ((TASKS_SEEN.get(sid) ?? "null") === j) return;
-  TASKS_SEEN.set(sid, j);
+  const t = tasksOf(sid), j = JSON.stringify(t), key = seenKey(sid, project);
+  if ((TASKS_SEEN.get(key) ?? "null") === j) return;
+  TASKS_SEEN.set(key, j);
   if (TASKS_SEEN.size > 200) TASKS_SEEN.delete(TASKS_SEEN.keys().next().value);
-  publish({ type: "tasks", sessionId: sid, tasks: t });
+  publish({ type: "tasks", sessionId: sid, sessionProject: project || "", tasks: t });
 }
 export function forgetTasksSeen(sid) {
   if (!sid) return;
-  GOAL_SEEN.delete(sid);
-  TASKS_SEEN.delete(sid);
+  // 回收站钩子只有逻辑 SID：清掉它所有副本的缓存，不让将来同号记录继承旧快照。
+  for (const map of [GOAL_SEEN, TASKS_SEEN]) {
+    map.delete(sid);
+    for (const key of map.keys()) if (key.startsWith(sid + "\0")) map.delete(key);
+  }
 }

@@ -4,8 +4,10 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
-import { CFG } from "../gw/config.mjs";
-import { _firstReply } from "../gw/autotitle.mjs";
+import crypto from "node:crypto";
+import { CFG, PATHS } from "../gw/config.mjs";
+import { _firstReply, _autoTitleForTest, autoTitle } from "../gw/autotitle.mjs";
+import { SETTINGS } from "../gw/settings-store.mjs";
 import { userPrompt } from "../gw/backfill.mjs";
 
 const L = (o) => JSON.stringify(o);
@@ -54,4 +56,22 @@ test("跨块的长行（几百 KB，没到跳过线）照常拼起来", async ()
   const r = await _firstReply(f);
   assert.ok(r.startsWith("头") && r.endsWith("尾"));
   fs.rmSync(f);
+});
+
+test("同 SID 多副本：自动起名在调度前 fail-closed，不进入 TRIED", () => {
+  const sid = crypto.randomUUID(), projects = ["-autotitle-copy-a", "-autotitle-copy-b"];
+  const oldTitleModel = SETTINGS.titleModel;
+  try {
+    SETTINGS.titleModel = "";
+    // 空记录是额外的测试保险：即便未来守卫回归，也不会走到真实模型调用。
+    for (const p of projects) {
+      const dir = path.join(PATHS.projects, p); fs.mkdirSync(dir, { recursive: true });
+      fs.writeFileSync(path.join(dir, sid + ".jsonl"), "");
+    }
+    autoTitle(sid, { id: "synthetic-no-model", local: false }, "synthetic-model");
+    assert.equal(_autoTitleForTest.tried(sid), false, "多副本必须在 TRIED.add 和后台 run() 之前返回");
+  } finally {
+    SETTINGS.titleModel = oldTitleModel;
+    for (const p of projects) fs.rmSync(path.join(PATHS.projects, p), { recursive: true, force: true });
+  }
 });

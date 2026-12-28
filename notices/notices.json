@@ -6,6 +6,7 @@
    "id": "20261211-v085-reinstall",
    "level": "warn",
    "from": "2026-12-11",
+   "maxVer": "0.8.5",
    "title": {
     "zh": "v0.8.5 旧包覆盖安装说明",
     "en": "Reinstalling the updated v0.8.5 package"

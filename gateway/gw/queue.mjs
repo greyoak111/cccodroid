@@ -9,16 +9,16 @@ import { clearIncomplete, markIncomplete } from "./incomplete.mjs";
 import { PERM_MODES, PROVIDER, keyOf, providerById } from "./providers.mjs";
 import { effectiveModel } from "./sessmodel.mjs";
 // 这个会话真跑时用哪家：钉的 → 项目默认 → 全局（和 run.mjs 的 pickProvider 一致；只看钉的会漏掉项目，#102 04-004）
-const runProvider = (sid) => providerById(effectiveModel(sid).provider) || PROVIDER;
+const runProvider = (sid, project = "") => providerById(effectiveModel(sid, null, undefined, project).provider) || PROVIDER;
 import { isLoginMode } from "./models.mjs";
-import { findSessionFile, sessionPresence } from "./sessions.mjs";
+import { findSessionCopies, findSessionFile, sessionPresence, validSessionProject } from "./sessions.mjs";
 import { sealSession } from "./integrity.mjs";
 import { killRunProcs, killTree, onSafeModeChange, safeModePerm } from "./claude.mjs";
 import { forgetTasksSeen, goalCheck, goalCheckAsync, tasksCheck } from "./goal.mjs";
 import { LAST_SESSION, RUNS, SESSIONS, TRASH_HOOKS, isGatewayReady, latestRun, maxParallel, runFlag, runList } from "./runs.mjs";
 import { NEXT, readJsonObj, sendJson } from "./http.mjs";
 import { BOOT, publish } from "./bus.mjs";
-import { execIntent, forgetRunSessionState, lostProvider, pickProvider, startRun } from "./run.mjs";
+import { execIntent, forgetRunSessionState, lostProvider, pickProvider, sessionRunError, startRun } from "./run.mjs";
 import { cleanMergeFrom } from "./merge.mjs";
 import { LOCAL_CMD_RE } from "./modelcmd.mjs";
 import { tamperPending } from "./tamper.mjs";
@@ -100,7 +100,7 @@ export function permView(p) {
 }
 
 const runInfo = (r) => r && {
-  id: r.id, cid: r.cid, text: r.text.slice(0, 2000), sessionId: r.sessionId, follow: r.follow, startedAt: r.startedAt,
+  id: r.id, cid: r.cid, text: r.text.slice(0, 2000), sessionId: r.sessionId, sessionProject: r.sessionProject || "", follow: r.follow, startedAt: r.startedAt,
   perms: r.perms ? [...r.perms.values()].map(permView) : [],
   // sealed：答完了、后台任务还在，但 stdin 已关——插话、停单个任务都送不进去，只能等它结束或整个停掉
   idle: !!r.idle, sealed: !!r.idle && !r.inputOpen && !r.ended, bg: r.bgTasks || 0, bgList: r.bgList || [], auto: r.auto || null, permMode: r.permMode || null,
@@ -150,7 +150,7 @@ export function snapshot() {
     runs: runList().map(runInfo),
     maxParallel: maxParallel(),
     tamper: tamperPending(),           // 应用文件被改过、已还原：界面提示一次（见 tamper.mjs）
-    queue: QUEUE.map((q) => ({ id: q.id, cid: q.cid, text: q.message.slice(0, 500), sessionId: q.sessionId, follow: q.follow, at: q.at, held: !!q.held, intr: !!q.intr,
+    queue: QUEUE.map((q) => ({ id: q.id, cid: q.cid, text: q.message.slice(0, 500), sessionId: q.sessionId, sessionProject: q.sessionProject || "", follow: q.follow, at: q.at, held: !!q.held, intr: !!q.intr,
       ...(q.sched ? { sched: true } : {}), ...(q.held && q.storageHold ? { storageHold: true } : {}) })),
     provider: PROVIDER.id,
     model: SETTINGS.model || PROVIDER.defaultModel || null,
@@ -208,7 +208,7 @@ function writeRunMark(interrupted) {
       // text 以前截 4000 字、别的都不存：没建会话的「重发」长消息后半截悄悄没了，项目 / 模型 / 权限也回落全局（195-AA.5）。
       // 现在存到 64K（更长的标 textCut，界面要说），连同发送参数 req、定时任务身份 sched（AA.3）
       ...(interrupted ? { interrupted } : {}), ...(recoveryHandoffs.length ? { schedHandoffs: recoveryHandoffs } : {}),
-      runs: live.map((r) => ({ id: r.id, sessionId: r.sessionId, ...(r.cwd ? { cwd: r.cwd } : {}), text: r.text.slice(0, TEXT_KEEP), ...(r.text.length > TEXT_KEEP ? { textCut: true } : {}),
+      runs: live.map((r) => ({ id: r.id, sessionId: r.sessionId, ...(r.sessionProject ? { sessionProject: r.sessionProject } : {}), ...(r.cwd ? { cwd: r.cwd } : {}), text: r.text.slice(0, TEXT_KEEP), ...(r.text.length > TEXT_KEEP ? { textCut: true } : {}),
         startedAt: r.startedAt, ...(r.req && Object.keys(r.req).length ? { req: r.req } : {}), ...(r.sched ? { sched: r.sched } : {}),
         // 有副作用、还没等到结果的工具（FIND-039/049）：恢复后由「继续」卡提示，界面才知道哪些操作不能当没发生
         ...(r.sideTools?.size ? { sideTools: [...r.sideTools.values()].slice(-20) } : {}),
@@ -326,7 +326,7 @@ export function recoverRunMark() {
   // 起进程时拍的底存在标记里：记录只是在那之后往后追加了（claude 自己写的），照常封签；前面被改了才标 edited
   for (const r of Array.isArray(m.runs) ? m.runs : []) {
     if (!r || !r.sessionId || !r.sealBase || !Number.isFinite(r.sealBase.size) || typeof r.sealBase.hash !== "string") continue;
-    try { const f = findSessionFile(String(r.sessionId), typeof r.cwd === "string" ? r.cwd : undefined)?.file; if (f) sealSession(String(r.sessionId), f, { base: r.sealBase }); } catch (e) { log(`[封签] ${e.message}`); }
+    try { const f = findSessionFile(String(r.sessionId), typeof r.cwd === "string" ? r.cwd : undefined, r.sessionProject || "")?.file; if (f) sealSession(String(r.sessionId), f, { base: r.sealBase }); } catch (e) { log(`[封签] ${e.message}`); }
   }
   // 已完成的轮次也能替排队项补全会话号，但不生成中断卡。
   const runs = (Array.isArray(m.runs) ? m.runs : m.run ? [m.run] : []).filter((r) => r && r.id).sort((a, b) => (a.startedAt || 0) - (b.startedAt || 0));
@@ -385,6 +385,7 @@ function restoreQueue(queued) {
 export function runEmit(run, ev) {
   if (run.ended) return;
   ev.runId = run.id;
+  ev.sessionProject = run.sessionProject || "";
   if (ev.type === "delta" || ev.type === "thinking_delta") {
     if (run.pend && run.pend.type === ev.type) run.pend.text += ev.text;
     else { flushPend(run); run.pend = ev; }
@@ -579,9 +580,9 @@ export function endRun(run, fields = {}) {
   for (const h of END_HOOKS) { try { h(run, fields); } catch (e) { log("结束钩子出错: " + e.message); } }
   if (!RUNS.size && !QUEUE.some((q) => !q.held)) runFlag(false);
   // at：真正结束的时刻。断线后增量补发的 run_end 晚到几分钟，回复用时不能按收到的时刻算（#142-4）
-  publish({ type: "run_end", at: Date.now(), runId: run.id, sessionId: run.sessionId, aborted: !!run.aborted, ...(run.auto ? { auto: run.auto } : {}), ...(run.sched ? { sched: true } : {}), ...fields });
-  goalCheckAsync(run.sessionId).catch(() => {});
-  tasksCheck(run.sessionId);
+  publish({ type: "run_end", at: Date.now(), runId: run.id, sessionId: run.sessionId, sessionProject: run.sessionProject || "", aborted: !!run.aborted, ...(run.auto ? { auto: run.auto } : {}), ...(run.sched ? { sched: true } : {}), ...fields });
+  goalCheckAsync(run.sessionId, run.sessionProject || "").catch(() => {});
+  tasksCheck(run.sessionId, run.sessionProject || "");
   run.log = [];
   run.logBytes = 0;
   run._toolUpdIdx?.clear();
@@ -674,34 +675,36 @@ function autoCompactOff() {
   if (/^(1|true)$/i.test(process.env.DISABLE_COMPACT || "") || /^(1|true)$/i.test(process.env.DISABLE_AUTO_COMPACT || "")) return true;
   try { return JSON.parse(fs.readFileSync(path.join(CFG.home, ".claude", "settings.json"), "utf8")).autoCompactEnabled === false; } catch { return false; }
 }
-export function idleArm(sid, flags) {
+export function idleArm(sid, flags, sessionProject = "") {
   idleDisarm(sid);
+  if (!sessionProject && findSessionCopies(sid).length > 1) return;   // 身份不明的同号副本不做后台改写
   const ctx = flags.mainCtx || 0;
-  const P = runProvider(sid);            // 按这个会话用的那家（缓存计时只对原生家有意义）
+  const P = runProvider(sid, sessionProject);            // 按这个会话用的那家（缓存计时只对原生家有意义）
   if (SETTINGS.idleCompaction === false || !P.nativeModels || P.local) return;
   if (!flags.cache1h || flags.cache5m || ctx < IDLE_MIN_TOKENS || autoCompactOff()) return;
-  let size = -1; try { size = fs.statSync(findSessionFile(sid).file).size; } catch { return; }
+  let size = -1; try { size = fs.statSync(findSessionFile(sid, undefined, sessionProject).file).size; } catch { return; }
   const timer = setTimeout(() => idleFire(sid), IDLE_MS);
   timer.unref?.();
-  IDLE.set(sid, { timer, ctx, at: Date.now(), size });
+  IDLE.set(sid, { timer, ctx, at: Date.now(), size, sessionProject });
   log(`⏲ 空闲压缩已挂上：会话 ${sid.slice(0, 8)} 上下文 ${ctx}，${IDLE_MS / 60000} 分钟后没动静就压缩`);
 }
 function idleFire(sid) {
   const x = IDLE.get(sid);
   IDLE.delete(sid);
-  const P = runProvider(sid);
-  if (!x || SETTINGS.idleCompaction === false || !P.nativeModels) return;
+  if (!x) return;
+  const P = runProvider(sid, x.sessionProject);
+  if (SETTINGS.idleCompaction === false || !P.nativeModels) return;
   const why = (() => {
     if (laneRun("s:" + sid)) return "正在跑";
     if (QUEUE.some((q) => sidOfLane(laneOfItem(q)) === sid)) return "有排队的消息";
-    try { if (fs.statSync(findSessionFile(sid).file).size !== x.size) return "会话有新内容"; } catch { return "会话文件不见了"; }
+    try { if (fs.statSync(findSessionFile(sid, undefined, x.sessionProject).file).size !== x.size) return "会话有新内容"; } catch { return "会话文件不见了"; }
     const rl = RATE_LIMITS;
     if (rl && isLoginMode(P) && Math.max(rl.fiveHour?.used || 0, rl.sevenDay?.used || 0) >= 90) return "额度逼近上限";
     return null;
   })();
   if (why) { log(`⏲ 空闲压缩跳过（${why}）：会话 ${sid.slice(0, 8)}`); return; }
   log(`⏲ 空闲压缩：会话 ${sid.slice(0, 8)} 闲置 ${Math.round((Date.now() - x.at) / 60000)} 分钟，上下文 ${x.ctx}`);
-  enqueue({ message: "/compact", sessionId: sid, auto: "idle", internal: true });
+  enqueue({ message: "/compact", sessionId: sid, sessionProject: x.sessionProject, auto: "idle", internal: true });
 }
 
 export function sessionGone(sid) { return sessionPresence(sid) === "missing"; }
@@ -766,10 +769,16 @@ const SID_OK = /^[A-Za-z0-9_-]{1,80}$/;
 /** 字符串数组：只留字符串，条数、每条长度、总长都有上限（总长见 settings-store 的 capList） */
 export const strList = (a, n, len, total) => capList(a, n, len, total);
 export function enqueue(body, commitHandoff, { requireDurable = false } = {}) {
+  let sessionProject = body.sessionId && typeof body.sessionProject === "string" ? body.sessionProject : "";
+  if (body.sessionId && !sessionProject) {
+    const copies = findSessionCopies(String(body.sessionId));
+    if (copies.length === 1) sessionProject = copies[0].project;
+  }
   const item = {
     id: newRunId(),
     message: String(body.message || ""),
     sessionId: body.sessionId ? String(body.sessionId) : null,
+    sessionProject,
     follow: body.follow ? String(body.follow) : null,
     cid: body.cid ? String(body.cid).slice(0, 64) : null,   // 前端自己的消息号：SSE 可能比 POST 的响应先到
     model: typeof body.model === "string" ? body.model.slice(0, 200) : null,
@@ -821,6 +830,8 @@ export function enqueue(body, commitHandoff, { requireDurable = false } = {}) {
 
 function tryInject(run, item) {
   if (!run.inject) return false;
+  // 同 SID 的另一份项目副本绝不能共享 stdin：否则正文直接写进当前进程正在续的那份记录。
+  if ((run.sessionProject || "") !== (item.sessionProject || "")) return false;
   // 定时任务 / 无人值守的条目只能自己单跑一轮：塞进别人的轮次，它的工具限制、预算、时长上限、收尾钩子全不生效（审查 B05；
   // ⚡ 插队走 promote 也到这里，以前只在 enqueue 拦了，0.6.9 审计 199-7-02）
   if (item.sched || item.unattended) return false;
@@ -862,6 +873,7 @@ const idemHash = (b) => {
     .filter((k) => typeof b.pin[k] === "string").map((k) => [k, b.pin[k].slice(0, 200)])) : null;
   const request = {
     message: String(b.message), sessionId, follow,
+    sessionProject: sessionId && typeof b.sessionProject === "string" ? b.sessionProject : "",
     projectId: b.projectId ? String(b.projectId).slice(0, 100) : null,
     mode: b.mode === "interrupt" ? "inject" : typeof b.mode === "string" && b.mode ? b.mode : "auto",
     model: typeof b.model === "string" ? b.model.slice(0, 200) : null,
@@ -895,9 +907,14 @@ export async function routeQueue(req, res, u, p) {
         return sendJson(res, 200, { ...prev.res, duplicate: true });
       }
     }
+    const sessionProject = typeof b.sessionProject === "string" ? b.sessionProject : "";
+    if ((sessionProject && !validSessionProject(sessionProject)) || (sessionProject && !b.sessionId))
+      return sendJson(res, 400, { error: "bad sessionProject" });
     // 看这条消息要用的那家（新会话首条选的 / 会话钉的 / 全局的），不是只看全局
-    const q0 = { sessionId: b.sessionId ? String(b.sessionId) : null, follow: b.follow || null, projectId: b.projectId ? String(b.projectId) : null,
+    const q0 = { sessionId: b.sessionId ? String(b.sessionId) : null, sessionProject, follow: b.follow || null, projectId: b.projectId ? String(b.projectId) : null,
       pin: !b.sessionId && b.pin && typeof b.pin.provider === "string" ? { provider: b.pin.provider } : null };
+    const identityError = sessionRunError(q0);
+    if (identityError) return sendJson(res, 409, { error: "ambiguous_session", message: identityError });
     const pk = pickProvider(q0), bp = pk.P;
     // 要用的那家不在了（写错、删了）：当场拒，不悄悄换成全局默认那家发出去（起跑时 startRun 还会再挡一次）
     const lost = lostProvider(q0, pk.sid0, pk.pdef0);

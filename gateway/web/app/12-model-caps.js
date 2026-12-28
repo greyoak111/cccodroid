@@ -34,8 +34,10 @@
   // /api/models 的查询串：老会话给会话号，新会话把暂存的选择带上；extra 是另加的参数（如 browse=）
   const sidQ = (extra) => {
     const q = [];
-    if (view.sessionId) q.push("sid=" + encodeURIComponent(view.sessionId));
-    else {
+    if (view.sessionId) {
+      q.push("sid=" + encodeURIComponent(view.sessionId));
+      if (view.sessionProject) q.push("sessionProject=" + encodeURIComponent(view.sessionProject));
+    } else {
       const p = state.pendingModel;
       if (view.projectId) q.push("project=" + encodeURIComponent(view.projectId));   // 项目里的新会话按项目默认
       if (p && p.provider) q.push("provider=" + encodeURIComponent(p.provider));
@@ -49,7 +51,7 @@
   async function refreshSessModel() {
     const id = view.sessionId, my = ++smSeq;
     let r = null;
-    try { r = await api("/api/session-model" + (id ? "?id=" + encodeURIComponent(id) : sidQ())); } catch {}
+    try { r = await api("/api/session-model" + (id ? "?id=" + encodeURIComponent(id) + (view.sessionProject ? "&sessionProject=" + encodeURIComponent(view.sessionProject) : "") : sidQ())); } catch {}
     if (my !== smSeq) return;               // 切得快：只认最后一次
     if (id) state.sessModel = (r && r.rec) || null;
     state.sessEff = r && r.provider ? r : null;
@@ -73,15 +75,15 @@
       state.pendingModel = patch ? { ...(state.pendingModel || {}), ...patch } : null;
       return refreshSessModel();
     }
-    const sid = view.sessionId, gen = view.gen, seq = ++pickSeq;
+    const sid = view.sessionId, project = view.sessionProject || "", gen = view.gen, seq = ++pickSeq;
     const post = () => api("/api/session-model", { method: "POST", headers: { "content-type": "application/json" },
-      body: JSON.stringify(patch ? { id: sid, ...patch } : { id: sid, reset: true }) });
+      body: JSON.stringify(patch ? { id: sid, sessionProject: project, ...patch } : { id: sid, sessionProject: project, reset: true }) });
     // 不只丢旧回执：请求本身也按点击顺序发，否则旧请求晚到服务端，仍会把最新选择盖回去。
     // 前一次失败不阻断后一次；下面的 seq/view 校验仍负责不让旧回执画到别的会话。
     const r = await (pickTail = pickTail.catch(() => {}).then(post));
     // 回执慢、人已经切到别的会话：A 的结果不许写进 B 的标签（审查 D-01）。抛出去让调用方别接着重画
     // 切走又切回来（A→B→A）、或者之后又选过一次：旧回执也不算（审查 #52 D-01）
-    if (view.sessionId !== sid || view.gen !== gen || seq !== pickSeq) { const e = new Error(""); e.stale = true; throw e; }
+    if (view.sessionId !== sid || (view.sessionProject || "") !== project || view.gen !== gen || seq !== pickSeq) { const e = new Error(""); e.stale = true; throw e; }
     smSeq++;                               // 在途的旧查询作废，以这次回执为准
     state.sessModel = r.rec || null;
     state.sessEff = r.provider ? r : null;

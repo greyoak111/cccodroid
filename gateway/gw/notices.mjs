@@ -46,6 +46,11 @@ const readSeen = () => { try { return new Set(JSON.parse(fs.readFileSync(SEEN, "
 // 版本比较：0.3.10 > 0.3.9；带后缀的（0.3.12-preview）按数字部分比
 const num = (v) => String(v || "").split("-")[0].split(".").map((x) => +x || 0);
 function cmpVer(a, b) { const x = num(a), y = num(b); for (let i = 0; i < Math.max(x.length, y.length); i++) { const d = (x[i] || 0) - (y[i] || 0); if (d) return d; } return 0; }
+function inVersionRange(n, version) {
+  return (!n.minVer || !version || cmpVer(version, n.minVer) >= 0)
+    && (!n.maxVer || !version || cmpVer(version, n.maxVer) <= 0);
+}
+export { inVersionRange as _noticeVersionInRange };
 
 async function fetchOne(url) {
   const get = async (u, max) => { const r = await fetch(u, { signal: AbortSignal.timeout(20000), headers: { "cache-control": "no-cache" } }); if (!r.ok) throw new Error(`HTTP ${r.status}`); return fetchBufCapped(r, max); };
@@ -94,8 +99,7 @@ function active(lang) {
   const today = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
   return (data?.notices || []).filter((n) => n && n.id
     && (!n.from || n.from <= today) && (!n.until || n.until >= today)
-    && (!n.minVer || !appVer || cmpVer(appVer, n.minVer) >= 0)
-    && (!n.maxVer || !appVer || cmpVer(appVer, n.maxVer) <= 0)
+    && inVersionRange(n, appVer)
   ).map((n) => ({
     id: String(n.id), level: n.level === "warn" ? "warn" : "info", date: n.from || n.date || "",
     title: pick(n.title, lang), body: pick(n.body, lang),

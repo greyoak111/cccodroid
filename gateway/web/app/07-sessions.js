@@ -27,6 +27,11 @@
   // 会话页三种视图：普通列表 / 多选（导出、批量删除）/ 回收站
   // q：搜索词；hits：网关返回的内容命中（null = 还没回来）；fold：各分组折叠状态（pin / today / week / month / m:年-月）
   const sess = { mode: "list", sel: new Set(), trash: [], keepDays: 30, q: "", hits: null, fold: loadSessFold(), flt: "all" };
+  // 多选、运行徽标和可见集合都按存储副本计数；展示标题相同或 SID 相同都不够。
+  function sessRefKey(id, project = "") { return id + "\0" + (project || ""); }
+  function sessRefFromKey(key) { const i = key.indexOf("\0"); return { id: key.slice(0, i), project: key.slice(i + 1) }; }
+  const sessRefSet = (rows) => new Set(rows.filter((r) => r && r.sessionId).map((r) => sessRefKey(r.sessionId, r.sessionProject)));
+  const hasSessRef = (set, s) => set.has(sessRefKey(s.id, s.project));
   function loadSessFold() {
     let f = {};
     try { const v = JSON.parse(localStorage.getItem("cc.sessFold") || "{}"); if (v && typeof v === "object" && !Array.isArray(v)) f = v; } catch {}
@@ -83,18 +88,19 @@
     const intr = view.sessionId ? (srv.intr || []).filter((e) => !e.sessionId) : [];
     return { n: runs.length + queue.length + intr.length, ask: runs.some((r) => r.perms && r.perms.length), live: runs.length > 0, intr: intr.length > 0 };
   }
-  function liveSessCount() { return new Set(srv.runs.map((r) => r.sessionId).filter(Boolean)).size; }
+  function liveSessCount() { return sessRefSet(srv.runs).size; }
   /** 合并已落盘的 state.sessions 与「已拿到 sessionId 但列表还没刷到」的在跑轮次，避免新对话首轮切走后找不到入口 */
   function sessionsWithLive() {
     const base = state.sessions || [];
-    const seen = new Set(base.map((s) => s.id));
+    const seen = new Set(base.map((s) => sessRefKey(s.id, s.project)));
     const extra = [];
     for (const r of srv.runs || []) {
-      if (!r || !r.sessionId || seen.has(r.sessionId)) continue;
-      seen.add(r.sessionId);
+      const key = r && r.sessionId ? sessRefKey(r.sessionId, r.sessionProject) : "";
+      if (!key || seen.has(key)) continue;
+      seen.add(key);
       const title = String(r.text || "").replace(/\s+/g, " ").trim().slice(0, 90) || t("新对话");
       const ts = r.startedAt || Date.now();
-      extra.push({ id: r.sessionId, title, cwd: r.cwd || "", mtime: ts, created: ts, sizeKb: 0, pinned: 0, misc: false });
+      extra.push({ id: r.sessionId, project: r.sessionProject || "", title, cwd: r.cwd || "", mtime: ts, created: ts, sizeKb: 0, pinned: 0, misc: false });
     }
     return extra.length ? [...extra, ...base] : base;
   }
@@ -118,13 +124,13 @@
       return;
     }
     // 空闲（答完了、只剩后台任务在跑）的不算「生成中」，单独标出来
-    const liveSids = new Set(srv.runs.filter((r) => !r.idle).map((r) => r.sessionId).filter(Boolean));
-    const idleSids = new Set(srv.runs.filter((r) => r.idle).map((r) => r.sessionId).filter(Boolean));
-    const askSids = new Set(srv.runs.filter((r) => r.perms && r.perms.length).map((r) => r.sessionId).filter(Boolean));
-    const intrSids = new Set((srv.intr || []).map((e) => e.sessionId).filter(Boolean));
+    const liveSids = sessRefSet(srv.runs.filter((r) => !r.idle));
+    const idleSids = sessRefSet(srv.runs.filter((r) => r.idle));
+    const askSids = sessRefSet(srv.runs.filter((r) => r.perms && r.perms.length));
+    const intrSids = sessRefSet(srv.intr || []);
     const picking = sess.mode === "select";
     // 筛选条（照设计稿）：全部 / 在跑 / 置顶 / 当前项目；项目功能上线后换成按项目分
-    const isLive = (s) => liveSids.has(s.id) || idleSids.has(s.id) || askSids.has(s.id);   // 侧栏的「N 个在跑」也按这个数（liveSessCount）
+    const isLive = (s) => hasSessRef(liveSids, s) || hasSessRef(idleSids, s) || hasSessRef(askSids, s);   // 侧栏的「N 个在跑」也按这个数（liveSessCount）
     const sids = schedSids();
     const FLT = { all: [t("全部"), () => true], live: [t("在跑"), isLive], pin: [t("置顶"), (s) => s.pinned] };
     if (PJ.list.length) { FLT.none = [t("不在项目里"), (s) => !pjOfCwd(s.cwd)]; for (const p of PJ.list) FLT["p:" + p.id] = [p.name, (s) => { const q = pjOfCwd(s.cwd); return !!q && q.id === p.id; }]; }
@@ -143,10 +149,11 @@
     setPageSub("sessions", (more ? t("最近 {n} 个，共 {m} 个", { n: allSessions.length, m: totalCount }) : t("{n} 个", { n: allSessions.length })) + (nLive ? " · " + t("{n} 个在跑", { n: nLive }) : ""));
     // 一行一个：标题 + 等宽的时间/大小；点整行打开，「⋯」里是置顶、改名、导出、删除（和侧栏长按同一份菜单）
     const item = (s) => {
-      const st = askSids.has(s.id) ? `<span class="badge warn">${t("等你确认")}</span>` : liveSids.has(s.id) ? `<span class="badge cur">${t("生成中")}</span>` : idleSids.has(s.id) ? `<span class="badge">${t("后台任务在跑")}</span>` : intrSids.has(s.id) ? `<span class="badge warn">${t("已中断")}</span>` : "";
+      const key = sessRefKey(s.id, s.project);
+      const st = hasSessRef(askSids, s) ? `<span class="badge warn">${t("等你确认")}</span>` : hasSessRef(liveSids, s) ? `<span class="badge cur">${t("生成中")}</span>` : hasSessRef(idleSids, s) ? `<span class="badge">${t("后台任务在跑")}</span>` : hasSessRef(intrSids, s) ? `<span class="badge warn">${t("已中断")}</span>` : "";
       return `
-      <div class="item srow-sess ${s.id === view.sessionId ? "active" : ""} ${picking && sess.sel.has(s.id) ? "picked" : ""}" data-id="${esc(s.id)}">
-        ${picking ? `<input type="checkbox" class="sess-ck" ${sess.sel.has(s.id) ? "checked" : ""}>` : ""}
+      <div class="item srow-sess ${s.id === view.sessionId && (!view.sessionProject || s.project === view.sessionProject) ? "active" : ""} ${picking && sess.sel.has(key) ? "picked" : ""}" data-id="${esc(s.id)}" data-project="${esc(s.project || "")}">
+        ${picking ? `<input type="checkbox" class="sess-ck" ${sess.sel.has(key) ? "checked" : ""}>` : ""}
         <div class="ss-main">
           <div class="it-title">${s.pinned ? `<svg class="pin-ic" viewBox="0 0 24 24">${SM.pin}</svg>` : ""}${sids.has(s.id) ? pi("clock", "pj-ic") : ""}${markHit(s.title, q)}</div>
           ${s.snippet ? `<div class="it-snip">${markHit(s.snippet, q)}${s.count > 1 ? ` <span class="badge">${t("{n} 处", { n: s.count >= 99 ? "99+" : s.count })}</span>` : ""}</div>` : ""}
@@ -167,7 +174,7 @@
       // 同一 ID 可以在多个项目目录里；沿用 find 的首条优先级（最近修改的在前）。
       for (const s of state.sessions) if (!byId.has(s.id)) byId.set(s.id, s);
       const list = (sess.hits || state.sessions.filter((s) => s.title.toLowerCase().includes(needle))).filter((h) => keep(byId.get(h.id) || h));
-      sess.visible = list.map((x) => x.id); pruneSel(); renderSessBar();
+      sess.visible = list.map((x) => sessRefKey(x.id, x.project)); pruneSel(); renderSessBar();
       setBox((sess.hitsErr
           ? `<div class="tiny err">${esc(t("搜索失败：{msg}", { msg: sess.hitsErr }))} <button class="btn ghost sm" data-sess-search-retry>${esc(t("重试"))}</button></div>`
           : sess.hits ? "" : `<div class="tiny">${t("正在搜索对话内容…")}</div>`)
@@ -190,7 +197,7 @@
     if (misc.length) groups.push({ key: "misc", label: t("杂项"), list: misc });
     // 「全选」只选真正画出来的条目：折叠分组里看不见的不算（审查 11-05）
     const rendered = groups.flatMap((g) => sessFolded(g.key) ? g.list.filter((s) => s.id === view.sessionId) : g.list);
-    sess.visible = rendered.map((x) => x.id);
+    sess.visible = rendered.map((x) => sessRefKey(x.id, x.project));
     sess.misc = misc.map((s) => s.id);   // 「全部移到回收站」只动这一组看得见的（筛到某个项目时不连带别的项目，#176-1）
     pruneSel();
     renderSessBar();
@@ -258,7 +265,7 @@
     $("btn-sess-trash").textContent = sess.mode === "trash" ? t("返回会话") : t("回收站");
     $("btn-sess-select").classList.toggle("hidden", sess.mode === "trash");
     if (sess.mode === "select") {
-      const vis = sess.visible || state.sessions.map((x) => x.id);
+      const vis = sess.visible || state.sessions.map((x) => sessRefKey(x.id, x.project));
       const n = selShown().length, all = vis.length && vis.every((id) => sess.sel.has(id));
       bar.innerHTML = `<button class="btn ghost sm" data-b="all">${all ? t("全不选") : t("全选")}</button>
         <span class="tiny">${t("已选 {n} 个", { n })}</span>
@@ -288,7 +295,7 @@
 
   /** 批量导出 / 删除只作用于眼前看得见的已选项：换了筛选、搜索词，或刷新后会话已不在了，之前勾的不跟着算（#176-2） */
   function selShown() {
-    const vis = new Set(sess.visible || state.sessions.map((x) => x.id));
+    const vis = new Set(sess.visible || state.sessions.map((x) => sessRefKey(x.id, x.project)));
     return [...sess.sel].filter((id) => vis.has(id));
   }
 
@@ -381,7 +388,7 @@
     if (act === "cancel") return $("btn-sess-select").click();
     if (act === "back") return $("btn-sess-trash").click();
     if (act === "all") {
-      const vis = sess.visible || state.sessions.map((x) => x.id);
+      const vis = sess.visible || state.sessions.map((x) => sessRefKey(x.id, x.project));
       if (vis.length && vis.every((id) => sess.sel.has(id))) sess.sel.clear();
       else { sess.sel.clear(); vis.forEach((id) => sess.sel.add(id)); }
       return renderSessions();
@@ -389,7 +396,7 @@
     if (act === "export") {
       if (!confirm(t("会话记录可能含有你贴过的密钥、令牌或文件内容。导出的压缩包请只发给你信任的地方。继续？"))) return;
       let r;
-      try { r = await post("/api/sessions/export", { ids: selShown() }); }
+      try { r = await post("/api/sessions/export", { refs: selShown().map(sessRefFromKey) }); }
       catch (err) { return toast(t("导出失败：{msg}", { msg: err.message }), true); }
       if (!r.ok) return toast(t("导出失败：{msg}", { msg: r.message || "" }), true);
       // 导出包在网关这边；交给用户选：「保存到」（系统文件面板，挑哪都行）或「分享」（网盘、聊天、另一台设备）
@@ -403,8 +410,10 @@
       .then((j) => { if (!j.ok) toast(j.message || t("分享失败"), true); }).catch((err) => toast(err.message, true));
     if (act === "done") { sess.mode = "list"; sess.exported = null; return renderSessions(); }
     if (act === "trash") {
-      const ids = selShown();
-      if (!confirm(t("把选中的 {n} 个会话移进回收站？{d} 天内可以恢复。", { n: ids.length, d: sess.keepDays }))) return;
+      const refs = selShown().map(sessRefFromKey);
+      // 回收站的产品语义仍是“同 SID 的逻辑会话全副本一起删”；复合选择只决定导出精度和勾选状态。
+      const ids = [...new Set(refs.map((r) => r.id))];
+      if (!confirm(t("把选中的 {n} 个会话移进回收站？{d} 天内可以恢复。", { n: refs.length, d: sess.keepDays }))) return;
       const r = await post("/api/sessions/trash", { ids }).catch((err) => ({ done: [], failed: [], err }));
       // 请求本身失败：什么都没删，别说「已移进回收站」，也别清掉选择（审查 B-02）
       if (r.err) return toast(t("删除失败：{msg}", { msg: r.err.message }), true);
@@ -440,19 +449,21 @@
     const el = e.target.closest(".item");
     if (!el) return;
     const id = el.dataset.id;
+    const project = el.dataset.project || "";
     if (sess.mode === "select") {
-      if (sess.sel.has(id)) sess.sel.delete(id); else sess.sel.add(id);
+      const key = sessRefKey(id, project);
+      if (sess.sel.has(key)) sess.sel.delete(key); else sess.sel.add(key);
       return renderSessions();
     }
     const b = e.target.closest("button");
     if (!b && sess.mode !== "trash") {
-      const h = sess.q.trim() && (sess.hits || []).find((s) => s.id === id);
-      goSession(id, h && h.count ? sess.q.trim() : ""); return;
+      const h = sess.q.trim() && (sess.hits || []).find((s) => s.id === id && (s.project || "") === project);
+      goSession(id, h && h.count ? sess.q.trim() : "", project); return;
     }
     if (!b) return;
     e.stopPropagation();
     const a = b.dataset.a;
-    if (a === "more") return sessMenu(id, b);
+    if (a === "more") return sessMenu(id, b, project);
     // 大小是本地 .jsonl 的体积，常被当成上下文用量（#35）：点一下说清楚
     if (a === "size") return popMenu(b, [{ head: t("本地记录大小") }, { head: t("这条会话存在设备上的记录文件有多大，含聊天内容和工具调用。不是模型当前的上下文长度，也不是 token 用量或费用；压缩上下文后原始记录仍会保留，所以它会一直变大。") }], null, "ss-size-tip");
     if (a === "restore") {
@@ -469,22 +480,22 @@
       return loadTrash();
     }
     if (a === "open") {
-      const h = sess.q.trim() && (sess.hits || []).find((s) => s.id === id);
-      goSession(id, h && h.count ? sess.q.trim() : ""); return;
+      const h = sess.q.trim() && (sess.hits || []).find((s) => s.id === id && (s.project || "") === project);
+      goSession(id, h && h.count ? sess.q.trim() : "", project); return;
     }
     if (a === "pin") {
-      const cur = state.sessions.find((s) => s.id === id) || (sess.hits || []).find((s) => s.id === id);
-      try { await post(`/api/session/${encodeURIComponent(id)}/pin`, { pin: !(cur && cur.pinned) }); }
+      const cur = state.sessions.find((s) => s.id === id && (s.project || "") === project) || (sess.hits || []).find((s) => s.id === id && (s.project || "") === project);
+      try { await post(sessApi(id, "pin", project), { pin: !(cur && cur.pinned) }); }
       catch (err) { return toast(err.message, true); }
       loadSessions();
       return;
     }
     if (a === "rename") {
-      const cur = state.sessions.find((s) => s.id === id) || (sess.hits || []).find((s) => s.id === id);
+      const cur = state.sessions.find((s) => s.id === id && (s.project || "") === project) || (sess.hits || []).find((s) => s.id === id && (s.project || "") === project);
       const name = prompt(t("新的会话名称"), cur?.title || "");
       if (!name) return;
       try {
-        await api(`/api/session/${encodeURIComponent(id)}/rename`, {
+        await api(sessApi(id, "rename", project), {
           method: "POST", headers: { "content-type": "application/json" },
           body: JSON.stringify({ title: name }),
         });
@@ -495,7 +506,7 @@
       return;
     }
     if (a === "del") {
-      try { await api(`/api/session/${encodeURIComponent(id)}`, { method: "DELETE" }); }
+      try { await api(sessApi(id, "", project), { method: "DELETE" }); }
       catch (err) { return toast(err.message, true); }
       if (view.sessionId === id) newConversation();
       loadSessions();

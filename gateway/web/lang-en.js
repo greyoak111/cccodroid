@@ -3371,4 +3371,13 @@ window.I18N_DICT.en = {
   "共享存储": "Shared storage",
   "保存失败，请查看网关日志": "Save failed; check the gateway log",
   "{msg}；半成品目录清理失败：{cleanup}": "{msg}; failed to clean up incomplete directory: {cleanup}",
+  "这个会话号有多份记录，请从对话列表重新打开要操作的那一份。": "This session ID has multiple records. Reopen the one you want from the conversation list.",
+  "这个会话号有多份记录，请从该条目的菜单单独导出。": "This session ID has multiple records. Export it separately from that entry's menu.",
+  "目标项目已有同号会话或附件，没有移动或覆盖。": "The destination project already contains a session or attachments with this ID. Nothing was moved or overwritten.",
+  "这份会话记录不在它工作目录对应的存储位置，只能查看或导出。先用“移到项目…”把它放回原项目，再续聊或回退。": "This session record is not stored where its working directory belongs. It can only be viewed or exported. Use “Move to project…” to put it back before resuming or rewinding.",
+  "选中的会话副本已经不在了，请刷新会话列表。": "The selected session copy is no longer there. Refresh the session list.",
+  "有多个模型匹配 `{arg}`：{models}。请用完整模型 ID，避免切错。": "Multiple models match `{arg}`: {models}. Use the full model ID to avoid switching to the wrong one.",
+  "上次移动中断后，源或目标记录已经变了；为避免误删，没有继续。请先核对这两份会话记录。": "The source or destination record changed after the previous move was interrupted. Nothing further was changed to avoid accidental deletion. Check both session records first.",
+  "会话移动的恢复记录不完整；没有删除或覆盖会话，请先核对源和目标记录。": "The recovery record for the session move is incomplete. No session was deleted or overwritten. Check the source and destination records first.",
+  "为避免旧标签页覆盖其他窗口的 Web 入口，请刷新页面后再修改。": "To prevent an old tab from overwriting web entries in other windows, refresh the page before making changes.",
 };

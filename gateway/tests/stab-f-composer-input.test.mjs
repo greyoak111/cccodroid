@@ -7,6 +7,8 @@ import fs from "node:fs";
 import vm from "node:vm";
 
 const src = fs.readFileSync(new URL("../web/app/05-composer.js", import.meta.url), "utf8");
+const viewSrc = fs.readFileSync(new URL("../web/app/02-chat-view.js", import.meta.url), "utf8");
+const helpers = viewSrc.slice(viewSrc.indexOf("  function sessApi("), viewSrc.indexOf("  // run / queue"));
 
 test("FIND-012 输入法拼字时的回车不发消息、不选补全项", () => {
   const m = src.match(/const imeBusy = \(e\) => [^;]+;/);
@@ -83,7 +85,7 @@ test("FIND-012 /rename 连点两次只发一条请求，上一次回来后才允
     renameBusy: "",
   };
   vm.createContext(box);
-  const go = vm.runInContext(`(async function (typed, fromInput) {\n${src.slice(a, b)}\n})`, box);
+  const go = vm.runInContext(`(async function (typed, fromInput) {\n${helpers}${src.slice(a, b)}\n})`, box);
   const p1 = go("/rename 新标题", true);
   const p2 = go("/rename 新标题", true);
   assert.equal(apiCalls, 1, "第二条同文重命名不应该再发");

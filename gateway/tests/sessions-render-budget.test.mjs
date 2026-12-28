@@ -19,7 +19,7 @@ function deferred() {
 
 function fixture() {
   const elements = new Map(), storage = new Map(), timers = new Map(), counts = { recent: 0, nav: 0 };
-  let timerId = 0, apiHandler = async () => ({ sessions: [], total: 0 });
+  let timerId = 0, apiHandler = async () => ({ sessions: [], total: 0 }), postHandler = async () => ({ ok: true, count: 0, file: "synthetic.zip" });
   class Element {
     constructor(id) {
       this.id = id; this.writes = 0; this.listeners = new Map(); this.html = ""; this.text = ""; this.children = [];
@@ -55,7 +55,8 @@ function fixture() {
     pageOn: name => context.curPage === name && !$("pages").classList.contains("hidden"),
     renderSideRecent: () => counts.recent++, renderSideNav: () => counts.nav++,
     latest: key => { const n = (tokens.get(key) || 0) + 1; tokens.set(key, n); return () => tokens.get(key) === n; },
-    api: (...args) => apiHandler(...args), lineageDirty() {},
+    api: (...args) => apiHandler(...args), post: (...args) => postHandler(...args), lineageDirty() {},
+    confirm: () => true, toast() {},
     setTimeout: fn => { const id = ++timerId; timers.set(id, fn); return id; }, clearTimeout: id => timers.delete(id),
     t: (text, vars) => text.replace(/\{(\w+)\}/g, (m, key) => vars && key in vars ? String(vars[key]) : m),
     esc: value => String(value).replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c])),
@@ -69,6 +70,7 @@ function fixture() {
   return {
     context, ...context.sessionTest, $, counts, timers,
     api(fn) { apiHandler = fn; },
+    post(fn) { postHandler = fn; },
     show() { context.curPage = "sessions"; $("pages").classList.remove("hidden"); },
     hide() { context.curPage = null; $("pages").classList.add("hidden"); },
     input(value) { $("sess-q").value = value; $("sess-q").dispatchEvent(new context.Event("input")); },
@@ -80,7 +82,7 @@ function fixture() {
 function row(id, extra = {}) {
   return { id, title: "Session " + id, mtime: Date.now(), created: Date.now(), sizeKb: 1, cwd: "", ...extra };
 }
-const ids = list => Array.from(list);
+const ids = list => Array.from(list, x => x.endsWith("\0") ? x.slice(0, -1) : x);
 const settle = async () => { await Promise.resolve(); await Promise.resolve(); await Promise.resolve(); };
 
 test("hidden session page skips all list work but still updates sidebar and navigation", () => {
@@ -149,7 +151,7 @@ test("search filters use local metadata when available and hit metadata outside 
     row("outside-pin", { pinned: true }), row("outside-plain", { pinned: false }),
   ];
   f.sess.mode = "select";
-  ["local-pin", "local-plain", "outside-pin", "outside-plain", "removed"].forEach(id => f.sess.sel.add(id));
+  ["local-pin", "local-plain", "outside-pin", "outside-plain", "removed"].forEach(id => f.sess.sel.add(id + "\0"));
   f.renderSessions();
   assert.deepEqual(ids(f.sess.visible), ["local-pin", "outside-pin"]);
   assert.deepEqual(ids(f.selShown()), ["local-pin", "outside-pin"]);
@@ -193,7 +195,7 @@ test("visible folded groups and multi-select operate only on rendered rows", asy
   const f = fixture(); f.show();
   f.context.state.sessions = [row("one"), row("two"), row("misc", { misc: true })];
   f.context.view.sessionId = "one"; f.sess.mode = "select"; f.sess.fold.today = true;
-  f.sess.sel.add("one"); f.sess.sel.add("two");
+  f.sess.sel.add("one\0"); f.sess.sel.add("two\0");
   f.renderSessions();
   assert.deepEqual(ids(f.sess.visible), ["one", "misc"]);
   assert.deepEqual(ids(f.sess.sel), ["one"]);
@@ -204,6 +206,41 @@ test("visible folded groups and multi-select operate only on rendered rows", asy
   assert.deepEqual(ids(f.selShown()), []);
 });
 
+test("same SID copies keep independent selection, badges and export refs", async () => {
+  const f = fixture(); f.show();
+  f.context.state.sessions = [row("same", { project: "pa" }), row("same", { project: "pb" })];
+  f.context.srv.runs = [{ sessionId: "same", sessionProject: "pb", idle: false }];
+  f.context.srv.intr = [{ id: "ia", sessionId: "same", sessionProject: "pa" }];
+  f.sess.mode = "select"; f.renderSessions();
+  const ka = "same\0pa", kb = "same\0pb";
+  assert.deepEqual(ids(f.sess.visible), [ka, kb], "同 SID 两份都可见，不得互相去重");
+  await f.clickBar("all");
+  assert.deepEqual(ids(f.selShown()), [ka, kb]);
+  const html = f.$("session-list").innerHTML, rows = html.split('<div class="item srow-sess').slice(1);
+  const ra = rows.find(x => x.includes('data-project="pa"')), rb = rows.find(x => x.includes('data-project="pb"'));
+  assert.match(ra, /已中断/); assert.doesNotMatch(ra, /生成中/);
+  assert.match(rb, /生成中/); assert.doesNotMatch(rb, /已中断/);
+
+  const writes = [];
+  f.post(async (url, body) => { writes.push({ url, body }); return { ok: true, count: body.refs.length, file: "synthetic.zip" }; });
+  f.sess.sel.delete(kb); f.renderSessions();
+  await f.clickBar("export");
+  assert.equal(writes.length, 1);
+  assert.equal(writes[0].url, "/api/sessions/export");
+  assert.equal(writes[0].body.refs.length, 1);
+  assert.equal(writes[0].body.refs[0].id, "same");
+  assert.equal(writes[0].body.refs[0].project, "pa");
+  assert.equal(writes[0].body.ids, undefined, "批量导出不再退化成 ID-only");
+});
+
+test("an unlisted running copy is added without hiding the other same-SID copy", () => {
+  const f = fixture(); f.show();
+  f.context.state.sessions = [row("same", { project: "pa" })];
+  f.context.srv.runs = [{ sessionId: "same", sessionProject: "pb", text: "B running", startedAt: Date.now() }];
+  f.renderSessions();
+  assert.deepEqual(ids(f.sess.visible), ["same\0pb", "same\0pa"]);
+  assert.equal(f.$("session-list").innerHTML.match(/data-id="same"/g).length, 2);
+});
 test("trash data and errors refresh while hidden and render on re-entry", async () => {
   const f = fixture(); f.sess.mode = "trash";
   f.api(async () => ({ items: [row("trash", { deletedAt: Date.now(), size: 2048 })], keepDays: 7 }));

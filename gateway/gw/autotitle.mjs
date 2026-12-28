@@ -9,7 +9,7 @@ import { SETTINGS } from "./settings-store.mjs";
 import { PROVIDER } from "./providers.mjs";
 import { cachedModels, isLoginMode } from "./models.mjs";
 import { ensureBridge } from "./claude.mjs";
-import { NAMES, findSessionFile } from "./sessions.mjs";
+import { NAMES, findSessionCopies, findSessionFile } from "./sessions.mjs";
 import { lineageRecord } from "./lineage.mjs";
 import { archiveDb } from "./archive-store.mjs";
 import { fileChapter } from "./archive.mjs";
@@ -72,13 +72,15 @@ async function firstReply(file) {
 
 /** 一轮正常答完时调（run.mjs）。P / model：这一轮用的那家和型号。不等结果 */
 export function autoTitle(sid, P, model) {
-  if (!sid || !P || P.local || TRIED.has(sid) || SETTINGS.titleModel === "off" || titled(sid) || archiveDb().sessions[sid]?.misc) return;
+  // 档案与 lineage 仍按逻辑 SID 索引；同号多副本时无法保证材料、偏移和写回属于同一份，明确跳过。
+  if (!sid || !P || P.local || findSessionCopies(sid).length > 1 || TRIED.has(sid) || SETTINGS.titleModel === "off" || titled(sid) || archiveDb().sessions[sid]?.misc) return;
   TRIED.add(sid);
   if (TRIED.size > 5000) TRIED.delete(TRIED.values().next().value);   // 只增不减；丢最早试过的，重启后还会再判一次（200-6-05）
   run(sid, P, model).catch((e) => log("自动起名出错：" + e.message));
 }
 
 async function run(sid, P, model) {
+  if (findSessionCopies(sid).length > 1) return;
   const rec = await lineageRecord(sid);
   if (!rec || rec.compacts.length || rec.turns > 2) return;   // 只管刚开头的会话；压缩过的由对话里的模型按章建档
   const found = findSessionFile(sid);
@@ -93,12 +95,14 @@ async function run(sid, P, model) {
   const item = { n: 1, open: true, src: q, reply, prev: null };
   let fix = null;
   for (let round = 0; round < 2; round++) {
+    if (findSessionCopies(sid).length > 1) return;
     const r = await ask(userPrompt("", [item], fix), { provider: P, model: m });
     if (r.error) { log("自动起名调用失败：" + r.error); return; }
     if (titled(sid)) return;   // 问的时候 AI 建了档或用户改了名
     const got = parseTitles(r.text)[1];
     const v = validateTitle(got, LAST_LANG);
     if (v.ok) {
+      if (findSessionCopies(sid).length > 1) return;
       const w = await fileChapter(sid, { title: v.title, chapter: 1, by: "auto" });
       log(`自动起名${w.ok ? "" : "没存上"}「${v.title}」（${m || "默认型号"}，${r.tin}/${r.tout} token）`);
       return;
@@ -107,3 +111,4 @@ async function run(sid, P, model) {
   }
 }
 export { firstReply as _firstReply };   // 测试用
+export const _autoTitleForTest = { tried: (sid) => TRIED.has(sid) };

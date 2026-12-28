@@ -416,7 +416,7 @@
     const cur = view.sessionId && list.find((x) => x.id === view.sessionId);
     if (cur && cur.title && cur.title !== view.title) view.title = cur.title;
     paintTitle();   // 顶栏状态行后面的档号 / 日期也跟着会话列表变
-    const row = (x) => `<button class="sr-item${x.id === view.sessionId ? " on" : ""}" data-sid="${esc(x.id)}" title="${esc(x.title)}">${ask.has(x.id) ? '<i class="sr-dot ask"></i>' : live.has(x.id) ? '<i class="sr-dot"></i>' : intr.has(x.id) ? `<i class="sr-dot intr" title="${esc(t("已中断"))}"></i>` : idle.has(x.id) ? `<i class="sr-dot idle" title="${esc(t("后台任务在跑"))}"></i>` : ""}<span>${esc(x.title)}</span></button>`;
+    const row = (x) => `<button class="sr-item${x.id === view.sessionId && (!view.sessionProject || x.project === view.sessionProject) ? " on" : ""}" data-sid="${esc(x.id)}" data-project="${esc(x.project || "")}" title="${esc(x.title)}">${ask.has(x.id) ? '<i class="sr-dot ask"></i>' : live.has(x.id) ? '<i class="sr-dot"></i>' : intr.has(x.id) ? `<i class="sr-dot intr" title="${esc(t("已中断"))}"></i>` : idle.has(x.id) ? `<i class="sr-dot idle" title="${esc(t("后台任务在跑"))}"></i>` : ""}<span>${esc(x.title)}</span></button>`;
     // 没建会话的草稿入口（#172）：停在确认卡上的、排着的、待重发的，会话列表里都没有，统一从这里进
     const drafts = dr.n ? `<button class="sr-item sr-drafts" data-drafts>${dr.ask ? '<i class="sr-dot ask"></i>' : dr.live ? '<i class="sr-dot"></i>' : '<i class="sr-dot intr"></i>'}<span>${esc(t("未保存的新对话"))}</span><em>${dr.n}</em></button>` : "";
     const html = drafts + (list.length
@@ -447,31 +447,34 @@
     }
     if (e.target.closest("[data-drafts]")) { closeDrawer(); openSession(null); view.adoptDrafts = true; return; }   // 重连后的 hello 把它们全部认回新对话页
     const it = e.target.closest("[data-sid]"); if (!it) return;
-    goSession(it.dataset.sid);
+    goSession(it.dataset.sid, "", it.dataset.project || "");
   });
   $("side-recent").addEventListener("contextmenu", (e) => {
     const it = e.target.closest("[data-sid]"); if (!it) return;
     e.preventDefault(); sessMenu(it.dataset.sid, it);
   });
   // 单个会话的操作：置顶、重命名、导出、删除（进回收站）
-  function sessMenu(id, anchor) {
-    const x = (state.sessions || []).find((s) => s.id === id) || (sess.hits || []).find((s) => s.id === id); if (!x) return;
+  function sessMenu(id, anchor, sourceProject = "") {
+    // 列表的「⋯」按钮本身没有 data-project；由已经按行解析身份的调用方显式传进来。
+    const project = sourceProject || anchor.dataset.project || "";
+    const match = (s) => s.id === id && (s.project || "") === project;
+    const x = (state.sessions || []).find(match) || (sess.hits || []).find(match); if (!x) return;
     const reload = () => loadSessions();
     popMenu(anchor, [
-      { label: x.pinned ? t("取消置顶") : t("置顶"), icon: SM.pin, fn: () => post(`/api/session/${encodeURIComponent(id)}/pin`, { pin: !x.pinned }).then(reload, (e) => toast(e.message, true)) },
-      { label: t("移到项目…"), icon: '<path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/>', fn: () => moveToProject(id, anchor) },
-      { label: t("重命名"), icon: SM.edit, fn: () => { const n = prompt(t("新的会话名称"), x.title || ""); if (n) post(`/api/session/${encodeURIComponent(id)}/rename`, { title: n }).then(() => { if (id === view.sessionId) { view.title = n; paintTitle(); } reload(); }, (e) => toast(e.message, true)); } },
-      { label: t("脉络"), icon: SM.lineage, fn: () => lineageMenu(id, anchor) },
+      { label: x.pinned ? t("取消置顶") : t("置顶"), icon: SM.pin, fn: () => post(sessApi(id, "pin", project), { pin: !x.pinned }).then(reload, (e) => toast(e.message, true)) },
+      { label: t("移到项目…"), icon: '<path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/>', fn: () => moveToProject(id, anchor, project) },
+      { label: t("重命名"), icon: SM.edit, fn: () => { const n = prompt(t("新的会话名称"), x.title || ""); if (n) post(sessApi(id, "rename", project), { title: n }).then(() => { if (id === view.sessionId) { view.title = n; paintTitle(); } reload(); }, (e) => toast(e.message, true)); } },
+      { label: t("脉络"), icon: SM.lineage, fn: () => lineageMenu(id, anchor, null, project) },
       { label: x.misc ? t("移出杂项") : t("归入杂项"), icon: SM.tray, fn: () => post("/api/archive/misc", { session: id, misc: !x.misc }).then(reload, (e) => toast(e.message, true)) },
       { label: t("导出"), icon: SM.export, fn: async () => {
         if (!confirm(t("会话记录可能含有你贴过的密钥、令牌或文件内容。导出的压缩包请只发给你信任的地方。继续？"))) return;
-        const r = await post("/api/sessions/export", { ids: [id] }).catch((e) => ({ ok: false, message: e.message }));
+        const r = await post("/api/sessions/export", { refs: [{ id, project }] }).catch((e) => ({ ok: false, message: e.message }));
         if (!r.ok) return toast(t("导出失败：{msg}", { msg: r.message || "" }), true);
         if (canSaveAs()) saveAs(r.file, "application/zip"); else toast(t("已导出 {n} 个会话：{file}", { n: r.count, file: r.file }));
       } },
       "hr",
       { label: t("删除（进回收站）"), icon: SM.trash, danger: true, fn: async () => {
-        try { await api(`/api/session/${encodeURIComponent(id)}`, { method: "DELETE" }); } catch (e) { return toast(e.message, true); }
+        try { await api(sessApi(id, "", project), { method: "DELETE" }); } catch (e) { return toast(e.message, true); }
         if (view.sessionId === id) newConversation();
         reload();
         toast(t("已移进回收站（{d} 天内可恢复）", { d: sess.keepDays }));
@@ -479,18 +482,19 @@
     ]);
   }
   // 脉络弹层：这个会话的来源（从哪个会话分叉 / 回退来）+ 各章（卷）。全局亲缘图在阶段 1 的脉络页
-  async function lineageMenu(id, anchor, more) {
+  async function lineageMenu(id, anchor, more, sourceProject = "") {
+    const project = sourceProject || "";
     let r;
     try { r = await api("/api/archive?session=" + encodeURIComponent(id)); } catch (e) { return toast(e.status === 404 ? t("这个会话还没有记录") : e.message, true); }
     const p2 = (n) => String(n).padStart(2, "0"), md = (ms) => { const d = new Date(ms); return p2(d.getMonth() + 1) + "-" + p2(d.getDate()); };
     const range = (a, b) => (md(a) === md(b) ? md(b) : md(a) + " – " + md(b));
-    const open = id === view.sessionId ? null : () => { closeDrawer(); openSession(id); };
+    const open = sessRefInView(id, project) ? null : () => { closeDrawer(); openSession(id, null, null, { project }); };
     const items = [];
     const P = r.parent;
     if (P) {
       const tt = (P.title || P.id.slice(0, 8)).slice(0, 24), d = P.ts ? md(P.ts) : "";
       const head = P.kind === "rewind" ? t("从「{t}」回退 · {d}", { t: tt, d }) : t("从「{t}」分叉 · {d}", { t: tt, d });
-      items.push({ head: d ? head : head.replace(/ · $/, ""), fn: P.missing || P.trashed ? null : () => { closeDrawer(); openSession(P.id); } }, "hr");
+      items.push({ head: d ? head : head.replace(/ · $/, ""), fn: P.missing || P.trashed ? null : () => { closeDrawer(); openSession(P.id, null, null, { project: P.project || "" }); } }, "hr");
     }
     const sid4 = id.slice(0, 4);
     // 点卷：跳到这一卷第一章的开头（和脉络页点站、卡片里点章同一个去处）；要看最新用最上面的「打开」
@@ -498,7 +502,7 @@
     for (const v of [...r.volumes].reverse()) {
       const a = v.chapters[0], b = v.chapters[v.chapters.length - 1], live = r.chapters[b - 1].open;
       const anchor = a === 1 ? "start" : r.chapters[a - 1].anchor;
-      items.push({ no: sid4 + "·" + (a === b ? a : a + "–" + b), label: v.title || t("还没有题名"), small: live ? t("进行中") : range(v.from, v.to), cur: live, fn: () => { closeDrawer(); openSession(id, null, anchor); } });
+      items.push({ no: sid4 + "·" + (a === b ? a : a + "–" + b), label: v.title || t("还没有题名"), small: live ? t("进行中") : range(v.from, v.to), cur: live, fn: () => { closeDrawer(); openSession(id, null, anchor, { project }); } });
     }
     items.push("hr", { label: t("改题名"), icon: SM.edit, fn: () => {
       const last = r.volumes[r.volumes.length - 1], n = last.chapters[last.chapters.length - 1];

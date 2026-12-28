@@ -3371,4 +3371,13 @@ window.I18N_DICT["id"] = {
   "共享存储": "Penyimpanan bersama",
   "保存失败，请查看网关日志": "Gagal menyimpan; periksa log gateway",
   "{msg}；半成品目录清理失败：{cleanup}": "{msg}; gagal membersihkan direktori yang belum selesai: {cleanup}",
+  "这个会话号有多份记录，请从对话列表重新打开要操作的那一份。": "ID sesi ini memiliki beberapa rekaman. Buka kembali rekaman yang ingin Anda operasikan dari daftar percakapan.",
+  "这个会话号有多份记录，请从该条目的菜单单独导出。": "ID sesi ini memiliki beberapa rekaman. Ekspor secara terpisah dari menu entri tersebut.",
+  "目标项目已有同号会话或附件，没有移动或覆盖。": "Proyek tujuan sudah memiliki sesi atau lampiran dengan ID yang sama. Tidak ada yang dipindahkan atau ditimpa.",
+  "这份会话记录不在它工作目录对应的存储位置，只能查看或导出。先用“移到项目…”把它放回原项目，再续聊或回退。": "Rekaman sesi ini tidak berada di lokasi penyimpanan yang sesuai dengan direktori kerjanya; hanya dapat dilihat atau diekspor. Gunakan “Pindahkan ke proyek…” untuk mengembalikannya ke proyeknya sebelum melanjutkan atau memundurkan.",
+  "选中的会话副本已经不在了，请刷新会话列表。": "Salinan sesi yang dipilih sudah tidak ada. Segarkan daftar sesi.",
+  "有多个模型匹配 `{arg}`：{models}。请用完整模型 ID，避免切错。": "Beberapa model cocok dengan `{arg}`: {models}. Gunakan ID model lengkap agar tidak beralih ke model yang salah.",
+  "上次移动中断后，源或目标记录已经变了；为避免误删，没有继续。请先核对这两份会话记录。": "Catatan sumber atau tujuan berubah setelah pemindahan sebelumnya terhenti. Proses tidak dilanjutkan untuk mencegah penghapusan yang tidak disengaja. Periksa dulu kedua catatan sesi.",
+  "会话移动的恢复记录不完整；没有删除或覆盖会话，请先核对源和目标记录。": "Catatan pemulihan pemindahan sesi tidak lengkap. Tidak ada sesi yang dihapus atau ditimpa. Periksa dulu catatan sumber dan tujuan.",
+  "为避免旧标签页覆盖其他窗口的 Web 入口，请刷新页面后再修改。": "Agar tab lama tidak menimpa entri web di jendela lain, muat ulang halaman sebelum mengubahnya.",
 };

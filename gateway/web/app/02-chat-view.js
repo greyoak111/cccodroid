@@ -44,6 +44,7 @@
 
   const view = {
     sessionId: null,
+    sessionProject: null, // 同 SID 可有多份正文：打开哪份，就把它的存储项目目录贯穿后续操作
     gen: 0,              // 每换一次会话 +1，迟到的历史响应据此作废
     cursor: null,        // 历史翻页游标（字节偏移，0 = 到头）
     loading: false,
@@ -57,6 +58,14 @@
     tasks: null,         // 本会话的任务清单（TaskCreate / TaskUpdate，网关读 ~/.claude/tasks 推过来）
     tasksHide: "",       // 点 ✕ 收起时这份清单的编号集合；换了一份清单（增删了项）才重新露出来
   };
+  // 正文接口不能只传 SID：同一个会话号可能同时存在于多个项目目录。
+  function sessApi(id, action = "", project = view.sessionProject) {
+    return "/api/session/" + encodeURIComponent(id) + (action ? "/" + action : "")
+      + (project ? "?project=" + encodeURIComponent(project) : "");
+  }
+  function sessRefInView(id, project = "") {
+    return !!view.sessionId && id === view.sessionId && (project || "") === (view.sessionProject || "");
+  }
   // run / queue 只算当前视图的（本会话正在跑的那一轮、本会话排着的）；runs / queueAll 是网关上的全部
   const srv = { run: null, queue: [], runs: [], queueAll: [], intr: [], max: 3, connected: false };
   const runViews = new Map();     // runId → { av, startedAt }

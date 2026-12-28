@@ -481,10 +481,8 @@ final class Env {
         e.put("TERM", "xterm-256color");
         // typst 自带的只有拉丁字体，不给它路径中文就渲染成空白方框；安卓的字体都在 /system/fonts
         e.put("TYPST_FONT_PATHS", "/system/fonts");
-        // Go 经 linker64 启动时 /proc/self/exe 指向 linker；装了官方 Go 模块才补 GOROOT，避免影响用户自备工具链。
-        File goRoot = new File(usr, "lib/go");
-        if (new File(goRoot, "bin/go").isFile()) e.put("GOROOT", goRoot.getPath());
-        // 同上：gh（Go 编的）经 linker64 启动时 os.Executable() 读到 /system/bin/linker64，
+        // 不给整个应用注入 GOROOT：官方 Go 已编译进 GOROOT_FINAL，可自行定位；全局值会污染用户自备的不同版本。
+        // gh（Go 编的）无 GOROOT_FINAL，经 linker64 启动时 os.Executable() 读到 /system/bin/linker64，
         // gh auth setup-git 会把加载器路径写进 .gitconfig；装了 gh 组件时显式注入官方 GH_PATH。
         File gh = bin("gh");
         if (gh.isFile()) e.put("GH_PATH", gh.getPath());

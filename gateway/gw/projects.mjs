@@ -9,7 +9,8 @@ import crypto from "node:crypto";
 import { spawn } from "node:child_process";
 import { CFG, PATHS, log, tz } from "./config.mjs";
 import { dec, fileKind, NEXT, readJsonObj, sendJson } from "./http.mjs";
-import { PEEK_CACHE, findSessionFile, isSessionRewinding, listSessions, peekSession } from "./sessions.mjs";
+import { PEEK_CACHE, findSessionCopies, findSessionFile, isSessionRewinding, listSessions, peekSession, validSessionProject } from "./sessions.mjs";
+import { resumeSessionMove, sessionMoveJournal, startSessionMove } from "./sessionmove.mjs";
 import { trashSession } from "./sessionops.mjs";
 import { termEnv } from "./terminal.mjs";
 import { killTree } from "./claude.mjs";
@@ -260,65 +261,49 @@ async function gitClone(url, dest) {
 }
 
 /** 把一个会话挪进 / 挪出项目：jsonl 和旁边的同名目录搬到新 cwd 对应的目录，记录里的 cwd 改写，--resume 才找得到 */
-export function moveSession(sid, projectId) {
-  const found = findSessionFile(sid);
-  if (!found) throw new Error(tz("找不到这个会话"));
+export function moveSession(sid, projectId, sourceProject = "") {
+  if (!sourceProject && findSessionCopies(sid).length > 1)
+    throw new Error(tz("这个会话号有多份记录，请从对话列表重新打开要操作的那一份。"));
+  const found = findSessionFile(sid, undefined, sourceProject);
   // 正在生成或回退中的会话不能搬：claude 还开着原文件往里追加，搬完删掉原文件，这一轮的记录就没了（审查 H5；删除那边早有这道检查）
   if (runOfSession(sid) || isSessionRewinding(sid)) throw new Error(tz("这个会话正在生成中。"));
   const p = projectId ? projectById(projectId) : null;
   if (projectId && !p) throw new Error(tz("项目不存在"));
   const cwd = p ? real(p.path) : real(CFG.workspace);
+  const src = found?.file || (validSessionProject(sourceProject) ? path.join(PATHS.projects, sourceProject, sid + ".jsonl") : "");
+  if (!src) throw new Error(tz("找不到这个会话"));
   const dir = path.join(PATHS.projects, projectSlug(cwd));
+  const inPlace = !!found && path.dirname(found.file) === dir;
+  const dst = path.join(dir, sid + ".jsonl"), sideDst = path.join(dir, sid);
+  const journal = sessionMoveJournal(src, dst), base = { journal, sid, src, dst, cwd, project: path.basename(dir) };
+  const occupied = (file) => { try { return !!fs.lstatSync(file); } catch (e) { if (e.code !== "ENOENT") throw e; return false; } };
+  // 源文件可能已在崩溃前删掉：有匹配清单时仍可完成封签和清理；没有清单才报找不到。
+  if (!inPlace && occupied(journal)) return resumeSessionMove(base);
+  if (!found) throw new Error(tz("找不到这个会话"));
   // 目录名只是 cwd 把非字母数字换成 -：slug-a 和 slug_a 落在同一个目录。目录相同不等于已经在目标项目，
   // 记录里的 cwd 不一样就照样改写（原地换），只是附件目录不用搬（#98 03-004）
-  const inPlace = path.dirname(found.file) === dir;
-  if (inPlace && peekSession(found.file).cwd === cwd) return { ok: true, same: true };
+  if (!inPlace && (occupied(dst) || occupied(sideDst))) throw new Error(tz("目标项目已有同号会话或附件，没有移动或覆盖。"));
+  if (inPlace && peekSession(found.file).cwd === cwd) return { ok: true, same: true, project: path.basename(dir), cwd };
   fs.mkdirSync(dir, { recursive: true });
   const dirty = checkSession(sid, found.file);   // 改写 cwd 前先核对，搬完重新封签：网关自己改的不算外部改动，原本不干净的也不洗白
-  const dst = path.join(dir, sid + ".jsonl");
-  const tmp = (inPlace ? found.file : dst) + ".mv-" + process.pid + "-" + crypto.randomBytes(4).toString("hex");
   const st = fs.statSync(found.file);
-  // 按行流式改写（gw/bigfile.mjs）：1 GB 以上的会话整份读成字符串会超过 V8 单串上限
-  // 先写同目录独占临时名并 fsync，写不下时删半成品，绝不把截断文件暴露为最终 .jsonl
-  try {
-    rewriteLines(found.file, tmp, (l) => {
-      if (!l.includes('"cwd"')) return l;
-      try { const ev = JSON.parse(l); if (ev.cwd) ev.cwd = cwd; return JSON.stringify(ev); } catch { return l; }
-    });
-  } catch (e) { fs.rmSync(tmp, { force: true }); throw e; }
-  try { fs.utimesSync(tmp, st.atime, st.mtime); } catch {}
   if (inPlace) {
+    const tmp = found.file + ".mv-" + process.pid + "-" + crypto.randomBytes(4).toString("hex");
+    // 按行流式改写（gw/bigfile.mjs）：1 GB 以上的会话整份读成字符串会超过 V8 单串上限。
+    try {
+      rewriteLines(found.file, tmp, (l) => {
+        if (!l.includes('"cwd"')) return l;
+        try { const ev = JSON.parse(l); if (ev.cwd) ev.cwd = cwd; return JSON.stringify(ev); } catch { return l; }
+      });
+    } catch (e) { fs.rmSync(tmp, { force: true }); throw e; }
+    try { fs.utimesSync(tmp, st.atime, st.mtime); } catch {}
     fs.renameSync(tmp, found.file);
     resealAfterEdit(sid, found.file, dirty);
     PEEK_CACHE.delete(found.file); lineageForget(sid);   // 脉络按大小认缓存：等长路径改写后大小不变，得明说重读（#98 03-005）
     log(`📁 会话 ${sid.slice(0, 8)} → ${p ? "项目 " + p.name : "工作区"}（同一目录，改写 cwd）`);
-    return { ok: true };
+    return { ok: true, project: path.basename(dir), cwd };
   }
-  try {
-    fs.renameSync(tmp, dst);
-  } catch (e) {
-    fs.rmSync(tmp, { force: true });
-    throw e;
-  }
-  // 同名目录（子代理记录、超长工具结果）搬不过去就整个不搬：删掉刚写的新记录、原会话原样留着，报错（#98 03-003）。
-  // 以前吞掉这个错接着删原记录，附件留在旧目录，新位置的会话读不到子代理过程
-  const side = path.join(path.dirname(found.file), sid), sideDst = path.join(dir, sid);
-  const sideMoved = isDir(side);
-  if (sideMoved) {
-    try { fs.renameSync(side, sideDst); }
-    catch (e) { fs.rmSync(dst, { force: true }); throw new Error(tz("会话附带的文件没搬过去，会话留在原处：{err}", { err: e.code || e.message })); }
-  }
-  // 原记录删不掉（只读、EBUSY…）：两边各一份，列表里同一个会话出现两次。整个退回去：附件搬回、新记录删掉，报错（0.6.9 审计 200-8-06）
-  try { fs.rmSync(found.file, { force: true }); }
-  catch (e) {
-    if (sideMoved) try { fs.renameSync(sideDst, side); } catch (e2) { log(`⚠️ 会话 ${sid.slice(0, 8)} 的附件没能搬回：${e2.code || e2.message}`); }
-    fs.rmSync(dst, { force: true });
-    throw new Error(tz("原来的会话记录删不掉，会话留在原处：{err}", { err: e.code || e.message }));
-  }
-  resealAfterEdit(sid, dst, dirty);
-  PEEK_CACHE.delete(found.file); lineageForget(sid);
-  log(`📁 会话 ${sid.slice(0, 8)} → ${p ? "项目 " + p.name : "工作区"}`);
-  return { ok: true };
+  return startSessionMove({ ...base, sourceProject, dirty, st, label: p ? "项目 " + p.name : "工作区" });
 }
 
 // ── 路由：/api/projects ──
@@ -337,7 +322,7 @@ export async function routeProjects(req, res, u, p) {
   if (mv && req.method === "POST") {
     const b = await readJsonObj(req, res);
     if (!b) return;
-    try { return sendJson(res, 200, moveSession(decodeURIComponent(mv[1]), b.projectId || null)); }
+    try { return sendJson(res, 200, moveSession(decodeURIComponent(mv[1]), b.projectId || null, String(b.sourceProject || ""))); }
     catch (e) { return sendJson(res, 400, { error: e.message }); }
   }
 

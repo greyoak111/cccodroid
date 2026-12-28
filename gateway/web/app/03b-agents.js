@@ -259,12 +259,13 @@
 
   /** 翻历史时：这个会话的联络簿取一次（网关有落盘读落盘，没有就从记录现推） */
   async function agLoad(sid) {
-    if (!sid || AG.loaded === sid) return;
-    AG.loaded = sid;                               // 先占上：取的过程中再来的不重复发
+    const project = view.sessionProject || "", key = sid + "\0" + project;
+    if (!sid || AG.loaded === key) return;
+    AG.loaded = key;                               // 先占上：取的过程中再来的不重复发
     const gen = view.gen;
     try {
-      const r = await api(`/api/session/${encodeURIComponent(sid)}/agents`);
-      if (view.sessionId !== sid || view.gen !== gen) return;
+      const r = await api(sessApi(sid, "agents", project));
+      if (view.sessionId !== sid || (view.sessionProject || "") !== project || view.gen !== gen) return;
       for (const rec of r.records || []) agApply(rec, null);
-    } catch { if (AG.loaded === sid) AG.loaded = null; }   // 取失败别当取过：下次翻页再取（#95 01-002）
+    } catch { if (AG.loaded === key) AG.loaded = null; }   // 取失败别当取过：下次翻页再取（#95 01-002）
   }

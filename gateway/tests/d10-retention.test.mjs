@@ -1,7 +1,8 @@
 // D10 第 1 步（11-09）：会话保留期。claude 缺省 30 天就删会话（连同附属数据，不进回收站），项目设置写个小数字还会压过用户级的。
 // 网关启动时给用户级设置补上永久保留（写过的不动、写坏的文件不碰、不弹配置改动卡片）；每轮 --settings 带上核过的值；
 // 发行版回填不再照搬用户写的原值；终端包装脚本同口径
-import { CFG } from "../gw/config.mjs";
+import { CFG, PATHS } from "../gw/config.mjs";
+import { projectSlug } from "../gw/projects.mjs";
 import "./fixtures/uc-baseline.mjs";
 import { test, after } from "node:test";
 import assert from "node:assert/strict";
@@ -97,6 +98,14 @@ test("回退试算和执行都只把核过的保留期传给 CLI", async (t) => 
     return child;
   });
   syncBuiltinESMExports();
+  const sid = "retention-rewind-fixture", uuid = "retention-rewind-turn";
+  const cwd = fs.mkdtempSync(path.join(CFG.home, "d10-rewind-cwd-"));
+  const projectDir = path.join(PATHS.projects, projectSlug(fs.realpathSync(cwd)));
+  fs.mkdirSync(projectDir, { recursive: true });
+  fs.writeFileSync(path.join(projectDir, sid + ".jsonl"), JSON.stringify({
+    type: "user", sessionId: sid, uuid, cwd,
+    message: { role: "user", content: "synthetic retention fixture" },
+  }) + "\n");
   try {
     for (const [isSealed, userDays, days] of [[true, undefined, RETENTION_DAYS], [false, 120, 120], [false, "30", RETENTION_DAYS]]) {
       _setSealed(isSealed);
@@ -104,7 +113,6 @@ test("回退试算和执行都只把核过的保留期传给 CLI", async (t) => 
       // 前面的测试也改过临时用户配置。先按正常确认流程认下当前版本，不绕过回退检查（含发行版 UC_SEALED）。
       const pending = ucPending(isSealed ? UC_SEALED : null);
       if (pending) assert.deepEqual(ucKeep(pending.rels, pending.ticket), []);
-      const sid = "retention-rewind-fixture", uuid = "retention-rewind-turn";
       for (const dry of [true, false]) {
         assert.deepEqual(await rewindFiles(sid, uuid, dry), { ok: true, canRewind: true, filesChanged: [] });
         const { argv, request } = calls.at(-1);
@@ -116,6 +124,8 @@ test("回退试算和执行都只把核过的保留期传给 CLI", async (t) => 
       }
     }
   } finally {
+    fs.rmSync(projectDir, { recursive: true, force: true });
+    fs.rmSync(cwd, { recursive: true, force: true });
     _setSealed(before);
     spawn.mock.restore(); syncBuiltinESMExports();
   }

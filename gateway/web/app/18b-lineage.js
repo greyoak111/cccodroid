@@ -27,16 +27,20 @@
     });
     return LIN.map;
   }
+  function linOpen(id, anchor = null) {
+    const project = LIN.g?.nodes.find((x) => x.id === id)?.project || "";
+    return openSession(id, null, anchor, { project });
+  }
   function linAct(act, arg, el, sel) {
-    if (act === "open" && arg && arg !== sel) return openSession(arg);   // 定时任务卡片里点某一次
-    if (act === "open") return openSession(sel);
+    if (act === "open" && arg && arg !== sel) return linOpen(arg);   // 定时任务卡片里点某一次
+    if (act === "open") return linOpen(sel);
     if (act === "prof") return linProfOpen(sel);   // 18f-lineage-profile.js
     if (act === "merge") return linPickStart("merge", [sel]);   // 18e-lineage-merge.js
     if (act === "more") return linMore(sel, el);
     if (act === "chapter") {
       // 地图上的站 / 卡片里的章：落在那一章开头（第一章 = 会话开头）
       const n = Number(arg), c = LIN.g?.nodes.find((x) => x.id === sel)?.chapters[n - 1];
-      return openSession(sel, null, n === 1 ? "start" : c?.anchor || "");
+      return linOpen(sel, n === 1 ? "start" : c?.anchor || "");
     }
     if (act === "menu" || act === "tree") {
       // 手机上的缩进树：按节点类型给动作（审查 B-03）。定时任务那一串不是会话，列出它跑出来的各次；回收站里的给「恢复」
@@ -44,11 +48,11 @@
       if (node && node.task) return popMenu(el, [{ head: node.title }, ...[...node.task.runs].reverse().slice(0, 20).map((r) => r.trashed
         // 已回收的那次打不开，点它就是恢复（审查 #52 B-03）
         ? { label: new Date(r.ts).toLocaleString() + " · " + t("已回收，点此恢复"), icon: SM.trash, fn: () => linAct("restore", null, el, r.id) }
-        : { label: new Date(r.ts).toLocaleString(), icon: SM.chat, fn: () => openSession(r.id) })]);
+        : { label: new Date(r.ts).toLocaleString(), icon: SM.chat, fn: () => linOpen(r.id) })]);
       if (node && node.trashed) return popMenu(el, [{ head: node.title }, { label: t("恢复"), icon: SM.trash, fn: () => linAct("restore", null, el, id) }]);
       // 多选中点行是勾选（map.js 自己处理），这里不弹
       if (MG.pick) return;
-      return lineageMenu(id, el, linTreeItems(id));
+      return lineageMenu(id, el, linTreeItems(id), LIN.g?.nodes.find((x) => x.id === id)?.project || "");
     }
     // 网关回 200 也可能一个都没恢复（failed 里写着原因）：照实说（审查 B-04）
     if (act === "restore") return post("/api/trash/restore", { ids: [arg || sel] }).then((r) => {

@@ -13,7 +13,7 @@ import { PROVIDER, providerById } from "./providers.mjs";
 import { SETTINGS } from "./settings-store.mjs";
 import { cachedModels, effortLevelsOf, normEffort } from "./models.mjs";
 import { projectById, projectDefaults, projectOfDir } from "./projects.mjs";
-import { findSessionFile, peekSession } from "./sessions.mjs";
+import { findSessionCopies, findSessionFile, peekSession, validSessionProject } from "./sessions.mjs";
 import { onShutdown } from "./crashguard.mjs";
 
 const FILE = path.join(CFG.home, "ccapp-session-models.json");
@@ -53,39 +53,66 @@ onShutdown("会话模型", flushSessModel);   // 退出流程 runShutdown() 会�
 export function forgetSessModel(sid) {
   if (stateUnread(FILE)) DB = loadState(FILE, { shape: sessShape, fallback: () => ({}) }).data;
   if (stateUnread(FILE)) return false;
-  if (!sid || !Object.hasOwn(DB, sid)) return true;
-  const before = DB[sid];
-  delete DB[sid];
+  if (!sid) return true;
+  const keys = Object.keys(DB).filter((k) => k === sid || k.startsWith(sid + "\0"));
+  if (!keys.length) return true;
+  const before = Object.fromEntries(keys.map((k) => [k, DB[k]]));
+  for (const k of keys) delete DB[k];
   if (saveNow()) return true;
-  DB[sid] = before;
+  Object.assign(DB, before);
   return false;
 }
 
+// 同 SID 的手工副本可以属于不同项目，模型/接口选择不能再互相串。普通单副本仍兼容旧的 SID 键。
+const modelKey = (sid, project) => project ? sid + "\0" + project : sid;
+function sessRecord(sid, project = "") {
+  if (!sid) return null;
+  if (project && DB[modelKey(sid, project)]) return DB[modelKey(sid, project)];
+  if (findSessionCopies(String(sid)).length > 1) return null;
+  return DB[sid] || null;
+}
+
 /** 这个会话记下的选择；没记过、或记的那家已经不在了，返回 null */
-export function sessModel(sid) {
-  const r = sid && DB[sid];
+export function sessModel(sid, project = "") {
+  const r = sessRecord(sid, project);
   if (!r) return null;
   if (r.model != null && !providerById(r.provider)) return null;
   return r;
 }
 /** 这个会话钉过一家、那家后来删掉了：返回那家的 id（旧记录没记 provider 的不算），否则 "" */
-export function sessLostProvider(sid) {
-  const r = sid && DB[sid];
+export function sessLostProvider(sid, project = "") {
+  const r = sessRecord(sid, project);
   return r && r.model != null && typeof r.provider === "string" && r.provider && !providerById(r.provider) ? r.provider : "";
 }
 /** 这个会话用哪家：钉了模型就是记下的那家，否则全局生效的那家 */
-export function sessProvider(sid) {
-  const r = sessModel(sid);
+export function sessProvider(sid, project = "") {
+  const r = sessModel(sid, project);
   return (r && r.model != null && providerById(r.provider)) || PROVIDER;
 }
 /** 记下（只改给了的字段）。model 为 "" 表示「接口默认」，也是一种选择 */
-export function clearSessModel(sid) { if (sid && DB[sid]) { delete DB[sid]; save(); } }
-export function setSessModel(sid, patch, projectId) {
+export function clearSessModel(sid, project = "") {
   if (!sid) return;
-  const old = sessModel(sid) || {};
+  const copies = findSessionCopies(String(sid)).length;
+  // 旧客户端不知道 project。只有磁盘上确实至多一份时，它说的 reset 才能同时清旧 SID 键和复合键；
+  // 多副本仍由路由 409，函数自身也不提供“清全部”的旁路。
+  if (!project && copies <= 1) {
+    let changed = false;
+    for (const key of Object.keys(DB)) if (key === sid || key.startsWith(sid + "\0")) { delete DB[key]; changed = true; }
+    if (changed) save();
+    return;
+  }
+  if (!project) return;
+  const key = modelKey(sid, project);
+  if (DB[key]) { delete DB[key]; save(); }
+  // 单副本可能还在读旧键；reset 必须把回退源也清掉。多副本绝不清别份或共享旧记录。
+  if (copies <= 1 && DB[sid]) { delete DB[sid]; save(); }
+}
+export function setSessModel(sid, patch, projectId, sessionProject = "") {
+  if (!sid || (!sessionProject && findSessionCopies(String(sid)).length > 1)) return;
+  const old = sessModel(sid, sessionProject) || {};
   // 没指明接口：沿用这个会话现在真跑的那家（钉过的那家 → 项目默认 → 全局生效的），别把项目会话钉回全局（#78）。
   // projectId：新会话首条记 pin 时会话文件可能还没落盘，按文件反推不出项目，由调用方给（复核 M2）
-  const r = { model: old.model ?? null, effort: old.effort ?? null, provider: effectiveModel(sid, projectId).provider, at: Date.now() };
+  const r = { model: old.model ?? null, effort: old.effort ?? null, provider: effectiveModel(sid, projectId, undefined, sessionProject).provider, at: Date.now() };
   // 指明了接口就钉住它（哪怕和全局是同一家：全局以后再切，这个会话也不跟）
   if (patch.provider && (patch.provider !== r.provider || r.model == null)) {
     r.provider = String(patch.provider);
@@ -93,21 +120,21 @@ export function setSessModel(sid, patch, projectId) {
   }
   if (patch.model !== undefined) r.model = patch.model == null ? null : String(patch.model);
   if (patch.effort !== undefined) r.effort = patch.effort == null ? null : String(patch.effort);
-  DB[sid] = r;
+  DB[modelKey(sid, sessionProject)] = r;
   save();
 }
 /** 这个会话所在的项目（按会话当初的目录找）；新会话由前端给项目号 */
-function projectFor(sid, projectId) {
+function projectFor(sid, projectId, sessionProject = "") {
   if (projectId) return projectById(projectId);
-  if (!sid) return null;
-  try { const f = findSessionFile(String(sid)); const c = f && peekSession(f.file).cwd; return c ? projectOfDir(c) : null; } catch { return null; }
+  if (!sid || (!sessionProject && findSessionCopies(String(sid)).length > 1)) return null;
+  try { const f = findSessionFile(String(sid), undefined, sessionProject); const c = f && peekSession(f.file).cwd; return c ? projectOfDir(c) : null; } catch { return null; }
 }
 /** 界面上显示的「这个会话现在用什么」，和 run.mjs 开跑时的取值顺序一致：
  *  会话钉的 → 项目默认（项目指定了接口就用那家，模型名是给那家的）→ 全局默认。
  *  over：新会话还没会话号，前端暂存的选择 { provider, model, effort }。
  *  effortRun：真跑时的思考强度 —— 跟来的档位那家模型不支持时，换成它支持的（标签上显示这个） */
-export function effectiveModel(sid, projectId, over) {
-  let r = sessModel(sid), pending = false;
+export function effectiveModel(sid, projectId, over, sessionProject = "") {
+  let r = sessModel(sid, sessionProject), pending = false;
   if (over && (over.provider || over.model != null || over.effort != null)) {
     pending = true;
     const p = over.provider && providerById(over.provider);
@@ -115,7 +142,7 @@ export function effectiveModel(sid, projectId, over) {
     r = { model: over.model != null ? over.model : p ? "" : null, effort: over.effort != null ? over.effort : null, provider: p ? p.id : null };
   }
   const pin = r && r.model != null;
-  const pdef = projectDefaults(projectFor(sid, projectId));
+  const pdef = projectDefaults(projectFor(sid, projectId, sessionProject));
   // 存下的记录没写厂商按全局（同 sessProvider）；新会话暂存的没写厂商才往下落
   const pp = (pin && (r.provider || !pending) && providerById(r.provider)) || (pdef.provider && providerById(pdef.provider)) || PROVIDER;
   const model = pin ? r.model
@@ -149,7 +176,10 @@ export async function routeSessModel(req, res, u, p) {
   if (p !== "/api/session-model") return NEXT;
   if (req.method === "GET") {
     const q = (k) => (u.searchParams.has(k) ? u.searchParams.get(k) : null);
-    return sendJson(res, 200, effectiveModel(q("id") || "", q("project"), { provider: q("provider"), model: q("model"), effort: q("effort") }));
+    const id = q("id") || "", sessionProject = q("sessionProject") || "";
+    if (sessionProject && !validSessionProject(sessionProject)) return sendJson(res, 400, { error: "sessionProject" });
+    if (id && !sessionProject && findSessionCopies(id).length > 1) return sendJson(res, 409, { error: "ambiguous_session", message: tz("这个会话号有多份记录，请从对话列表重新打开要操作的那一份。") });
+    return sendJson(res, 200, effectiveModel(id, q("project"), { provider: q("provider"), model: q("model"), effort: q("effort") }, sessionProject));
   }
   if (req.method === "POST") {
     const b = await readJsonObj(req, res);
@@ -158,14 +188,17 @@ export async function routeSessModel(req, res, u, p) {
     if (typeof b.model === "string") patch.model = b.model.trim().slice(0, 200);
     if (typeof b.effort === "string") patch.effort = b.effort.trim().slice(0, 20);
     if (!b.id) return sendJson(res, 400, { error: "id" });
+    const sid = String(b.id), sessionProject = typeof b.sessionProject === "string" ? b.sessionProject : "";
+    if (sessionProject && !validSessionProject(sessionProject)) return sendJson(res, 400, { error: "sessionProject" });
+    if (!sessionProject && findSessionCopies(sid).length > 1) return sendJson(res, 409, { error: "ambiguous_session", message: tz("这个会话号有多份记录，请从对话列表重新打开要操作的那一份。") });
     if (typeof b.provider === "string" && b.provider) {
       if (!providerById(b.provider)) return sendJson(res, 400, { error: "provider" });
       patch.provider = b.provider;
     }
     const before = { ...DB };
-    if (b.reset) clearSessModel(String(b.id)); else setSessModel(String(b.id), patch);
+    if (b.reset) clearSessModel(sid, sessionProject); else setSessModel(sid, patch, null, sessionProject);
     if (!flushSessModel()) { DB = before; return sendJson(res, 500, { ok: false, error: "write_failed", message: tz("没保存上：存储满了或没有权限") }); }
-    return sendJson(res, 200, { ok: true, ...effectiveModel(String(b.id)) });
+    return sendJson(res, 200, { ok: true, ...effectiveModel(sid, null, undefined, sessionProject) });
   }
   return NEXT;
 }

@@ -17,7 +17,7 @@ import { isLoginMode } from "./models.mjs";
 import { SETTINGS } from "./settings-store.mjs";
 import { PROVIDER } from "./providers.mjs";
 import { lineageCached, lineageGraph } from "./lineage.mjs";
-import { findSessionFile } from "./sessions.mjs";
+import { findSessionCopies, findSessionFile } from "./sessions.mjs";
 import { archiveDb } from "./archive-store.mjs";
 import { fileChapter } from "./archive.mjs";
 import { validateTitle } from "./archive-core.mjs";
@@ -103,7 +103,7 @@ export async function backfillTargets() {
   const g = await lineageGraph();
   const out = [];
   for (const n of [...g.nodes].sort((a, b) => b.lastTs - a.lastTs)) {
-    if (n.trashed || n.brief || n.misc || n.sched) continue;
+    if (n.trashed || n.brief || n.misc || n.sched || findSessionCopies(n.id).length > 1) continue;
     const last = n.chapters.length;
     const chs = n.chapters.filter((c) => !c.title && !(c.n === last && n.running)).map((c) => c.n);
     if (chs.length) out.push({ id: n.id, title: n.title, chapters: chs, total: last });
@@ -204,6 +204,7 @@ const jobState = () => { const { child, stop, ...s } = JOB; return s; };
 const tick = () => publish({ type: "backfill", ...jobState() });
 
 async function runSession(t) {
+  if (findSessionCopies(t.id).length > 1) { JOB.skipped += t.chapters.length; JOB.done += t.chapters.length; return; }
   const found = findSessionFile(t.id), rec = lineageCached(t.id);
   if (!found || !rec) { JOB.skipped += t.chapters.length; JOB.done += t.chapters.length; return; }
   const entry = archiveDb().sessions[t.id] || {};

@@ -28,7 +28,7 @@ const multiProvider = () => ({
 });
 
 /** Serve the checkout's real frontend with in-memory APIs on a new loopback-only port. */
-export async function startManagedUiServer() {
+export async function startManagedUiServer(options = {}) {
   const clients = new Set(), held = new Set();
   let eventId = 0, removal = null;
   const now = Date.now();
@@ -40,7 +40,8 @@ export async function startManagedUiServer() {
     repairRequests: [], repairMode: "success", repairDelay: 0,
     models: [{ id: "synthetic-listed-a" }, { id: "synthetic-listed-b" }],
     config: { installed: true, configured: true, hasKey: true, apiKey: FAKE_OLD_KEY, endpoint: "https://old.synthetic.invalid/v1", model: "synthetic-old-model", providerId: "synthetic-bridge", local: { state: "ready" } },
-    providerActive: "synthetic", sessionModelWrites: [],
+    providerActive: "synthetic", sessionModelWrites: [], sessionOps: [], uiWrites: [], forkMode: "success",
+    sessionModels: Object.create(null), pendingFork: null, abortRequests: [], chatRequests: [],
     multiProvider: multiProvider(), providerKeyRequests: [], providerTestRequests: [],
     component: {
       id: "openai-bridge", name: { zh: "合成 OpenAI 桥", en: "Synthetic OpenAI bridge" },
@@ -50,7 +51,9 @@ export async function startManagedUiServer() {
       verified: true, category: "ai", source: "community", license: "MIT", progress: null,
     },
   };
-  const sessions = [SESSION_A, SESSION_B].map((id, i) => ({ id, title: `Synthetic session ${i ? "B" : "A"}`, mtime: now - i * 1000, created: now - 2000, sizeKb: 1, cwd: "/synthetic/workspace" }));
+  const sessions = options.duplicateSessions
+    ? ["project-a", "project-b"].map((project, i) => ({ id: SESSION_A, title: "Same synthetic title", project, mtime: now - i * 1000, created: now - 2000, sizeKb: 1, cwd: "/synthetic/" + project }))
+    : [SESSION_A, SESSION_B].map((id, i) => ({ id, title: `Synthetic session ${i ? "B" : "A"}`, mtime: now - i * 1000, created: now - 2000, sizeKb: 1, cwd: "/synthetic/workspace" }));
   const json = (res, data, code = 200) => {
     if (res.destroyed || res.writableEnded) return;
     res.writeHead(code, { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" });
@@ -194,14 +197,64 @@ export async function startManagedUiServer() {
       if (p === "/api/session-model" && req.method === "POST") {
         const body = await bodyOf(req);
         state.sessionModelWrites.push(body);
+        if (options.duplicateSessions && body.id === SESSION_A) {
+          const project = String(body.sessionProject || "");
+          if (!sessions.some((s) => s.project === project)) return json(res, { ok: false, message: "Ambiguous synthetic session copy" }, 409);
+          const old = state.sessionModels[project] || {};
+          const rec = body.reset ? null : { ...old, ...(body.model !== undefined ? { model: body.model } : {}), ...(body.effort !== undefined ? { effort: body.effort } : {}), provider: "synthetic" };
+          state.sessionModels[project] = rec;
+          return json(res, { ok: true, rec, model: rec?.model || "synthetic-model", provider: "synthetic", own: !!rec, effortRun: rec?.effort || "medium" });
+        }
         // A per-new-session selection is allowed; changing the global default is not.
         if (body.id || body.sessionId) return json(res, { ok: false, message: "Existing synthetic session must not be changed" }, 409);
         return json(res, { ok: true, ...body, own: true });
       }
+      if (options.duplicateSessions && p.startsWith("/api/session/") && req.method === "POST") {
+        const parts = p.slice("/api/session/".length).split("/"), id = parts[0], action = parts[1] || "";
+        const body = await bodyOf(req), project = url.searchParams.get("project") || "";
+        state.sessionOps.push({ id, action, project, body });
+        if (id !== SESSION_A || !sessions.some((s) => s.project === project)) return json(res, { ok: false, message: "Unknown synthetic session copy" }, 409);
+        if (action === "fork") {
+          const reply = () => json(res, { id: "synthetic-forked", project, kept: 1 });
+          if (state.forkMode === "held") { state.pendingFork = { res, reply }; held.add(res); return; }
+          return reply();
+        }
+        if (action === "delmsg") return json(res, { ok: true, moved: {}, size: 1, undo: "synthetic-undo-" + project });
+        if (action === "undodel") return json(res, { ok: true });
+        return json(res, { ok: true });
+      }
       if (p === "/api/ui") {
-        if (req.method === "POST") Object.assign(state.ui, await bodyOf(req));
+        if (req.method === "POST") {
+          const write = await bodyOf(req);
+          state.uiWrites.push(write);
+          if (write.webToolsOp) {
+            const op = write.webToolsOp, items = Array.isArray(state.ui.webTools) ? state.ui.webTools.map((x) => ({ ...x })) : [];
+            const i = items.findIndex((x) => x.id === op.id);
+            if (op.op === "add" && i < 0) items.push({ ...op.item });
+            else if (op.op === "update" && i >= 0) items[i] = { ...op.item };
+            else if (op.op === "delete" && i >= 0) items.splice(i, 1);
+            else if (op.op === "setEnabled" && i >= 0) items[i].enabled = op.enabled;
+            else if (op.op === "move" && i >= 0) {
+              const j = i + op.dir;
+              if (j >= 0 && j < items.length) [items[i], items[j]] = [items[j], items[i]];
+            }
+            const { webTools: _staleSnapshot, webToolsOp: _op, ...rest } = write;
+            Object.assign(state.ui, rest);
+            state.ui.webTools = items.length ? items : null;
+          } else Object.assign(state.ui, write);
+        }
         else if (req.method !== "GET") return json(res, { message: "Unsupported fixture method" }, 405);
         return json(res, state.ui);
+      }
+      if (options.duplicateSessions && p === "/api/abort" && req.method === "POST") {
+        const body = await bodyOf(req); state.abortRequests.push(body);
+        return json(res, { ok: true });
+      }
+      if (options.duplicateSessions && p === "/api/chat" && req.method === "POST") {
+        const body = await bodyOf(req); state.chatRequests.push(body);
+        if (body.message !== "/goal clear" || body.sessionId !== SESSION_A || !sessions.some((s) => s.project === body.sessionProject))
+          return json(res, { ok: false, message: "Synthetic fixture only accepts an exact-copy /goal clear" }, 409);
+        return json(res, { ok: true, id: "synthetic-goal-clear", sessionId: body.sessionId, sessionProject: body.sessionProject });
       }
       if (req.method !== "GET") {
         state.unexpected.push(`${req.method} ${p}`);
@@ -217,13 +270,22 @@ export async function startManagedUiServer() {
       if (p.startsWith("/api/session/")) {
         const id = p.slice("/api/session/".length).split("/")[0];
         if (![SESSION_A, SESSION_B].includes(id)) return json(res, { message: "Unknown synthetic session" }, 404);
+        const project = url.searchParams.get("project") || "";
+        const session = sessions.find((s) => s.id === id && (!options.duplicateSessions || s.project === project));
+        if (!session) return json(res, { message: "Ambiguous or unknown synthetic session copy" }, options.duplicateSessions ? 409 : 404);
         if (p.endsWith("/marks")) return json(res, { items: [] });
+        if (p.endsWith("/agents")) return json(res, { records: [] });
         const delay = state.historyDelay[id] || 0;
         if (delay) await new Promise((r) => setTimeout(r, delay));
-        return json(res, { items: [{ role: "assistant", text: `Synthetic history ${id === SESSION_A ? "A" : "B"}`, uuid: id + "-history" }], title: sessions.find((s) => s.id === id).title, cursor: 0, next: 1, size: 1 });
+        return json(res, { items: [{ role: "assistant", text: options.duplicateSessions ? `Synthetic history ${project}` : `Synthetic history ${id === SESSION_A ? "A" : "B"}`, uuid: id + "-" + (project || "history") }], title: session.title, project, cursor: 0, next: 1, size: 1 });
+      }
+      if (p === "/api/session-model" && options.duplicateSessions) {
+        const project = url.searchParams.get("sessionProject") || "", rec = state.sessionModels[project] || null;
+        return json(res, { model: rec?.model || "synthetic-model", provider: "synthetic", own: !!rec, rec, effortRun: rec?.effort || "medium" });
       }
       const routes = {
         "/api/settings": { permissionMode: "default", outputStyles: [], addDirs: [], model: "synthetic-model", maxParallel: 3 },
+        "/api/state": { runs: [], queue: [], interrupted: [], maxParallel: 3 },
         "/api/capabilities": { version: "synthetic", slashCommands: [{ name: "context", desc: "Synthetic only" }], tools: ["Read"], skills: [], agents: [], plugins: [], mcpServers: [], rules: { allow: [], ask: [], deny: [] } },
         "/api/providers": { active: state.providerActive, providers: [{ id: "synthetic", label: "Synthetic (no model)", labelEn: "Synthetic (no model)", group: "custom", active: true, hasKey: true, baseUrl: "https://synthetic.invalid", custom: true }, { id: "synthetic-bridge", label: "Synthetic local bridge", labelEn: "Synthetic local bridge", group: "custom", active: false, hasKey: true, baseUrl: "http://127.0.0.1:1", custom: true, bridge: "openai-bridge" }, state.multiProvider] },
         "/api/models": { models: [{ id: "synthetic-model", name: "Synthetic model", context_window: 200000, input_modalities: ["text"] }, { id: state.config.model, name: "Synthetic bridge model", context_window: 200000, input_modalities: ["text"] }], current: url.searchParams.get("model") || "synthetic-model", contextWindow: 200000, effortLevels: ["low", "medium", "high"], effort: "medium", providers: [{ id: "synthetic", label: "Synthetic", usable: true }, { id: state.config.providerId, label: "Synthetic local bridge", usable: true }] },
@@ -283,6 +345,12 @@ export async function startManagedUiServer() {
     origin, state,
     emit(ev) { for (const res of clients) send(res, ev); },
     finishRemoval,
+    finishFork() {
+      const pending = state.pendingFork;
+      if (!pending) return false;
+      state.pendingFork = null; held.delete(pending.res); pending.reply();
+      return true;
+    },
     resetComponent(patch = {}) { Object.assign(state.component, { state: "ok", installedVersion: "fixture.1", error: "", progress: null }, patch); },
     async close() {
       for (const res of clients) res.end();

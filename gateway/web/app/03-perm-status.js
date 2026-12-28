@@ -322,7 +322,9 @@
     ASK_SEEN.add(first.id);
     const r = srv.runs.find((y) => y.id === first.runId);
     toastAct(t("Claude 在等你确认"), t("查看"), () => {
-      if (r && r.sessionId && r.sessionId !== view.sessionId) { revealChat(); return openSession(r.sessionId); }
+      if (r && r.sessionId && !sessRefInView(r.sessionId, r.sessionProject)) {
+        revealChat(); return openSession(r.sessionId, null, null, { project: r.sessionProject || "" });
+      }
       revealChat();
     });
   }
@@ -469,7 +471,7 @@
     if (b.classList.contains("rs-goal-stop")) {
       // 目标进行中那一轮会一直跑下去，排队的 /goal clear 轮不到：先停这一轮，收尾后再发（见 onRunEnd）
       if (srv.run && !srv.run.idle && isBusy()) {
-        view.goalClearAfter = { runId: srv.run.id, sid: view.sessionId };   // 点的时候就记下是哪个会话（审查 #52 P2-15）
+        view.goalClearAfter = { runId: srv.run.id, sid: view.sessionId, project: view.sessionProject || "" };   // 点的时候就记下是哪一份会话（审查 #52 P2-15）
         b.disabled = true;
         api("/api/abort", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ id: srv.run.id }) }).catch(() => {});
       } else send("/goal clear");
@@ -662,7 +664,7 @@
   // 删完直接从界面上拿掉（不重载，滚动位置不跳）；提示条上能撤销最近一次
   async function deleteMsg(msgEl, which) {
     if (deleteMsg._busy) return;
-    const sid = view.sessionId;
+    const sid = view.sessionId, project = view.sessionProject || "";
     if (!sid) return toast(t("这个会话还没存下来，答完一轮再删"), true);
     if (isBusy()) return toast(t("正在生成，等它答完再删"), true);
     // 提问已经删掉的回复：它在记录里和上一轮的回复连在一起，分不开了，不能再按「前面最近的提问」反推（那会把上一轮的回复一起删掉，审查 B04）
@@ -680,7 +682,7 @@
     if (!confirm(which === "user" ? t("删掉这条提问？Claude 之后就看不到它了（它的回复保留）。") : t("删掉这条回复？连同它的工具调用和结果一起删，Claude 之后就看不到了。"))) return;
     deleteMsg._busy = true;
     try {
-      const r = await api("/api/session/" + encodeURIComponent(sid) + "/delmsg", {
+      const r = await api(sessApi(sid, "delmsg", project), {
         method: "POST", headers: { "content-type": "application/json" },
         // 回复自己的 uuid 一起带上：网关核对它确实在要删的那一轮里，对不上就拒绝，绝不删错
         body: JSON.stringify(turn ? { userText: userTextOf.get(turn), after, which, uuid: turn.dataset.uuid || "", replyUuid, offs }
@@ -707,8 +709,8 @@
       }
       toastAct(here ? t("已删除") : t("已在原来那个会话里删除"), t("撤销"), async () => {
         try {
-          await api("/api/session/" + encodeURIComponent(sid) + "/undodel", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ undo: r.undo }) });
-          if (view.sessionId === sid) openSession(sid);
+          await api(sessApi(sid, "undodel", project), { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ undo: r.undo }) });
+          if (view.sessionId === sid && (view.sessionProject || "") === project) openSession(sid, null, null, { project });
           toast(t("已恢复"));
         } catch (e) { toast(e.message, true); }
       });
@@ -719,7 +721,7 @@
   // 分叉：保留到这条回复为止的对话，另起一个会话接着聊；原会话不动。
   // 告诉网关这一轮的用户消息原文、以及它后面还有几条用户消息，网关据此在 transcript 里定位（见 server.mjs forkSession）
   async function forkFrom(msgEl) {
-    const sid = view.sessionId;
+    const sid = view.sessionId, project = view.sessionProject || "";
     if (!sid) return toast(t("这个会话还没存下来，答完一轮再分叉"), true);
     const users = [...chatEl.querySelectorAll(".msg.user")].filter((u) => userTextOf.has(u));
     let prev = null, after = 0;
@@ -731,16 +733,16 @@
     if (!prev && !replyUuid) return toast(t("这条回复前面没有你的消息，没法从这里分叉"), true);
     if (prev && liveTurnUnsureToast(prev)) return;
     try {
-      const r = await api("/api/session/" + encodeURIComponent(sid) + "/fork", {
+      const r = await api(sessApi(sid, "fork", project), {
         method: "POST", headers: { "content-type": "application/json" },
         body: JSON.stringify(prev
           ? { userText: userTextOf.get(prev), after, uuid: prev.dataset.uuid || "" }
           : { userText: "", after: 0, uuid: "", replyUuid }),
       });
       loadSessions();
-      // 等回执的工夫切到了别的会话：别把人从那边拉走，给个入口（#174-4）。按会话号认：重连也会让 gen 变
-      if (view.sessionId !== sid) return toastAct(t("已分叉：保留了前 {n} 轮，接着聊就行", { n: r.kept }), t("打开"), () => openSession(r.id));
-      openSession(r.id);
+      // 等回执的工夫切到了别的会话 / 同号另一份：别把人从那边拉走，给个入口（#174-4）
+      if (view.sessionId !== sid || (view.sessionProject || "") !== project) return toastAct(t("已分叉：保留了前 {n} 轮，接着聊就行", { n: r.kept }), t("打开"), () => openSession(r.id, null, null, { project: r.project || project }));
+      openSession(r.id, null, null, { project: r.project || project });
       toast(t("已分叉：保留了前 {n} 轮，接着聊就行", { n: r.kept }));
     } catch (e) { toast(e.message, true); }
   }
@@ -748,7 +750,7 @@
   // 回退到某条用户消息之前：先试算会撤销哪些文件，再选「只撤代码」或「代码 + 对话」。
   // 对话那半边和分叉一样另起一个会话（截到这条之前，原文放回输入框），原会话不动
   async function rewindTo(msgEl) {
-    const sid = view.sessionId;
+    const sid = view.sessionId, project = view.sessionProject || "";
     if (!sid) return toast(t("这个会话还没存下来，答完一轮再回退"), true);
     if (isBusy()) return toast(t("正在生成，等它答完再回退"), true);
     const users = [...chatEl.querySelectorAll(".msg.user")].filter((u) => userTextOf.has(u));
@@ -756,27 +758,27 @@
     if (idx < 0) return;
     if (liveTurnUnsureToast(msgEl)) return;
     const userText = userTextOf.get(msgEl), after = users.length - 1 - idx;
-    const post = (extra) => api("/api/session/" + encodeURIComponent(sid) + "/rewind", {
+    const post = (extra) => api(sessApi(sid, "rewind", project), {
       method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ userText, after, uuid: msgEl.dataset.uuid || "", ...extra }),
     });
     toast(t("正在查这之后改过哪些文件…"));
     let d;
     try { d = await post({ dryRun: true }); } catch (e) { return toast(e.message, true); }
     // 试算回来时已经切到别的会话：确认框列的是原来那个会话的文件，不弹在这边（#174-4）
-    if (view.sessionId !== sid) return toast(t("已切换会话，这次回退没有执行"));
+    if (view.sessionId !== sid || (view.sessionProject || "") !== project) return toast(t("已切换会话，这次回退没有执行"));
     const choice = await rewindDialog(d);
     if (!choice) return;
     try {
       const r = await post({ conversation: choice === "both" });
       const n = r.files && r.files.canRewind && r.files.files ? r.files.files.length : 0;
-      if (choice === "both" && view.sessionId !== sid) {
+      if (choice === "both" && (view.sessionId !== sid || (view.sessionProject || "") !== project)) {
         // 回执到之前切走了：不把人拉过去，也不往别的输入框里填原文
         loadSessions();
-        if (r.fork && !r.fork.fresh) return toastAct(t("对话回到了这条消息之前，原会话还在"), t("打开"), () => openSession(r.fork.id));
+        if (r.fork && !r.fork.fresh) return toastAct(t("对话回到了这条消息之前，原会话还在"), t("打开"), () => openSession(r.fork.id, null, null, { project: r.fork.project || project }));
         return toast(t("对话回到了这条消息之前，原会话还在"));
       }
       if (choice === "both") {
-        if (r.fork && r.fork.fresh) newConversation(); else { openSession(r.fork.id); loadSessions(); }
+        if (r.fork && r.fork.fresh) newConversation(); else { openSession(r.fork.id, null, null, { project: r.fork.project || project }); loadSessions(); }
         // 原文只回填到这次打开的目标：300ms 里用户已经切到别的会话，就记进目标会话的草稿，不覆盖眼前那个会话的输入框（#153-2）。
         // 按会话号认，不按 view.gen：打开后 hello 一到 resetView 就会把 gen 加一，正常路径也会被当成「切走了」（审查 11-05 #40）
         const key = view.sessionId || "";
@@ -1096,8 +1098,8 @@
       else if (m.role === "tool_use") {
         av.tool(m.id, m.name, m.input);
         agTools.push(m.id);
-        const c = m.sub && view.sessionId && TOOL_CARDS.get(m.id), sid = view.sessionId;
-        const mk = (tid) => async () => { const r = await api(`/api/session/${encodeURIComponent(sid)}/agent?tool=${encodeURIComponent(tid)}`), it = r.items || []; it.more = !!r.more; return it; };
+        const c = m.sub && view.sessionId && TOOL_CARDS.get(m.id), sid = view.sessionId, project = view.sessionProject || "";
+        const mk = (tid) => async () => { const r = await api(sessApi(sid, "agent", project) + (project ? "&" : "?") + "tool=" + encodeURIComponent(tid)), it = r.items || []; it.more = !!r.more; return it; };
         if (c && c.isAgent) c.subLazy(mk(m.id), mk);
       }
     }

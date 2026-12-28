@@ -193,6 +193,7 @@ export function listSessions(limit = 150) {
     const meta = peekSession(s.file, { size: s.size, mtimeMs: s.mtime, ino: s.ino }), ab = archiveBrief(s.id, s.size, lineageCached(s.id)?.compacts?.length || 0);
     return {
       id: s.id,
+      project: s.project,
       no: ab.no, misc: sessionMisc(s.id, ab.misc, meta),
       created: meta.created || 0,
       pinned: PINS[s.id] || 0,
@@ -389,7 +390,7 @@ async function searchSessionsNow(q) {
     const inTitle = normText(title).includes(needle);
     if (!inTitle && i < 0) continue;
     results.push({
-      id: f.id, title, renamed: !!NAMES[f.id], cwd: meta.cwd, mtime: f.mtime, created: meta.created || 0,
+      id: f.id, project: f.project, title, renamed: !!NAMES[f.id], cwd: meta.cwd, mtime: f.mtime, created: meta.created || 0,
       pinned: PINS[f.id] || 0, sizeKb: Math.round(f.size / 1024), snippet, count, inTitle,
     });
   }
@@ -400,10 +401,30 @@ async function searchSessionsNow(q) {
 
 // claude 按工作目录（真实路径）把会话存进 projects/<编码>/：非字母数字换成 -，过长截断加哈希（和 seal.mjs 的记忆目录同一算法）
 const projEnc = (p) => { const s = p.replace(/[^a-zA-Z0-9]/g, "-"); return s.length <= 200 ? s : s.slice(0, 200) + "-" + crypto.createHash("sha256").update(p).digest("hex").slice(0, 8); };
-/** 找会话记录。给了 cwd（这一轮实际在哪跑）就先找 claude 按这个目录会去读的那份：同一个会话号出现在
- *  两个项目目录里（手工拷会话）时，封签核对的和 --resume 读的才是同一份（0.6.9 审计 200-S-07，F8）。没给或那里没有，照旧按目录顺序取第一份 */
-export function findSessionFile(id, cwd) {
+// 项目目录名是会话正文的第二段身份：显示标题、短号和 SID 都不足以区分手工复制出的多份记录。
+export const validSessionProject = (p) => typeof p === "string" && p.length > 0 && p.length <= 220 &&
+  p !== "." && p !== ".." && !/[/\\\0]/.test(p);
+export function findSessionCopies(id) {
+  if (!SID_RE.test(id)) return [];
+  let dirs = [];
+  try { dirs = fs.readdirSync(PATHS.projects, { withFileTypes: true }).filter((d) => d.isDirectory()); }
+  catch { return []; }
+  const out = [];
+  for (const d of dirs) {
+    const file = path.join(PATHS.projects, d.name, id + ".jsonl");
+    try { if (fs.statSync(file).isFile()) out.push({ file, project: d.name }); } catch {}
+  }
+  return out;
+}
+/** 找会话记录。project 是列表/搜索返回的存储目录名：给了就只认这一份，缺失也绝不退回别的副本。
+ *  cwd 只用于按 Claude --resume 的目录优先定位；两者都没给时保留旧的目录顺序供逻辑 SID 状态操作使用。 */
+export function findSessionFile(id, cwd, project = "") {
   if (!SID_RE.test(id)) return null;   // 防目录穿越
+  if (project) {
+    if (!validSessionProject(project)) return null;
+    const full = path.join(PATHS.projects, project, id + ".jsonl");
+    try { return fs.statSync(full).isFile() ? { file: full, project } : null; } catch { return null; }
+  }
   if (cwd && typeof cwd === "string") {
     let real = cwd; try { real = fs.realpathSync(cwd); } catch {}
     for (const name of new Set([projEnc(real), projEnc(path.resolve(cwd))])) {
@@ -420,6 +441,19 @@ export function findSessionFile(id, cwd) {
     if (fs.existsSync(full)) return { file: full, project: d.name };
   }
   return null;
+}
+
+/** Claude --resume 按这个 cwd 推导出的存储目录是否就是 project。显式 cwd 也不能把选中的副本换到另一项目。 */
+export function sessionProjectMatchesCwd(project, cwd) {
+  if (!validSessionProject(project) || typeof cwd !== "string" || !cwd) return false;
+  let real = cwd; try { real = fs.realpathSync(cwd); } catch {}
+  return new Set([projEnc(real), projEnc(path.resolve(cwd))]).has(project);
+}
+
+/** --resume 实际按 cwd 推导存储目录。选中的文件若只是被手工拷到别处，可读取/导出，但不能假装能原地续写。 */
+export function sessionFileMatchesCwd(found) {
+  if (!found) return false;
+  return sessionProjectMatchesCwd(found.project, peekSession(found.file).cwd);
 }
 
 /** 恢复待发消息时用：existsSync 把读错也当作不存在。没能检查完项目目录时宁可保留消息。 */
@@ -518,9 +552,10 @@ export async function routeSessions(req, res, u, p) {
   if (req.method === "POST" && p === "/api/sessions/export") {
     const b = await readJsonObj(req, res);
     if (!b) return;
-    const ids = b.all ? listSessions(100000).map((x) => x.id) : [].concat(b.ids || []).map(String);
+    const refs = b.all ? listSessions(100000).map((x) => ({ id: x.id, project: x.project }))
+      : Array.isArray(b.refs) ? b.refs.slice(0, 5000) : [].concat(b.ids || []).map(String);
     try {
-      const r = await exportSessions(ids);
+      const r = await exportSessions(refs);
       log(`导出 ${r.count} 个会话 → ${r.file}`);
       return sendJson(res, 200, { ok: true, ...r, shared: !!process.env.CCAPP_SHARED && r.file.startsWith(process.env.CCAPP_SHARED) });
     } catch (e) { return sendJson(res, 400, { ok: false, message: e.message }); }
@@ -549,9 +584,18 @@ export async function routeSessions(req, res, u, p) {
     try { rest = decodeURIComponent(p.slice("/api/session/".length)); } catch { return sendJson(res, 400, { error: "bad path" }); }
     const [id, action] = rest.split("/");
     if (!/^[A-Za-z0-9_-]{1,80}$/.test(id || "")) return sendJson(res, 400, { error: "bad session id" });
-    const found = findSessionFile(id);
+    const project = String(u.searchParams.get("project") || "");
+    if (project && !validSessionProject(project)) return sendJson(res, 400, { error: "bad session project" });
+    const found = findSessionFile(id, undefined, project);
+    const ambiguous = !project && findSessionCopies(id).length > 1;
+    const rejectAmbiguous = () => {
+      if (!ambiguous) return false;
+      sendJson(res, 409, { error: "ambiguous_session", message: tz("这个会话号有多份记录，请从对话列表重新打开要操作的那一份。") });
+      return true;
+    };
 
     if (req.method === "GET" && !action) {
+      if (rejectAmbiguous()) return;
       // trashed：在回收站里（可恢复）。界面据此给「恢复」，而不是一律当成没了（#173）
       if (!found) return sendJson(res, 404, { error: "not found", trashed: inTrash(id) });
       const meta = peekSession(found.file);
@@ -601,6 +645,7 @@ export async function routeSessions(req, res, u, p) {
       const wantMeta = !u.searchParams.has("before") && (!u.searchParams.has("after") || u.searchParams.get("meta") === "1");
       return sendJson(res, 200, {
         id,
+        project: found.project,
         title: sessionTitle(id, meta),
         cwd: meta.cwd,
         items: page.items,
@@ -619,6 +664,7 @@ export async function routeSessions(req, res, u, p) {
 
     // 子代理联络簿：有落盘的读落盘（网关跑的时候记的），没有就从 claude 的记录里现推（旧会话，不写文件）
     if (req.method === "GET" && action === "agents") {
+      if (rejectAmbiguous()) return;
       if (!found) return sendJson(res, 404, { error: "not found" });
       const meta = peekSession(found.file);
       let recs = meta.cwd ? readAgentIndex(meta.cwd, id) : [], src = "book";
@@ -630,6 +676,7 @@ export async function routeSessions(req, res, u, p) {
 
     // 子代理的过程（按需取：点开 Agent 卡的「过程」才读）
     if (req.method === "GET" && action === "agent") {
+      if (rejectAmbiguous()) return;
       if (!found) return sendJson(res, 404, { error: "not found" });
       const f = agentFilesOf(found.file).get(String(u.searchParams.get("tool") || ""));
       if (!f) return sendJson(res, 200, { items: [] });
@@ -668,6 +715,7 @@ export async function routeSessions(req, res, u, p) {
 
     // 回退到某条用户消息之前：文件（claude 检查点）+ 可选连对话一起（截到这条之前另起一个会话，原会话不动）
     if (req.method === "POST" && action === "rewind") {
+      if (rejectAmbiguous()) return;
       const b = await readJsonObj(req, res);
       if (!b) return;
       // 先同步占锁再 await：两个同时到达的回退请求以前都能在 idleRetired 等待期间通过检查
@@ -675,14 +723,14 @@ export async function routeSessions(req, res, u, p) {
       REWIND_BUSY.add(id);
       try {
         if (!(await idleRetired(id))) return sendJson(res, 409, { error: "busy", message: tz("这个会话正在生成中，等它答完再回退。") });
-        const loc = locateUserTurn(id, String(b.userText || ""), b.after, String(b.uuid || "").slice(0, 64));
+        const loc = locateUserTurn(id, String(b.userText || ""), b.after, String(b.uuid || "").slice(0, 64), false, "", project);
         if (!loc.ok) return sendJson(res, loc.status || 400, { error: "locate", message: loc.message });
         const uuid = loc.users[loc.best].uuid;
         // 真回退也先试算一次：要拿到会动哪些文件，回退后逐个核对（见 rewindFixup）
-        const dry = uuid ? await rewindFiles(id, uuid, true) : { ok: false, error: "no uuid" };
+        const dry = uuid ? await rewindFiles(id, uuid, true, project) : { ok: false, error: "no uuid" };
         let files = dry;
         if (!b.dryRun && dry.ok && dry.canRewind !== false && (dry.filesChanged || []).length) {
-          files = await rewindFiles(id, uuid, false);
+          files = await rewindFiles(id, uuid, false, project);
           const fx2 = rewindFixup(loc.found.file, id, uuid, dry.filesChanged);
           if (fx2.fixed || fx2.failed) log(`回退补救：补写 ${fx2.fixed} 个，失败 ${fx2.failed} 个`);
           if (fx2.failed) files = { ok: false, error: tz("有 {n} 个文件没能还原", { n: fx2.failed }) };
@@ -698,7 +746,7 @@ export async function routeSessions(req, res, u, p) {
         let fork = null;
         if (b.conversation && loc.best === 0) fork = { ok: true, fresh: true };   // 退到第一条之前 = 空会话，前端直接开新会话
         else if (b.conversation) {
-          fork = forkSession(id, String(b.userText || ""), b.after, { before: true, uuid: String(b.uuid || "").slice(0, 64) });
+          fork = forkSession(id, String(b.userText || ""), b.after, { before: true, uuid: String(b.uuid || "").slice(0, 64), project });
           if (!fork.ok) return sendJson(res, fork.status || 400, { error: "fork", message: fork.message, files: fx });
         }
         return sendJson(res, 200, { ok: true, files: fx, fork });
@@ -707,21 +755,23 @@ export async function routeSessions(req, res, u, p) {
 
     // 删一条消息（which: user = 这一轮的提问；bot = 这一轮 Claude 的整条回复），可撤销最近一次
     if (req.method === "POST" && (action === "delmsg" || action === "undodel")) {
+      if (rejectAmbiguous()) return;
       const b = await readJsonObj(req, res);
       if (!b) return;
       // 只剩后台任务的 idle 轮：先结束它（否则永远 409），真正在生成的仍拒绝（195-A.3）
       if (isSessionRewinding(id) || (action === "delmsg" && !(await idleRetired(id)))) return sendJson(res, 409, { ok: false, error: action, message: tz("这个会话正在生成中，等它答完再删。") });
       let r;
-      try { r = action === "delmsg" ? deleteMessage(id, String(b.userText || ""), Number(b.after) || 0, b.which === "user" ? "user" : "bot", String(b.uuid || "").slice(0, 64), String(b.replyUuid || "").slice(0, 64), Array.isArray(b.offs) ? b.offs.slice(0, 64).map(Number) : []) : undoDelete(id, String(b.undo || "")); }
+      try { r = action === "delmsg" ? deleteMessage(id, String(b.userText || ""), Number(b.after) || 0, b.which === "user" ? "user" : "bot", String(b.uuid || "").slice(0, 64), String(b.replyUuid || "").slice(0, 64), Array.isArray(b.offs) ? b.offs.slice(0, 64).map(Number) : [], project) : undoDelete(id, String(b.undo || ""), project); }
       catch (e) { r = { ok: false, status: 500, message: e.message }; }
       return sendJson(res, r.ok ? 200 : r.status, r.ok ? r : { ok: false, error: action, message: tr(LAST_LANG, r.message) });
     }
 
     if (req.method === "POST" && action === "fork") {
+      if (rejectAmbiguous()) return;
       const b = await readJsonObj(req, res);
       if (!b) return;
       let r;
-      try { r = forkSession(id, String(b.userText || ""), Number(b.after) || 0, { uuid: String(b.uuid || "").slice(0, 64), latest: b.latest === true, replyUuid: String(b.replyUuid || "").slice(0, 64) }); }
+      try { r = forkSession(id, String(b.userText || ""), Number(b.after) || 0, { uuid: String(b.uuid || "").slice(0, 64), latest: b.latest === true, replyUuid: String(b.replyUuid || "").slice(0, 64), project }); }
       catch (e) { r = { ok: false, status: 500, message: e.message }; }
       return sendJson(res, r.ok ? 200 : r.status, r.ok ? r : { ok: false, error: "fork", message: tr(LAST_LANG, r.message) });
     }
@@ -729,7 +779,7 @@ export async function routeSessions(req, res, u, p) {
     if (req.method === "POST" && action === "pin") {
       const b = await readJsonObj(req, res);
       if (!b) return;
-      if (b.pin !== false && !findSessionFile(id)) return sendJson(res, 404, { error: "not found" });
+      if (b.pin !== false && !found) return sendJson(res, 404, { error: "not found" });
       const before = PINS[id];
       if (b.pin === false) delete PINS[id]; else PINS[id] = Date.now();
       if (!savePins()) { if (before === undefined) delete PINS[id]; else PINS[id] = before; return sendJson(res, 500, { ok: false, error: "write_failed", message: tz("没保存上：存储满了或没有权限") }); }

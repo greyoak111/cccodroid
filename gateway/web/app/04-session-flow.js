@@ -172,12 +172,13 @@
     el.appendChild(b);
     histEl.appendChild(el);
   }
-  function resetView(sessionId, keepPendingModel = false) {
+  function resetView(sessionId, keepPendingModel = false, sessionProject) {
     const prevSid = view.sessionId;
     view.sessionId = sessionId || null;
     // 换了会话：上一个会话的上下文用量不能挂在这个会话名下，先归零，等历史 / 事件流报这个会话自己的（#89）
     view.ctxAt = 0;
-    if (view.sessionId !== prevSid) { replayCtx = null; view.cwd = null; updateCtx(0, state.ctxTotal); }
+    if (view.sessionId !== prevSid) { view.sessionProject = null; replayCtx = null; view.cwd = null; updateCtx(0, state.ctxTotal); }
+    if (arguments.length > 2) view.sessionProject = sessionProject || null;
     // 同一个未发送的新会话重连：hello 不能冲掉刚选的接口；显式打开 / 新建仍清空。
     if (view.sessionId || !keepPendingModel) state.pendingModel = null;
     refreshSessModel();                      // 模型标签换成这个会话自己的（打开、启动、重连都经过这里）
@@ -257,16 +258,19 @@
    *  anchor：落在某一章开头（脉络里点站 / 章标题；压缩消息的 uuid，第一章是 "start"）
    *  opts.keepPage：不收起整页（网关那边删了正开着的会话，人可能正在项目页里） */
   function openSession(id, jumpQ, anchor, opts = {}) {
+    const project = Object.prototype.hasOwnProperty.call(opts, "project") ? opts.project || null
+      : id === view.sessionId ? view.sessionProject : null;
+    const sameRef = (id || null) === view.sessionId && project === view.sessionProject;
     view.userOpen = id || null;   // 用户点开的（不是启动时按记着的会话号接回的）：打不开要说一声
     view.userNav = true;          // 启动窗口里用户自己开了会话：boot 的「接回上次会话」不再执行（FIND-003）
     if (id !== view.sessionId) saveLastRead();   // 切走前记下读到哪（在底部就作废）
-    if ((id || null) !== view.sessionId) {
-      draftSwap(view.sessionId, id);   // 输入框、附件栏换成这个会话自己的
+    if (!sameRef) {
+      if ((id || null) !== view.sessionId) draftSwap(view.sessionId, id);   // 输入框、附件栏换成这个会话自己的
       OV.closeAll();                   // 型号面板、回退确认这类浮层是上一个会话的：开着就会把选择写进新会话（#174-2）
     }
     if (!opts.keepPage) closePage();
     view.pendNav = null;      // 用户明确打开某一页：上一次在途的锚点 / 续读意图不再适用
-    resetView(id);
+    resetView(id, false, project);
     if (!id) showWelcome();   // 新会话当场画首屏，不等重连回来——中间空着那一下就是闪
     view.jumpQ = id && jumpQ ? jumpQ : "";   // 从搜索结果点进来：历史加载完后跳到命中的那条
     view.jumpPages = 0;
@@ -278,11 +282,13 @@
 
   // 用户点会话标题（侧栏 / 对话列表 / 项目）：点的就是眼前这个、又不是跳搜索命中，就只收起整页和侧栏，现场原样（#37）。
   // 正看着中间某一段（窗口式）、或者还在读，也一样留着——要回最新有右下角那个按钮；以前这两种会重开（#52 复测 #37）
-  function goSession(id, jumpQ) {
+  function goSession(id, jumpQ, project = "") {
+    const nextProject = project || (id === view.sessionId ? view.sessionProject : "") || null;
+    const sameRef = id === view.sessionId && nextProject === view.sessionProject;
     // 首屏历史没读成功（断网）、也不在读时再点同一个会话要重读，不能当「现场原样」（审查 #48 S08-01）
-    if (id && id === view.sessionId && !jumpQ && (view.histOk || view.loading)) { closePage(); closeDrawer(); return; }
+    if (id && sameRef && !jumpQ && (view.histOk || view.loading)) { closePage(); closeDrawer(); return; }
     // 切回别的会话：上次离开时不在底部，就落回那时视口顶部那一段
-    closeDrawer(); openSession(id, jumpQ, id && !jumpQ && id !== view.sessionId ? lastReadOf(id) : null);
+    closeDrawer(); openSession(id, jumpQ, id && !jumpQ && !sameRef ? lastReadOf(id, nextProject) : null, { project: nextProject });
   }
 
   /** 眼前就是一张空白、还没发过东西的新对话（不在项目里、这页没起过一轮、也没有在途的发送） */
@@ -348,6 +354,7 @@
     view.loading = true;
     const gen = view.gen;
     const q = new URLSearchParams({ limit: "60", after: String(after) });
+    if (view.sessionProject) q.set("project", view.sessionProject);
     const ex = windowExclude();
     if (ex) q.set("exclude", String(ex));
     let r;
@@ -371,6 +378,7 @@
     const gen = view.gen;
     olderEl.textContent = t("加载中…");
     const q = new URLSearchParams({ limit: initial ? "40" : "60" });
+    if (view.sessionProject) q.set("project", view.sessionProject);
     const anchor = initial ? view.anchor : "", resume = initial ? view.resume : null, before = view.cursor;
     if (initial) { view.anchor = ""; view.resume = null; }
     // 锚点 / 续读的意图记在视图外面：请求在途时整轮重连会 resetView，清掉的这些得能再发一遍，
@@ -409,6 +417,7 @@
         if (typeof draftFallbackNew === "function") draftFallbackNew(id);
         else if (typeof draftSwap === "function") draftSwap(id, null);
         view.sessionId = null;
+        view.sessionProject = null;
         view.title = ""; paintTitle(); renderSessions();   // 标题、侧栏高亮也别还挂着那个会话（审查 #48 S08-04）
         // 会话已经没了：上下文用量、钉住的型号跟着清零，别带进新对话还跨重启保存（0.6.9 审计 196-本地状态.1）
         updateCtx(0, state.ctxTotal);
@@ -430,6 +439,7 @@
     view.cursor = r.cursor;
     if (initial) view.next = fwd && r.next < r.size ? r.next : null;
     view.title = r.title || "";
+    if (r.project) view.sessionProject = r.project;
     if (r.cwd) view.cwd = r.cwd;   // 旧会话不在最近 150 条里时，项目 chip 靠它认（0.6.9 审计 196-显示.3）
     // 请求在途时事件流已经送来更新的目标 / 清单：历史里的是旧快照，不许盖回去（审查 #50 S2-07）
     const fresh = view.liveAt < sent;
@@ -956,23 +966,26 @@
   }
   document.addEventListener("visibilitychange", () => { if (!document.hidden) { noticeHold = false; loadNotices(); } });
 
-  // 轮次 → 会话号：error 事件只带 runId，后台会话失败时要按会话留下提示（FIND-006）
+  // 轮次 → { sid, project }：error 事件只带 runId 时也要能找回精确副本（FIND-006）
   const runSid = new Map();
-  // 会话号 → { text, at }：切走期间失败时网关给的错误文案没有别的落点（run_end 只有 failed 标记），
-  // 留到下次进入那个会话时补一行；claude 自己写的 is_error 正文仍在历史里，这里只补网关层的（FIND-006）
+  // SID+project → { text, at }：同 SID 的另一副本既不能吞掉提示，也不能把它消费走。
   const failNotes = new Map();
   function recordFailNote(ev) {
     if (runViews.has(ev.runId)) return;      // 在眼前：正常画进气泡
-    const sid = ev.sessionId || runSid.get(ev.runId) || (srv.runs.find((r) => r.id === ev.runId) || {}).sessionId;
-    if (!sid || sid === view.sessionId) return;
-    failNotes.set(sid, { text: [ev.message, ev.detail].filter(Boolean).join("\n\n"), at: Date.now() });
+    const tracked = runSid.get(ev.runId) || {}, run = srv.runs.find((r) => r.id === ev.runId) || {};
+    const sid = ev.sessionId || tracked.sid || run.sessionId;
+    const project = ev.sessionProject ?? tracked.project ?? run.sessionProject ?? "";
+    if (!sid || sessRefInView(sid, project)) return;
+    const key = sessRefKey(sid, project);
+    failNotes.set(key, { text: [ev.message, ev.detail].filter(Boolean).join("\n\n"), at: Date.now() });
     if (failNotes.size > 30) failNotes.delete(failNotes.keys().next().value);
   }
   /** 回到某个会话：把切走期间它的失败提示补上（FIND-006） */
-  function showFailNote(sid) {
-    const n = sid && failNotes.get(sid);
+  function showFailNote(sid, project = view.sessionProject) {
+    const key = sid && sessRefKey(sid, project);
+    const n = key && failNotes.get(key);
     if (!n) return;
-    failNotes.delete(sid);
+    failNotes.delete(key);
     addNote(t("上一轮在后台失败：{msg}", { msg: n.text }), liveEl);
     scrollDown();
   }
@@ -980,7 +993,7 @@
   function belongs(ev) {
     if (view.runIds.has(ev.runId)) return true;
     if (ev.cid && view.cids.has(ev.cid)) return true;
-    if (view.sessionId && ev.sessionId === view.sessionId) return true;
+    if (sessRefInView(ev.sessionId, ev.sessionProject)) return true;
     if (ev.follow && view.runIds.has(ev.follow)) return true;
     return false;
   }
@@ -988,17 +1001,17 @@
   function onBus(ev) {
     // error 事件不带会话号：从带会话号的同类事件里把 runId → sessionId 记下来（FIND-006）
     if (ev.runId && ev.sessionId) {
-      runSid.set(ev.runId, ev.sessionId);
+      runSid.set(ev.runId, { sid: ev.sessionId, project: ev.sessionProject || "" });
       if (runSid.size > 500) runSid.delete(runSid.keys().next().value);
     }
     if (ev.type === "error") recordFailNote(ev);
     switch (ev.type) {
       case "hello": return onHello(ev);
       case "tasks":
-        if (view.sessionId && ev.sessionId === view.sessionId) { view.tasks = ev.tasks || null; view.liveAt = Date.now(); renderRunStrip(); }
+        if (sessRefInView(ev.sessionId, ev.sessionProject)) { view.tasks = ev.tasks || null; view.liveAt = Date.now(); renderRunStrip(); }
         break;
       case "goal":
-        if (view.sessionId && ev.sessionId === view.sessionId) { view.goal = ev.goal || null; view.liveAt = Date.now(); renderRunStrip(); }
+        if (sessRefInView(ev.sessionId, ev.sessionProject)) { view.goal = ev.goal || null; view.liveAt = Date.now(); renderRunStrip(); }
         return;
       case "state": return applyState(ev);
       case "tamper": return showTamper(ev.tamper);
@@ -1076,8 +1089,8 @@
       case "init": {
         if (!view.runIds.has(ev.runId)) return;
         // 本页已经属于 A，这个 run 却 init 成 B：它是聚合认回来的另一条草稿，从这里摘出去（0.6.9 #191-1）
-        if (view.sessionId && ev.sessionId && ev.sessionId !== view.sessionId) return detachRun(ev.runId);
-        if (!view.sessionId && ev.sessionId) { view.sessionId = ev.sessionId; draftAdopt(ev.sessionId); adoptPendingModel(); saveUiState(); }
+        if (view.sessionId && ev.sessionId && !sessRefInView(ev.sessionId, ev.sessionProject)) return detachRun(ev.runId);
+        if (!view.sessionId && ev.sessionId) { view.sessionId = ev.sessionId; view.sessionProject = ev.sessionProject || null; draftAdopt(ev.sessionId); adoptPendingModel(); saveUiState(); }
         if (ev.model) { state.model = ev.model; paintModel(ev.model); }
         if (ev.permissionMode) setPermChip(ev.permissionMode);
         return;
@@ -1222,14 +1235,16 @@
       // 不然 A 的草稿会顶着 B 的会话号发出去
       if (sid1 !== (view.sessionId || null)) draftSwap(view.sessionId, sid1);
       view.sessionId = sid1;
+      view.sessionProject = ev.run.sessionProject || null;
       if (!sid1) view.runIds.add(ev.run.id);
       saveUiState();
     } else if ((helloCount === 1 || bootRestart) && !ev.run && !view.sessionId && !view.userNav && intrList(ev.interrupted).pop()?.sessionId) {
       // 刚打开、上一轮是被系统杀掉的：直接回到最近开始的那个会话，「继续」卡就挂在它底下；其余的在会话列表里标着
       // （最近那轮还没建会话就留在新会话页，「重发」卡在这里）
-      const sid1 = intrList(ev.interrupted).pop().sessionId;
+      const lastIntr = intrList(ev.interrupted).pop(), sid1 = lastIntr.sessionId;
       if ((sid1 || null) !== (view.sessionId || null)) draftSwap(view.sessionId, sid1);   // 同上：草稿按会话交接
       view.sessionId = sid1;
+      view.sessionProject = lastIntr.sessionProject || null;
       saveUiState();
     }
     const keepRuns = new Set(view.runIds), keepCids = new Set(view.cids), keepCidRuns = new Map(view.cidRuns);
@@ -1307,12 +1322,13 @@
     const cut = ev.aborted && !ev.retired;
     for (const m of chatEl.querySelectorAll(`.msg[data-run="${CSS.escape(ev.runId)}"]`)) m.dataset.done = ev.failed || cut ? "bad" : "ok";
     if (view.goalClearAfter && view.goalClearAfter.runId === ev.runId) {
-      const sid = view.goalClearAfter.sid || ev.sessionId;
+      const pending = view.goalClearAfter;
+      const sid = pending.sid || ev.sessionId, project = pending.project ?? ev.sessionProject ?? "";
       view.goalClearAfter = null;
-      // 发给放弃目标的那个会话：点放弃之后、收尾前后切到别的会话，都不能用当时的视图去发（审查 #49 / #52 P2-15）
+      // 发给放弃目标的那一份会话：点放弃之后、收尾前后切到别的会话或同 SID 副本，都不能用当时的视图去发。
       setTimeout(() => {
-        if (sid && view.sessionId === sid) return send("/goal clear");
-        if (sid) api("/api/chat", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ message: "/goal clear", sessionId: sid, cid: newCid(), mode: "auto" }) }).catch((e) => toast(e.message, true));
+        if (sid && sessRefInView(sid, project)) return send("/goal clear");
+        if (sid) api("/api/chat", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ message: "/goal clear", sessionId: sid, sessionProject: project, cid: newCid(), mode: "auto" }) }).catch((e) => toast(e.message, true));
       }, 300);
     }
     // 这一轮可能是在别的会话里跑完的：权限卡不管当前在看哪条会话都要收掉，游离 DOM 和表单值不能留到页面重载（FIND-007）
@@ -1325,7 +1341,7 @@
     // 实时那份先停；本地命令（/context 等）不算一轮，底栏回到上一轮的数，普通一轮下面再定格
     // 记到这一轮自己的会话头上：正在看的可能是刚认领的另一条草稿（FIND-008）
     if (statRun === ev.runId) { statStop(); statEl.textContent = statLast[ev.sessionId || view.sessionId] || ""; }
-    if (ev.sessionId && !view.sessionId && view.runIds.has(ev.runId)) { view.sessionId = ev.sessionId; draftAdopt(ev.sessionId); adoptPendingModel(); saveUiState(); }
+    if (ev.sessionId && !view.sessionId && view.runIds.has(ev.runId)) { view.sessionId = ev.sessionId; view.sessionProject = ev.sessionProject || null; draftAdopt(ev.sessionId); adoptPendingModel(); saveUiState(); }
     if (ev.usage?.context_tokens) liveCtx(ev.usage.context_tokens, ev.usage.context_window || state.ctxTotal);
 
     if (ev.localCommand && ev.resultText) {
@@ -1461,8 +1477,8 @@
     else if (srv.connected && !srv.runs.some((r) => r.perms && r.perms.length)
       && !isBusy() && !srv.run?.idle && !srv.runs.some((r) => !r.idle)) setStatus(t("就绪"), "ok");
     askNotice(srv.runs.flatMap((r) => (r.perms || []).map((p) => ({ id: p.id, runId: r.id }))));
-    const live = srv.runs.map((r) => (r.sessionId || "") + (r.perms && r.perms.length ? "!" : "") + (r.idle ? "~" : "")).join(",") + "|" + srv.intr.map((e) => e.sessionId || "").join(",")
-      + "|" + srv.queueAll.filter((q) => !q.sessionId).map((q) => q.id).join(",") + "|" + (view.sessionId || "");
+    const live = srv.runs.map((r) => (r.sessionId || "") + "@" + (r.sessionProject || "") + (r.perms && r.perms.length ? "!" : "") + (r.idle ? "~" : "")).join(",") + "|" + srv.intr.map((e) => (e.sessionId || "") + "@" + (e.sessionProject || "")).join(",")
+      + "|" + srv.queueAll.filter((q) => !q.sessionId).map((q) => q.id).join(",") + "|" + (view.sessionId || "") + "@" + (view.sessionProject || "");
     if (live !== srv.liveKey) { srv.liveKey = live; renderSessions(); }
     renderPermBar();                 // 放最后：有待确认项时状态栏要显示「等你确认」
     renderInterrupted(s.interrupted);
@@ -1477,9 +1493,11 @@
   function renderInterrupted(list) {
     let el = $("intr-card");
     const all = intrList(list);
-    const it = srv.run ? null : all.filter((e) => (e.sessionId ? e.sessionId === view.sessionId : !view.sessionId)).pop();
+    const it = srv.run ? null : all.filter((e) => (e.sessionId ? sessRefInView(e.sessionId, e.sessionProject) : !view.sessionId)).pop();
     if (!it) { el?.remove(); return; }
-    const others = new Set(all.map((e) => e.sessionId).filter((s) => s && s !== it.sessionId)).size;
+    const itKey = it.sessionId ? sessRefKey(it.sessionId, it.sessionProject) : "";
+    const others = new Set(all.filter((e) => e.sessionId && sessRefKey(e.sessionId, e.sessionProject) !== itKey)
+      .map((e) => sessRefKey(e.sessionId, e.sessionProject))).size;
     // 没建会话的一次只挂一张（最新的），处理掉再出下一张：说一声后面还有几条（#172-3）
     const drafts = it.sessionId ? 0 : all.filter((e) => !e.sessionId && e !== it).length;
     if (el && el.dataset.id === it.id && el.dataset.n === others + "/" + drafts && el.parentNode === liveEl) return;
@@ -1540,10 +1558,10 @@
 
   /** 并行多会话：从网关的全部轮次和队列里挑出属于当前视图的 */
   function runInView(r) {
-    return (view.sessionId && r.sessionId === view.sessionId) || view.runIds.has(r.id) || (!!r.follow && view.runIds.has(r.follow)) || (!!r.cid && view.cids.has(r.cid));
+    return sessRefInView(r.sessionId, r.sessionProject) || view.runIds.has(r.id) || (!!r.follow && view.runIds.has(r.follow)) || (!!r.cid && view.cids.has(r.cid));
   }
   function queuedInView(q) {
-    if (q.sessionId) return q.sessionId === view.sessionId;
+    if (q.sessionId) return sessRefInView(q.sessionId, q.sessionProject);
     // 网关重启恢复的、还没建会话的那条：界面重载后 runIds/cids 都清了，认不出是哪页的，放到新对话页（审查 B28）。
     // 跟着的那一轮已经结束（确认卡超时、被停掉）的也一样：不然它留在队列里，哪页都看不见、撤不回（#172-2）
     if (!view.sessionId && (q.intr || !(q.follow && srv.runs.some((r) => r.id === q.follow)))) return true;

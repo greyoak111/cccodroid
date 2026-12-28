@@ -714,20 +714,43 @@ if (/[?&](t|k)=/.test(location.search) || /[#&]k=/.test(location.hash)) history.
   //   uiGet(键, 旧的 localStorage 键)：新位置没有就读旧位置（cc.navPins 这类以前存在本地的），写只写新位置。
   //   启动时 uiSync() 拉一次网关的：和镜像不一样就以网关为准，再通知各处重画（cc:ui 事件）
   const UIS = { d: (() => { try { const j = JSON.parse(localStorage.getItem("cc.ui")); return j && typeof j === "object" ? j : {}; } catch { return {}; } })() };
-  const uiKeyVer = new Map();
+  const uiKeyVer = new Map(), uiKeyTail = new Map();
   function uiGet(k, legacy) {
     if (UIS.d[k] !== undefined) return UIS.d[k];
     if (legacy) { try { const v = JSON.parse(localStorage.getItem(legacy)); if (v != null) return v; } catch {} }
     return undefined;
   }
-  function uiSet(k, v) {
-    uiKeyVer.set(k, (uiKeyVer.get(k) || 0) + 1);
+  function uiSet(k, v, extra = {}) {
+    const ver = (uiKeyVer.get(k) || 0) + 1;
+    uiKeyVer.set(k, ver);
     if (v == null) delete UIS.d[k]; else UIS.d[k] = v;
     try { localStorage.setItem("cc.ui", JSON.stringify(UIS.d)); } catch {}
+    // 同一键按操作顺序发送：旧请求晚到服务端也不能把新选择盖回去。
+    const send = () => api("/api/ui", { method: "POST", headers: { "content-type": "application/json" },
+      body: JSON.stringify({ [k]: v == null ? null : v, ...extra }) });
+    const prev = uiKeyTail.get(k), request = prev ? prev.catch(() => {}).then(send) : send();
+    uiKeyTail.set(k, request);
+    const settled = () => { if (uiKeyTail.get(k) === request) uiKeyTail.delete(k); };
+    request.then((d) => {
+      // Web 入口由服务端把操作合并到最新列表；只有本地没有更新操作时，才采用这份权威结果。
+      if (!extra.webToolsOp || uiKeyVer.get(k) !== ver || !d || typeof d !== "object") return;
+      if (Object.prototype.hasOwnProperty.call(d, k)) UIS.d[k] = d[k]; else delete UIS.d[k];
+      try { localStorage.setItem("cc.ui", JSON.stringify(UIS.d)); } catch {}
+      document.dispatchEvent(new CustomEvent("cc:ui", { detail: { key: k } }));
+    }).catch(async (e) => {
+      toast(t("保存失败：{msg}", { msg: (e.body && (e.body.message || e.body.error)) || e.message }), true);
+      // 服务端拒绝后不能一直显示乐观镜像；但旧失败也不能回滚掉用户后来的新操作。
+      if (uiKeyVer.get(k) !== ver) return;
+      const authoritative = await api("/api/ui").catch(() => null);
+      if (!authoritative || typeof authoritative !== "object" || uiKeyVer.get(k) !== ver) return;
+      if (Object.prototype.hasOwnProperty.call(authoritative, k)) UIS.d[k] = authoritative[k]; else delete UIS.d[k];
+      try { localStorage.setItem("cc.ui", JSON.stringify(UIS.d)); } catch {}
+      document.dispatchEvent(new CustomEvent("cc:ui", { detail: { key: k } }));
+    });
+    request.then(settled, settled);
     // 网关没存上：这里先显示的新样子只是本地镜像，重开会被网关的旧值盖回去，要说一声（#133）
-    api("/api/ui", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ [k]: v == null ? null : v }) })
-      .catch((e) => toast(t("保存失败：{msg}", { msg: (e.body && e.body.error) || e.message }), true));
     document.dispatchEvent(new CustomEvent("cc:ui", { detail: { key: k } }));
+    return request;
   }
   // ── 外链图片点一下才加载（0.5.12）：md 里写的 http(s) 图一渲染就会去请求对方服务器，对方能看到 IP 和读的时间。
   //   默认先画成一个按钮，点了才加载；点过的地址本次记住。设置里关掉（extImg = "auto"）就照旧直接加载。
@@ -755,9 +778,30 @@ if (/[?&](t|k)=/.test(location.search) || /[#&]k=/.test(location.hash)) history.
     const snap = new Map(uiKeyVer);
     const d = await api("/api/ui").catch(() => null); if (!d || typeof d !== "object") return;
     for (const k of ["__proto__", "constructor", "prototype"]) if (Object.prototype.hasOwnProperty.call(d, k)) delete d[k];   // Object.assign 遇到它会改原型（11-03 审查 I-5）
-    // 网关还没有、本地有（升级上来的第一次）：把本地的推上去，别被空的盖掉
-    const up = {}; for (const k of Object.keys(UIS.d)) if (d[k] === undefined) up[k] = UIS.d[k];
+    // 网关还没有、本地有（升级上来的第一次）：把本地的推上去，别被空的盖掉。
+    // webTools 不能再走无基线的整表 POST：逐项迁移，任何一项被拒后只采用服务端权威值。
+    const migrateTools = d.webTools === undefined && Array.isArray(UIS.d.webTools) ? [...UIS.d.webTools] : null;
+    const up = {}; for (const k of Object.keys(UIS.d)) if (d[k] === undefined && k !== "webTools") up[k] = UIS.d[k];
     if (Object.keys(up).length) api("/api/ui", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(up) }).catch(() => {});
+    if (migrateTools) {
+      const version = snap.get("webTools");
+      let accepted = [], complete = true, stale = false;
+      for (const item of migrateTools) {
+        if (uiKeyVer.get("webTools") !== version) { stale = true; break; }
+        try {
+          const r = await api("/api/ui", { method: "POST", headers: { "content-type": "application/json" },
+            body: JSON.stringify({ webTools: [...accepted, item], webToolsOp: { op: "add", id: item && item.id, item } }) });
+          accepted = r && Array.isArray(r.webTools) ? r.webTools : [...accepted, item];
+        } catch { complete = false; break; }
+      }
+      if (!stale) {
+        if (complete) d.webTools = accepted;
+        else {
+          const fresh = await api("/api/ui").catch(() => null);
+          if (fresh && Object.prototype.hasOwnProperty.call(fresh, "webTools")) d.webTools = fresh.webTools;
+        }
+      }
+    }
     const next = Object.assign({}, d, up);
     // 在途期间被用户 uiSet 改过的键保留最新本地值，不被旧快照覆写（P2-26）
     for (const [k, v] of uiKeyVer) {

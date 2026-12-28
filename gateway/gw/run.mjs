@@ -20,7 +20,7 @@ import { NARRATE_HINT, TASKS_HINT, contextWindowOf, toolsHint, translate, hookBl
 import { archiveHint } from "./archive.mjs";
 import { autoTitle } from "./autotitle.mjs";
 import { SUBAGENT_HINT, agentBook, takeAgentNote, putAgentNote, onShared, privateAgentsBase } from "./agents.mjs";
-import { findSessionFile, isSessionRewinding, peekSession } from "./sessions.mjs";
+import { findSessionCopies, findSessionFile, isSessionRewinding, peekSession, sessionFileMatchesCwd, sessionProjectMatchesCwd } from "./sessions.mjs";
 import { projectById, projectDefaults, projectOfDir } from "./projects.mjs";
 import { sessLostProvider, sessModel, sessProvider, setSessModel } from "./sessmodel.mjs";
 import { noteManaged } from "./sessmanaged.mjs";
@@ -60,12 +60,34 @@ const isDirSync = (d) => { try { return fs.statSync(d).isDirectory(); } catch { 
 // 指定了目录（请求带的、会话记着的、项目的）却不在了（被删、改名、存储卡拔了）：返回 lost，这一轮不跑。
 // 以前悄悄换到工作区去跑，项目的权限 / 型号照套，读的却是工作区的 CLAUDE.md（0.6.9 审计 195-K.1）
 function cwdOf(item, sessionId) {
+  let found = null;
+  if (sessionId) {
+    const copies = findSessionCopies(String(sessionId));
+    if (!item.sessionProject && copies.length > 1) return { ambiguous: true };
+    found = item.sessionProject ? findSessionFile(String(sessionId), undefined, item.sessionProject) : copies[0];
+    if (!found && item.sessionProject) return { missingSession: true };
+    if (found && !sessionFileMatchesCwd(found)) return { sessionMismatch: true };
+    // 恢复标记和定时轮次会自带 cwd：它必须仍指向选中副本的存储项目，不能绕过上面的身份检查去 --resume 另一份。
+    if (found && item.cwd && !sessionProjectMatchesCwd(found.project, item.cwd)) return { sessionMismatch: true };
+  }
   if (item.cwd) return isDirSync(item.cwd) ? item.cwd : { lost: item.cwd };
-  if (sessionId) { const f = findSessionFile(String(sessionId)); const c = f && peekSession(f.file).cwd; if (c) return isDirSync(c) ? c : { lost: c }; }
+  if (found) {
+    const c = peekSession(found.file).cwd;
+    if (c) return isDirSync(c) ? c : { lost: c };
+  }
   if (item.projectId) { const p = projectById(item.projectId); if (p) return isDirSync(p.path) ? p.path : { lost: p.path }; }
   return fs.existsSync(CFG.workspace) ? CFG.workspace : CFG.home;
 }
 const cwdPath = (c) => (typeof c === "string" ? c : null);
+export function sessionRunError(item) {
+  const sid = sidForItem(item);
+  if (!sid) return "";
+  const c = cwdOf(item, sid);
+  if (c.ambiguous) return tz("这个会话号有多份记录，请从对话列表重新打开要操作的那一份。");
+  if (c.sessionMismatch) return tz("这份会话记录不在它工作目录对应的存储位置，只能查看或导出。先用“移到项目…”把它放回原项目，再续聊或回退。");
+  if (c.missingSession) return tz("选中的会话副本已经不在了，请刷新会话列表。");
+  return "";
+}
 
 // ── 跑一轮 ────────────────────────────────────────────────────────────
 // 和 HTTP 请求完全脱钩：前端断了也接着跑，结果照样落进 transcript、照样广播。
@@ -75,14 +97,18 @@ const cwdPath = (c) => (typeof c === "string" ? c : null);
 // 应用在确认框里勾了「本会话都允许」就记下它（只在内存里，应用或网关重启即失效）。无人值守（定时任务）的轮次不带，
 // 用户点头时没看着的任务不该沾光
 const PRIV_TOK = new Map();
+export function privSessionKey(run) {
+  return run.sessionId ? String(run.sessionId) + "\0" + String(run.cwd || run.sessionProject || "") : "";
+}
 export function forgetRunSessionState(sid) {
   if (!sid) return;
-  PRIV_TOK.delete(sid);
+  for (const k of PRIV_TOK.keys()) if (k === sid || k.startsWith(sid + "\0")) PRIV_TOK.delete(k);
 }
 function privToken(run) {
   if (run.unattended) return "";
-  const tok = (run.sessionId && PRIV_TOK.get(run.sessionId)) || crypto.randomBytes(16).toString("hex");
-  if (run.sessionId) PRIV_TOK.set(run.sessionId, tok);
+  const key = privSessionKey(run);
+  const tok = (key && PRIV_TOK.get(key)) || crypto.randomBytes(16).toString("hex");
+  if (key) PRIV_TOK.set(key, tok);
   if (PRIV_TOK.size > 500) PRIV_TOK.delete(PRIV_TOK.keys().next().value);
   return tok;
 }
@@ -109,12 +135,12 @@ export function pickProvider(item) {
   // 跟的那条被撤销了也照样接上车道上首条跑出来的会话（#120-1），不然会另起一个会话
   const sid0 = sidForItem(item);
   const pdef0 = projectDefaults(item.projectId ? projectById(item.projectId) : projectOfDir(cwdPath(cwdOf(item, sid0))));
-  const rec0 = sessModel(sid0);
+  const rec0 = sessModel(sid0, item.sessionProject || "");
   return { sid0, pdef0, P: (item.provider && providerById(item.provider))
     || (item.pin && item.pin.provider && providerById(item.pin.provider))
-    || (rec0 && rec0.model != null ? sessProvider(sid0) : null)
+    || (rec0 && rec0.model != null ? sessProvider(sid0, item.sessionProject || "") : null)
     || (pdef0.provider && providerById(pdef0.provider))
-    || sessProvider(sid0) };
+    || sessProvider(sid0, item.sessionProject || "") };
 }
 
 /** 这条消息按现在的设置新起一轮会用哪家、哪个模型、哪个思考强度（startRun 里取值那段的同步副本）。
@@ -126,7 +152,7 @@ export function execIntent(item, ctx) {
   // → 项目默认 → 全局默认（设置页）→ 该厂商自己的默认。选过的 "" 表示「接口默认」，也算选过
   // ⚠️ 不能回落到 CFG.model：那是全局兜底（deepseek-flash），只有内置厂商能碰。
   // 首条带来的接口和会话现在的不是同一家时，会话记下的模型名不作数
-  const own0 = sessModel(sid0), pin = item.pin || {};
+  const own0 = sessModel(sid0, item.sessionProject || ""), pin = item.pin || {};
   const own = own0 && (own0.model == null || own0.provider === P.id) ? own0 : null;
   const ownM = pin.model != null ? pin.model : own && own.model != null ? own.model : null;
   const ownE = pin.effort != null ? pin.effort : own && own.effort != null ? own.effort : null;
@@ -222,9 +248,9 @@ export function lostProvider(item, sid0, pdef0) {
   const gone = (id) => typeof id === "string" && id && !providerById(id);
   if (item.provider) return gone(item.provider) ? tz("指定的接口「{id}」不存在，这一轮没有发出去。", { id: item.provider }) : "";
   if (item.pin && item.pin.provider) return gone(item.pin.provider) ? tz("指定的接口「{id}」不存在，这一轮没有发出去。", { id: item.pin.provider }) : "";
-  const s = sessLostProvider(sid0);
+  const s = sessLostProvider(sid0, item.sessionProject || "");
   if (s) return tz("这个会话原来用的接口「{id}」已经删掉了，这一轮没有发出去。在模型面板里换一家再发。", { id: s });
-  if (sessModel(sid0)) return "";
+  if (sessModel(sid0, item.sessionProject || "")) return "";
   if (pdef0 && gone(pdef0.provider)) return tz("项目默认的接口「{id}」已经删掉了，这一轮没有发出去。到项目设置里重新选个接口。", { id: pdef0.provider });
   return "";
 }
@@ -262,6 +288,7 @@ export async function startRun(item) {
     // 跟在一个还没拿到会话号的新会话后面排队的：等前一条 init 了再接上它的会话；
     // 跟的那条中途被撤销、从没启动时，按车道找回首条已经跑出来的会话（#120-1）
     sessionId: sidForItem(item),
+    sessionProject: item.sessionProject || "",
     follow: item.follow,
     cid: item.cid,
     auto: item.auto || null,           // "idle" = 网关自己发起的空闲压缩（界面画成系统提示，不发通知）
@@ -272,7 +299,7 @@ export async function startRun(item) {
     sched: item.sched || null,         // 定时任务跑的：{ taskId, runKey }（结束时 sched.mjs 记运行记录）
     unattended: !!item.unattended,     // 没人看着：要确认的一律拒绝
     // 被系统结束后「重发」要按原样发：项目、钉的模型、权限模式、附加目录、汇合来源都记进运行标记（0.6.9 审计 195-AA.5）
-    req: Object.fromEntries(Object.entries({ projectId: item.projectId, pin: item.pin, model: item.model, permissionMode: item.permissionMode,
+    req: Object.fromEntries(Object.entries({ projectId: item.projectId, sessionProject: item.sessionProject, pin: item.pin, model: item.model, permissionMode: item.permissionMode,
       addDirs: item.addDirs && item.addDirs.length ? item.addDirs : null, mergeFrom: item.mergeFrom }).filter(([, v]) => v != null)),
   };
   // 进程起来之前（拉模型、问设备工具、读建档提示都要等）用户改权限模式：先记下来，起进程时按最新的那个启动；
@@ -293,12 +320,17 @@ export async function startRun(item) {
   publishState();
 
   const message = run.text;
+  const identityError = sessionRunError(item);
+  if (identityError) {
+    emit({ type: "error", message: tr(LAST_LANG, identityError) });
+    return endRun(run, { failed: true, finalText: identityError });
+  }
   const local = message.trim().match(LOCAL_CMD_RE);
   if (local) {
     local[1] = local[1].toLowerCase();   // /MODEL 也是网关的（复核 v067b-4）
     log(`⌘ 本地命令 /${local[1]}`);   // 参数不记：诊断包说了不含消息内容（审查 v0.5.20 08-001）
     return handleLocalCommand(local[1], (local[2] || "").trim(),
-      (text, cmd) => endRun(run, { localCommand: cmd || local[1], resultText: text, durationMs: 0, costUsd: 0 }), run.sessionId, () => run.aborted);
+      (text, cmd) => endRun(run, { localCommand: cmd || local[1], resultText: text, durationMs: 0, costUsd: 0 }), run.sessionId, () => run.aborted, run.sessionProject);
   }
 
   const lost = lostProvider(item, sid0, pdef0);
@@ -340,8 +372,9 @@ export async function startRun(item) {
 
   const cwd0 = cwdOf(item, run.sessionId);
   if (typeof cwd0 !== "string") {
-    const msg = tz("工作目录 {dir} 不在了（被删、改名或存储卡拔出了），这一轮没有运行。把目录放回去，或者到项目设置里改路径后再发。", { dir: cwd0.lost });
-    log(`${runTag(run)} ⛔ 工作目录不在了：${cwd0.lost}`);
+    const identity = sessionRunError(item);
+    const msg = identity || tz("工作目录 {dir} 不在了（被删、改名或存储卡拔出了），这一轮没有运行。把目录放回去，或者到项目设置里改路径后再发。", { dir: cwd0.lost });
+    log(`${runTag(run)} ⛔ 这一轮没有启动：${cwd0.lost || msg}`);
     emit({ type: "error", message: tr(LAST_LANG, msg) });
     return endRun(run, { failed: true, finalText: msg });
   }
@@ -458,7 +491,7 @@ export async function startRun(item) {
   if (!isCmd && wantsInline(P)) { const env = claudeEnv({ model, provider: P }); imgs0 = await inlineImages(message, P, { tmpDir: env.TMPDIR, env }); }
   // 会话封签（见 integrity.mjs）：上一轮之后记录在应用外被改过、或是导入的，这一轮告诉模型别把那段历史当成自己说过的。
   // 起进程前核对：claude --resume 一起来就可能往文件里写
-  const sfile = () => run.sessionId ? findSessionFile(String(run.sessionId), run.cwd)?.file : null;   // 按这一轮的目录找（F8）
+  const sfile = () => run.sessionId ? findSessionFile(String(run.sessionId), run.cwd, run.sessionProject)?.file : null;   // 按这一轮的目录和选中的副本找
   if (isSessionRewinding(run.sessionId)) {
     const msg = tr(LAST_LANG, tz("这个会话正在生成中。"));
     emit({ type: "error", message: msg });
@@ -885,10 +918,10 @@ export async function startRun(item) {
     if (evType === "stream_event") { if (run.streamChecked) return; run.streamChecked = true; }
     if (!run.newSession || run.ended || run.fileSeen || !run.sessionId) return;
     let found = null;
-    try { found = findSessionFile(String(run.sessionId), run.cwd); } catch { found = null; }
+    try { found = findSessionFile(String(run.sessionId), run.cwd, run.sessionProject); } catch { found = null; }
     if (!found) return;
     run.fileSeen = true;
-    emit({ type: "session_created", sessionId: run.sessionId, runId: run.id, cwd: run.cwd });
+    emit({ type: "session_created", sessionId: run.sessionId, project: found.project, runId: run.id, cwd: run.cwd });
   };
   const onInit = (init) => {
     if (wrapped && !run.claudePid) {
@@ -908,10 +941,11 @@ export async function startRun(item) {
     // 新会话的 run_start 发出时还没有会话号：回填进日志，别的视图切过来、整轮重放时才认得出这是它的
     for (const e of run.log || []) if (e.type === "run_start" && !e.sessionId) e.sessionId = run.sessionId;
     bindRunSession(run);
-    if (run.privTok && !PRIV_TOK.has(run.sessionId)) PRIV_TOK.set(run.sessionId, run.privTok);   // 新会话：有了会话号才挂上
+    const privKey = privSessionKey(run);
+    if (run.privTok && privKey && !PRIV_TOK.has(privKey)) PRIV_TOK.set(privKey, run.privTok);   // 新会话：有了会话号才挂上
     while (RUN_SESSIONS.size > 500) RUN_SESSIONS.delete(RUN_SESSIONS.keys().next().value);
     rememberSession(run.sessionId);
-    if (item.pin) setSessModel(run.sessionId, item.pin, item.projectId);   // 新会话首条带来的选择：有了会话号就记上
+    if (item.pin) setSessModel(run.sessionId, item.pin, item.projectId, item.sessionProject || "");   // 新会话首条带来的选择：有了会话号就记上
     if (item.mergeFrom && !item.sessionId) { recordExtra(run.sessionId, item.mergeFrom); item.mergeFrom = null; }   // 汇合：当场记来源（事后推断不出来）
     saveRunMark();                       // 标记里补上会话号：被杀之后「继续」要靠它 --resume
     if (!SESSIONS.has(init.session_id)) {
@@ -934,6 +968,7 @@ export async function startRun(item) {
   // 同一个 result 重复到达（相同的 uuid / result_index）只结算一次（BUG-R03）：否则 usage 对账把同一份差额再加一遍、
   // 回复轮数也重复记。只在拿到可靠终止身份时去重，不能按 usage 数值相同猜——两轮真正不同的请求数值可能一样
   const seenResults = new Set();
+  let lastAnonymousResult = "";
   const resultKey = (r) => {
     if (typeof r?.uuid === "string" && r.uuid) return "u:" + r.uuid;
     if (Number.isInteger(r?.result_index) && r?.session_id) return "i:" + r.session_id + ":" + r.result_index;
@@ -941,11 +976,15 @@ export async function startRun(item) {
   };
   const onResult = (r) => {
     const rk = resultKey(r);
-    if (rk && seenResults.has(rk)) {
-      log(`${runTag(run)} ↺ 重复到达的 result（${rk.slice(0, 80)}），不重复结算`);
+    // 某些兼容线路的 result 没有 uuid/result_index。只合并“紧邻且逐字节同形”的副本；
+    // 中间出现任何新事件就清空，避免把两轮恰好同量的真实请求合并。
+    const anonymousKey = rk ? "" : crypto.createHash("sha256").update(JSON.stringify(r)).digest("hex");
+    if ((rk && seenResults.has(rk)) || (anonymousKey && anonymousKey === lastAnonymousResult)) {
+      log(`${runTag(run)} ↺ 重复到达的 result（${(rk || "anonymous:" + anonymousKey.slice(0, 16)).slice(0, 80)}），不重复结算`);
       return;
     }
     if (rk) { seenResults.add(rk); if (seenResults.size > 200) seenResults.delete(seenResults.keys().next().value); }
+    lastAnonymousResult = anonymousKey;
     // --resume 恢复留有未完结后台任务的会话时，claude 启动会先出队一条孤儿 <task-notification>，
     // 在首条用户消息尚未回显前就吐出 0 轮空 result；此时绝不能 closeInput()，否则紧接着执行的
     // 真正用户轮次全程在已关闭的 stdin 下运行，一触发 cc-guard 确认就报 AbortError: Stream closed。
@@ -1053,6 +1092,7 @@ export async function startRun(item) {
   const feed = (line) => {
     let ev; try { ev = JSON.parse(line); } catch { return; }
     run.lastEvAt = Date.now();
+    if (ev.type !== "result") lastAnonymousResult = "";
     // 上一条事件之后文件可能已经建好：control_request 这类会提前 return 的分支也要先核一次
     noteSessionFile(ev.type);
     if (ev.type === "control_request") {
@@ -1064,7 +1104,7 @@ export async function startRun(item) {
     if (run.slashFlight.length && ((ev.type === "system" && (ev.subtype === "compact_boundary" || (ev.subtype === "status" && ev.status === "compacting"))) ||
         (ev.type === "assistant" && ev.message?.model === "<synthetic>"))) run.slashMark.seen = true;
     // 清单工具一出结果就推，不等 4 秒轮询
-    if (ev.type === "user" && ev.tool_use_result && (ev.tool_use_result.task || ev.tool_use_result.statusChange || ev.tool_use_result.updatedFields)) setImmediate(() => tasksCheck(run.sessionId));
+    if (ev.type === "user" && ev.tool_use_result && (ev.tool_use_result.task || ev.tool_use_result.statusChange || ev.tool_use_result.updatedFields)) setImmediate(() => tasksCheck(run.sessionId, run.sessionProject || ""));
     // 首条用户消息送达且主会话尚未输出（或已处于孤儿通知序列）前出现的 <task-notification>（--resume 孤儿后台任务停止通知）
     if (!run.initReplayed && (!turnSawMainOutput || orphanTaskNotif > 0) && ((ev.type === "system" && ev.subtype === "task_notification")
         || (ev.type === "user" && !ev.isReplay && textOf(ev.message?.content).startsWith("<task-notification>")))) {
@@ -1273,7 +1313,7 @@ export async function startRun(item) {
           `上下文=${flags.contextTokens ?? "?"} out=${lastResult.usage?.output_tokens ?? "?"}  ` +
           `$${Number(lastResult.total_cost_usd || 0).toFixed(5)}${localCmd ? "  [" + localCmd + "]" : ""}`);
       billAfterRun(run.provider);
-      if (!isCmd && !lastResult.is_error && run.sessionId) idleArm(run.sessionId, flags);
+      if (!isCmd && !lastResult.is_error && run.sessionId) idleArm(run.sessionId, flags, run.sessionProject);
       if (!isCmd && !P.local && !lastResult.is_error) settlePathNote(run.sessionId, run.paths);
       // 新会话第一轮答完就在后台起个标题，不等第二条消息（#60，见 autotitle.mjs）；定时任务的会话不起
       if (!isCmd && !P.local && !run.sched && !lastResult.is_error) autoTitle(run.sessionId, P, model);

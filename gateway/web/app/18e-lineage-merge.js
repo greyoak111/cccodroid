@@ -70,10 +70,11 @@
   async function linFork(id) {
     if (linFork._busy) return;
     linFork._busy = true;
+    const project = LIN.g?.nodes.find((x) => x.id === id)?.project || "";
     try {
-      const r = await post("/api/session/" + encodeURIComponent(id) + "/fork", { latest: true });
+      const r = await post(sessApi(id, "fork", project), { latest: true });
       toast(t("已分叉：保留了前 {n} 轮，接着聊就行", { n: r.kept }));
-      loadSessions(); openSession(r.id);
+      loadSessions(); openSession(r.id, null, null, { project: r.project || project });
     } catch (e) { toast(e.message, true); }
     finally { linFork._busy = false; }
   }
@@ -296,5 +297,5 @@
     if (hit[0].trashed) return goneNotice(hit[0].id, true);   // 进了回收站：给恢复，别打开到 404 再误报「没找到这一章」（#173-6）
     const c = (hit[0].chapters || [])[n - 1];
     if (!c && n !== 1) return toast(t("{r}：没有这一章", { r: ref }), true);
-    openSession(hit[0].id, null, n === 1 ? "start" : c.anchor || "");
+    openSession(hit[0].id, null, n === 1 ? "start" : c.anchor || "", { project: hit[0].project || "" });
   }

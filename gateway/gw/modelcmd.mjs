@@ -14,9 +14,9 @@ const L = (k, v) => tr(LAST_LANG, tz(k, v));
 // 0.3.16 起：在会话里打 → 只改这个会话（sid）；新会话里打（还没会话号）→ 改全局默认。
 /** 网关自己处理的命令：不交给 claude，也就不能插进正在跑的进程（queue.mjs 的 tryInject） */
 export const LOCAL_CMD_RE = /^\/(model|models|effort|autocompact)(?:\s+([\s\S]*))?$/i;
-export async function handleLocalCommand(name, arg, reply, sid, stopped = () => false) {
+export async function handleLocalCommand(name, arg, reply, sid, stopped = () => false, sessionProject = "") {
   // 清单、档位、校验都按这个会话真跑的那家：钉的 → 项目默认 → 全局（和 run.mjs、/api/models 同一套，#78）
-  const now = effectiveModel(sid);
+  const now = effectiveModel(sid, null, undefined, sessionProject);
   const P = providerById(now.provider) || PROVIDER;
   const { list: models } = await fetchModels(false, P, { guess: true, withSource: true });   // 只是读清单：走 10 分钟缓存，项目那家清单地址慢时别每次干等
   // 等清单期间用户点了停止：这条命令就算撤回了，迟到的清单不能再改型号、强度或压缩线（#142-1）
@@ -29,9 +29,9 @@ export async function handleLocalCommand(name, arg, reply, sid, stopped = () => 
     // 等清单期间这个会话真跑的那家可能被改了（比如项目默认接口 A→B，审查 #122-2）：这里选中的型号是按旧那家的
     // 清单校验的，不能再写到新那家名下。同一家里型号、思考强度被别处（会话面板、设置页）改了也一样：
     // 那是更晚的选择，旧命令不能盖掉它。三样有一样变了就作废这次命令，让用户按现在的设置重来。
-    const n = effectiveModel(sid), nowP = providerById(n.provider) || PROVIDER;
+    const n = effectiveModel(sid, null, undefined, sessionProject), nowP = providerById(n.provider) || PROVIDER;
     if (nowP.id !== P.id || n.model !== now.model || n.effort !== now.effort) return false;
-    if (sid) { setSessModel(sid, patch); return true; }
+    if (sid) { setSessModel(sid, patch, null, sessionProject); return true; }
     const prevModel = SETTINGS.model, prevEffort = SETTINGS.effort;
     if (patch.model !== undefined) SETTINGS.model = patch.model || null;
     if (patch.effort !== undefined) SETTINGS.effort = patch.effort || null;
@@ -114,9 +114,14 @@ export async function handleLocalCommand(name, arg, reply, sid, stopped = () => 
       );
     }
     const t = arg.toLowerCase().trim();
-    const target = models.find((m) => m.id.toLowerCase() === t)
-      || models.find((m) => (m.name || "").toLowerCase() === t)
-      || models.find((m) => m.id.toLowerCase().includes(t));
+    const exact = models.find((m) => m.id.toLowerCase() === t);
+    const named = models.filter((m) => (m.name || "").toLowerCase() === t);
+    const partial = models.filter((m) => m.id.toLowerCase().includes(t));
+    const matches = exact ? [exact] : named.length ? named : partial;
+    if (matches.length > 1) return reply(L("有多个模型匹配 `{arg}`：{models}。请用完整模型 ID，避免切错。", {
+      arg, models: join(matches.slice(0, 20).map((m) => "`" + m.id + "`")),
+    }), "model");
+    const target = matches[0];
     if (!target) {
       if (!models.length) {
         return reply(L("当前厂商（**{provider}**）未提供模型清单，`/model` 不适用。\n> 原生厂商由 claude 自己决定模型；要指定就改 `ccapp-providers.json` 的 `defaultModel`。", { provider: P.label || P.id }), "model");

@@ -8,6 +8,8 @@ const read = (f) => fs.readFileSync(new URL("../web/app/" + f, import.meta.url),
 const take = (src, start, end) => { const a = src.indexOf(start), b = src.indexOf(end, a); assert.ok(a >= 0 && b > a, start); return src.slice(a, b); };
 const later = () => { let ok, bad; const p = new Promise((r, j) => { ok = r; bad = j; }); return { p, ok, bad }; };
 const T = (k, o) => k.replace(/\{(\w+)\}/g, (_, n) => o[n]);
+const viewSrc = read("02-chat-view.js");
+const helpers = take(viewSrc, "  function sessApi(", "  // run / queue");
 
 test("草稿放回：追加正文、按路径去重附件", () => {
   const store = {};
@@ -32,7 +34,7 @@ test("删消息：回执到时已切走，B 的节点一个不动，提示说在
     histPages: () => [], isBusy: () => false, confirm: () => true, t: T, toast() {}, toastAct: (m) => toasts.push(m),
     api: () => g.p, JSON, encodeURIComponent, Number, openSession() {},
   };
-  vm.runInNewContext(take(read("03-perm-status.js"), "  // 实时气泡起初没有 uuid。", "  // 分叉：保留到") + "\nglobalThis.f = deleteMsg;", box);
+  vm.runInNewContext(helpers + take(read("03-perm-status.js"), "  // 实时气泡起初没有 uuid。", "  // 分叉：保留到") + "\nglobalThis.f = deleteMsg;", box);
   const p = box.f(msgEl, "user");
   box.view.sessionId = "B"; box.view.gen = 2;
   g.ok({ ok: true, moved: { 0: 0 }, size: 10, undo: "u" });
@@ -51,7 +53,7 @@ test("回退：试算回来已切走，不弹确认框；分叉回执到时已�
     api: () => g.p, JSON, encodeURIComponent, openSession: (id) => opened.push(id), loadSessions() {},
     rewindDialog: () => { throw new Error("不该弹"); },
   };
-  vm.runInNewContext(take(src, "  // 实时气泡起初没有 uuid。", "  function rewindDialog(") + "\nglobalThis.f = { forkFrom, rewindTo };", box);
+  vm.runInNewContext(helpers + take(src, "  // 实时气泡起初没有 uuid。", "  function rewindDialog(") + "\nglobalThis.f = { forkFrom, rewindTo };", box);
   let p = box.f.rewindTo(msgEl);
   box.view.sessionId = "B";
   g.ok({ canRewind: true, files: [] });
@@ -66,6 +68,30 @@ test("回退：试算回来已切走，不弹确认框；分叉回执到时已�
   assert.ok(toasts.some((m) => m.startsWith("act:已分叉")));
 });
 
+test("同 SID 切到另一项目副本：旧分叉回执不拉走，手动入口使用新会话实际 project", async () => {
+  const src = read("03-perm-status.js"), g = later(), opened = [], actions = [], calls = [];
+  const msgEl = { dataset: {}, querySelector: () => ({ dataset: { uuid: "reply-project-a" } }) };
+  const box = {
+    view: { sessionId: "same", sessionProject: "project-a", gen: 7 },
+    chatEl: { querySelectorAll: () => [] }, userTextOf: new Map(), t: T,
+    toast() {}, toastAct: (message, label, open) => actions.push({ message, label, open }), loadSessions() {},
+    api: (url) => { calls.push(url); return g.p; }, JSON, encodeURIComponent,
+    openSession: (...args) => opened.push(args),
+  };
+  vm.runInNewContext(helpers + take(src, "  // 实时气泡起初没有 uuid。", "  function rewindDialog(") + "\nglobalThis.f = forkFrom;", box);
+  const p = box.f(msgEl);
+  box.view.sessionProject = "project-b";   // gen 不变也要靠 project 认出不是原副本
+  g.ok({ id: "forked", project: "project-c", kept: 2 });
+  await p;
+  assert.deepEqual(calls, ["/api/session/same/fork?project=project-a"]);
+  assert.deepEqual(opened, [], "旧回执不能自动打开分叉、把另一副本的视图拉走");
+  assert.equal(actions.length, 1);
+  actions[0].open();
+  assert.equal(opened.length, 1);
+  assert.equal(opened[0][0], "forked");
+  assert.equal(opened[0][3].project, "project-c");
+});
+
 test("分页历史：页内没有提问时用回复 uuid 分叉；页内正常路径不变", async () => {
   const src = read("03-perm-status.js"), calls = [], opened = [], toasts = [];
   const msgEl = { dataset: {}, querySelector: () => ({ dataset: { uuid: "reply-2" } }) };
@@ -76,7 +102,7 @@ test("分页历史：页内没有提问时用回复 uuid 分叉；页内正常�
     api: async (url, opts) => { calls.push({ url, body: JSON.parse(opts.body) }); return { id: "F", kept: 2 }; },
     JSON, encodeURIComponent, openSession: (id) => opened.push(id),
   };
-  vm.runInNewContext(take(src, "  // 实时气泡起初没有 uuid。", "  function rewindDialog(") + "\nglobalThis.f = forkFrom;", box);
+  vm.runInNewContext(helpers + take(src, "  // 实时气泡起初没有 uuid。", "  function rewindDialog(") + "\nglobalThis.f = forkFrom;", box);
   await box.f(msgEl);
   assert.equal(calls.length, 1, `上一页提问不在 DOM 时也应当发请求；提示：${toasts.join(" / ")}`);
   assert.equal(calls[0].url, "/api/session/A/fork");
@@ -99,7 +125,7 @@ test("分页历史：页内没有提问时按回复 uuid 删除", async () => {
     api: async (url, opts) => { calls.push({ url, body: JSON.parse(opts.body) }); return { ok: true, moved: {}, size: 10, undo: "u" }; },
     JSON, encodeURIComponent, Number,
   };
-  vm.runInNewContext(take(src, "  // 实时气泡起初没有 uuid。", "  // 分叉：保留到") + "\nglobalThis.f = deleteMsg;", box);
+  vm.runInNewContext(helpers + take(src, "  // 实时气泡起初没有 uuid。", "  // 分叉：保留到") + "\nglobalThis.f = deleteMsg;", box);
   await box.f(msgEl, "bot");
   assert.equal(calls.length, 1, toasts.join(" / "));
   assert.deepEqual(calls[0].body, { userText: "", after: 0, which: "bot", uuid: "", replyUuid: "reply-2", offs: [] });
@@ -127,7 +153,7 @@ test("实时无 uuid：还有未落盘或失败轮时，删除、分叉、回退
       return { ok: true, undo: "u", size: 10 };
     },
   };
-  vm.runInNewContext(take(src, "  // 实时气泡起初没有 uuid。", "  function rewindDialog(") + "\nglobalThis.f = { deleteMsg, forkFrom, rewindTo };", box);
+  vm.runInNewContext(helpers + take(src, "  // 实时气泡起初没有 uuid。", "  function rewindDialog(") + "\nglobalThis.f = { deleteMsg, forkFrom, rewindTo };", box);
   await box.f.deleteMsg(users[1], "user");  // 后面的 C 启动前失败，after=1 会把 B 错认成 A
   await box.f.forkFrom(bots[1]);
   await box.f.rewindTo(users[1]);

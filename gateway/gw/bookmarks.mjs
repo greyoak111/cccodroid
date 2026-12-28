@@ -9,7 +9,7 @@ import path from "node:path";
 import { CFG, PATHS, log, tz } from "./config.mjs";
 import { isObj, loadState, saveState, stateUnread } from "./statefile.mjs";
 import { NEXT, readJsonObj, sendJson } from "./http.mjs";
-import { NAMES, findSessionFile, peekSession, sessionPresence } from "./sessions.mjs";
+import { NAMES, findSessionCopies, findSessionFile, peekSession, sessionPresence, validSessionProject } from "./sessions.mjs";
 import { archivedTitle } from "./archive-store.mjs";
 import { SID_RE, listTrash } from "./sessionops.mjs";
 import { findLineOffset, transcriptItems } from "./transcript.mjs";
@@ -23,7 +23,7 @@ const bmShape = (j) => {
   if (!Array.isArray(j)) return undefined;
   return j.filter((b) => isObj(b) && typeof b.id === "string" && typeof b.sid === "string" && typeof b.uuid === "string")
     .map((b) => ({
-      id: b.id, sid: b.sid, uuid: b.uuid,
+      id: b.id, sid: b.sid, project: typeof b.project === "string" && validSessionProject(b.project) ? b.project : "", uuid: b.uuid,
       off: Number.isFinite(+b.off) ? +b.off : -1,
       para: Math.max(0, Math.min(10000, Math.floor(Number(b.para) || 0))),
       role: b.role === "user" ? "user" : "assistant",
@@ -74,14 +74,22 @@ export async function claimTail(file, role, head, nth = 0) {
   } finally { await fh.close(); }
 }
 
-const pub = (b) => ({ id: b.id, sid: b.sid, uuid: b.uuid, off: b.off, para: b.para, role: b.role, excerpt: b.excerpt, at: b.at });
+const pub = (b) => ({ id: b.id, sid: b.sid, project: b.project || "", uuid: b.uuid, off: b.off, para: b.para, role: b.role, excerpt: b.excerpt, at: b.at });
 
 // ── 路由：/api/bookmarks（GET 列表 / POST 新增）/api/bookmarks/del ──
 export async function routeBookmarks(req, res, u, p) {
   if (req.method === "GET" && p === "/api/bookmarks") {
     const sid = u.searchParams.get("session");
-    // 会话内：只给按钮上色用，不碰文件
-    if (sid) return sendJson(res, 200, { items: BM.filter((b) => b.sid === sid).map(pub) });
+    // 会话内：只给按钮上色用。旧无 project 书签只在单副本时可推断，多副本绝不把两份混在一起。
+    if (sid) {
+      const project = u.searchParams.get("project") || "";
+      if (project && !validSessionProject(project)) return sendJson(res, 400, { error: "bad session project" });
+      const copies = findSessionCopies(sid);
+      if (!project && copies.length > 1) return sendJson(res, 409, { error: "ambiguous_session", message: tz("这个会话号有多份记录，请从对话列表重新打开要操作的那一份。") });
+      const effective = project || copies[0]?.project || "";
+      return sendJson(res, 200, { items: BM.filter((b) => b.sid === sid
+        && ((b.project || "") === effective || (!b.project && copies.length <= 1))).map(pub) });
+    }
     // 书签页：按会话带上标题；会话进了回收站的先藏着，彻底没了的顺手清掉。
     // .claude/projects 读不出来时不能当成「会话都没了」——以前一次 EIO 就把全部书签清空（195-Y.8）
     let canList = true;
@@ -91,37 +99,48 @@ export async function routeBookmarks(req, res, u, p) {
     let trash;
     try { trash = new Set(listTrash({ strict: true }).map((t) => t.id)); }
     catch { return sendJson(res, 200, { items: BM.map(pub), unreadable: true }); }
-    const out = [], meta = new Map();
+    const out = [], meta = new Map(), resolved = new Map(), copiesBySid = new Map();
     let gone = 0, anyUnreadable = false;
     for (const b of BM) {
-      if (!meta.has(b.sid)) {
+      let copies = copiesBySid.get(b.sid);
+      if (!copies) { copies = findSessionCopies(b.sid); copiesBySid.set(b.sid, copies); }
+      const project = b.project || (copies.length === 1 ? copies[0].project : "");
+      const key = b.sid + "\0" + project;
+      resolved.set(b.id, key);
+      if (!meta.has(key)) {
         const pres = sessionPresence(b.sid);
         if (pres === "unreadable") {
           anyUnreadable = true;
-          meta.set(b.sid, { unreadable: true, title: NAMES[b.sid] || archivedTitle(b.sid) || "" });
+          meta.set(key, { unreadable: true, title: NAMES[b.sid] || archivedTitle(b.sid) || "" });
         } else if (pres === "present") {
-          const f = findSessionFile(b.sid);
-          // 标题跟会话列表同一个口径：用户改名 > 最新一章的档案题名 > 第一句提问（195-200-15-10 / #50）
-          if (f) meta.set(b.sid, { title: NAMES[b.sid] || archivedTitle(b.sid) || peekSession(f.file).title || "" });
-          else { anyUnreadable = true; meta.set(b.sid, { unreadable: true, title: NAMES[b.sid] || archivedTitle(b.sid) || "" }); }
-        } else {
-          meta.set(b.sid, trash.has(b.sid) ? { trashed: true } : null);
-        }
+          if (!b.project && copies.length > 1) meta.set(key, { ambiguous: true, title: NAMES[b.sid] || archivedTitle(b.sid) || "" });
+          else {
+            const f = findSessionFile(b.sid, undefined, project);
+            // 标题跟会话列表同一个口径：用户改名 > 最新一章的档案题名 > 第一句提问（195-200-15-10 / #50）
+            if (f) meta.set(key, { title: NAMES[b.sid] || archivedTitle(b.sid) || peekSession(f.file).title || "" });
+            else { anyUnreadable = true; meta.set(key, { unreadable: true, title: NAMES[b.sid] || archivedTitle(b.sid) || "" }); }
+          }
+        } else meta.set(key, trash.has(b.sid) ? { trashed: true } : null);
       }
-      const m = meta.get(b.sid);
+      const m = meta.get(key);
       if (!m) { gone++; continue; }
-      if (!m.trashed) out.push({ ...pub(b), title: m.title });
+      if (!m.trashed) out.push({ ...pub(b), project, title: m.title, ...(m.ambiguous ? { ambiguous: true } : {}) });
     }
-    if (gone) { BM = BM.filter((b) => meta.get(b.sid)); save(); }
+    if (gone) { BM = BM.filter((b) => meta.get(resolved.get(b.id))); save(); }
     return sendJson(res, 200, { items: out, ...(anyUnreadable ? { unreadable: true } : {}) });
   }
   if (req.method === "POST" && p === "/api/bookmarks") {
     const b = await readJsonObj(req, res);
     if (!b) return;
     const sid = String(b.session || ""), role = b.role === "user" ? "user" : "assistant";
+    const project = typeof b.project === "string" ? b.project : "";
     if (!SID_RE.test(sid)) return sendJson(res, 400, { error: "bad session" });
-    const found = findSessionFile(sid);
+    if (project && !validSessionProject(project)) return sendJson(res, 400, { error: "bad session project" });
+    const copies = findSessionCopies(sid);
+    if (!project && copies.length > 1) return sendJson(res, 409, { error: "ambiguous_session", message: tz("这个会话号有多份记录，请从对话列表重新打开要操作的那一份。") });
+    const found = findSessionFile(sid, undefined, project);
     if (!found) return sendJson(res, 404, { error: "session not found" });
+    const actualProject = found.project || project;
     let uuid = UUID_RE.test(String(b.uuid || "")) ? String(b.uuid) : "", off = -1;
     if (uuid) {
       const hint = Math.max(0, Number(b.hint) || 0);
@@ -134,10 +153,11 @@ export async function routeBookmarks(req, res, u, p) {
     if (!uuid || off < 0) return sendJson(res, 404, { error: "message not found" });
     const para = Math.max(0, Math.min(10000, Math.floor(Number(b.para) || 0)));
     // 同一处（同一条消息同一段）不重复加
-    const dup = BM.find((x) => x.sid === sid && x.uuid === uuid && x.para === para);
+    const sameCopy = (x) => (x.project || "") === actualProject || (!x.project && copies.length <= 1);
+    const dup = BM.find((x) => x.sid === sid && sameCopy(x) && x.uuid === uuid && x.para === para);
     if (dup) return sendJson(res, 200, { ok: true, item: pub(dup) });
-    if (BM.filter((x) => x.sid === sid).length >= PER_SESSION) return sendJson(res, 409, { error: "full", limit: PER_SESSION });
-    const item = { id: Date.now().toString(36) + Math.random().toString(36).slice(2, 6), sid, uuid, off, para, role,
+    if (BM.filter((x) => x.sid === sid && sameCopy(x)).length >= PER_SESSION) return sendJson(res, 409, { error: "full", limit: PER_SESSION });
+    const item = { id: Date.now().toString(36) + Math.random().toString(36).slice(2, 6), sid, project: actualProject, uuid, off, para, role,
       excerpt: String(b.excerpt || "").replace(/\s+/g, " ").trim().slice(0, 120), at: Date.now() };
     const before = BM.slice();
     BM.push(item);

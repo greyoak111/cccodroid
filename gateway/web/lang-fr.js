@@ -3371,4 +3371,13 @@ window.I18N_DICT["fr"] = {
   "共享存储": "Stockage partagé",
   "保存失败，请查看网关日志": "Échec de l’enregistrement ; consultez le journal de la passerelle",
   "{msg}；半成品目录清理失败：{cleanup}": "{msg} ; échec du nettoyage du répertoire incomplet : {cleanup}",
+  "这个会话号有多份记录，请从对话列表重新打开要操作的那一份。": "Cet identifiant de session possède plusieurs enregistrements. Rouvrez celui que vous voulez manipuler depuis la liste des conversations.",
+  "这个会话号有多份记录，请从该条目的菜单单独导出。": "Cet identifiant de session possède plusieurs enregistrements. Exportez-le séparément depuis le menu de cette entrée.",
+  "目标项目已有同号会话或附件，没有移动或覆盖。": "Le projet de destination contient déjà une session ou des pièces jointes avec cet identifiant. Rien n’a été déplacé ni écrasé.",
+  "这份会话记录不在它工作目录对应的存储位置，只能查看或导出。先用“移到项目…”把它放回原项目，再续聊或回退。": "Cet enregistrement de session n’est pas stocké à l’emplacement correspondant à son répertoire de travail ; il peut seulement être consulté ou exporté. Utilisez « Déplacer vers le projet… » pour le remettre dans son projet avant de reprendre ou de revenir en arrière.",
+  "选中的会话副本已经不在了，请刷新会话列表。": "La copie de session sélectionnée n’existe plus. Actualisez la liste des sessions.",
+  "有多个模型匹配 `{arg}`：{models}。请用完整模型 ID，避免切错。": "Plusieurs modèles correspondent à `{arg}` : {models}. Utilisez l’identifiant complet du modèle pour éviter de changer pour le mauvais.",
+  "上次移动中断后，源或目标记录已经变了；为避免误删，没有继续。请先核对这两份会话记录。": "L’enregistrement source ou de destination a changé après l’interruption du déplacement précédent. L’opération n’a pas continué afin d’éviter toute suppression accidentelle. Vérifiez d’abord ces deux enregistrements de session.",
+  "会话移动的恢复记录不完整；没有删除或覆盖会话，请先核对源和目标记录。": "L’enregistrement de récupération du déplacement de session est incomplet. Aucune session n’a été supprimée ni écrasée. Vérifiez d’abord les enregistrements source et de destination.",
+  "为避免旧标签页覆盖其他窗口的 Web 入口，请刷新页面后再修改。": "Pour éviter qu’un ancien onglet n’écrase les entrées Web des autres fenêtres, actualisez la page avant de les modifier.",
 };

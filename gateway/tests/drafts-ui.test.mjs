@@ -6,11 +6,13 @@ import vm from "node:vm";
 
 const flow = fs.readFileSync(new URL("../web/app/04-session-flow.js", import.meta.url), "utf8");
 const sess = fs.readFileSync(new URL("../web/app/07-sessions.js", import.meta.url), "utf8");
+const viewSrc = fs.readFileSync(new URL("../web/app/02-chat-view.js", import.meta.url), "utf8");
 const take = (text, start, end) => { const a = text.indexOf(start), b = text.indexOf(end, a); assert.ok(a >= 0 && b > a, start); return text.slice(a, b); };
-function ui({ sessionId = null, runIds = [], cids = [], runs = [], queue = [], intr = [] }) {
-  const box = { Set, view: { sessionId, runIds: new Set(runIds), cids: new Set(cids) }, srv: { runs, queueAll: queue, intr } };
+const helpers = take(viewSrc, "  function sessRefInView(", "  // run / queue");
+function ui({ sessionId = null, sessionProject = "", runIds = [], cids = [], runs = [], queue = [], intr = [] }) {
+  const box = { Set, view: { sessionId, sessionProject, runIds: new Set(runIds), cids: new Set(cids) }, srv: { runs, queueAll: queue, intr } };
   vm.runInNewContext(
-    take(flow, "  function runInView(r)", "  function pickViewRun(") +
+    helpers + take(flow, "  function runInView(r)", "  function pickViewRun(") +
     take(sess, "  function draftsElsewhere()", "  function liveSessCount()") +
     "\nglobalThis.f = { runInView, queuedInView, draftsElsewhere };", box);
   return box.f;
@@ -41,4 +43,8 @@ test("侧栏草稿入口：数当前页看不到的在跑草稿、孤儿排队�
   // 新对话页但没认领（点「新对话」开的白纸）：A、B 还在别处
   d = ui({ runs, queue, intr }).draftsElsewhere();
   assert.equal(d.n, 2);
+  // 同一个 SID 的另一项目副本不能认进当前视图；精确副本才认回。
+  const duplicate = { id: "dup", sessionId: "same", sessionProject: "project-b" };
+  assert.equal(ui({ sessionId: "same", sessionProject: "project-a" }).runInView(duplicate), false);
+  assert.equal(ui({ sessionId: "same", sessionProject: "project-b" }).runInView(duplicate), true);
 });

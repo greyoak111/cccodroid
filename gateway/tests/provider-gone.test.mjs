@@ -6,7 +6,8 @@ import fs from "node:fs";
 import http from "node:http";
 import path from "node:path";
 import crypto from "node:crypto";
-import { CFG } from "../gw/config.mjs";
+import { CFG, PATHS } from "../gw/config.mjs";
+import { projectSlug } from "../gw/projects.mjs";
 import { NEXT } from "../gw/http.mjs";
 
 const { routeQueue, QUEUE } = await import("../gw/queue.mjs");
@@ -17,14 +18,19 @@ const { _schedForTest: S } = await import("../gw/sched.mjs");
 
 const srv = http.createServer(async (req, res) => { const u = new URL(req.url, "http://x"); if ((await routeQueue(req, res, u, u.pathname)) === NEXT) res.writeHead(404).end(); });
 await new Promise((ok) => srv.listen(0, "127.0.0.1", ok));
-after(() => srv.close());
+after(() => {
+  srv.close();
+  fs.rmSync(proj, { recursive: true, force: true });
+  fs.rmSync(cwd, { recursive: true, force: true });
+});
 const chat = async (b) => { const r = await fetch(`http://127.0.0.1:${srv.address().port}/api/chat`, { method: "POST", body: JSON.stringify(b) }); return { status: r.status, j: await r.json() }; };
 
-const proj = path.join(CFG.home, ".claude", "projects", "-pgone");
+const cwd = fs.mkdtempSync(path.join(CFG.home, "pgone-cwd-"));
+const proj = path.join(PATHS.projects, projectSlug(fs.realpathSync(cwd)));
 fs.mkdirSync(proj, { recursive: true });
 const session = () => {
   const sid = crypto.randomUUID();
-  fs.writeFileSync(path.join(proj, sid + ".jsonl"), JSON.stringify({ type: "user", sessionId: sid, uuid: crypto.randomUUID(), message: { role: "user", content: "hi" } }) + "\n");
+  fs.writeFileSync(path.join(proj, sid + ".jsonl"), JSON.stringify({ type: "user", sessionId: sid, uuid: crypto.randomUUID(), cwd, message: { role: "user", content: "hi" } }) + "\n");
   return sid;
 };
 

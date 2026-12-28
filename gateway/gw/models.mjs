@@ -502,7 +502,7 @@ export async function routeModels(req, res, u, p) {
     // ?model= / ?effort= / ?provider=：还没会话号的新会话在面板里先选了（前端暂存，随第一条消息带走），按选的回
     // ?browse=接口：面板里点开别的接口看它的模型（只换清单，current 仍是这个会话的）
     const sid = u.searchParams.get("sid") || "", q = (k) => (u.searchParams.has(k) ? u.searchParams.get(k) : null);
-    const now = effectiveModel(sid, q("project"), { provider: q("provider"), model: q("model"), effort: q("effort") });
+    const now = effectiveModel(sid, q("project"), { provider: q("provider"), model: q("model"), effort: q("effort") }, q("sessionProject") || "");
     const pp = providerById(now.provider) || PROVIDER;
     const bp = (u.searchParams.get("browse") && providerById(u.searchParams.get("browse"))) || pp;
     const ms = withWindows(await fetchModels(u.searchParams.get("refresh") === "1", bp, { guess: true }));

@@ -426,7 +426,7 @@
       ...PJ.list.map((x) => ({ label: x.name, icon: x.id === view.projectId ? PI.check : PI.folder, fn: () => { view.projectId = x.id; paintProjChip(); } }))], "up");
   });
   // ── 会话：移到项目 ──
-  function moveToProject(id, anchor) {
+  function moveToProject(id, anchor, sourceProject = "") {
     const cur = pjOfSession(id);
     const run = (srv.runs || []).some((r) => r.sessionId === id);
     if (run) return toast(t("这个会话还在跑，等它停下再挪"), true);
@@ -434,10 +434,11 @@
       ...PJ.list.map((p) => ({ label: p.name, icon: cur && cur.id === p.id ? PI.check : PI.folder, fn: () => mv(p.id) }))]);
     async function mv(pid) {
       try {
-        await jsend(`/api/sessions/${encodeURIComponent(id)}/move`, { projectId: pid });
+        const r = await jsend(`/api/sessions/${encodeURIComponent(id)}/move`, { projectId: pid, sourceProject });
         toast(pid ? t("已移到「{n}」", { n: pjById(pid).name }) : t("已移出项目"));
-        if (view.sessionId === id) {
-          view.cwd = pid ? (pjById(pid)?.path || view.cwd) : (state.settings?.workspace || "");
+        if (view.sessionId === id && (!view.sessionProject || view.sessionProject === sourceProject)) {
+          view.sessionProject = r.project || null;
+          view.cwd = r.cwd || (pid ? (pjById(pid)?.path || view.cwd) : (state.settings?.workspace || ""));
           paintProjChip();
           refreshSessModel();
         }

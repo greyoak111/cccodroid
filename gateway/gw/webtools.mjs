@@ -48,3 +48,31 @@ export function normalizeWebTools(value) {
     return { id, name, url: normalizeWebToolUrl(x.url), icon: x.icon, enabled: x.enabled };
   });
 }
+
+/** 多窗口保存按操作合并到网关此刻的列表，不能拿各窗口旧整表互相覆盖。 */
+export function applyWebToolOp(value, op) {
+  const items = normalizeWebTools(Array.isArray(value) ? value : []);
+  if (!op || typeof op !== "object" || Array.isArray(op) || typeof op.id !== "string") invalid();
+  const i = items.findIndex((x) => x.id === op.id);
+  if (op.op === "add") {
+    if (i >= 0 || items.length >= MAX_ITEMS || op.item?.id !== op.id) invalid();
+    items.push(normalizeWebTools([op.item])[0]);
+  } else if (op.op === "update") {
+    if (i < 0) return items;   // 另一窗口已删：旧编辑框不能把它复活
+    const next = normalizeWebTools([op.item])[0];
+    if (next.id !== op.id) invalid();
+    items[i] = next;
+  } else if (op.op === "delete") {
+    if (i >= 0) items.splice(i, 1);
+  } else if (op.op === "move") {
+    if (op.dir !== -1 && op.dir !== 1) invalid();
+    if (i >= 0) {
+      const j = i + op.dir;
+      if (j >= 0 && j < items.length) [items[i], items[j]] = [items[j], items[i]];
+    }
+  } else if (op.op === "setEnabled") {
+    if (typeof op.enabled !== "boolean") invalid();
+    if (i >= 0) items[i] = { ...items[i], enabled: op.enabled };
+  } else invalid();
+  return normalizeWebTools(items);
+}

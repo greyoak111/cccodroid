@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import crypto from "node:crypto";
+import { spawnSync } from "node:child_process";
 import { loadGoOverlay } from "../../devkit/go-overlay.mjs";
 
 const sha = (b) => crypto.createHash("sha256").update(b).digest("hex");
@@ -39,6 +40,43 @@ function fixture(t, mutate) {
 }
 
 const oldOf = (p) => Buffer.from("old:" + p);
+
+test("Go 重建在下载前拒绝与冻结 plan 不同版的 bootstrap", (t) => {
+  const tmp = fs.mkdtempSync(path.join(process.env.TMPDIR || "/tmp", "go-bootstrap-version-"));
+  t.after(() => fs.rmSync(tmp, { recursive: true, force: true }));
+  const bin = path.join(tmp, "bootstrap", "bin"); fs.mkdirSync(bin, { recursive: true });
+  const go = path.join(bin, "go");
+  fs.writeFileSync(go, "#!/bin/sh\nprintf '%s\\n' 'go version go1.27.4 linux/arm64'\n"); fs.chmodSync(go, 0o755);
+  const plan = path.join(tmp, "plan.json"), out = path.join(tmp, "out");
+  fs.writeFileSync(plan, JSON.stringify({ records: { golang: {
+    version: "3:1.27.5-1", repo: "main", file: "must-not-download.deb", sha256: "a".repeat(64), size: 1,
+  } } }));
+  const script = new URL("../../devkit/go-rebuild.mjs", import.meta.url).pathname;
+  const r = spawnSync(process.execPath, [script, "--plan", plan, "--cache", path.join(tmp, "cache"), "--out", out,
+    "--bootstrap", path.join(tmp, "bootstrap"), "--compile-only"], { encoding: "utf8", timeout: 15000 });
+  assert.notEqual(r.status, 0);
+  assert.match(r.stderr, /bootstrap Go 版本不符：go1\.27\.4 != go1\.27\.5/);
+  assert.match(r.stderr, /同步 CI setup-go/);
+  assert.equal(fs.existsSync(out), false, "版本不符必须在下载和重建前失败");
+});
+
+test("App 不全局注入 GOROOT，Go loader 文档明确自定义 argv0 限制", () => {
+  const env = fs.readFileSync(new URL("../../android/java/cc/codroid/Env.java", import.meta.url), "utf8");
+  assert.doesNotMatch(env, /e\.put\("GOROOT"/, "官方 GOROOT 不得污染用户自备 Go");
+  assert.match(env, /GOROOT_FINAL/);
+  const doc = fs.readFileSync(new URL("../../devkit/README.md", import.meta.url), "utf8");
+  assert.match(doc, /PROGRAM 路径.*作为目标的 `argv\[0\]`/);
+  assert.match(doc, /自定义的 `argv\[0\]` 不会透传/);
+  assert.match(doc, /App 不对所有子进程全局设置 `GOROOT`/);
+});
+
+test("devkit CI 核对重建 provenance 的 bootstrap 与目标 Go 同版", () => {
+  const wf = fs.readFileSync(new URL("../../.github/workflows/devkit.yml", import.meta.url), "utf8");
+  assert.match(wf, /go-version: '1\.27\.5'/);
+  assert.match(wf, /j\.bootstrapVersion !== j\.goVersion/);
+  const rebuild = fs.readFileSync(new URL("../../devkit/go-rebuild.mjs", import.meta.url), "utf8");
+  assert.match(rebuild, /bootstrapVersion,/);
+});
 
 test("Go overlay：缺少重建结果时明确拒绝", () => {
   assert.throws(() => loadGoOverlay("", { version: "", sha256: "" }, ""), /go-rebuild\.mjs/);

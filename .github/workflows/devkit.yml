@@ -48,6 +48,7 @@ jobs:
       - name: 重建 Go android/arm64（runtime argv 修正 + loader 回退）
         run: |
           node devkit/go-rebuild.mjs --plan out/modules.plan.json --cache cache --out out/go-overlay --compile-only
+          node -e 'const j=require("./out/go-overlay/rebuild-info.json"); if (!j.bootstrapVersion || j.bootstrapVersion !== j.goVersion) throw new Error(`bootstrap/target Go 漂移：${j.bootstrapVersion} != ${j.goVersion}`)'
           cp out/go-overlay/rebuild-info.json out/go-rebuild-info.json
 
       - name: 构建整包（下载 .deb → 校验 → 等长改前缀 → tar → gzip）

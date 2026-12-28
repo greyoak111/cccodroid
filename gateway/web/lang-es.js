@@ -3371,4 +3371,13 @@ window.I18N_DICT["es"] = {
   "共享存储": "Almacenamiento compartido",
   "保存失败，请查看网关日志": "Error al guardar; consulta el registro de la pasarela",
   "{msg}；半成品目录清理失败：{cleanup}": "{msg}; no se pudo limpiar el directorio incompleto: {cleanup}",
+  "这个会话号有多份记录，请从对话列表重新打开要操作的那一份。": "Este ID de sesión tiene varios registros. Vuelve a abrir el que quieras operar desde la lista de conversaciones.",
+  "这个会话号有多份记录，请从该条目的菜单单独导出。": "Este ID de sesión tiene varios registros. Expórtalo por separado desde el menú de esa entrada.",
+  "目标项目已有同号会话或附件，没有移动或覆盖。": "El proyecto de destino ya contiene una sesión o adjuntos con este ID. No se movió ni sobrescribió nada.",
+  "这份会话记录不在它工作目录对应的存储位置，只能查看或导出。先用“移到项目…”把它放回原项目，再续聊或回退。": "Este registro de sesión no está almacenado donde corresponde a su directorio de trabajo; solo se puede ver o exportar. Usa «Mover a proyecto…» para devolverlo a su proyecto antes de continuar o retroceder.",
+  "选中的会话副本已经不在了，请刷新会话列表。": "La copia de sesión seleccionada ya no existe. Actualiza la lista de sesiones.",
+  "有多个模型匹配 `{arg}`：{models}。请用完整模型 ID，避免切错。": "Varios modelos coinciden con `{arg}`: {models}. Usa el ID completo del modelo para no cambiar al equivocado.",
+  "上次移动中断后，源或目标记录已经变了；为避免误删，没有继续。请先核对这两份会话记录。": "El registro de origen o de destino cambió después de que se interrumpiera el movimiento anterior. No se continuó para evitar borrados accidentales. Comprueba primero ambos registros de sesión.",
+  "会话移动的恢复记录不完整；没有删除或覆盖会话，请先核对源和目标记录。": "El registro de recuperación del movimiento de sesión está incompleto. No se eliminó ni sobrescribió ninguna sesión. Comprueba primero los registros de origen y destino.",
+  "为避免旧标签页覆盖其他窗口的 Web 入口，请刷新页面后再修改。": "Para evitar que una pestaña antigua sobrescriba las entradas web de otras ventanas, actualiza la página antes de modificarlas.",
 };

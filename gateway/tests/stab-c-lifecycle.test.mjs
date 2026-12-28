@@ -135,24 +135,27 @@ test("FIND-003：启动窗口里用户已经点过新对话，首个 hello 也�
 
 // ── FIND-006：切走期间后台会话失败，网关层错误文案按会话留到下次进入 ──────────────
 
-function loadFailNotes({ viewSid = "s-a", runs = [] } = {}) {
+function loadFailNotes({ viewSid = "s-a", viewProject = "", runs = [] } = {}) {
   const notes = [];
-  const view = { sessionId: viewSid };
+  const view = { sessionId: viewSid, sessionProject: viewProject };
+  const sessRefKey = (id, project = "") => id + "\0" + (project || "");
   const box = {
     view, runViews: new Map(), srv: { runs }, Set, Map,
+    sessRefKey,
+    sessRefInView: (id, project = "") => id === view.sessionId && (project || "") === (view.sessionProject || ""),
     t: (s, o) => (o && o.msg != null ? s.replace("{msg}", o.msg) : s),
     addNote: (text) => notes.push(text), liveEl: {}, scrollDown() {},
   };
-  const h = load(cut(src04, "  // 轮次 → 会话号：", "  function belongs("),
+  const h = load(cut(src04, "  // 轮次 → { sid, project }", "  function belongs("),
     box, ["recordFailNote", "showFailNote", "runSid", "failNotes", "runViews"]);
-  return { notes, view, h };
+  return { notes, view, h, sessRefKey };
 }
 
 test("FIND-006：后台会话失败的错误文案留住，回到那个会话时补一行，只补一次", () => {
-  const { notes, h } = loadFailNotes();
-  h.runSid.set("r1", "s-b");
+  const { notes, h, sessRefKey } = loadFailNotes();
+  h.runSid.set("r1", { sid: "s-b", project: "" });
   h.recordFailNote({ type: "error", runId: "r1", message: "网关起不来", detail: "spawn failed" });
-  assert.equal(h.failNotes.has("s-b"), true);
+  assert.equal(h.failNotes.has(sessRefKey("s-b")), true);
   h.showFailNote("s-b");
   assert.equal(notes.length, 1);
   assert.match(notes[0], /上一轮在后台失败/);
@@ -163,9 +166,9 @@ test("FIND-006：后台会话失败的错误文案留住，回到那个会话时
 });
 
 test("FIND-006：runId → 会话号也能从在跑的轮次里补；眼前这一轮 / 当前会话不存", () => {
-  const { notes, h } = loadFailNotes({ runs: [{ id: "r9", sessionId: "s-b" }] });
+  const { notes, h, sessRefKey } = loadFailNotes({ runs: [{ id: "r9", sessionId: "s-b" }] });
   h.recordFailNote({ type: "error", runId: "r9", message: "boom" });
-  assert.equal(h.failNotes.has("s-b"), true);
+  assert.equal(h.failNotes.has(sessRefKey("s-b")), true);
   // 眼前正在画的这一轮：错误照旧进气泡，不进补记
   h.runViews.set("r2", { av: {} });
   h.recordFailNote({ type: "error", runId: "r2", message: "x" });
@@ -176,17 +179,37 @@ test("FIND-006：runId → 会话号也能从在跑的轮次里补；眼前这�
   assert.equal(notes.length, 0);
 });
 
-test("FIND-006：onBus 先把 runId → 会话号记下来、error 事件走补记", () => {
+test("FIND-006：同 SID 的 A/B 失败提示分开存取，当前 B 不误丢，A 不消费 B", () => {
+  const { notes, view, h, sessRefKey } = loadFailNotes({ viewSid: "same", viewProject: "pa" });
+  h.recordFailNote({ type: "error", runId: "ra", sessionId: "same", sessionProject: "pa", message: "A boom" });
+  assert.equal(h.failNotes.size, 0, "当前 A 的错误照常进气泡，不留后台补记");
+  h.recordFailNote({ type: "error", runId: "rb", sessionId: "same", sessionProject: "pb", message: "B boom" });
+  assert.equal(h.failNotes.get(sessRefKey("same", "pb")).text, "B boom");
+  h.showFailNote("same", "pa");
+  assert.equal(notes.length, 0, "A 不得消费 B 的提示");
+  h.showFailNote("same", "pb");
+  assert.equal(notes.length, 1);
+  assert.match(notes[0], /B boom/);
+  assert.equal(h.failNotes.size, 0);
+
+  view.sessionProject = "pb";
+  h.recordFailNote({ type: "error", runId: "ra2", sessionId: "same", sessionProject: "pa", message: "A later" });
+  h.recordFailNote({ type: "error", runId: "rb2", sessionId: "same", sessionProject: "pb", message: "B current" });
+  assert.equal(h.failNotes.has(sessRefKey("same", "pa")), true);
+  assert.equal(h.failNotes.has(sessRefKey("same", "pb")), false, "切到 B 后，B 的错误也不能被误存成后台提示");
+});
+
+test("FIND-006：onBus 先把 runId → 会话副本记下来、error 事件走补记", () => {
   const head = cut(src04, "  function onBus(", "    switch (ev.type) {");
-  assert.ok(head.includes("runSid.set(ev.runId, ev.sessionId)"));
+  assert.ok(head.includes('runSid.set(ev.runId, { sid: ev.sessionId, project: ev.sessionProject || "" })'));
   assert.ok(head.includes('if (ev.type === "error") recordFailNote(ev)'));
 });
 
 // ── FIND-042 / FIND-007 / FIND-008：轮次收尾 ─────────────────────────────────
 
-function loadRunEnd({ runViews = new Map(), perms = new Map(), viewSid = "s-a" } = {}) {
-  const calls = { permDone: [], statSave: [], finish: 0, remove: 0, timerStop: 0, status: [] };
-  const view = { sessionId: viewSid, goalClearAfter: null, runIds: new Set() };
+function loadRunEnd({ runViews = new Map(), perms = new Map(), viewSid = "s-a", viewProject = "" } = {}) {
+  const calls = { permDone: [], statSave: [], finish: 0, remove: 0, timerStop: 0, status: [], api: [], send: [] };
+  const view = { sessionId: viewSid, sessionProject: viewProject, goalClearAfter: null, runIds: new Set() };
   const box = {
     view, state: { caps: { slashCommands: ["/x"] } }, Set, Map, runSid: new Map(),
     CSS: { escape: (s) => s }, PERMS: perms, runViews,
@@ -200,7 +223,9 @@ function loadRunEnd({ runViews = new Map(), perms = new Map(), viewSid = "s-a" }
     mkMsg: () => ({ parentElement: {} }), setHtml() {}, renderMd: () => "",
     parseContextText() {}, loadSettings() {}, refreshSessModel() {}, loadModels() {},
     draftAdopt() {}, adoptPendingModel() {}, saveUiState() {},
-    api: () => Promise.resolve({}), send() {}, newCid: () => "c", toast() {},
+    setTimeout: (fn) => { fn(); return 1; },
+    sessRefInView: (id, project = "") => !!view.sessionId && id === view.sessionId && (project || "") === (view.sessionProject || ""),
+    api: (...args) => { calls.api.push(args); return Promise.resolve({}); }, send: (...args) => { calls.send.push(args); }, newCid: () => "c", toast() {},
     belongs: () => false,
   };
   const h = load(cut(src04, "  function onRunEnd(", "  // ── 忙闲与排队"), box, ["onRunEnd"]);
@@ -273,6 +298,26 @@ test("FIND-008：收尾的统计记到这一轮自己的会话，不记到当前
   const t = loadRunEnd({ runViews, viewSid: "s-a" });
   t.onRunEnd({ type: "run_end", runId: "r1", sessionId: "s-b" });
   assert.deepEqual(t.calls.statSave, [["s-b", "1.0s"]]);
+});
+
+test("M-03：延迟 /goal clear 钉住原 project，同 SID 切到另一副本也不能用当前视图发送", () => {
+  const switched = loadRunEnd({ viewSid: "same", viewProject: "project-b" });
+  switched.view.goalClearAfter = { runId: "r-goal", sid: "same", project: "project-a" };
+  switched.onRunEnd({ type: "run_end", runId: "r-goal", sessionId: "same", sessionProject: "project-a" });
+  assert.deepEqual(switched.calls.send, [], "同 SID 的另一项目副本不是原视图，不能走隐式 send");
+  assert.equal(switched.calls.api.length, 1);
+  assert.equal(switched.calls.api[0][0], "/api/chat");
+  const body = JSON.parse(switched.calls.api[0][1].body);
+  assert.equal(body.message, "/goal clear");
+  assert.equal(body.sessionId, "same");
+  assert.equal(body.sessionProject, "project-a");
+  assert.equal(switched.view.goalClearAfter, null);
+
+  const same = loadRunEnd({ viewSid: "same", viewProject: "project-a" });
+  same.view.goalClearAfter = { runId: "r-goal", sid: "same", project: "project-a" };
+  same.onRunEnd({ type: "run_end", runId: "r-goal", sessionId: "same", sessionProject: "project-a" });
+  assert.deepEqual(same.calls.send, [["/goal clear"]], "仍在原副本时才沿用当前视图");
+  assert.deepEqual(same.calls.api, []);
 });
 
 // ── FIND-037 / OBS-002 / FIND-018：事件总线 ───────────────────────────────────

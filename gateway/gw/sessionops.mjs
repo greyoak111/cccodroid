@@ -7,7 +7,7 @@ import { Worker } from "node:worker_threads";
 import { zipReadCore } from "./zipcore.mjs";
 import { CFG, LAST_LANG, PATHS, PREFIX, SID_RE, log, tr, tz } from "./config.mjs";
 export { SID_RE } from "./config.mjs";
-import { NAMES, PEEK_CACHE, PINS, findSessionFile, peekSession, saveNames, savePins } from "./sessions.mjs";
+import { NAMES, PEEK_CACHE, PINS, findSessionCopies, findSessionFile, peekSession, saveNames, savePins, sessionFileMatchesCwd } from "./sessions.mjs";
 import { agentsDir } from "./agents.mjs";
 import { claudeBlocked, claudeCmd, claudeEnv, killTree } from "./claude.mjs";
 import { sealed } from "./edition.mjs";
@@ -58,8 +58,9 @@ function forkUserText(ev) {
 // ── 分叉（续）/ 回退 / 回收站 / 导出导入 ───────────────────────────────
 // 界面给了这条消息的 uuid（从历史读出来的都有）就按 uuid 认；原文 + 后面还有几条只是兜底：
 // 只读了中间一段时界面数不全后面的条数，同样的话问过两次就可能认到另一轮（审查 #49 P1-2）
-export function locateUserTurn(id, userText, after, uuid = "", latest = false, replyUuid = "") {
-  const found = findSessionFile(id);
+export function locateUserTurn(id, userText, after, uuid = "", latest = false, replyUuid = "", project = "") {
+  if (!project && findSessionCopies(id).length > 1) return { ok: false, status: 409, message: tz("这个会话号有多份记录，请从对话列表重新打开要操作的那一份。") };
+  const found = findSessionFile(id, undefined, project);
   if (!found) return { ok: false, status: 404, message: tz("找不到这个会话。") };
   // 只加载了最近一页时，提问可能不在 DOM。回复 uuid 是精确定位依据：按它在主链里的行号找前一条真实提问，
   // 只多记一个行号，不为一整份大会话另建父子索引。给了 uuid 却对不上时仍拒绝，不能退回原文猜。
@@ -109,8 +110,8 @@ export function locateUserTurn(id, userText, after, uuid = "", latest = false, r
   return { ok: true, found, count, users, best };
 }
 
-export function forkSession(id, userText, after, { before = false, uuid = "", latest = false, replyUuid = "" } = {}) {
-  const loc = locateUserTurn(id, userText, after, uuid, latest && !before, replyUuid);
+export function forkSession(id, userText, after, { before = false, uuid = "", latest = false, replyUuid = "", project = "" } = {}) {
+  const loc = locateUserTurn(id, userText, after, uuid, latest && !before, replyUuid, project);
   if (!loc.ok) return loc;
   const { found, count, users } = loc;
   const best = before ? loc.best - 1 : loc.best;      // 回退：只留这条之前的
@@ -158,7 +159,7 @@ export function forkSession(id, userText, after, { before = false, uuid = "", la
   NAMES[nid] = title + " · " + tr(LAST_LANG, before ? tz("回退") : tz("分叉")); saveNames();
   recordPrimary(nid, id, at, before ? "rewind" : "fork");
   log(`会话分叉 ${id.slice(0, 8)} → ${nid.slice(0, 8)}（保留 ${best + 1}/${users.length} 轮）`);
-  return { ok: true, id: nid, title: NAMES[nid], kept: best + 1, total: users.length };
+  return { ok: true, id: nid, project: found.project, title: NAMES[nid], kept: best + 1, total: users.length };
 }
 
 // ── 删一条消息：用户的一条提问，或 Claude 的一整条回复（含它的工具调用和结果） ──
@@ -207,9 +208,9 @@ function pruneEdits(sid) {
   for (const { n } of old.slice(0, names.length - EDITS_MAX_FILES)) { try { fs.rmSync(path.join(EDITS_DIR, n), { force: true }); } catch {} }
 }
 const CHAIN_TYPES = new Set(["user", "assistant", "system", "progress", "attachment"]);
-export function deleteMessage(id, userText, after, which, uuid = "", replyUuid = "", offs = []) {
+export function deleteMessage(id, userText, after, which, uuid = "", replyUuid = "", offs = [], project = "") {
   if (runOfSession(id)) return { ok: false, status: 409, message: tz("这个会话正在生成中，等它答完再删。") };
-  const loc = locateUserTurn(id, userText, after, uuid, false, which === "user" ? "" : replyUuid);
+  const loc = locateUserTurn(id, userText, after, uuid, false, which === "user" ? "" : replyUuid, project);
   if (!loc.ok) return loc;
   const { found, count, users, best } = loc;
   const from = users[best].i, to = best + 1 < users.length ? users[best + 1].i : count;
@@ -237,7 +238,7 @@ export function deleteMessage(id, userText, after, which, uuid = "", replyUuid =
   const up = (u) => { let n = 0; while (u && parentOf.has(u) && n++ < 100000) u = parentOf.get(u); return u; };
   const bdir = EDITS_DIR;
   fs.mkdirSync(bdir, { recursive: true });
-  const backup = id + "." + Date.now() + ".jsonl";
+  const backup = id + "." + Date.now() + "." + crypto.randomBytes(4).toString("hex") + ".jsonl";
   fs.copyFileSync(found.file, path.join(bdir, backup));
   const dirty = checkSession(id, found.file);          // 改之前先核对，改完重新封签：网关自己改的不算外部改动，原本不干净的也不洗白
   const tmp = found.file + ".tmp-del-" + process.pid + "-" + crypto.randomBytes(6).toString("hex");
@@ -283,16 +284,20 @@ export function deleteMessage(id, userText, after, which, uuid = "", replyUuid =
   }
   pruneEdits(id);
   const st = fs.statSync(found.file), identity = absent(found.file);
-  UNDO.set(id, { backup, size: st.size, mtimeNs: String(identity.mtimeNs), file: fileId(identity), orphanHead });
+  const undoKey = id + (project ? "\0" + project : "");
+  UNDO.set(undoKey, { backup, size: st.size, mtimeNs: String(identity.mtimeNs), file: fileId(identity), orphanHead });
   log(`删消息 ${id.slice(0, 8)}：第 ${best + 1} 轮的${which === "user" ? "提问" : "回复"}，${drop.size} 行`);
   return { ok: true, removed: drop.size, undo: backup, moved, size: st.size };
 }
 /** 撤销删消息：把备份抄回去。只认这次网关运行里最近一次删除，且之后会话文件没再变过（免得吞掉新的一轮） */
-export function undoDelete(id, backup) {
-  const u = UNDO.get(id);
+export function undoDelete(id, backup, project = "") {
+  if (!project && findSessionCopies(id).length > 1)
+    return { ok: false, status: 409, message: tz("这个会话号有多份记录，请从对话列表重新打开要操作的那一份。") };
+  const undoKey = id + (project ? "\0" + project : "");
+  const u = UNDO.get(undoKey);
   if (!u || u.backup !== backup) return { ok: false, status: 409, message: tz("只能撤销最近一次删除。") };
   if (runOfSession(id)) return { ok: false, status: 409, message: tz("这个会话正在生成中。") };
-  const found = findSessionFile(id), src = path.join(EDITS_DIR, backup);
+  const found = findSessionFile(id, undefined, project), src = path.join(EDITS_DIR, backup);
   if (!found || !fs.existsSync(src)) return { ok: false, status: 404, message: tz("备份已经不在了。") };
   const st = absent(found.file);
   if (!st || Number(st.size) !== u.size || String(st.mtimeNs) !== u.mtimeNs || fileId(st) !== u.file)
@@ -311,7 +316,7 @@ export function undoDelete(id, backup) {
   lineageForget(id);
   resealAfterEdit(id, found.file, dirty);
   PEEK_CACHE.delete(found.file);
-  UNDO.delete(id);
+  UNDO.delete(undoKey);
   if (u.orphanHead) {
     const set = ORPHAN_HEADS.get(id);
     if (set) {
@@ -326,9 +331,15 @@ export function undoDelete(id, backup) {
 
 /** 把 Claude 改过的文件退回到某条用户消息之前（claude 的文件检查点，只覆盖 Edit / Write / NotebookEdit，命令改的不算）。
  *  每轮一个进程也没关系：检查点记在会话记录里，--resume 起来就能用（2026-10-19 实测）。dryRun 只算会动哪些文件。 */
-export async function rewindFiles(sid, userUuid, dryRun) {
+export async function rewindFiles(sid, userUuid, dryRun, project = "") {
+  if (!project && findSessionCopies(sid).length > 1)
+    return { ok: false, error: tz("这个会话号有多份记录，请从对话列表重新打开要操作的那一份。") };
+  const found = findSessionFile(sid, undefined, project);
+  if (!found) return { ok: false, error: tz("找不到这个会话") };
+  if (!sessionFileMatchesCwd(found))
+    return { ok: false, error: tz("这份会话记录不在它工作目录对应的存储位置，只能查看或导出。先用“移到项目…”把它放回原项目，再续聊或回退。") };
   // 这里也 --resume 起了 claude：它要是往记录里写了什么，是我们起的，不算外部改动（见 integrity.mjs）
-  const sf = findSessionFile(sid)?.file, dirty = checkSession(sid, sf);
+  const sf = found.file, dirty = checkSession(sid, sf);
   // 起 claude 就会加载用户级配置：有没确认的改动先别起（发行版亦核 UC_SEALED，与 run.mjs 对齐）
   if (ucPending(sealed() ? UC_SEALED : null)) return { ok: false, error: tz("Claude Code 的用户级配置有改动还没确认。先发一条消息，在弹出的卡片里确认后再试。") };
   const blocked = await claudeBlocked();
@@ -536,6 +547,42 @@ const slotOf = (id) => path.join(TRASH_DIR, id);
 const mainIn = (slot, id) => path.join(slot, id + ".jsonl");
 const sideIn = (slot) => path.join(slot, "dir");
 const metaIn = (slot) => path.join(slot, "meta.json");
+// 同号多项目副本仍只占一个逻辑回收站条目。第一份沿用旧布局，其余按序号放 copies/；
+// 路径只由序号生成，不把 meta 里的字符串当相对路径，避免损坏档案跳出槽位。
+const copyRoot = (slot, i) => path.join(slot, "copies", String(i));
+function validTxCopy(c, restoring = false) {
+  return isObj(c) && validProject(c.project) && validFileId(c.file) && (c.side === null || validFileId(c.side)) &&
+    typeof c.cwd === "string" && Number.isFinite(c.size) && Number.isFinite(c.mtime) &&
+    (!restoring ? c.target === undefined || validProject(c.target) : validProject(c.target));
+}
+function copyPlaces(slot, meta, i, restoring = false) {
+  const c = meta.tx.copies[i], live = projectParts(restoring ? c.target : c.project, meta.id);
+  return {
+    ...live, copy: c,
+    trashFile: i ? path.join(copyRoot(slot, i), meta.id + ".jsonl") : mainIn(slot, meta.id),
+    trashSide: i ? path.join(copyRoot(slot, i), "dir") : sideIn(slot),
+  };
+}
+function trashCopiesExact(slot, meta) {
+  return meta.tx.copies.every((c, i) => {
+    const p = copyPlaces(slot, meta, i);
+    return fileId(absent(p.trashFile)) === c.file && fileId(absent(p.trashSide)) === c.side;
+  });
+}
+function syncCopyDirs(slot, meta, restoring = false) {
+  const parents = new Set();
+  for (let i = 0; i < meta.tx.copies.length; i++) {
+    const p = copyPlaces(slot, meta, i, restoring);
+    syncDir(p.dir);
+    if (i) {
+      // rename 的目标目录项在 copies/<i> 里：只 fsync 最外层 slot 不能保证这份正文持久化。
+      syncDir(copyRoot(slot, i));
+      parents.add(path.dirname(copyRoot(slot, i)));
+    }
+  }
+  for (const dir of parents) syncDir(dir);
+  syncDir(slot);
+}
 function syncDir(dir) {
   const fd = fs.openSync(dir, fs.constants.O_RDONLY | fs.constants.O_DIRECTORY);
   try { fs.fsyncSync(fd); } finally { fs.closeSync(fd); }
@@ -550,6 +597,13 @@ function setTrashPhase(slot, meta, phase, extra = {}) {
   const next = { ...meta, tx: { ...meta.tx, phase, ...extra } };
   writeTrash(slot, next);
   return next;
+}
+function validTxCopies(m) {
+  const tx = m.tx;
+  if (tx.copies === undefined) return true;
+  return Array.isArray(tx.copies) && tx.copies.length >= 2 && tx.copies.length <= 64 &&
+    tx.copies.every((c) => validTxCopy(c, tx.phase === "restoring")) &&
+    tx.copies[0].project === m.project && tx.copies[0].file === tx.file && tx.copies[0].side === tx.side;
 }
 function readTrash(slot, id) {
   const st = absent(slot);
@@ -567,13 +621,28 @@ function readTrash(slot, id) {
   const tx = m.tx;
   if (tx !== undefined && (!isObj(tx) || tx.v !== 1 || !TRASH_PHASES.has(tx.phase) ||
       !validFileId(tx.file) || (tx.side !== null && !validFileId(tx.side)) || !validProject(m.project) ||
-      (tx.phase === "restoring" && !validProject(tx.target)) ||
+      (tx.phase === "restoring" && !validProject(tx.target)) || !validTxCopies(m) ||
       (tx.phase === "purging" && (!Array.isArray(tx.files) || tx.files.some((f) => !Array.isArray(f) || f.length < 2 || f.length > 3 ||
         !cleanupPathOk(f[0], m) || !validFileId(f[1]) || (f.length === 3 && !validCleanupTree(f[2])))))))
     throw new Error(`Invalid trash transaction: ${id}`);
   return m;
 }
 function removeSlot(slot) {
+  // 多副本目录只能逐级删空目录；有任何残留正文、附件或软链都停下，不能用 rm -r 带走证据。
+  const copies = path.join(slot, "copies");
+  const copiesSt = absent(copies);
+  if (copiesSt) {
+    // lstat 后必须认真实目录：readdir 会跟软链，旧实现遇到这个额外条目则会直接停下。
+    if (!copiesSt.isDirectory()) throw new Error(`Trash slot still contains data: ${path.basename(slot)}`);
+    const emptyTree = (dir) => {
+      for (const d of fs.readdirSync(dir, { withFileTypes: true })) {
+        if (!d.isDirectory()) throw new Error(`Trash slot still contains data: ${path.basename(slot)}`);
+        emptyTree(path.join(dir, d.name));
+      }
+      fs.rmdirSync(dir);
+    };
+    emptyTree(copies);
+  }
   // 事务仍未完成时不能用 rm -r 删整格：meta 必须最后删。调用方先确认数据已搬回 / 删除。
   for (const n of fs.readdirSync(slot)) {
     if (n === "meta.json") continue;
@@ -600,6 +669,17 @@ function trashIds() {
   catch (e) { if (e.code === "ENOENT") return []; throw e; }
 }
 // existsSync / findSessionFile 把 I/O 失败也当成没有：删按 SID 共用的状态之前不能这样判断。
+function liveSessionCopies(id) {
+  let dirs;
+  try { dirs = fs.readdirSync(PATHS.projects, { withFileTypes: true }); }
+  catch (e) { if (e.code === "ENOENT") return []; throw e; }
+  const out = [];
+  for (const d of dirs) if (d.isDirectory()) {
+    const p = projectParts(d.name, id);
+    if (absent(p.file)) out.push({ project: d.name, file: p.file });
+  }
+  return out;
+}
 function hasLiveCopy(id, except) {
   let dirs;
   try { dirs = fs.readdirSync(PATHS.projects, { withFileTypes: true }); }
@@ -623,7 +703,8 @@ function notifyTrash(id) {
 }
 function completeTrash(slot, meta) {
   const { id, project, tx } = meta;
-  if (fileId(absent(mainIn(slot, id))) !== tx.file || fileId(absent(sideIn(slot))) !== tx.side)
+  if (tx.copies ? !trashCopiesExact(slot, meta) :
+      fileId(absent(mainIn(slot, id))) !== tx.file || fileId(absent(sideIn(slot))) !== tx.side)
     throw new Error(`Trash files changed: ${id}`);
   // 不能用旧的删除事件清掉同号新会话的引用，也不能当作钩子已成功而丢掉撤销依据。
   if (hasLiveCopy(id)) throw occupied();
@@ -633,10 +714,30 @@ function completeTrash(slot, meta) {
   notifyTrash(id);
   if (!ok) throw trashError("write_failed", tz("没保存上：存储满了或没有权限"));
   syncDir(CFG.home);
-  PEEK_CACHE.delete(projectParts(project, id).file);
+  for (const p of tx.copies || [{ project }]) PEEK_CACHE.delete(projectParts(p.project, id).file);
   return setTrashPhase(slot, meta, "ready");
 }
+function settleCopiesMove(slot, meta) {
+  if (trashCopiesExact(slot, meta)) {
+    syncCopyDirs(slot, meta);
+    return setTrashPhase(slot, meta, "notify");
+  }
+  // 尚未到 notify：不论挪了几份都按 inode 精确回滚。下一份目标被占就停下，绝不覆盖。
+  for (let i = 0; i < meta.tx.copies.length; i++) {
+    const p = copyPlaces(slot, meta, i), c = p.copy;
+    const inSide = fileId(absent(p.trashSide));
+    if (inSide) moveTrashEntry(p.trashSide, p.side, c.side);
+    else if (fileId(absent(p.side)) !== c.side) throw new Error(`Trash attachment changed: ${meta.id}`);
+    const inFile = fileId(absent(p.trashFile));
+    if (inFile) moveTrashEntry(p.trashFile, p.file, c.file);
+    else if (fileId(absent(p.file)) !== c.file) throw new Error(`Trash transcript changed: ${meta.id}`);
+  }
+  syncCopyDirs(slot, meta);
+  removeSlot(slot);
+  return null;
+}
 function settleTrashMove(slot, meta) {
+  if (meta.tx.copies) return settleCopiesMove(slot, meta);
   const { id, project, tx } = meta;
   const { dir, file, side } = projectParts(project, id);
   const mf = mainIn(slot, id), sd = sideIn(slot);
@@ -673,19 +774,26 @@ export function trashSession(id) {
       return { ok: false, error: "exists", message: occupied().message };
     }
   }
-  const found = findSessionFile(id);
-  if (!found) return { ok: false, error: "not found" };
-  const { file, project } = found;
-  if (!validProject(project)) throw new Error("Invalid project directory");
-  // 这些状态只按会话号索引；已有另一份活记录时不能先挪文件、到通知阶段才拒绝。
-  if (hasLiveCopy(id, project)) return { ok: false, error: "exists", message: occupied().message };
-  const { dir, side } = projectParts(project, id);
-  const st = absent(file), sideSt = absent(side);
-  if (!st?.isFile() || (sideSt && !sideSt.isDirectory())) throw new Error("Invalid session files");
-  const { title, cwd } = peekSession(file), sideSize = dirBytes(side);
-  const meta = { id, project, title: NAMES[id] || title, renamed: !!NAMES[id], pinned: PINS[id] || 0,
-    cwd, mtime: Number(st.mtimeNs) / 1e6, size: Number(st.size), sideSize, total: Number(st.size) + sideSize, deletedAt: Date.now(),
-    tx: { v: 1, phase: "moving", file: fileId(st), side: fileId(sideSt) } };
+  const found = liveSessionCopies(id);
+  if (!found.length) return { ok: false, error: "not found" };
+  // 与 readTrash 的元数据上限严格一致，必须在任何换名之前拒绝，不能回收成功后才变成不可读槽位。
+  if (found.length > 64) throw new Error("Too many session copies (max 64)");
+  // 同号可能因手工复制/备份回迁出现在多个项目目录。它们是同一个逻辑会话：全部移动并分别记录身份，
+  // 不能像旧版那样让副本互相挡住删除，也不能只删 findSessionFile 碰到的第一份。
+  const details = found.map(({ project, file }) => {
+    if (!validProject(project)) throw new Error("Invalid project directory");
+    const { side } = projectParts(project, id), st = absent(file), sideSt = absent(side);
+    if (!st?.isFile() || (sideSt && !sideSt.isDirectory())) throw new Error("Invalid session files");
+    const { title, cwd } = peekSession(file);
+    return { project, file: fileId(st), side: fileId(sideSt), title, cwd,
+      mtime: Number(st.mtimeNs) / 1e6, size: Number(st.size), sideSize: dirBytes(side) };
+  });
+  const first = details[0], many = details.length > 1;
+  const txCopies = details.map(({ title, sideSize, ...c }) => c);
+  const meta = { id, project: first.project, title: NAMES[id] || first.title, renamed: !!NAMES[id], pinned: PINS[id] || 0,
+    cwd: first.cwd, mtime: first.mtime, size: first.size, sideSize: first.sideSize,
+    total: details.reduce((n, c) => n + c.size + c.sideSize, 0), deletedAt: Date.now(),
+    tx: { v: 1, phase: "moving", file: first.file, side: first.side, ...(many ? { copies: txCopies } : {}) } };
   fs.mkdirSync(TRASH_DIR, { recursive: true });
   fs.mkdirSync(slot);   // 不覆盖上一代回收站条目
   try {
@@ -699,13 +807,20 @@ export function trashSession(id) {
     throw e;
   }
   try {
-    moveTrashEntry(file, mainIn(slot, id), meta.tx.file);
-    if (sideSt) moveTrashEntry(side, sideIn(slot), meta.tx.side);
+    // 元数据落盘后才建额外目录：若进程在空占位阶段退出，旧有的无 meta 清理规则仍然适用。
+    if (many) for (let i = 1; i < details.length; i++) fs.mkdirSync(copyRoot(slot, i), { recursive: true });
+    for (let i = 0; i < details.length; i++) {
+      const c = details[i], live = projectParts(c.project, id);
+      const trashFile = many && i ? path.join(copyRoot(slot, i), id + ".jsonl") : mainIn(slot, id);
+      const trashSide = many && i ? path.join(copyRoot(slot, i), "dir") : sideIn(slot);
+      moveTrashEntry(live.file, trashFile, c.file);
+      if (c.side) moveTrashEntry(live.side, trashSide, c.side);
+    }
   } catch (e) {
     try { settleTrashMove(slot, meta); } catch (err) { throw new Error(`回收失败，等待恢复 ${id}: ${e.message}; ${err.message}`, { cause: e }); }
     throw e;
   }
-  syncMove(slot, dir);
+  if (many) syncCopyDirs(slot, meta); else syncMove(slot, projectParts(first.project, id).dir);
   completeTrash(slot, setTrashPhase(slot, meta, "notify"));
   return { ok: true };
 }
@@ -718,7 +833,8 @@ export function trashPresence(id) {
     if (!m) return "missing";
     const st = absent(mainIn(slot, id));
     const tx = m.tx;
-    if (tx && tx.phase !== "purging" && (tx.phase === "moving" || tx.phase === "restoring" || fileId(st) !== tx.file)) return "unreadable";
+    const filesOk = tx?.copies ? trashCopiesExact(slot, m) : tx ? fileId(st) === tx.file : true;
+    if (tx && tx.phase !== "purging" && (tx.phase === "moving" || tx.phase === "restoring" || !filesOk)) return "unreadable";
     if (st?.isFile() || tx?.phase === "purging") return hasLiveCopy(id) ? "unreadable" : "present";
     return !tx && legacyRestoreTail(slot, m) ? "present" : "missing";
   } catch { return "unreadable"; }
@@ -776,11 +892,49 @@ function saveRestoreMeta(meta) {
 function finishRestore(slot, meta, file) {
   removeSlot(slot);
   // 原 cwd 不见了则沿用以前的补救；改写会换掉 inode，要在搬移事务收口之后做。
-  if (meta.cwd && !isDirPath(meta.cwd)) {
+  if (meta.tx?.copies) {
+    for (let i = 0; i < meta.tx.copies.length; i++) {
+      const p = copyPlaces(slot, meta, i, true), c = p.copy;
+      if (c.cwd && !isDirPath(c.cwd)) {
+        try { rewriteCwd(p.file, realWorkspace(), meta.id); } catch (e) { log(`恢复会话：cwd 改写失败（${e.code || e.message}），保留原 cwd`); }
+      }
+    }
+  } else if (meta.cwd && !isDirPath(meta.cwd)) {
     try { rewriteCwd(file, realWorkspace(), meta.id); } catch (e) { log(`恢复会话：cwd 改写失败（${e.code || e.message}），保留原 cwd`); }
   }
 }
+function settleCopiesRestore(slot, meta) {
+  const places = meta.tx.copies.map((c, i) => copyPlaces(slot, meta, i, true));
+  const allLive = places.every((p) => !absent(p.trashFile) && !absent(p.trashSide) &&
+    fileId(absent(p.file)) === p.copy.file && fileId(absent(p.side)) === p.copy.side);
+  if (allLive) {
+    syncCopyDirs(slot, meta, true);
+    finishRestore(slot, meta, places[0].file);
+    return null;
+  }
+  // 半截恢复先全部退回槽内，再重新开放重试。任何位置出现非本事务 inode 都拒绝碰。
+  for (const p of places) {
+    const c = p.copy, inSide = fileId(absent(p.trashSide)), liveSide = fileId(absent(p.side));
+    if (inSide !== c.side) {
+      if (c.side && liveSide === c.side) moveTrashEntry(p.side, p.trashSide, c.side);
+      else throw new Error(`Restore attachment changed: ${meta.id}`);
+    }
+    const inFile = fileId(absent(p.trashFile)), liveFile = fileId(absent(p.file));
+    if (inFile !== c.file) {
+      if (liveFile === c.file) moveTrashEntry(p.file, p.trashFile, c.file);
+      else throw new Error(`Restore transcript changed: ${meta.id}`);
+    }
+  }
+  syncCopyDirs(slot, meta, true);
+  if (!hasLiveCopy(meta.id)) {
+    if (!updateTrashTable(NAMES, saveNames, meta.id, undefined) || !updateTrashTable(PINS, savePins, meta.id, undefined))
+      throw trashError("write_failed", tz("没保存上：存储满了或没有权限"));
+    syncDir(CFG.home);
+  }
+  return setTrashPhase(slot, meta, "ready");
+}
 function settleRestore(slot, meta) {
+  if (meta.tx?.copies) return settleCopiesRestore(slot, meta);
   const { id, tx } = meta;
   const { dir, file, side } = projectParts(tx.target, id);
   const mf = mainIn(slot, id), sd = sideIn(slot);
@@ -868,6 +1022,37 @@ function restoreUnlocked(id) {
     settleRestore(slot, restoring);
     return { ok: true };
   }
+  if (meta.tx.copies) {
+    if (!trashCopiesExact(slot, meta)) throw new Error(`Trash files changed: ${id}`);
+    // 先检查所有落点，再开始任何换名：同号新一代或任一路径残留都不能被覆盖。
+    for (let i = 0; i < meta.tx.copies.length; i++) {
+      const p = copyPlaces(slot, meta, i);
+      if (absent(p.file) || absent(p.side)) return { ok: false, error: "exists" };
+    }
+    if (meta.tx.phase === "notify") meta = completeTrash(slot, meta);
+    for (let i = 0; i < meta.tx.copies.length; i++) fs.mkdirSync(copyPlaces(slot, meta, i).dir, { recursive: true });
+    syncDir(PATHS.projects);
+    const restoring = setTrashPhase(slot, meta, "restoring", {
+      target, copies: meta.tx.copies.map((c) => ({ ...c, target: c.project })),
+    });
+    if (!saveRestoreMeta(meta)) {
+      settleRestore(slot, restoring);
+      return { ok: false, error: "write_failed" };
+    }
+    try {
+      for (let i = 0; i < restoring.tx.copies.length; i++) {
+        const p = copyPlaces(slot, restoring, i, true), c = p.copy;
+        if (c.side) moveTrashEntry(p.trashSide, p.side, c.side);
+        moveTrashEntry(p.trashFile, p.file, c.file);
+      }
+    } catch (e) {
+      try { settleRestore(slot, restoring); } catch (err) { throw new Error(`恢复失败，等待恢复 ${id}: ${e.message}; ${err.message}`, { cause: e }); }
+      throw e;
+    }
+    syncCopyDirs(slot, restoring, true);
+    finishRestore(slot, restoring, copyPlaces(slot, restoring, 0, true).file);
+    return { ok: true };
+  }
   if (!main) return { ok: false, error: "not found" };
   if (fileId(main) !== meta.tx.file || fileId(attached) !== meta.tx.side) throw new Error(`Trash files changed: ${id}`);
   if (absent(side)) {
@@ -915,11 +1100,15 @@ function exactCleanupPaths({ id, cwd }) {
   }
   return files;
 }
+function exactCleanupForMeta(meta) {
+  if (!meta.tx?.copies) return exactCleanupPaths(meta);
+  return [...new Set(meta.tx.copies.flatMap((c) => exactCleanupPaths({ id: meta.id, cwd: c.cwd })))];
+}
 function cleanupPathOk(file, meta) {
   if (typeof file !== "string" || !path.isAbsolute(file) || path.normalize(file) !== file) return false;
   const { id } = meta;
   const tmp = path.relative(claudeTmpRoot(), file).split(path.sep);
-  return exactCleanupPaths(meta).includes(file) ||
+  return exactCleanupForMeta(meta).includes(file) ||
     (path.dirname(file) === EDITS_DIR && isEditFor(path.basename(file), id)) ||
     (tmp.length === 2 && validName(tmp[0]) && tmp[1] === id);
 }
@@ -939,7 +1128,7 @@ function directoryTree(root) {
   return out;
 }
 function cleanupFiles(id, meta) {
-  const files = exactCleanupPaths(meta);
+  const files = exactCleanupForMeta(meta);
   const head = id.slice(0, 8);
   if (files.length > 4) {
     const collision = trashIds().some((x) => x !== id && x.startsWith(head)) || readDirIfPresent(PATHS.projects).some((d) =>
@@ -983,17 +1172,30 @@ async function purgeUnlocked(id, { allowRebase = false } = {}) {
   // 复制回迁 / 备份恢复可能换了 inode。只有界面明确确认「彻底删除、不可恢复」的调用允许重基线；
   // 自动过期、恢复、moving/restoring 都不放宽。先确认正文仍在且类型没变，再把当前身份写进同一事务。
   if (allowRebase && (meta.tx.phase === "ready" || meta.tx.phase === "notify")) {
-    const mainSt = absent(mainIn(slot, id)), sideSt = absent(sideIn(slot));
-    if (mainSt?.isFile() && (!sideSt || sideSt.isDirectory())) {
-      const nextFile = fileId(mainSt), nextSide = fileId(sideSt);
-      if (nextFile !== meta.tx.file || nextSide !== meta.tx.side)
-        meta = setTrashPhase(slot, meta, meta.tx.phase, { file: nextFile, side: nextSide });
+    if (meta.tx.copies) {
+      const states = meta.tx.copies.map((c, i) => {
+        const p = copyPlaces(slot, meta, i);
+        return { c, main: absent(p.trashFile), side: absent(p.trashSide) };
+      });
+      if (states.every(({ main, side }) => main?.isFile() && (!side || side.isDirectory()))) {
+        const copies = states.map(({ c, main, side }) => ({ ...c, file: fileId(main), side: fileId(side) }));
+        if (copies.some((c, i) => c.file !== meta.tx.copies[i].file || c.side !== meta.tx.copies[i].side))
+          meta = setTrashPhase(slot, meta, meta.tx.phase, { file: copies[0].file, side: copies[0].side, copies });
+      }
+    } else {
+      const mainSt = absent(mainIn(slot, id)), sideSt = absent(sideIn(slot));
+      if (mainSt?.isFile() && (!sideSt || sideSt.isDirectory())) {
+        const nextFile = fileId(mainSt), nextSide = fileId(sideSt);
+        if (nextFile !== meta.tx.file || nextSide !== meta.tx.side)
+          meta = setTrashPhase(slot, meta, meta.tx.phase, { file: nextFile, side: nextSide });
+      }
     }
   }
   if (meta.tx.phase === "notify" && !detached) meta = completeTrash(slot, meta);
   if (meta.tx.phase !== "purging") {
     const main = mainIn(slot, id), side = sideIn(slot);
-    if (fileId(absent(main)) !== meta.tx.file || fileId(absent(side)) !== meta.tx.side) throw new Error(`Trash files changed: ${id}`);
+    if (meta.tx.copies ? !trashCopiesExact(slot, meta) :
+        fileId(absent(main)) !== meta.tx.file || fileId(absent(side)) !== meta.tx.side) throw new Error(`Trash files changed: ${id}`);
     if (!detached && meta.tx.legacyNoSide && absent(projectParts(meta.project, id).side))
       throw new Error(`旧回收站条目的附件仍在项目目录，无法确认归属：${id}`);
     // 同号已经有活会话，清理范围只能是回收站这格，不能碰共用的文件和状态表。
@@ -1013,11 +1215,19 @@ async function purgeUnlocked(id, { allowRebase = false } = {}) {
       ORPHAN_HEADS.delete(id);
       if (!saveOrphans()) { ORPHAN_HEADS.set(id, before); throw trashError("write_failed", `回收站清理失败 ${id}: orphan messages`); }
     }
-    UNDO.delete(id);
+    for (const key of [...UNDO.keys()]) if (key === id || key.startsWith(id + "\0")) UNDO.delete(key);
     syncDir(CFG.home);
   }
-  if (meta.tx.side) removeCleanupFile(sideIn(slot), meta.tx.side, true);
-  removeCleanupFile(mainIn(slot, id), meta.tx.file, true);
+  if (meta.tx.copies) {
+    for (let i = meta.tx.copies.length - 1; i >= 0; i--) {
+      const p = copyPlaces(slot, meta, i), c = p.copy;
+      if (c.side) removeCleanupFile(p.trashSide, c.side, true);
+      removeCleanupFile(p.trashFile, c.file, true);
+    }
+  } else {
+    if (meta.tx.side) removeCleanupFile(sideIn(slot), meta.tx.side, true);
+    removeCleanupFile(mainIn(slot, id), meta.tx.file, true);
+  }
   removeSlot(slot);
   return true;
 }
@@ -1144,8 +1354,8 @@ export function reserveExportFile(dir, stamp) {
   return null;
 }
 
-export async function exportSessions(ids) {
-  const entries = [], list = [];
+export async function exportSessions(refs) {
+  const entries = [], list = [], selected = new Set();
   const walk = (dir, rel) => {
     for (const d of fs.readdirSync(dir, { withFileTypes: true })) {
       const f = path.join(dir, d.name);
@@ -1153,8 +1363,14 @@ export async function exportSessions(ids) {
       else if (d.isFile()) entries.push({ name: rel + "/" + d.name, file: f });
     }
   };
-  for (const id of ids) {
-    const found = findSessionFile(id);
+  for (const raw of refs) {
+    const ref = raw && typeof raw === "object" ? raw : { id: String(raw) };
+    const id = String(ref.id || ""), project = typeof ref.project === "string" ? ref.project : "";
+    // zip v1 的主记录路径是 sessions/<id>.jsonl，同 ID 两份无法无损共存在一个包里；必须逐条精确导出。
+    if (selected.has(id) || (!project && findSessionCopies(id).length > 1))
+      throw new Error(tz("这个会话号有多份记录，请从该条目的菜单单独导出。"));
+    selected.add(id);
+    const found = findSessionFile(id, undefined, project);
     if (!found) continue;
     const meta = peekSession(found.file);
     entries.push({ name: `sessions/${id}.jsonl`, file: found.file });
@@ -1162,7 +1378,7 @@ export async function exportSessions(ids) {
     if (fs.existsSync(side)) walk(side, `sessions/${id}`);
     // 建档（章节题名、状态、卷关系）也带上：只带 jsonl 的话，换台机器导回来整理过的章节全没了（#98 03-001）
     const arch = archiveDb().sessions[id];
-    list.push({ id, title: NAMES[id] || meta.title, renamed: !!NAMES[id], cwd: meta.cwd, mtime: fs.statSync(found.file).mtimeMs, ...(arch ? { archive: arch } : {}) });
+    list.push({ id, project: found.project, title: NAMES[id] || meta.title, renamed: !!NAMES[id], cwd: meta.cwd, mtime: fs.statSync(found.file).mtimeMs, ...(arch ? { archive: arch } : {}) });
   }
   if (!list.length) throw new Error(tz("没有可导出的会话"));
   entries.unshift({ name: "manifest.json", data: JSON.stringify({ format: "cccodroid-sessions", version: 1, exportedAt: Date.now(), sessions: list }, null, 1) });

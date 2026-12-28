@@ -3368,3 +3368,12 @@
 3368	Stockage partagé
 3369	Échec de l’enregistrement ; consultez le journal de la passerelle
 3370	{msg} ; échec du nettoyage du répertoire incomplet : {cleanup}
+3371	Cet identifiant de session possède plusieurs enregistrements. Rouvrez celui que vous voulez manipuler depuis la liste des conversations.
+3372	Cet identifiant de session possède plusieurs enregistrements. Exportez-le séparément depuis le menu de cette entrée.
+3373	Le projet de destination contient déjà une session ou des pièces jointes avec cet identifiant. Rien n’a été déplacé ni écrasé.
+3374	Cet enregistrement de session n’est pas stocké à l’emplacement correspondant à son répertoire de travail ; il peut seulement être consulté ou exporté. Utilisez « Déplacer vers le projet… » pour le remettre dans son projet avant de reprendre ou de revenir en arrière.
+3375	La copie de session sélectionnée n’existe plus. Actualisez la liste des sessions.
+3376	Plusieurs modèles correspondent à `{arg}` : {models}. Utilisez l’identifiant complet du modèle pour éviter de changer pour le mauvais.
+3377	L’enregistrement source ou de destination a changé après l’interruption du déplacement précédent. L’opération n’a pas continué afin d’éviter toute suppression accidentelle. Vérifiez d’abord ces deux enregistrements de session.
+3378	L’enregistrement de récupération du déplacement de session est incomplet. Aucune session n’a été supprimée ni écrasée. Vérifiez d’abord les enregistrements source et de destination.
+3379	Pour éviter qu’un ancien onglet n’écrase les entrées Web des autres fenêtres, actualisez la page avant de les modifier.

@@ -3368,3 +3368,12 @@
 3368	Penyimpanan bersama
 3369	Gagal menyimpan; periksa log gateway
 3370	{msg}; gagal membersihkan direktori yang belum selesai: {cleanup}
+3371	ID sesi ini memiliki beberapa rekaman. Buka kembali rekaman yang ingin Anda operasikan dari daftar percakapan.
+3372	ID sesi ini memiliki beberapa rekaman. Ekspor secara terpisah dari menu entri tersebut.
+3373	Proyek tujuan sudah memiliki sesi atau lampiran dengan ID yang sama. Tidak ada yang dipindahkan atau ditimpa.
+3374	Rekaman sesi ini tidak berada di lokasi penyimpanan yang sesuai dengan direktori kerjanya; hanya dapat dilihat atau diekspor. Gunakan “Pindahkan ke proyek…” untuk mengembalikannya ke proyeknya sebelum melanjutkan atau memundurkan.
+3375	Salinan sesi yang dipilih sudah tidak ada. Segarkan daftar sesi.
+3376	Beberapa model cocok dengan `{arg}`: {models}. Gunakan ID model lengkap agar tidak beralih ke model yang salah.
+3377	Catatan sumber atau tujuan berubah setelah pemindahan sebelumnya terhenti. Proses tidak dilanjutkan untuk mencegah penghapusan yang tidak disengaja. Periksa dulu kedua catatan sesi.
+3378	Catatan pemulihan pemindahan sesi tidak lengkap. Tidak ada sesi yang dihapus atau ditimpa. Periksa dulu catatan sumber dan tujuan.
+3379	Agar tab lama tidak menimpa entri web di jendela lain, muat ulang halaman sebelum mengubahnya.

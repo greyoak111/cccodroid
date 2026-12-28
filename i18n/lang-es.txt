@@ -3368,3 +3368,12 @@
 3368	Almacenamiento compartido
 3369	Error al guardar; consulta el registro de la pasarela
 3370	{msg}; no se pudo limpiar el directorio incompleto: {cleanup}
+3371	Este ID de sesión tiene varios registros. Vuelve a abrir el que quieras operar desde la lista de conversaciones.
+3372	Este ID de sesión tiene varios registros. Expórtalo por separado desde el menú de esa entrada.
+3373	El proyecto de destino ya contiene una sesión o adjuntos con este ID. No se movió ni sobrescribió nada.
+3374	Este registro de sesión no está almacenado donde corresponde a su directorio de trabajo; solo se puede ver o exportar. Usa «Mover a proyecto…» para devolverlo a su proyecto antes de continuar o retroceder.
+3375	La copia de sesión seleccionada ya no existe. Actualiza la lista de sesiones.
+3376	Varios modelos coinciden con `{arg}`: {models}. Usa el ID completo del modelo para no cambiar al equivocado.
+3377	El registro de origen o de destino cambió después de que se interrumpiera el movimiento anterior. No se continuó para evitar borrados accidentales. Comprueba primero ambos registros de sesión.
+3378	El registro de recuperación del movimiento de sesión está incompleto. No se eliminó ni sobrescribió ninguna sesión. Comprueba primero los registros de origen y destino.
+3379	Para evitar que una pestaña antigua sobrescriba las entradas web de otras ventanas, actualiza la página antes de modificarlas.
