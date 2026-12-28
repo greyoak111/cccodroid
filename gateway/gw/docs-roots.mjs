@@ -7,12 +7,14 @@ import fs from "node:fs";
 import path from "node:path";
 import { CFG, log, tz } from "./config.mjs";
 import { NEXT, readJsonObj, sendJson } from "./http.mjs";
+import { readSmallFile } from "./saferead.mjs";
 import { writeAtomic } from "./statefile.mjs";
 
 const MAX_ROOTS = 20;
 const FILE = () => path.join(CFG.home, "ccapp-docs-roots.json");
-// 真机固定是共享存储根；测试里用 CCAPP_DOCS_SHARED_ROOT 指到临时目录
-const sharedRoot = () => process.env.CCAPP_DOCS_SHARED_ROOT || "/storage/emulated/0";
+// 真机优先跟应用注入的 CCAPP_SHARED（/sdcard/cccodroid，兼容多用户/工作资料如 /storage/emulated/10）或 /sdcard；测试里用 CCAPP_DOCS_SHARED_ROOT 指到临时目录
+const sharedRoot = () => process.env.CCAPP_DOCS_SHARED_ROOT
+  || (process.env.CCAPP_SHARED ? path.dirname(process.env.CCAPP_SHARED) : (fs.existsSync("/sdcard") ? "/sdcard" : "/storage/emulated/0"));
 const realShared = () => { try { return fs.realpathSync(sharedRoot()); } catch { return sharedRoot(); } };
 const display = (p) => {
   const root = realShared();
@@ -61,7 +63,9 @@ export function normalizeDocsRoots(input) {
 
 export function readDocsRoots() {
   try {
-    const j = JSON.parse(fs.readFileSync(FILE(), "utf8"));
+    const raw = readSmallFile(FILE(), 256 * 1024);
+    if (!raw) return [];
+    const j = JSON.parse(raw);
     if (!Array.isArray(j && j.roots)) return [];
     return j.roots.filter(isObj).map((r) => ({
       id: String(r.id || ""), title: String(r.title || ""), path: String(r.path || ""),

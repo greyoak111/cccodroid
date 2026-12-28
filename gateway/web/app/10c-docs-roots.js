@@ -1,6 +1,6 @@
   // ── 设置 → 存储 → 文件选择器侧边栏：把共享存储里的文件夹登记成系统「打开文档」选择器侧边栏的根目录 ──
   // 网关 gw/docs-roots.mjs 校验保存（只收 /sdcard 下的目录），Docs.java 读同一份配置提供根目录
-  const DR = { roots: [], busy: false, result: null };
+  const DR = { roots: [], busy: false, result: null, seq: 0 };
   function drOut(cls, text) { DR.result = { cls, text }; drPaintResult(); }
   function drPaintResult() {
     const o = $("dr-result"); if (!o) return;
@@ -16,15 +16,18 @@
     const add = $("dr-add"); if (add) add.disabled = !!DR.busy;
   }
   async function drLoad() {
+    const seq = ++DR.seq;
     try {
       const r = await api("/api/docs-roots");
+      if (seq !== DR.seq || DR.busy) return;
       DR.roots = (r && r.roots) || [];
       drPaint();
-    } catch (e) { drOut("err", "✗ " + e.message); }
+    } catch (e) { if (seq === DR.seq && !DR.busy) drOut("err", "✗ " + e.message); }
   }
   function drOnOpen() { drPaintResult(); drLoad(); }
   async function drSave(roots, okMsg) {
     if (DR.busy) return false;
+    ++DR.seq;
     DR.busy = true; drPaint();
     drOut("", t("正在保存…"));
     let ok = false;

@@ -208,6 +208,7 @@ export async function startManagedUiServer() {
         "/api/reconcile": { supported: false }, "/api/usage": { hours: [], items: [], providers: {}, sessions: {}, days: [] },
         "/api/energy": { supported: false, items: [] }, "/api/billing": { supported: false },
         "/api/bookmarks": { items: [] }, "/api/orphans": { items: [] }, "/api/login/status": { loggedIn: false },
+        "/api/docs-roots": { ok: true, roots: [], max: 20 },
       };
       if (p === "/api/models") {
         const selected = url.searchParams.get("provider"), browse = url.searchParams.get("browse") || selected;

@@ -19,10 +19,8 @@ import java.io.FileNotFoundException;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
-import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
-import java.util.Map;
 
 /**
  * 把应用私有目录借给别的文件管理器：MT 管理器、系统「文件」这些应用经系统文件访问框架
@@ -46,12 +44,14 @@ public final class Docs extends DocumentsProvider {
     private static final int MAX_EXTRA_ROOTS = 20;
 
     private File home;
+    private RootCfg workspaceRoot;
 
     /** 一个可浏览的根目录：workspace（应用私有）或用户在设置里加的共享存储文件夹。 */
-    private static final class RootCfg {
+    static final class RootCfg {
         final String id, title;
         final File dir;
         final String base;   // 绝对路径（不解析软链），用于 idOf / 作用域判断
+        volatile String realFdPath;
 
         RootCfg(String id, String title, File dir) {
             this.id = id;
@@ -61,8 +61,22 @@ public final class Docs extends DocumentsProvider {
         }
     }
 
+    static final class Resolved {
+        final RootCfg root;
+        final File file;
+        Resolved(RootCfg root, File file) { this.root = root; this.file = file; }
+    }
+
     private static String baseOf(File dir) {
         return dir.getAbsoluteFile().toPath().normalize().toString();
+    }
+
+    static boolean allowedExtraRoot(String sharedCanon, String dirCanon) {
+        if (sharedCanon == null || dirCanon == null || sharedCanon.isEmpty()) return false;
+        if (!dirCanon.equals(sharedCanon) && !dirCanon.startsWith(sharedCanon + File.separator)) return false;
+        String rel = dirCanon.equals(sharedCanon) ? "" : dirCanon.substring(sharedCanon.length() + 1).replace('\\', '/');
+        return !("Android/data".equals(rel) || rel.startsWith("Android/data/")
+            || "Android/obb".equals(rel) || rel.startsWith("Android/obb/"));
     }
 
     private List<RootCfg> extraRoots = Collections.emptyList();
@@ -72,20 +86,25 @@ public final class Docs extends DocumentsProvider {
     public boolean onCreate() {
         Tr.init(getContext());
         home = new File(new File(getContext().getFilesDir(), "home"), "workspace");   // 和 Env.home 同一处：files/home/workspace
+        workspaceRoot = new RootCfg(ROOT_ID, ROOT_ID, home);
         return home.isDirectory();
     }
 
     private RootCfg workspace() {
-        return new RootCfg(ROOT_ID, Tr.f("内部文件"), home);
+        if (workspaceRoot == null) workspaceRoot = new RootCfg(ROOT_ID, ROOT_ID, home);
+        return workspaceRoot;
     }
 
     /**
      * 读侧边栏自定义根目录配置（网关写的 JSON：{"roots":[{"id","title","path"}]}）。
-     * 按文件 mtime/长度缓存；再校验一遍：只能是共享存储里的目录、id 合法且不重复、不能和已有根目录重叠。
+     * 按文件 mtime/长度缓存；再校验一遍：只能是共享存储里的目录、禁 Android/data 与 obb、id 合法且不重复、不能和已有根目录重叠。
      */
-    private List<RootCfg> extraRoots() {
+    private synchronized List<RootCfg> extraRoots() {
         File cfg = new File(new File(getContext().getFilesDir(), "home"), ROOTS_FILE);
-        long stamp = cfg.isFile() ? cfg.lastModified() * 1000 + cfg.length() : -1;
+        boolean reg = false;
+        try { reg = java.nio.file.Files.isRegularFile(cfg.toPath(), java.nio.file.LinkOption.NOFOLLOW_LINKS); } catch (Exception ignored) {}
+        long len = reg ? cfg.length() : -1;
+        long stamp = (reg && len >= 0 && len <= (256 << 10)) ? cfg.lastModified() * 1000 + len : -1;
         if (stamp == extraStamp) return extraRoots;
         extraStamp = stamp;
         List<RootCfg> out = new ArrayList<>();
@@ -105,19 +124,22 @@ public final class Docs extends DocumentsProvider {
                     String title = o.optString("title", "");
                     if (!id.matches("[A-Za-z0-9_-]{1,32}") || ROOT_ID.equals(id) || !path.startsWith("/")) continue;
                     File dir = new File(path);
+                    File canonDir;
                     String canon;
-                    try { canon = dir.getCanonicalFile().getPath(); } catch (Exception e) { continue; }
-                    // 只认共享存储：应用私有目录只有 workspace 一个根
-                    if (!canon.equals(shared) && !canon.startsWith(shared + File.separator)) continue;
-                    if (!dir.isDirectory()) continue;
-                    if (title.isEmpty()) title = dir.getName();
-                    RootCfg r = new RootCfg(id, title, dir);
+                    try {
+                        canonDir = dir.getCanonicalFile();
+                        canon = canonDir.getPath();
+                    } catch (Exception e) { continue; }
+                    // 只认共享存储且排除 Android/data 与 Android/obb：应用私有目录只有 workspace 一个根
+                    if (!allowedExtraRoot(shared, canon)) continue;
+                    if (!canonDir.isDirectory()) continue;
+                    if (title.isEmpty()) title = canonDir.getName();
+                    RootCfg r = new RootCfg(id, title, canonDir);
                     boolean clash = false;
                     for (RootCfg x : out) {
                         if (x.id.equals(r.id)) { clash = true; break; }
                         // 文档 ID 靠「属于哪个根」解析，根目录不能互相包含（网关保存时也会拦）
-                        String xc;
-                        try { xc = x.dir.getCanonicalPath(); } catch (Exception e) { xc = x.base; }
+                        String xc = x.dir.getPath();
                         if (xc.equals(canon) || xc.startsWith(canon + File.separator) || canon.startsWith(xc + File.separator)) {
                             clash = true; break;
                         }
@@ -126,14 +148,15 @@ public final class Docs extends DocumentsProvider {
                 }
             }
         } catch (Exception ignored) { /* 文件坏了/正在写：当作没有自定义根目录，不影响 workspace */ }
-        extraRoots = out;
-        return out;
+        extraRoots = Collections.unmodifiableList(out);
+        return extraRoots;
     }
 
     private List<RootCfg> allRoots() {
-        List<RootCfg> l = new ArrayList<>();
+        List<RootCfg> extras = extraRoots();
+        List<RootCfg> l = new ArrayList<>(1 + extras.size());
         l.add(workspace());
-        l.addAll(extraRoots());
+        l.addAll(extras);
         return l;
     }
 
@@ -145,23 +168,31 @@ public final class Docs extends DocumentsProvider {
 
     // ── 文档 ID：<根目录 id> 或 <根目录 id>/<相对路径>；workspace 根沿用旧格式 ──
 
-    private File fileOf(String docId) throws FileNotFoundException {
-        if (docId == null || docId.isEmpty() || ROOT_ID.equals(docId)) return home;
-        for (RootCfg r : allRoots()) {
+    static Resolved resolveInRoots(RootCfg ws, List<RootCfg> roots, String docId) throws FileNotFoundException {
+        if (docId == null || docId.isEmpty() || ROOT_ID.equals(docId)) return new Resolved(ws, ws.dir);
+        for (RootCfg r : roots) {
             if (docId.equals(r.id)) {
                 if (!r.dir.isDirectory()) throw new FileNotFoundException(docId);
-                return r.dir;
+                return new Resolved(r, r.dir);
             }
             if (docId.startsWith(r.id + "/")) {
-                return checkedIn(r, new File(r.dir, docId.substring(r.id.length() + 1)));
+                return new Resolved(r, checkedIn(r, new File(r.dir, docId.substring(r.id.length() + 1))));
             }
         }
         // 旧格式：不带 workspace/ 前缀的相对路径，仍按 workspace 解析
-        return checkedIn(workspace(), new File(home, docId));
+        return new Resolved(ws, checkedIn(ws, new File(ws.dir, docId)));
     }
 
-    /** 拼出来的路径一律过一遍 canonical 检查：父目录可能是软链接，指到作用域外就不认。 */
-    private File checkedIn(RootCfg r, File f) throws FileNotFoundException {
+    private Resolved resolveDoc(String docId) throws FileNotFoundException {
+        return resolveInRoots(workspace(), allRoots(), docId);
+    }
+
+    private File fileOf(String docId) throws FileNotFoundException {
+        return resolveDoc(docId).file;
+    }
+
+    /** 拼出来的路径一律过一遍所属同一根目录的 canonical 检查：父目录或自身是跨根/出界软链接都不认。 */
+    static File checkedIn(RootCfg r, File f) throws FileNotFoundException {
         try {
             String base = r.dir.getCanonicalPath();
             String path = f.getCanonicalPath();
@@ -172,23 +203,6 @@ public final class Docs extends DocumentsProvider {
         } catch (java.io.IOException e) {
             throw new FileNotFoundException(f.getName());
         }
-    }
-
-    /** 按真实路径找 f 属于哪个根目录；哪个根都不在就抛越界。 */
-    private RootCfg rootOf(File f) throws FileNotFoundException {
-        String path;
-        try { path = f.getCanonicalPath(); } catch (java.io.IOException e) { throw new FileNotFoundException(f.getName()); }
-        for (RootCfg r : allRoots()) {
-            String base;
-            try { base = r.dir.getCanonicalPath(); } catch (java.io.IOException e) { continue; }
-            if (path.equals(base) || path.startsWith(base + File.separator)) return r;
-        }
-        throw new FileNotFoundException("越界：" + f.getName());
-    }
-
-    private File checked(File f) throws FileNotFoundException {
-        rootOf(f);
-        return f;
     }
 
     /** 名字是文件管理器直接给的：带 /、\0，或者等于 . / .. 的一律拒绝，
@@ -265,18 +279,23 @@ public final class Docs extends DocumentsProvider {
         return mode != null && mode.contains("w") && !mode.contains("a") && (mode.indexOf('r') < 0 || mode.indexOf('t') >= 0);
     }
 
-    /** ID 用名字本身的路径（不解开软链接），越界检查照旧按真实路径（checked）。
+    /** ID 用名字本身的路径（不解开软链接），越界检查按所属同一根目录校验真实路径（checkedIn）：
+     *  避免根目录 A 里的跨根软链接（如 workspace/x → /sdcard/QQ/x）列出 A 的 ID 却在打开时越界失败，也杜绝跨根混串。
      *  以前 ID 用真实路径：工作区里 alias.txt → target.txt，列出来名字是 alias.txt、ID 却是 target.txt，
      *  在文件管理器里删「别名」实际删掉了原文件（审查 v0.5.20 06-002） */
-    private String idOf(File f) throws FileNotFoundException {
-        // 指到作用域外的软链接：不给 ID（列目录时跳过这一条）
-        checked(f);
+    static String idInRoots(List<RootCfg> roots, File f) throws FileNotFoundException {
         String path = f.getAbsoluteFile().toPath().normalize().toString();
-        for (RootCfg r : allRoots()) {
-            if (path.equals(r.base)) return r.id;
-            if (path.startsWith(r.base + File.separator)) return r.id + "/" + path.substring(r.base.length() + 1);
+        for (RootCfg r : roots) {
+            if (path.equals(r.base) || path.startsWith(r.base + File.separator)) {
+                checkedIn(r, f);
+                return path.equals(r.base) ? r.id : r.id + "/" + path.substring(r.base.length() + 1);
+            }
         }
         throw new FileNotFoundException("越界：" + f.getName());
+    }
+
+    private String idOf(File f) throws FileNotFoundException {
+        return idInRoots(allRoots(), f);
     }
 
     private static String mimeOf(File f) {
@@ -437,9 +456,10 @@ public final class Docs extends DocumentsProvider {
 
     @Override
     public ParcelFileDescriptor openDocument(String docId, String mode, CancellationSignal signal) throws FileNotFoundException {
-        File target = fileOf(docId);
+        Resolved res = resolveDoc(docId);
+        File target = res.file;
+        RootCfg owner = res.root;
         denySensitive(target);   // 读和写都不给（0.6.10 审计 199-1-01）
-        RootCfg owner = rootOf(target);
         if (mode == null) throw new FileNotFoundException("invalid mode");
         int pfdMode = ParcelFileDescriptor.parseMode(mode);
         int rwMask = ParcelFileDescriptor.MODE_READ_ONLY | ParcelFileDescriptor.MODE_WRITE_ONLY | ParcelFileDescriptor.MODE_READ_WRITE;
@@ -487,29 +507,31 @@ public final class Docs extends DocumentsProvider {
         throw new FileNotFoundException("越界：" + docId);
     }
 
-    private final Map<String, String> realBaseCache = new HashMap<>();
     private String realBase(RootCfg r) throws Exception {
-        String cached = realBaseCache.get(r.id);
+        String cached = r.realFdPath;
         if (cached != null) return cached;
         try (ParcelFileDescriptor d = ParcelFileDescriptor.open(r.dir, ParcelFileDescriptor.MODE_READ_ONLY)) {
             String real = android.system.Os.readlink("/proc/self/fd/" + d.getFd());
-            realBaseCache.put(r.id, real);
+            r.realFdPath = real;
             return real;
         }
     }
 
     @Override
     public String createDocument(String parentId, String mimeType, String displayName) throws FileNotFoundException {
-        File parent = fileOf(parentId);
+        Resolved res = resolveDoc(parentId);
+        RootCfg owner = res.root;
+        File parent = res.file;
         if (!parent.isDirectory()) parent = parent.getParentFile();
+        checkedIn(owner, parent);
         denySensitive(parent);
         String name = safeName(displayName == null || displayName.isEmpty() ? "未命名" : displayName);
-        File f = checked(new File(parent, name));
+        File f = checkedIn(owner, new File(parent, name));
         // 同名已存在就另起名「名字 (1).扩展名」：直接把已有文件交出去，对方一写就把用户的文件冲掉了
         for (int n = 1; f.exists() && n < 1000; n++) {
             int dot = Document.MIME_TYPE_DIR.equals(mimeType) ? -1 : name.lastIndexOf('.');
             String alt = dot > 0 ? name.substring(0, dot) + " (" + n + ")" + name.substring(dot) : name + " (" + n + ")";
-            f = checked(new File(parent, alt));
+            f = checkedIn(owner, new File(parent, alt));
         }
         denySensitive(f);   // 不许在 .claude/ 下新建 settings*.json（0.6.10 审计 199-1-01）
         try {
@@ -527,10 +549,11 @@ public final class Docs extends DocumentsProvider {
 
     @Override
     public void deleteDocument(String docId) throws FileNotFoundException {
-        File f = fileOf(docId);
+        Resolved res = resolveDoc(docId);
+        RootCfg owner = res.root;
+        File f = res.file;
         denySensitive(f);   // 敏感文件及私有密钥目录本身不给删；普通工作区项目目录照常可删（对齐 v0.8.3）
         // 用规范路径判根：docId 里的 "."/".." 会让未规范化的 File 不等于根目录，从而递归删掉整个根
-        RootCfg owner = rootOf(f);
         try { if (f.getCanonicalFile().equals(owner.dir.getCanonicalFile())) throw new FileNotFoundException("不能删根"); }
         catch (java.io.IOException e) { throw new FileNotFoundException("不能删根"); }
         // 链接只删它本身，别顺着删到链接指向的地方（可能在作用域外）
@@ -564,7 +587,9 @@ public final class Docs extends DocumentsProvider {
 
     @Override
     public String renameDocument(String docId, String displayName) throws FileNotFoundException {
-        File f = fileOf(docId);
+        Resolved res = resolveDoc(docId);
+        RootCfg owner = res.root;
+        File f = res.file;
         denySensitive(f);   // 敏感文件本身不许改名交出去；普通工作区项目目录即使含 .claude 子目录也照常可改名（对齐 v0.8.3）
         if (isClaudeMetaDir(f)) {
             File cf = f;
@@ -573,7 +598,9 @@ public final class Docs extends DocumentsProvider {
                 throw new FileNotFoundException(Tr.t("这个文件不通过文件访问提供"));   // 禁止直接改名含凭据/钩子的 .claude 目录以绕过父目录名匹配
             }
         }
-        File to = checked(new File(f.getParentFile(), safeName(displayName)));
+        try { if (f.getCanonicalFile().equals(owner.dir.getCanonicalFile())) throw new FileNotFoundException("改名失败"); }
+        catch (java.io.IOException e) { throw new FileNotFoundException("改名失败"); }
+        File to = checkedIn(owner, new File(f.getParentFile(), safeName(displayName)));
         denySensitive(to);
         if (!isSymlink(f) && f.isDirectory()) {
             File[] kids = f.listFiles();
@@ -583,9 +610,6 @@ public final class Docs extends DocumentsProvider {
                 }
             }
         }
-        RootCfg owner = rootOf(f);
-        try { if (f.getCanonicalFile().equals(owner.dir.getCanonicalFile())) throw new FileNotFoundException("改名失败"); }
-        catch (java.io.IOException e) { throw new FileNotFoundException("改名失败"); }
         if (to.equals(f)) return idOf(f);
         // 不覆盖同名：以前直接 renameTo，改成已有文件的名字就把那个文件顶掉了（审查 v0.5.20 06-001）。
         // Files.move 不带 REPLACE_EXISTING：目标在就报错；链接按链接本身挪
@@ -596,14 +620,21 @@ public final class Docs extends DocumentsProvider {
         return idOf(to);
     }
 
-    @Override
-    public boolean isChildDocument(String parentId, String docId) {
+    static boolean isChildInRoots(RootCfg ws, List<RootCfg> roots, String parentId, String docId) {
         try {
-            String p = fileOf(parentId).getCanonicalPath();
-            String c = fileOf(docId).getCanonicalPath();
+            Resolved pr = resolveInRoots(ws, roots, parentId);
+            Resolved cr = resolveInRoots(ws, roots, docId);
+            if (!pr.root.id.equals(cr.root.id)) return false;
+            String p = pr.file.getCanonicalPath();
+            String c = cr.file.getCanonicalPath();
             return c.equals(p) || c.startsWith(p + File.separator);
         } catch (Exception e) {
             return false;
         }
+    }
+
+    @Override
+    public boolean isChildDocument(String parentId, String docId) {
+        return isChildInRoots(workspace(), allRoots(), parentId, docId);
     }
 }

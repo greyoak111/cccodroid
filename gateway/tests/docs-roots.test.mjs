@@ -106,3 +106,38 @@ test("路由：GET 空列表；POST 保存并返回 /sdcard 显示路径；GET �
   const other = await call("GET", "/api/other");
   assert.equal(typeof other.r, "symbol", "不归它管的路径返回 NEXT");
 });
+
+test("多用户共享目录推导、非普通文件防护与 cc-guard 敏感写入保护", async () => {
+  const { judge } = await import("../guard/cc-guard.mjs");
+  assert.match(judge("Write", { file_path: path.join(CFG.home, "ccapp-docs-roots.json"), content: "{}" })?.cat || "", /^prompt:/);
+  assert.match(judge("Bash", { command: "echo '{}' > ~/ccapp-docs-roots.json" })?.cat || "", /^prompt:/);
+  assert.match(judge("Bash", { command: "curl -s http://127.0.0.1:8790/api/docs-roots -d '{\"roots\":[]}'" })?.cat || "", /^prompt:/);
+  assert.equal(judge("Read", { file_path: path.join(CFG.home, "ccapp-docs-roots.json") }), null, "只读配置不打扰");
+
+  // 模拟 Android 多用户（如 user 10：CCAPP_SHARED=/storage/emulated/10/cccodroid）且无 CCAPP_DOCS_SHARED_ROOT
+  const user10 = path.join(CFG.home, "emulated-10");
+  const user10Cc = path.join(user10, "cccodroid");
+  const user10Dl = path.join(user10, "Download");
+  fs.mkdirSync(user10Cc, { recursive: true });
+  fs.mkdirSync(user10Dl, { recursive: true });
+  const prevOverride = process.env.CCAPP_DOCS_SHARED_ROOT;
+  const prevShared = process.env.CCAPP_SHARED;
+  try {
+    delete process.env.CCAPP_DOCS_SHARED_ROOT;
+    process.env.CCAPP_SHARED = user10Cc;
+    const { roots } = normalizeDocsRoots([{ path: user10Dl }]);
+    assert.equal(roots.length, 1);
+    assert.equal(roots[0].path, fs.realpathSync(user10Dl));
+  } finally {
+    process.env.CCAPP_DOCS_SHARED_ROOT = prevOverride;
+    if (prevShared === undefined) delete process.env.CCAPP_SHARED;
+    else process.env.CCAPP_SHARED = prevShared;
+    fs.rmSync(user10, { recursive: true, force: true });
+  }
+
+  // 配置文件若是目录或软链，readDocsRoots 安全返回空列表而不抛错或挂死
+  fs.rmSync(CFG_FILE, { force: true });
+  fs.mkdirSync(CFG_FILE, { recursive: true });
+  assert.deepEqual(readDocsRoots(), []);
+  fs.rmSync(CFG_FILE, { recursive: true, force: true });
+});

@@ -299,6 +299,61 @@ public class Wave5AndroidTest {
         check("computeEdgeInsets API27 不叠加 DisplayCutout",
             java.util.Arrays.equals(api27NoCut, new int[] { 0, 48, 0, 40, 0 }));
 
+        // ── #300 Docs 多根目录隔离、Android/data 拦截与跨根软链接越界防护 ──
+        eq("Docs.allowedExtraRoot 放行共享存储根与普通子目录",
+            Docs.allowedExtraRoot("/storage/emulated/0", "/storage/emulated/0")
+            && Docs.allowedExtraRoot("/storage/emulated/0", "/storage/emulated/0/Download/QQ"), true);
+        eq("Docs.allowedExtraRoot 拦截私有目录与 Android/data、Android/obb",
+            !Docs.allowedExtraRoot("/storage/emulated/0", "/data/user/0/cc.codroid/files/home")
+            && !Docs.allowedExtraRoot("/storage/emulated/0", "/storage/emulated/0/Android/data")
+            && !Docs.allowedExtraRoot("/storage/emulated/0", "/storage/emulated/0/Android/data/com.foo")
+            && !Docs.allowedExtraRoot("/storage/emulated/0", "/storage/emulated/0/Android/obb/com.foo"), true);
+
+        Path docsTmp = Files.createTempDirectory("cc-docs-roots-");
+        try {
+            File wsDir = Files.createDirectories(docsTmp.resolve("workspace")).toFile().getCanonicalFile();
+            File qqDir = Files.createDirectories(docsTmp.resolve("sdcard/Download/QQ")).toFile().getCanonicalFile();
+            File wxDir = Files.createDirectories(docsTmp.resolve("sdcard/Download/WeiXin")).toFile().getCanonicalFile();
+            File wsFile = new File(wsDir, "note.txt");
+            File qqFile = new File(qqDir, "qq.txt");
+            File wxFile = new File(wxDir, "wx.txt");
+            Files.write(wsFile.toPath(), "ws".getBytes(StandardCharsets.UTF_8));
+            Files.write(qqFile.toPath(), "qq".getBytes(StandardCharsets.UTF_8));
+            Files.write(wxFile.toPath(), "wx".getBytes(StandardCharsets.UTF_8));
+            // 同根内软链允许；跨根软链（workspace → QQ、QQ → WeiXin）必须在 idInRoots 与 resolveInRoots 双向拦截
+            Path intraLink = wsDir.toPath().resolve("alias.txt");
+            Path wsToQqLink = wsDir.toPath().resolve("to-qq.txt");
+            Path qqToWxLink = qqDir.toPath().resolve("to-wx.txt");
+            Files.createSymbolicLink(intraLink, wsFile.toPath());
+            Files.createSymbolicLink(wsToQqLink, qqFile.toPath());
+            Files.createSymbolicLink(qqToWxLink, wxFile.toPath());
+
+            Docs.RootCfg wsCfg = new Docs.RootCfg("workspace", "workspace", wsDir);
+            Docs.RootCfg qqCfg = new Docs.RootCfg("dqq", "QQ", qqDir);
+            Docs.RootCfg wxCfg = new Docs.RootCfg("dwx", "WeiXin", wxDir);
+            java.util.List<Docs.RootCfg> roots = java.util.Arrays.asList(wsCfg, qqCfg, wxCfg);
+
+            check("Docs.idInRoots 同根正常文件与同根软链保留字面 ID",
+                "workspace/note.txt".equals(Docs.idInRoots(roots, wsFile))
+                && "workspace/alias.txt".equals(Docs.idInRoots(roots, intraLink.toFile()))
+                && "dqq/qq.txt".equals(Docs.idInRoots(roots, qqFile)));
+
+            boolean blockedWsToQqId = false, blockedQqToWxId = false, blockedWsToQqOpen = false, blockedTraversal = false;
+            try { Docs.idInRoots(roots, wsToQqLink.toFile()); } catch (java.io.FileNotFoundException e) { blockedWsToQqId = true; }
+            try { Docs.idInRoots(roots, qqToWxLink.toFile()); } catch (java.io.FileNotFoundException e) { blockedQqToWxId = true; }
+            try { Docs.resolveInRoots(wsCfg, roots, "workspace/to-qq.txt"); } catch (java.io.FileNotFoundException e) { blockedWsToQqOpen = true; }
+            try { Docs.resolveInRoots(wsCfg, roots, "dqq/../../workspace/note.txt"); } catch (java.io.FileNotFoundException e) { blockedTraversal = true; }
+            eq("Docs 拦截 workspace→自定义根 跨根软链列举与打开", blockedWsToQqId && blockedWsToQqOpen, true);
+            eq("Docs 拦截 自定义根A→自定义根B 跨根软链与 .. 越界", blockedQqToWxId && blockedTraversal, true);
+            eq("Docs.isChildInRoots 同根父子为 true、跨根一律为 false",
+                Docs.isChildInRoots(wsCfg, roots, "dqq", "dqq/qq.txt")
+                && Docs.isChildInRoots(wsCfg, roots, "workspace", "note.txt")
+                && !Docs.isChildInRoots(wsCfg, roots, "dqq", "workspace/note.txt")
+                && !Docs.isChildInRoots(wsCfg, roots, "dqq", "dwx/wx.txt"), true);
+        } finally {
+            Files.walk(docsTmp).sorted(java.util.Comparator.reverseOrder()).forEach((p) -> p.toFile().delete());
+        }
+
         if (fail > 0) {
             System.out.println(fail + " 条失败");
             System.exit(1);
