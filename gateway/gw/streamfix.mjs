@@ -12,7 +12,9 @@
 import http from "node:http";
 import https from "node:https";
 import crypto from "node:crypto";
-import { log } from "./config.mjs";
+import fs from "node:fs";
+import path from "node:path";
+import { CFG, log } from "./config.mjs";
 import { writePaced } from "./http.mjs";
 
 // key：每次启动随机。地址里只放「通道号」= HMAC(key, 上游)，上游本身记在网关这张表里，不从地址里解。
@@ -39,13 +41,43 @@ export function fixedBaseUrl(baseUrl) {
 /** 人工补尾时通知谁（run.mjs 挂：按会话号找到那一轮，在界面上留一条提示）。
  *  参数 (会话号|"", 文字, kind)：kind = "error" 说完之后才来的 error 被吞掉；"truncated" 流没给消息级收尾就断了，尾巴是我们补的（完整性未知） */
 export const SWALLOW_HOOKS = [];
+
+// 临时诊断探针：只记请求生命周期和 SSE 状态，不记 URL、上游地址、头值、提示词或响应正文。
+// 私有开关文件存在时启用；测试可用 CCAPP_STREAM_PROBE=1。STREAM_PROBE_HOOKS 只给测试回收结构化记录。
+export const STREAM_PROBE_HOOKS = [];
+const PROBE_FILE = process.env.CCAPP_STREAM_PROBE_FILE || path.join(CFG.home, ".cache", "ccapp-stream-probe");
+const probeEnabled = () => process.env.CCAPP_STREAM_PROBE === "1" || fs.existsSync(PROBE_FILE);
+let probeSeq = 0;
+function probeNote(p, event, extra = {}) {
+  if (!p || !probeEnabled()) return;
+  const rec = { probe: "stream", id: p.id, event, ms: Date.now() - p.startedAt, ...extra };
+  log(`streamprobe ${JSON.stringify(rec)}`);
+  for (const h of STREAM_PROBE_HOOKS) { try { h(rec); } catch {} }
+}
+function probeSse(p) {
+  return p?.fix ? p.fix.snapshot() : null;
+}
+function beginProbe(req, isMsg) {
+  if (!isMsg || !probeEnabled()) return null;
+  const p = { id: ++probeSeq, startedAt: Date.now(), reqBytes: 0, resBytes: 0, fix: null };
+  probeNote(p, "request", {
+    contentLength: Number(req.headers["content-length"]) || null,
+    headerNames: Object.keys(req.headers).sort(),       // 只留字段名；authorization / x-api-key 的值绝不进日志
+  });
+  req.on("data", (b) => { p.reqBytes += b.length; });
+  req.on("end", () => probeNote(p, "upload_end", { requestBytes: p.reqBytes }));
+  req.on("aborted", () => probeNote(p, "upload_aborted", { requestBytes: p.reqBytes }));
+  req.on("error", (e) => probeNote(p, "upload_error", { code: e.code || e.name }));
+  return p;
+}
+
 /** SSE 修补状态机：feed 进上游原文，吐出要发给 claude 的文本；finish 在上游结束时调用，返回补的尾巴或 null（= 该断就断）。
  *  onSwallow(文字, kind)：人工补尾时调用，kind 见 SWALLOW_HOOKS
  *  maxBuf：行缓冲上限（字节）。不是 SSE 的正文一直不出现空行时会越攒越多，超了置 overflow 让转发层断开（OBS-001） */
 export function sseRepairer({ onSwallow, maxBuf = 8 << 20 } = {}) {
   let buf = "", cr = "", started = false, gotStop = false, gotMsgStop = false, outTokens = 0, outBytes = 0, overflow = false;
   const open = new Set(), kinds = new Map();
-  let hasOutput = false, hasTool = false;
+  let hasOutput = false, hasTool = false, lastEvent = "";
   const done = () => started && !gotMsgStop && open.size === 0 && hasOutput;
   const stopReason = () => (hasTool ? "tool_use" : "end_turn");
   const ev = (type, obj) => `event: ${type}\ndata: ${JSON.stringify(obj)}\n\n`;
@@ -69,6 +101,7 @@ export function sseRepairer({ onSwallow, maxBuf = 8 << 20 } = {}) {
     // data 是 null / 数字 / 数组：不是 Anthropic 的事件，原样交给 claude，别在这里按对象去读字段把网关带走（0.6.9 审计 199-9-01）
     if (!j || typeof j !== "object" || Array.isArray(j)) return raw + "\n\n";
     const t = j?.type || event;
+    lastEvent = t || lastEvent;
     if (gotMsgStop) {                                 // message_stop 之后的东西一律不要
       // 回答已经说完再追一个 error：透给 claude 会整条作废、重答一遍（FIND-001），这里丢掉
       if (t === "error") log(`streamfix: 丢掉 message_stop 之后的 error 事件 ${JSON.stringify(j).slice(0, 200)}`);
@@ -135,6 +168,9 @@ export function sseRepairer({ onSwallow, maxBuf = 8 << 20 } = {}) {
       if (complete && !started) return out;
       return null;
     },
+    snapshot() {
+      return { started, gotStop, gotMsgStop, openBlocks: open.size, hasOutput, hasTool, outTokens, outBytes, overflow, lastEvent };
+    },
     get complete() { return gotMsgStop; },
     get started() { return started; },
     get overflow() { return overflow; },
@@ -158,6 +194,7 @@ function handle(req, res) {
   // 拼出来的地址必须还在那一家（防 // 开头、反斜杠之类把主机换掉）
   if (!target || target.origin !== base.origin || target.username || target.password) { res.writeHead(404); res.end(); return; }
   const isMsg = req.method === "POST" && /\/v1\/messages$/.test(target.pathname);
+  const p = beginProbe(req, isMsg);
   const headers = { ...req.headers, host: target.host };
   delete headers.connection; delete headers.cookie;   // 只有 claude 会来，用不着 Cookie；别把浏览器的带出去
   if (isMsg) headers["accept-encoding"] = "identity";   // 要读 SSE，别让上游压缩
@@ -168,11 +205,17 @@ function handle(req, res) {
     const enc = String(ur.headers["content-encoding"] || "identity").toLowerCase();
     const sse = isMsg && (ur.statusCode || 0) >= 200 && ur.statusCode < 300 && (enc === "identity" || enc === "") && /text\/event-stream/i.test(String(ur.headers["content-type"] || ""));
     sseRes = sse;
+    if (p) ur.on("data", (d) => { p.resBytes += typeof d === "string" ? Buffer.byteLength(d) : d.length; });
+    probeNote(p, "response", { status: ur.statusCode || 0, sse, encoding: enc, requestBytes: p?.reqBytes || 0 });
     if (!sse) {
       res.writeHead(ur.statusCode || 502, ur.headers); ur.pipe(res);
       // pipe 不管来源半路断：上游没收完就断了，下游也立刻断，claude 马上重试，不用干等自己的超时（#102 04-007）
-      const cut = () => { if (!ur.complete) res.destroy(); };
-      ur.on("aborted", cut); ur.on("error", cut); ur.on("close", cut);
+      const cut = (event) => (e) => {
+        probeNote(p, event, { code: e?.code || e?.name, complete: ur.complete, responseBytes: p?.resBytes || 0 });
+        if (!ur.complete) res.destroy();
+      };
+      ur.on("end", () => probeNote(p, "upstream_end", { complete: ur.complete, responseBytes: p?.resBytes || 0 }));
+      ur.on("aborted", cut("upstream_aborted")); ur.on("error", cut("upstream_error")); ur.on("close", cut("upstream_close"));
       return;
     }
     const h = { ...ur.headers };
@@ -180,11 +223,13 @@ function handle(req, res) {
     res.writeHead(ur.statusCode || 200, h);
     const sid = String(req.headers["x-claude-code-session-id"] || "").slice(0, 64);
     const fix = sseRepairer({ onSwallow: (msg, kind) => { for (const h of SWALLOW_HOOKS) { try { h(sid, msg, kind); } catch {} } } });
+    if (p) p.fix = fix;
     let ended = false;
     const end = () => {
       if (ended) return; ended = true;
-      if (res.destroyed) return;                        // 行缓冲超限已经主动断开（OBS-001），别再往坏掉的响应里写
+      if (res.destroyed) { probeNote(p, "finish_skipped", { reason: "downstream_destroyed", sse: probeSse(p) }); return; } // 行缓冲超限已经主动断开（OBS-001），别再往坏掉的响应里写
       const t = fix.finish({ complete: ur.complete });
+      probeNote(p, "finish", { result: t === null ? "disconnect" : "end", complete: ur.complete, responseBytes: p?.resBytes || 0, sse: probeSse(p) });
       // 块还开着：真断了，原样交给 claude。连 message_start 都没有、上游又是正常收完的：不是我们认得的流，正文照常转完（FIND-021、200-9-06）
       if (t === null) { res.destroy(); return; }
       res.end(t);
@@ -203,17 +248,21 @@ function handle(req, res) {
       const w = o && writePaced(res, o);
       if (w) { ur.pause(); w.then(() => { if (!res.destroyed) ur.resume(); }); }
     });
-    ur.on("end", end);
-    ur.on("error", end);
-    ur.on("aborted", end);
-    ur.on("close", end);
+    ur.on("end", () => { probeNote(p, "upstream_end", { complete: ur.complete, responseBytes: p?.resBytes || 0 }); end(); });
+    ur.on("error", (e) => { probeNote(p, "upstream_error", { code: e?.code || e?.name, complete: ur.complete, responseBytes: p?.resBytes || 0 }); end(); });
+    ur.on("aborted", () => { probeNote(p, "upstream_aborted", { complete: ur.complete, responseBytes: p?.resBytes || 0 }); end(); });
+    ur.on("close", () => { probeNote(p, "upstream_close", { complete: ur.complete, responseBytes: p?.resBytes || 0, sse: probeSse(p) }); end(); });
   });
   up.on("error", (e) => {
+    probeNote(p, "request_error", { code: e?.code || e?.name, headersSent: res.headersSent });
     if (!res.headersSent) { res.writeHead(502, { "content-type": "application/json" }); res.end(JSON.stringify({ type: "error", error: { type: "api_error", message: `upstream: ${e.message}` } })); }
     // SSE 的补尾要靠 ur 的 aborted/error/close：这里先 destroy 会把补出来的 message_delta/message_stop 丢掉
     else if (!sseRes) res.destroy();
   });
-  res.on("close", () => { if (!res.writableFinished) up.destroy(); });
+  res.on("close", () => {
+    probeNote(p, "downstream_close", { finished: res.writableFinished, requestBytes: p?.reqBytes || 0, responseBytes: p?.resBytes || 0, sse: probeSse(p) });
+    if (!res.writableFinished) up.destroy();
+  });
   req.pipe(up);
 }
 
