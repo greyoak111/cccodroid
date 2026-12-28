@@ -144,3 +144,20 @@ test("取消只结束本轮 HTTP 请求；本地模型不匹配和恢复原生�
   assert.equal((await kernel.startPrivate(resume).done).status, "failed");
   assert.equal(calls, 1);
 });
+
+test("共享端侧服务时私有进度与诊断不能转发到公开轮次", async () => {
+  const { localRunAttach, localRunNote } = await import("../gw/local.mjs");
+  const received = [], privateNotes = [];
+  const publicRun = { emit: event => received.push(event) };
+  const privateRun = { localNote: key => privateNotes.push(key) };
+  localRunAttach(publicRun);
+  localRunAttach(privateRun);
+  localRunNote("prefill", "private-progress");
+  localRunNote("crash", "private-error");
+  assert.deepEqual(received, []);
+  assert.deepEqual(privateNotes, ["prefill", "crash"]);
+  privateRun.ended = true;
+  localRunNote("prefill", "public-progress");
+  assert.equal(received[0].text, "public-progress");
+  publicRun.ended = true;
+});

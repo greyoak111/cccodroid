@@ -174,3 +174,16 @@ test("私有单向结算不重复、更换属主失败；积压事件队列显�
   assert.equal(stream.push({ type: "run_end" }), false);
   await assert.rejects(stream[Symbol.asyncIterator]().next(), /queue full/);
 });
+
+test("不响应取消的异步 acquire 限时退槽，迟到的租约只能丢弃", async () => {
+  const d = driver(), registry = createHarnessRegistry([d]);
+  let arrive;
+  d.acquire = () => new Promise(resolve => { arrive = resolve; });
+  const turn = createRunKernel({ registry, drainMs: 10 }).startPrivate(input());
+  turn.cancel();
+  assert.equal((await turn.done).status, "cancelled");
+  assert.equal(registry.activeCount, 0);
+  arrive({});
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(d.calls, ["prepare", "cancel", "drain", "discard"]);
+});

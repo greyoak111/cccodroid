@@ -39,10 +39,11 @@ export function modelAlias(p, model) { return aliases.get(modelScopeKey(p, model
 // 在途合并与猜中的清单地址也按同一作用域和配置隔开。没有第二份指向全局厂商的可变清单。
 const lists = new Map(), inflight = new Map(), guessed = new Map();
 let generation = 0, requestSeq = 0;
-function signature(p) {
-  return digest(JSON.stringify([modelScopeKey(p), p.baseUrl, p.modelsUrl, p.modelsAuth,
+function directoryKey(p) {
+  return digest(JSON.stringify([modelScopeKey(p, ""), p.baseUrl, p.modelsUrl, p.modelsAuth,
     p.defaultModel, p.fastModel, p.contextWindow, p.fallbackModels, p.extraModels, p.catalog]));
 }
+const signature = (p, directory = directoryKey(p), model) => directory + modelScopeKey(p, model);
 export function cacheOf(p) { return lists.get(signature(p)); }
 export function dropModelCache() {
   generation++;
@@ -56,21 +57,31 @@ export function expireModelCache() {
   inflight.clear();
 }
 export async function loadModelList(p, force, guess, load) {
-  const sig = signature(p), cached = lists.get(sig), flight = sig + (guess ? ":guess" : ":configured");
+  const directory = directoryKey(p), sig = signature(p, directory), cached = lists.get(sig), flight = sig + (guess ? ":guess" : ":configured");
   if (!force && cached?.at && Date.now() - cached.at < 600000) return { list: cached.list, source: cached.source };
   if (!force && inflight.has(flight)) return inflight.get(flight);
   const gen = generation, seq = ++requestSeq;
   const current = () => gen === generation && !(lists.get(sig)?.seq > seq);
   const keep = (list, ttl = true, source = "fallback") => {
-    if (current()) remember(lists, sig, { list, at: ttl ? Date.now() : 0, seq, source });
+    if (current()) {
+      const entry = { list, at: ttl ? Date.now() : 0, seq, source };
+      // 面板发现的清单按实际存在的型号分别填桶。没有声明的模型和其余线路不能命中。
+      if (source === "remote" || source === "inline") {
+        for (const row of list.slice(0, 255)) {
+          if (!row.id) continue;
+          const key = signature(p, directory, row.id);
+          if (!(lists.get(key)?.seq > seq)) remember(lists, key, { ...entry });
+        }
+      }
+      remember(lists, sig, entry);
+    }
     return { list, source };
   };
   const noteGuess = (url) => {
-    if (!current()) return;
-    if (url) remember(guessed, sig, url);
-    else guessed.delete(sig);
+    if (!current() || guessed.get(directory)?.seq > seq) return;
+    remember(guessed, directory, { url, seq });
   };
-  const run = load({ cached, keep, hit: guessed.get(sig), noteGuess });
+  const run = load({ cached, keep, hit: guessed.get(directory)?.url, noteGuess });
   if (!force) inflight.set(flight, run);
   try { return await run; }
   finally { if (inflight.get(flight) === run) inflight.delete(flight); }

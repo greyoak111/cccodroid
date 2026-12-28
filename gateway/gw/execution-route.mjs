@@ -40,8 +40,12 @@ export function captureExecutionRoute(p, { harnessId = p.harnessId || "claude-co
   const snapshot = { ...p, ...scope };
   for (const name of ["apiKey", "apiKeys", "apiKeyEnv", "endpoints"]) delete snapshot[name];
   const provider = freezeTree(structuredClone(snapshot));
-  let secret = p.login || p.endpointLost ? null : keyOf(p);
+  const credential = p.login || p.endpointLost ? null : keyOf(p);
   const credentialEnv = !p.custom && /^[A-Z][A-Z0-9_]{0,63}$/.test(p.apiKeyEnv || "") ? p.apiKeyEnv : null;
+  return createLease(provider, scope, credential, credentialEnv, p.id === PROVIDER.id);
+}
+
+function createLease(provider, scope, secret, credentialEnv, isDefault) {
   let file = null, closed = false;
   const read = () => {
     if (closed) throw new Error("execution route closed");
@@ -78,7 +82,9 @@ export function captureExecutionRoute(p, { harnessId = p.harnessId || "claude-co
   // 不可枚举字段不随对象展开、JSON 或常规 inspect 暴露，密钥只存在于闭包。
   return Object.freeze(Object.defineProperties({ scope }, {
     provider: { value: provider },
-    isDefault: { value: p.id === PROVIDER.id },
+    isDefault: { value: isDefault },
+    // 旁路可比主轮活得久，认证来自同一快照，临时文件与释放时机独立。
+    fork: { value: () => createLease(provider, scope, read(), credentialEnv, isDefault) },
     credentialEnv: { value: credentialEnv },
     keyOf: { value: read },
     helperFile: { value: helperFile },

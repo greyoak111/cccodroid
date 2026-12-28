@@ -366,12 +366,6 @@ async function startClaudeTurn(lease) {
     if (ok) trustProject(cwd, proj.fp);
     else { argv.push("--setting-sources", "user"); log(`项目级配置不加载（${run.unattended || run.auto ? "无人值守" : "用户没同意"}）：${proj.risks.length} 项`); }
   }
-  const pmAt = argv.indexOf("--permission-mode");
-  if (run.permMode !== permMode && PERM_MODES.includes(run.permMode) && pmAt >= 0) {
-    run.permMode = safeModePerm(run.permMode);
-    log(`权限模式在起进程前改了：${permMode} → ${run.permMode}`);
-    argv[pmAt + 1] = permMode = run.permMode;
-  }
   // 建档规范、bin/claude、guard、预加载的库这些被改了先写回（见 appfiles.mjs）。放在起进程紧前：上面等项目配置确认可能等很久
   checkAppFiles();
   // 设置、厂商配置网关跑着时只有网关自己写：被别人改了按内存写回，留痕（换了接口地址就能把密钥送出去）
@@ -426,6 +420,12 @@ async function startClaudeTurn(lease) {
   run.sealBase = run.sessionId ? { sid: run.sessionId, ...(await sessionAnchorAsync(sfile())) } : null;
   if (run.sealBase) saveRunMark();     // 底要进运行标记：这一轮被系统结束时，下次启动凭它重新封签（195-A.8）
   if (run.aborted || run.ended) { log("⏹ 起进程前已停止"); return endRun(run, { durationMs: 0 }); }
+  const pmAt = argv.indexOf("--permission-mode");
+  run.permMode = safeModePerm(run.permMode);
+  if (run.permMode !== permMode && PERM_MODES.includes(run.permMode) && pmAt >= 0) {
+    log(`权限模式在起进程前改了：${permMode} → ${run.permMode}`);
+    argv[pmAt + 1] = permMode = run.permMode;
+  }
   try { promptFiles(argv, run.id, appendPrompt, subPrompt); }
   catch (e) { emit({ type: "error", message: tr(LAST_LANG, tz("系统提示没写成文件，这一轮没有启动：{msg}", { msg: e.message })) }); return endRun(run, { failed: true }); }
   argv.splice(settingsAt, 0, ...settingsArgs(P, route));
@@ -440,7 +440,7 @@ async function startClaudeTurn(lease) {
     detached: true,            // 当进程组长，中断时好整组带走（见 killTree）
   });
   run.child = child; run.preSpawn = false;
-  attachClaudeStream({ item, run, emit, P, model, cwd, message, isCmd, t0, arch, imgs0, sfile, integNote, refN, seal, wrapped, child });
+  attachClaudeStream({ item, run, emit, route, P, model, cwd, message, isCmd, t0, arch, imgs0, sfile, integNote, refN, seal, wrapped, child });
 }
 
 /** 追加系统提示不放命令行：/proc/<pid>/cmdline 同 uid 谁都读得到，会话里跑一下 ps，模型就在工具输出里撞见自己的整段系统提示，
@@ -495,7 +495,14 @@ export function createClaudeDriver() {
     },
     startTurn(lease) {
       if (!leases.has(lease) || lease.run) throw new Error("invalid Claude turn");
-      return startClaudeTurn(lease);
+      // 主动停止可先于异步预检完成。预检自身失败则明确报失败，不能被内核的取消清理标成用户中断。
+      const startup = startClaudeTurn(lease).catch(error => {
+        const run = lease.run;
+        if (!run || RUNS.get(run.id) !== run || !run.preSpawn) throw error;
+        lease.forward({ type: "error", message: tr(LAST_LANG, tz("内部错误：{err}", { err: error.code || "startup" })) });
+        endRun(run, { failed: true });
+      });
+      return Promise.race([startup, lease.drained]);
     },
     answerPermission(lease, { id, ...answer }) { return lease.run?.answerPerm?.(id, answer) ?? false; },
     setPermissionMode(lease, mode) { return lease.run?.setMode?.(mode) ?? false; },

@@ -102,7 +102,25 @@ export class RunKernel {
         stop.throwIfAborted();
         // acquire 是唯一会转移资源所有权的阶段。取消后仍接收迟到的租约并负责释放。
         const acquired = driver.acquire(ready, stop);
-        const candidate = asyncResult(acquired) ? await acquired : acquired;
+        let candidate = acquired;
+        if (asyncResult(acquired)) {
+          const pending = Promise.resolve(acquired);
+          candidate = await Promise.race([pending, interrupted]);
+          if (candidate === cancelled) {
+            try { candidate = await bounded(pending, Date.now() + cleanupMs); }
+            catch (e) {
+              // 迟到的租约不能启动、发帧或继续占据已取消的 runId。
+              pending.then(value => grant.discardLate(value, async late => {
+                const deadline = Date.now() + cleanupMs;
+                try {
+                  await bounded(driver.cancelTurn(late, stop.reason), deadline);
+                  await bounded(driver.drain(late, deadline), deadline);
+                } finally { await bounded(driver.release(late, "discard"), deadline); }
+              })).catch(() => { /* 已取消且无可用收件人，禁止将驱动错误转发到公共通道 */ });
+              throw e;
+            }
+          }
+        }
         grant.claim(candidate);
         lease = candidate;
         stop.throwIfAborted();

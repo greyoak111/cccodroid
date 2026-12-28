@@ -72,3 +72,31 @@ test("并行租约各自固定上游、认证和独立 0600 文件，结束仅�
   assert.throws(a.keyOf, /closed/);
   assert.equal(fs.existsSync(y), true);
 });
+
+test("自动起名派生独立认证，主轮释放和改配不会切换旁路密钥", t => {
+  const parent = captureExecutionRoute({ ...p, apiKey: "title-original" });
+  t.after(parent.release);
+  const child = parent.fork();
+  t.after(child.release);
+  const mainFile = parent.helperFile();
+  parent.release();
+  assert.throws(() => parent.fork(), /closed/);
+  assert.equal(child.keyOf(), "title-original");
+  assert.notEqual(child.helperFile(), mainFile);
+  assert.equal(fs.readFileSync(child.helperFile(), "utf8"), "title-original");
+  assert.doesNotMatch(JSON.stringify(child), /title-original/);
+});
+
+test("面板发现的非默认型号在同端点的租约中命中，不跨厂商、线路和未知型号", async () => {
+  const { loadModelList } = await import("../gw/model-cache.mjs");
+  const provider = { ...p, id:"discovered" };
+  const list = [{ id: "extra", context_window: 1000000 }];
+  await loadModelList(provider, true, true, async ({ keep }) => keep(list, true, "remote"));
+  const child = captureExecutionRoute(provider, { model: "extra" });
+  try {
+    assert.equal(cachedModels(child.provider)[0].context_window, 1000000);
+    assert.equal(modelsCached({ ...provider, model: "unknown" }), false);
+    assert.equal(modelsCached({ ...provider, model: "extra", endpoint: "other" }), false);
+    assert.equal(modelsCached({ ...provider, model: "extra", harnessId: "other" }), false);
+  } finally { child.release(); }
+});

@@ -57,7 +57,7 @@ function exitHint(code, signal) {
 // 保留的是最后一段 stderr，这里也取末尾：报错原因通常在最后（FIND-045）
 const exitDetail = (stderr) => String(stderr || "").split("\n").filter((l) => !/^\[claude-code:unrecognized_model\]/.test(l.trim())).join("\n").trim().slice(-1200);
 
-export function attachClaudeStream({ item, run, emit, P, model, cwd, message, isCmd, t0, arch, imgs0, sfile, integNote, refN, seal, wrapped, child }) {
+export function attachClaudeStream({ item, run, emit, route, P, model, cwd, message, isCmd, t0, arch, imgs0, sfile, integNote, refN, seal, wrapped, child }) {
   // 首字前分段（F6）：准备（起进程前那些等待）→ 启动并连工具（到 claude 的 init）→ 等端口（到第一条 message_start）
   run.tBoot = Date.now();
   emit({ type: "phase", phase: "boot" });
@@ -235,7 +235,7 @@ export function attachClaudeStream({ item, run, emit, P, model, cwd, message, is
   };
   run.answerPerm = (id, a) => {
     const p = run.perms.get(id);
-    if (!p || run.ended || run.aborted) return false;
+    if (!p || run.ended || run.aborted || (run.stopRequested && a.behavior === "allow")) return false;
     let resp;
     if (a.behavior === "allow") {
       // 参数一律用 claude 发来的原样，前端改不了命令；AskUserQuestion 只往里加 answers
@@ -287,6 +287,11 @@ export function attachClaudeStream({ item, run, emit, P, model, cwd, message, is
       if (gm) { p.guard = { cat: gm[1].slice(0, 80), what: gm[2].slice(0, 200) }; p.reason = null; }
       if (!run.inputOpen || run.ended || run.aborted) {
         log(`${runTag(run)} ⚠️ 收到 ${p.tool} 确认请求但 stdin 已关闭，无法应答（${id}）`);
+        return;
+      }
+      if (run.stopRequested) {
+        writeCtl({ type: "control_response", response: { subtype: "success", request_id: id,
+          response: { behavior: "deny", interrupt: true, message: "cancelled" } } });
         return;
       }
       // 主会话在空闲状态直接发起工具确认：先切回忙碌，避免前端把卡片挂到上一轮已收尾的气泡上
@@ -728,7 +733,7 @@ export function attachClaudeStream({ item, run, emit, P, model, cwd, message, is
       if (!isCmd && !lastResult.is_error && run.sessionId) idleArm(run.sessionId, flags, run.sessionProject);
       if (!isCmd && !P.local && !lastResult.is_error) settlePathNote(run.sessionId, run.paths);
       // 新会话第一轮答完就在后台起个标题，不等第二条消息（#60，见 autotitle.mjs）；定时任务的会话不起
-      if (!isCmd && !P.local && !run.sched && !lastResult.is_error) autoTitle(run.sessionId, P, model);
+      if (!isCmd && !P.local && !run.sched && !lastResult.is_error) autoTitle(run.sessionId, P, model, route);
       return endRun(run, {
         durationMs: ms,
         // claude 按内置的 Anthropic 价目表算账；第三方厂商的价格差得远，报出来能高一二十倍，干脆不报
@@ -738,7 +743,7 @@ export function attachClaudeStream({ item, run, emit, P, model, cwd, message, is
               // 算上子代理（result.usage 只有主会话）；流里一条都没记到时退回 result 的数
               output_tokens: run.outTok || lastResult.usage.output_tokens || 0,
               context_tokens: flags.contextTokens || 0,   // 真实占用（累计和不算）
-              context_window: contextWindowOf(lastResult, P, model || undefined),
+              context_window: contextWindowOf(lastResult, P, model || run.usageModel || undefined),
             }
           : null,
         subtype: lastResult.subtype,

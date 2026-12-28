@@ -41,6 +41,10 @@ function snapshot(value, depth = 0) {
   if (depth > 24 || typeof value !== "object") throw new TypeError("invalid execution plan data");
   if (Array.isArray(value)) return Object.freeze(value.map((item) => snapshot(item, depth + 1)));
   if (![Object.prototype, null].includes(Object.getPrototypeOf(value))) throw new TypeError("invalid execution plan object");
+  // 隐藏的配置或访问器不能在复制时静默消失，让一条有钉选的请求落入默认路由。
+  for (const d of Object.values(Object.getOwnPropertyDescriptors(value))) {
+    if (!d.enumerable || !Object.hasOwn(d, "value")) throw new TypeError("invalid execution plan descriptor");
+  }
   return Object.freeze(Object.fromEntries(Object.entries(value).map(([key, v]) => [key, snapshot(v, depth + 1)])));
 }
 

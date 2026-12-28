@@ -56,6 +56,13 @@ export class HarnessRegistry {
         this.#leases.add(lease);
         acquired = lease;
       },
+      // acquire 在取消宽限期后才返回时仍需独占回收。不能误杀其他活动 grant 的租约。
+      discardLate: async (lease, discard) => {
+        if (!lease || typeof lease !== "object" || this.#leases.has(lease)) return;
+        this.#leases.add(lease);
+        try { await discard(lease); }
+        finally { this.#leases.delete(lease); }
+      },
       finish: () => {
         if (!current()) return false;
         if (acquired) this.#leases.delete(acquired);

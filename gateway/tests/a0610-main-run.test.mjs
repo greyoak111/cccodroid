@@ -107,6 +107,9 @@ test("199 11-07：敏感操作批准一次只放行同一个目标——同类�
   const asked = (id) => events.some((e) => e.type === "perm_request" && e.id === id && e.runId === "a0610-guardkey");
   await until(() => asked("k-a"));
   RUNS.get("a0610-guardkey").answerPerm("k-a", { behavior: "allow" });
+  // 明确拒绝第二把密钥，不等权限超时（超时会停止整轮，后续操作一律拒绝）。
+  await until(() => asked("k-b"), 5000);
+  assert.equal(RUNS.get("a0610-guardkey").answerPerm("k-b", { behavior: "deny" }), true);
   await until(() => asked("d-a"), 5000);
   RUNS.get("a0610-guardkey").answerPerm("d-a", { behavior: "allow" });
   await until(() => endOf("a0610-guardkey"), 10000);

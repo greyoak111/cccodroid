@@ -64,7 +64,10 @@ function awaitWithRunAbort(promise, run) {
 /** 把一条端侧提示发给所有还在用它的轮次；emit 可换实现（测试用） */
 export function localRunNote(key, text, emit = (r, ev) => r.emit?.(ev)) {
   const runs = liveRuns();
+  // 单槽日志没有轮次号。有私有消费者时不把它的进度或诊断向公共 SSE 转发。
+  const privateActive = runs.some(r => r.localNote);
   for (const r of runs) {
+    if (privateActive && !r.localNote) continue;
     if (r.localNote) r.localNote(key, text);
     else emit(r, { type: "note", key, text });
   }
@@ -236,7 +239,7 @@ function llamaStart(m, note) {
       log(`[local] llama-server 退出 rc=${code}`);
       // 跑着跑着崩了（大模型在 GPU 上可能 vk::DeviceLostError）：只报出来，不替用户改走 CPU —— 想换用 llamaArgs 自己配
       if (ours && wasReady) {
-        const why = tail.split("\n").filter((l) => /error|failed|DeviceLost|out of memory/i.test(l)).pop() || "";
+        const why = liveRuns().some(r => r.localNote) ? "" : tail.split("\n").filter((l) => /error|failed|DeviceLost|out of memory/i.test(l)).pop() || "";
         Object.assign(LL, { state: "error", err: tz("llama-server 意外退出（rc={code}）", { code }) + (why ? "：" + why.trim().slice(0, 200) : "") });
         localRunNote("crash", LL.err);
       }
