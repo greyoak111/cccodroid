@@ -30,8 +30,8 @@ test("给 cwd：取那个目录下的那份；不给：照旧按目录顺序", (
 });
 
 test("这一轮的核对 / 封签按 run.cwd 找；运行标记带上 cwd，重启补封签也按它找", () => {
-  const run = fs.readFileSync(new URL("../gw/run.mjs", import.meta.url), "utf8");
-  const queue = fs.readFileSync(new URL("../gw/queue.mjs", import.meta.url), "utf8");
+  const run = fs.readFileSync(new URL("../gw/claude-driver.mjs", import.meta.url), "utf8");
+  const queue = fs.readFileSync(new URL("../gw/queue-journal.mjs", import.meta.url), "utf8");
   assert.ok(run.includes("findSessionFile(String(run.sessionId), run.cwd, run.sessionProject)"));
   assert.ok(queue.includes("...(r.cwd ? { cwd: r.cwd } : {})"));
   assert.ok(queue.includes('findSessionFile(String(r.sessionId), typeof r.cwd === "string" ? r.cwd : undefined, r.sessionProject || "")'));

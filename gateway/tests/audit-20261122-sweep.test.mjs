@@ -114,7 +114,7 @@ test("work-island: amFailed 判定系统禁止后停机，不再多发一条必�
 });
 
 test("run.mjs: 非斜杠插话进 idle 轮次立即切回忙态，且连续两条孤儿 task-notification 不提前关 stdin", async () => {
-  const runSrc = fs.readFileSync(path.join(ROOT, "gateway/gw/run.mjs"), "utf8");
+  const runSrc = fs.readFileSync(path.join(ROOT, "gateway/gw/claude-stream.mjs"), "utf8");
   assert.match(runSrc, /!run\.pendingInject\.length && !run\.slashFlight\.length/, "armIdleClose 必须避让待送达插话与斜杠命令");
 
   const binDir = fs.mkdtempSync(path.join(CFG.home, "fake-claude-audit-"));

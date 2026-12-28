@@ -23,7 +23,7 @@ test("FIND-046：斜杠命令只记命令名，不带参数", () => {
 });
 
 test("FIND-046：起一轮、插话的日志都改走 promptLogLine", () => {
-  const src = fs.readFileSync(path.join(ROOT, "gateway", "gw", "run.mjs"), "utf8");
+  const src = fs.readFileSync(path.join(ROOT, "gateway", "gw", "claude-stream.mjs"), "utf8");
   assert.equal(/message\.trim\(\)\.slice\(0, 60\)/.test(src), false, "提问日志还在写正文");
   assert.equal(/item\.message\.trim\(\)\.slice\(0, (40|60)\)/.test(src), false, "插话日志还在写正文");
   assert.match(src, /promptLogLine\(message, isCmd\)/);
@@ -48,7 +48,7 @@ test("FIND-047：轮次/会话标记", () => {
 });
 
 test("FIND-047：错误与收尾日志带轮次/会话标记", () => {
-  const run = fs.readFileSync(path.join(ROOT, "gateway", "gw", "run.mjs"), "utf8");
+  const run = fs.readFileSync(path.join(ROOT, "gateway", "gw", "claude-stream.mjs"), "utf8");
   assert.match(run, /runTag\(run\)\} ✖ \$\{hint\}/);
   assert.match(run, /runTag\(run\)\} spawn 出错/);
   assert.match(run, /runTag\(run\)\} ⚠️ 收尾出错/);

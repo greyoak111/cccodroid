@@ -65,7 +65,7 @@ test("FIND-043：界面按 expired 显示「超时」，控制请求的错误日
   const APP = path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "web", "app");
   const permSrc = fs.readFileSync(path.join(APP, "03-perm-status.js"), "utf8");
   assert.match(permSrc, /o\.expired \? t\("超时"\)/, "界面没有区分超时");
-  const runSrc = fs.readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "gw", "run.mjs"), "utf8");
+  const runSrc = fs.readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "gw", "claude-stream.mjs"), "utf8");
   assert.match(runSrc, /expired: true/);
   assert.match(runSrc, /控制请求回了错误/);
   const codeOnly = runSrc.split("\n").filter((l) => !l.trim().startsWith("//")).join("\n");

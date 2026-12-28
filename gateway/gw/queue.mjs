@@ -47,7 +47,7 @@ onSafeModeChange((on) => {
       const cur = r.permMode || SETTINGS.permissionMode || "default";
       const clamped = safeModePerm(cur);
       if (clamped !== cur || cur === "bypassPermissions" || cur === "auto" || cur === "acceptEdits") {
-        r.setMode(clamped);
+        if (r.handle) r.handle.setPermissionMode(clamped); else r.setMode(clamped);
         for (const e of r.log || []) if (e.type === "init") e.permissionMode = clamped;
       }
     }
@@ -103,12 +103,12 @@ export function setPermMode(mode, { persist = true, previous = SETTINGS.permissi
     const isRestricted = !!(r.unattended || r.sched || (r.auto && r.auto !== "bg"));
     if (isRestricted) {
       if (!isPermissive(eff) && isPermissive(r.permMode || "default")) {
-        r.setMode(eff);
+        if (r.handle) r.handle.setPermissionMode(eff); else r.setMode(eff);
         for (const e of r.log || []) if (e.type === "init") e.permissionMode = eff;
       }
       continue;
     }
-    r.setMode(eff);
+    if (r.handle) r.handle.setPermissionMode(eff); else r.setMode(eff);
     // 重放（切回会话、断线重连）时 init 里还是起跑时的模式，会把界面改回去，用户想收紧也发不出去（安全通告 GHSA-2w6p）
     for (const e of r.log || []) if (e.type === "init") e.permissionMode = eff;
   }
@@ -179,6 +179,7 @@ export function endRun(run, fields = {}) {
   if (run.limitTimer) clearTimeout(run.limitTimer);
   flushPend(run);
   run.ended = true;
+  run.onPublicEnd?.(fields);
   run.releaseRoute?.();
   releaseRun(run);
   for (const h of END_HOOKS) { try { h(run, fields); } catch (e) { log("结束钩子出错: " + e.message); } }

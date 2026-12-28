@@ -87,7 +87,7 @@ test("G-P1-7 sessions.mjs & run.mjs: 导出 isSessionRewinding 且 run.mjs 启�
     assert.equal(index.beginSessionRewind(id), false);
   } finally { index.endSessionRewind(id); }
   assert.equal(sess.isSessionRewinding(id), false);
-  const runSrc = fs.readFileSync(path.join(root, "gateway", "gw", "run.mjs"), "utf8");
+  const runSrc = fs.readFileSync(path.join(root, "gateway", "gw", "claude-driver.mjs"), "utf8");
   assert.ok(runSrc.includes("isSessionRewinding("), "run.mjs 应阻止对正在回退的会话发起新运行");
   // 多个回退请求同时到达时，不能都在 await idleRetired 期间通过「没人在回退」的检查
   const sessSrc = fs.readFileSync(path.join(root, "gateway", "gw", "sessions.mjs"), "utf8");

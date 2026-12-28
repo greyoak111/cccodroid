@@ -84,6 +84,7 @@ import { recoverRunMark, routeQueue } from "./queue.mjs";
 import { sweepTemps } from "./statefile.mjs";
 import { routeLogin } from "./login.mjs";
 import { routeRun } from "./run.mjs";
+import { defaultRegistry } from "./harness-registry.mjs";
 import { routeOffice } from "./office.mjs";
 import { routePdfTools } from "./pdf-tools.mjs";
 import { routeLocal } from "./local.mjs";
@@ -118,7 +119,7 @@ import { startWorkIsland, stopWorkIslandSync } from "./work-island.mjs";
 const ROUTES = [routeClaude, routeFeedback, routeUsage, routeCaps, routeProviders, routeSettings, routeProjects, routeBookmarks, routeFonts, commandRoutes(builtinCommands), routeUi, routeSched, routeSessModel, routeBackfill, routeMerge, routeProfile, routeLineage, routeArchive, routeSessions, routeExtensions, routeModels, routeTerminal, routeComponents, routeModules, routeOrphans, routeStorage, routeDocsRoots, routeCustom, routeGit, routeLocal, routeOffice, routePdfTools, routeArc, routeFiles, routePreview, routeBus, routeQueue, routeDevside, routeLogin, routeRun, routeNotices, routeReconcile];
 
 // ── 路由 ──────────────────────────────────────────────────────────────
-bindRuntimePorts({ isRuntimeBusy: () => RUNS.size > 0 || [...TERMS.values()].some(t => t.alive) });
+bindRuntimePorts({ isRuntimeBusy: () => defaultRegistry.activeCount > 0 || RUNS.size > 0 || [...TERMS.values()].some(t => t.alive) });
 
 export function startGateway(server) {
   sealRuntimePorts();

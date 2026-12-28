@@ -1,0 +1,168 @@
+import { createExecutionPlan } from "./harness-contract.mjs";
+import { defaultRegistry } from "./harness-registry.mjs";
+import { PrivateEventSink } from "./private-events.mjs";
+
+const asyncResult = (value) => typeof value?.then === "function";
+const cancelled = Symbol("cancelled");
+const message = (error) => String(error?.message || error || "turn failed").slice(0, 1024);
+
+async function bounded(promise, deadline) {
+  let timer;
+  try {
+    return await Promise.race([promise, new Promise((_, reject) => {
+      timer = setTimeout(() => reject(new Error("lease cleanup timed out")), Math.max(0, deadline - Date.now()));
+    })]);
+  } finally { clearTimeout(timer); }
+}
+
+// 事件归属取自借出的租约。驱动可以省略信封字段，不能为别的轮次投递。
+function ownedEvent(plan, value) {
+  if (!value || typeof value.type !== "string" || !value.type) throw new Error("invalid driver event");
+  for (const key of ["runId", "harnessId", "visibility"]) {
+    if (Object.hasOwn(value, key) && value[key] !== plan[key]) throw new Error("driver event owner mismatch");
+  }
+  if (plan.binding && value.generation != null && value.generation !== plan.binding.generation) {
+    throw new Error("stale session generation");
+  }
+  return { ...value, runId: plan.runId, harnessId: plan.harnessId };
+}
+
+export class RunKernel {
+  #registry;
+  #limit;
+  #drainMs;
+
+  constructor({ registry = defaultRegistry, maxParallel = Infinity, drainMs = 5000 } = {}) {
+    if (maxParallel !== Infinity && !(Number.isSafeInteger(maxParallel) && maxParallel > 0)) throw new RangeError("invalid maxParallel");
+    if (!Number.isSafeInteger(drainMs) || drainMs < 1 || drainMs > 60000) throw new RangeError("invalid drainMs");
+    this.#registry = registry;
+    this.#limit = maxParallel;
+    this.#drainMs = drainMs;
+  }
+  startPrivate(input, { signal } = {}) {
+    return this.start({ ...input, visibility: "private" }, { signal });
+  }
+  start(input, { onEvent, signal } = {}) {
+    const plan = createExecutionPlan(input);
+    const { runId, harnessId, visibility } = plan;
+    if (signal != null && !(signal instanceof AbortSignal)) throw new TypeError("invalid signal");
+    if (this.#registry.activeCount >= this.#limit) throw new Error("harness busy");
+    const sink = visibility === "private" ? new PrivateEventSink(plan) : null;
+    const send = sink ? (event) => sink.accept(event) : onEvent;
+    const grant = this.#registry.reserve(plan);
+    const { driver } = grant;
+    const controller = new AbortController();
+    const stop = controller.signal;
+    const cleanupMs = this.#drainMs;
+    let markStarted;
+    // 公共队列需要区分“已经接管”与“子进程真正退出”。启动收据自身永不产生无人接收的 rejection。
+    const ready = new Promise(resolve => { markStarted = resolve; });
+    let wake, lease = null, iterator = null, active = false, finishing = false;
+    const interrupted = new Promise((resolve) => { wake = resolve; });
+    const cancel = (reason = "cancelled") => {
+      if (finishing || stop.aborted || !grant.current()) return false;
+      controller.abort(reason);
+      wake(cancelled);
+      return true;
+    };
+    const externalAbort = () => cancel(signal.reason);
+    if (signal?.aborted) externalAbort();
+    else signal?.addEventListener("abort", externalAbort, { once: true });
+    const canControl = () => active && !finishing && !stop.aborted && grant.current()
+      && !sink && this.#registry.supports(harnessId, "toolPermissions");
+
+    // stream-json 的同步推送必须在下一条权限请求前生效。与异步迭代共用归属校验。
+    function forward(value) {
+      if (!active || stop.aborted || !grant.current()) return;
+      const event = ownedEvent(plan, value);
+      if (event.type === "run_end") throw new Error("terminal frame requires iterator");
+      if (sink && event.type === "perm_request") throw new Error("private permission request");
+      return send?.(event);
+    }
+    async function listen() {
+      while (active && !stop.aborted) {
+        const packet = await iterator.next();
+        if (!active || stop.aborted || !grant.current()) return cancelled;
+        if (packet.done) throw new Error("driver stream closed before run_end");
+        const event = ownedEvent(plan, packet.value);
+        if (event.type === "run_end") return event;
+        if (sink && event.type === "perm_request") throw new Error("private permission request");
+        if (send) await send(event);
+      }
+      return cancelled;
+    }
+
+    async function execute() {
+      let end = null, error = null;
+      try {
+        stop.throwIfAborted();
+        // 同步驱动保持同步进入 startTurn，兼容公共队列开跑时立即占槽的约定。
+        const prepared = driver.prepare(plan, stop);
+        const ready = asyncResult(prepared) ? await Promise.race([prepared, interrupted]) : prepared;
+        stop.throwIfAborted();
+        // acquire 是唯一会转移资源所有权的阶段。取消后仍接收迟到的租约并负责释放。
+        const acquired = driver.acquire(ready, stop);
+        const candidate = asyncResult(acquired) ? await acquired : acquired;
+        grant.claim(candidate);
+        lease = candidate;
+        stop.throwIfAborted();
+        const opened = driver.openSession(lease, plan.binding, stop);
+        if (asyncResult(opened)) await Promise.race([opened, interrupted]);
+        stop.throwIfAborted();
+        iterator = driver.events(lease, forward)[Symbol.asyncIterator]();
+        active = true;
+        const stream = listen();
+        let started;
+        try { started = driver.startTurn(lease, plan.turn, stop); }
+        catch (e) { started = Promise.reject(e); }
+        const startup = Promise.resolve(started).then(() => markStarted({ ok:true }));
+        const result = await Promise.race([Promise.all([stream, startup]), interrupted]);
+        if (result !== cancelled && result[0] !== cancelled) end = result[0];
+      } catch (e) {
+        if (!stop.aborted) error = message(e);
+      }
+      markStarted({ ok:false, error:sink ? "private turn failed" : error || "cancelled" });
+      finishing = true;
+      active = false;
+      signal?.removeEventListener("abort", externalAbort);
+      const aborted = stop.aborted || !!end?.aborted;
+      if (end?.failed || end?.isError) error = message(end.error);
+      if (lease) {
+        const deadline = Date.now() + cleanupMs;
+        if (!end || aborted) {
+          try { await bounded(driver.cancelTurn(lease, stop.reason ?? "driver failure"), deadline); }
+          catch (e) { error ||= message(e); }
+        }
+        try {
+          if (iterator?.return) await bounded(iterator.return(), deadline);
+          if (await bounded(driver.drain(lease, deadline), deadline) === false) error ||= "lease not drained";
+        } catch (e) { error ||= message(e); }
+        try { await bounded(driver.release(lease, error || aborted ? "discard" : "reuse"), deadline); }
+        catch (e) { error ||= message(e); }
+      }
+      grant.finish();
+      const status = aborted ? "cancelled" : error ? "failed" : "completed";
+      const outcome = { runId, harnessId, status };
+      if (status === "completed") outcome.result = end?.result;
+      if (status === "failed") outcome.error = error;
+      if (sink) sink.settle(outcome);
+      else if (send) {
+        const terminal = { ...(end || {}), type: "run_end", runId, harnessId };
+        if (aborted) terminal.aborted = true;
+        if (error) { terminal.failed = true; terminal.error = error; }
+        try { await send(terminal); }
+        catch (e) { return { runId, harnessId, status: "failed", error: message(e) }; }
+      }
+      return Object.freeze(outcome);
+    }
+    const done = execute();
+    return Object.freeze({
+      runId, harnessId, cancel, ready, done: sink?.done ?? done,
+      answerPermission: (answer) => canControl() && driver.answerPermission(lease, answer),
+      setPermissionMode: (mode) => canControl() && driver.setPermissionMode(lease, mode),
+    });
+  }
+}
+
+export const createRunKernel = (options) => new RunKernel(options);
+export const defaultKernel = createRunKernel();

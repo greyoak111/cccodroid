@@ -35,6 +35,7 @@ const LL_RUNS = new Set();
 /** 这一轮开始用端侧模型：记下来，每次读取前清理已结束轮次 */
 export function localRunAttach(run) {
   if (!run) return;
+  liveRuns();
   LL_RUNS.add(run);
 
 }

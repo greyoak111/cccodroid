@@ -87,7 +87,7 @@ test("P1-2 & P2-1: custom.mjs close 终态补查 treeUsage + userconf.mjs 覆盖
 test("P1-3: queue.mjs forceEnd 等待异步 forceFinish 完成且清理脱树进程、TRASH_HOOKS 清 goal/tasks 缓存", async () => {
   const qSrc = rd("gateway/gw/queue.mjs");
   const gSrc = rd("gateway/gw/goal.mjs");
-  const rSrc = rd("gateway/gw/run.mjs");
+  const rSrc = rd("gateway/gw/claude-driver.mjs");
   assert.match(gSrc, /export function forgetTasksSeen\(sid\)/);
   assert.match(qSrc, /forgetTasksSeen\(id\)/);
   assert.match(qSrc, /auto:\s*"idle",\s*internal:\s*true/);
