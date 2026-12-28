@@ -36,10 +36,11 @@ export function ghEnv(base = termEnv(), bin = "") {
 const POISONED_GH_HELPER_RE = /!\s*["']?(?:\/system\/bin\/linker(?:64)?|[^\r\n"']*\/(?:libldlinux\.so|ld-linux-[^\s/"']+))(?=["'\s])\s*["']?\s+auth\s+git-credential\b/;
 export function hasPoisonedGhGitConfig(home = CFG.home, xdg = "") {
   const xdgDir = xdg || (home === CFG.home ? process.env.XDG_CONFIG_HOME || "" : "");
-  const files = [
+  const files = [...new Set([
     path.join(home, ".gitconfig"),
-    path.join(xdgDir || path.join(home, ".config"), "git", "config"),
-  ];
+    path.join(home, ".config", "git", "config"),
+    ...(xdgDir ? [path.join(xdgDir, "git", "config")] : []),
+  ])];
   for (const f of files) {
     const txt = readSmall(f, 256 * 1024);
     if (txt && POISONED_GH_HELPER_RE.test(txt)) return true;

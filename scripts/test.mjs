@@ -61,7 +61,10 @@ if (poolCount > 1) console.error(`分 ${poolCount} 池并行（CCAPP_TEST_POOLS 
 // 沙箱 egress 代理变量（HTTP_PROXY/HTTPS_PROXY/ALL_PROXY 及小写）也会透进测试子进程：claudeEnv 判 viaProxy 为真就跳过
 // streamfix，U.6 因此挂。API_TIMEOUT_MS 同样会从正在运行的自定义接口会话继承，污染预置厂商的超时断言。
 // 只在测试子进程环境里过滤，不动生产代码 viaProxy / 超时判定本身。
-const INHERITED_RUN_VARS = new Set(["HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "http_proxy", "https_proxy", "all_proxy", "API_TIMEOUT_MS"]);
+const INHERITED_RUN_VARS = new Set([
+  "HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "http_proxy", "https_proxy", "all_proxy", "API_TIMEOUT_MS",
+  "XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_STATE_HOME", "XDG_CACHE_HOME", "GIT_CONFIG_GLOBAL", "GIT_CONFIG_SYSTEM",
+]);
 // targetSdk ≥ 29 (W^X) 下 LD_PRELOAD 里的 exec-shim 依赖这 4 个只读 APK 加载器变量重写可写目录下的脚本/二进制 execve；
 // 它们不指向任何用户数据目录，仅在宿主本身处于 loader 模式时保留，以免测试里的假脚本与 git hook 被 SELinux 拒执行。
 const LOADER_SHIM_VARS = process.env.CCAPP_EXEC === "loader"
