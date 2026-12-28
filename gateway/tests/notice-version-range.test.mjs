@@ -1,8 +1,17 @@
 import "../gw/config.mjs";
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import crypto from "node:crypto";
 import fs from "node:fs";
-import { _noticeVersionInRange } from "../gw/notices.mjs";
+import { PUBKEY, _noticeVersionInRange } from "../gw/notices.mjs";
+
+test("仓库内 notices.json 与 claude-code/verified.json 签名必须能通过内置公钥验签", () => {
+  for (const rel of ["../../notices/notices.json", "../../claude-code/verified.json"]) {
+    const body = fs.readFileSync(new URL(rel, import.meta.url));
+    const sig = fs.readFileSync(new URL(rel + ".sig", import.meta.url), "utf8").trim();
+    assert.equal(crypto.verify(null, body, PUBKEY, Buffer.from(sig, "base64")), true, `${rel} 签名失配`);
+  }
+});
 
 test("v0.8.5 重装通知不进入后续版本，开发版同数字版本仍按 0.8.5 处理", () => {
   const data = JSON.parse(fs.readFileSync(new URL("../../notices/notices.json", import.meta.url), "utf8"));
