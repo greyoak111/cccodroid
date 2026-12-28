@@ -2,14 +2,20 @@ import fs from "node:fs";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
 
-const LOADER_ENV_KEYS = ["LD_PRELOAD", "LD_LIBRARY_PATH", "CCAPP_LD", "CCAPP_BIONIC_PRELOAD", "CCAPP_EXEC"];
+// 私有目录里的 Bionic 工具需要 termux-exec 在 envp 中辨认应用目录及 linker 模式。
+// 仅传递加载器所需变量，系统工具仍用空环境。
+const LOADER_ENV_KEYS = [
+  "LD_PRELOAD", "LD_LIBRARY_PATH", "CCAPP_LD", "CCAPP_BIONIC_PRELOAD", "CCAPP_EXEC",
+  "TERMUX_APP__DATA_DIR", "TERMUX_APP__LEGACY_DATA_DIR", "TERMUX_EXEC__SYSTEM_LINKER_EXEC__MODE",
+  "ANDROID_ROOT", "ANDROID_DATA", "CCAPP_GLIBC_LIB", "CCAPP_EXEC_DEBUG", "CCAPP_PREFIX", "PREFIX",
+];
 function loaderEnv(env = process.env) {
   const out = {};
   for (const k of LOADER_ENV_KEYS) if (env[k]) out[k] = env[k];
   return out;
 }
 
-function lockCandidates(platform = process.platform, env = process.env, execPath = process.execPath) {
+export function lockCandidates(platform = process.platform, env = process.env, execPath = process.execPath) {
   if (platform === "darwin") return [{ tool: "/usr/bin/lockf", args: ["-s", "-t", "0", "3"], env: {}, busy: 75 }];
   const prefix = env.CCAPP_PREFIX || "";
   const lenv = loaderEnv(env);

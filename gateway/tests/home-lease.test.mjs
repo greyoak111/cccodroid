@@ -5,7 +5,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
-import { acquireHomeLease } from "../gw/home-lease.mjs";
+import { acquireHomeLease, lockCandidates } from "../gw/home-lease.mjs";
 
 test("两个真实进程争用同一 HOME，强杀持锁进程后内核立即释放，普通子进程不续锁", {timeout:12000}, async t => {
   const home = fs.mkdtempSync(path.join(process.env.CCAPP_TMP,"lease-"));
@@ -63,4 +63,20 @@ test("锁工具候选回退：首候选缺失时顺延下一固定候选；一�
   } finally {
     lease.release();
   }
+});
+
+test("loader 私有 flock 保留 linker 所需环境，系统工具和非加载器变量隔离", () => {
+  const loader = {
+    CCAPP_EXEC: "loader", CCAPP_PREFIX: "/private/usr", PREFIX: "/private/usr", CCAPP_EXEC_DEBUG: "0",
+    LD_LIBRARY_PATH: "/private/lib", LD_PRELOAD: "/private/shim.so", CCAPP_LD: "/private/ld",
+    CCAPP_BIONIC_PRELOAD: "/private/preload.so", CCAPP_GLIBC_LIB: "/private/glibc",
+    TERMUX_APP__DATA_DIR: "/data/user/0/app", TERMUX_APP__LEGACY_DATA_DIR: "/data/data/app",
+    TERMUX_EXEC__SYSTEM_LINKER_EXEC__MODE: "always", ANDROID_ROOT: "/system", ANDROID_DATA: "/data",
+  };
+  const env = { ...loader, NODE_OPTIONS:"--inspect", ANTHROPIC_API_KEY:"secret", PATH:"/tmp" };
+  const candidates = lockCandidates("android", env, "/private/gw/node");
+  assert.deepEqual(candidates.map(c => c.tool), ["/system/bin/flock", "/usr/bin/flock", "/bin/flock",
+    "/private/usr/bin/flock", "/private/gw/flock"]);
+  for (const c of candidates) assert.deepEqual(c.env, c.tool.startsWith("/private/") ? loader : {});
+  assert.deepEqual(lockCandidates("darwin", env)[0].env, {});
 });

@@ -3,7 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { CFG, HERE, log, SID_RE } from "./config.mjs";
 import { onShutdown } from "./crashguard.mjs";
-import { keepBad, readStateStrict, writeAtomic } from "./statefile.mjs";
+import { keepBad, readStateStrict, stateUnread, writeAtomic } from "./statefile.mjs";
 import { RUNS, isGatewayReady, runFlag, runList } from "./runs.mjs";
 import { RUN_SESSIONS, QUEUE, restoreLane, sidOfLane, sidForItem, queueLast } from "./queue-lanes.mjs";
 import { sessionPresence } from "./session-trash.mjs";
@@ -106,6 +106,12 @@ function filterInterrupted() {
 // 加载时滤掉的中断卡也要落盘；否则恢复同号会话后旧卡会回来。
 let savedInterrupted = diskInterrupted;
 function persistInterrupted() {
+  // 空回执走 unlink，同样不能覆盖尚未读出、也没有留底的原件。
+  if (stateUnread(INTR_FILE)) {
+    let gone = false;
+    try { fs.lstatSync(INTR_FILE); } catch (e) { gone = e.code === "ENOENT"; }
+    if (!gone) return warnRunMarkWrite();
+  }
   // 若运行标记里已有权威快照，先更新它，才提交另一份。否则两次写之间被结束，旧快照会盖掉新回执。
   if (markedInterrupted && markedInterrupted !== INTERRUPTED && !writeRunMark(INTERRUPTED)) return false;
   try {

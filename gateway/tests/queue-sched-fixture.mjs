@@ -71,5 +71,5 @@ export function fixture(t, { sched = false, queueFirst = false } = {}) {
     assert.ifError(r.error);
     assert.equal(r.status, 0, r.stderr || r.stdout || String(r.signal));
   };
-  return { boot, put };
+  return { home, boot, put };
 }
