@@ -4,7 +4,10 @@ import fs from "node:fs";
 import path from "node:path";
 import crypto from "node:crypto";
 import { log, tz } from "./config.mjs";
-import { invalidateSessionPeek } from "./session-index.mjs";
+import { invalidateSessionPeek, validSessionProject } from "./session-index.mjs";
+import { flushPendingSessModel, moveSessModel } from "./sessmodel.mjs";
+import { moveBookmarks } from "./bookmarks.mjs";
+import { readSmallFile } from "./saferead.mjs";
 import { resealAfterEdit } from "./integrity.mjs";
 import { rewriteLines } from "./bigfile.mjs";
 import { lineageForget } from "./lineage.mjs";
@@ -59,15 +62,17 @@ function createJournal(file, j) {
   }
 }
 function readJournal(file, base) {
+  const raw = readSmallFile(file);
+  if (!raw) throw badJournal();
   let j;
-  try {
-    const raw = fs.readFileSync(file, "utf8");
-    if (raw.length > 65536) throw new Error("journal too large");
-    j = JSON.parse(raw);
-  } catch (e) { throw badJournal(e); }
-  if (!j || j.kind !== KIND || !PHASES.has(j.phase) || j.sid !== base.sid || j.src !== base.src || j.dst !== base.dst ||
+  try { j = JSON.parse(raw); } catch (e) { throw badJournal(e); }
+  if (!j || j.kind !== KIND || !PHASES.has(j.phase) || j.sid !== base.sid || typeof j.src !== "string" || j.dst !== base.dst ||
       j.cwd !== base.cwd || j.project !== base.project || typeof j.tmp !== "string" || path.dirname(j.tmp) !== path.dirname(j.dst) ||
       !path.basename(j.tmp).startsWith(path.basename(j.dst) + ".mv-") || !j.srcId || !j.srcHash) throw badJournal();
+  // 未传源项目的重试只能认领同一 projects 根目录内、路径和清单文件名都能互相校验的源。
+  const from = path.basename(path.dirname(j.src));
+  const src = path.join(path.dirname(path.dirname(base.dst)), from, path.basename(base.dst));
+  if (!validSessionProject(from) || j.src !== src || (base.src && j.src !== base.src) || file !== sessionMoveJournal(src, base.dst)) throw badJournal();
   return j;
 }
 function removeIfIdentity(file, id, isDir = false) {
@@ -186,6 +191,11 @@ function resume(journal, j, recovered) {
   }
   resealAfterEdit(j.sid, j.dst, j.dirty);
   invalidateSessionPeek(j.src); invalidateSessionPeek(j.dst); lineageForget(j.sid);
+  // 源可能已经不存在，旧版清单也可能没传 sourceProject。只认事务实际搬动的目录。
+  // 任一表未提交就保留清单。重试沿用目标身份检查，已迁移的表是幂等的。
+  const from = path.basename(path.dirname(j.src));
+  if (!moveSessModel(j.sid, from, j.project) || !moveBookmarks(j.sid, from, j.project))
+    throw new Error(tz("没保存上：存储满了或没有权限"));
   try { fs.rmSync(journal, { force: true }); }
   catch (e) { log(`会话移动：事务清单没清掉（${e.code || e.message}）`); }
   log(`📁 会话 ${j.sid.slice(0, 8)} → ${j.label || j.project}`);
@@ -195,6 +205,7 @@ function resume(journal, j, recovered) {
 export function startSessionMove({ journal, sid, src, dst, cwd, project, sourceProject = "", dirty, st, label = "" }) {
   const srcBig = statOf(src, true);
   if (!srcBig?.isFile()) throw conflict();
+  if (!flushPendingSessModel()) throw new Error(tz("没保存上：存储满了或没有权限"));
   const side = statOf(path.join(path.dirname(src), sid));
   const j = {
     kind: KIND, phase: "preparing", sid, src, dst, cwd, project, sourceProject, label,
@@ -209,4 +220,16 @@ export function startSessionMove({ journal, sid, src, dst, cwd, project, sourceP
 
 export function resumeSessionMove({ journal, sid, src, dst, cwd, project }) {
   return resume(journal, readJournal(journal, { sid, src, dst, cwd, project }), true);
+}
+
+// 删源后崩溃，再从列表重试时只能看到目标。不能把仍有清单的移动直接判成 same。
+export function resumePublishedMove({ sid, dst, cwd, project }) {
+  const dir = path.dirname(dst), prefix = path.basename(dst) + ".mv-";
+  const files = fs.readdirSync(dir).filter((name) => name.startsWith(prefix) && /^[0-9a-f]{16}\.json$/.test(name.slice(prefix.length)));
+  if (!files.length) return null;
+  if (files.length !== 1) throw conflict();
+  const journal = path.join(dir, files[0]);
+  const j = readJournal(journal, { sid, dst, cwd, project });
+  if (j.phase !== "publishing" || statOf(j.src) || !published(statOf(dst), j)) throw conflict();
+  return resume(journal, j, true);
 }

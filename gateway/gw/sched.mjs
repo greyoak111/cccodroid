@@ -456,7 +456,7 @@ async function fireNow(t, { reason, attempt, trial, occurrence, preserveOnce, or
       ...(occurrence ? { scheduledAt: occurrence.at } : {}) },
   }, occurrence ? (() => retireOccurrence(occurrence)) : retryReceipt ? (() => dropPersistedRetry(retryReceipt.taskId, retryReceipt)) : null,
   { requireDurable: !trial });
-  if (!item) { RUNNING.delete(key); return retryReceipt ? RETRY_HANDOFF_FAILED : null; }   // 持久交接失败：保留计划/重试收据，由 timer 或下一次 tick 重试
+  if (!item || item.error) { RUNNING.delete(key); return retryReceipt ? RETRY_HANDOFF_FAILED : null; }   // 持久交接失败：保留计划/重试收据，由 timer 或下一次 tick 重试
   log(`⏰ 定时任务「${t.name}」开跑（${reason}${trial ? "，试跑" : ""}）`);
   if (!trial) { t.lastFiredAt = Date.now(); save(); }
   return item;

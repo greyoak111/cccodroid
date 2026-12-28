@@ -7,7 +7,9 @@ import { keepBad, readStateStrict, stateUnread, writeAtomic } from "./statefile.
 import { RUNS, isGatewayReady, runFlag, runList } from "./runs.mjs";
 import { RUN_SESSIONS, QUEUE, restoreLane, sidOfLane, sidForItem, queueLast } from "./queue-lanes.mjs";
 import { sessionPresence } from "./session-trash.mjs";
-import { findSessionFile } from "./session-index.mjs";
+import { defaultCatalog } from "./session-catalog.mjs";
+import { CLAUDE_HARNESS } from "./harness-contract.mjs";
+import { findSessionCopies, findSessionFile } from "./session-index.mjs";
 import { sealSession } from "./integrity.mjs";
 import { markIncomplete } from "./incomplete.mjs";
 // 存中文键 + 变量，界面用同一份词典翻（状态经 SSE 下发，不经过 sendJson 的按请求翻译）
@@ -89,7 +91,36 @@ function writeRunMark(interrupted) {
 // 中断记录是个列表：并行时一次会断好几轮，每个会话都要有自己的「继续」卡（群友 Yhaizg 11-01：升级时三个会话在跑，只提示了一个）
 // 旧版本存的是单条对象，读的时候包成列表
 const INTR_MAX = 20;
-const intrList = (v) => (Array.isArray(v) ? v : v ? [v] : []).filter((e) => e && typeof e === "object" && e.id).slice(-INTR_MAX);
+const unsent = e => e.unstarted || e.why === "card" || e.why === "unstarted";
+const projectOf = e => e.sessionProject || e.req?.sessionProject || "";
+// 运行 ID 只用于同一轮的幂等重放。续答、覆盖和清理则必须指向同一副本及同一异构代次。
+function matchesReceipt(e, run) {
+  if (!run?.sessionId || run.sessionId !== e.sessionId) return false;
+  const harness = run.harnessId || CLAUDE_HARNESS;
+  if ((e.harnessId || CLAUDE_HARNESS) !== harness) return false;
+  const a = projectOf(e), b = projectOf(run);
+  if (harness !== CLAUDE_HARNESS) return a === b && e.generation === run.generation;
+  if (a && b) return a === b;
+  const copies = findSessionCopies(e.sessionId, { strict: true });
+  if (!copies || copies.length > 1 || (!copies.length && unsent(e))) return false;
+  return (!a && !b) || copies[0]?.project === (a || b);
+}
+export const hasInterrupted = run => INTERRUPTED.some(e => matchesReceipt(e, run));
+function holdForeign(e, sid = e.sessionId) {
+  if (!sid || !e.harnessId || e.harnessId === CLAUDE_HARNESS) return;
+  try {
+    defaultCatalog.holdRecovered({ publicSessionId: sid, projectKey: projectOf(e),
+      harnessId: e.harnessId, generation: e.generation });
+  } catch (err) {
+    // 坏标记不能阻止其余队列恢复。合法 SID 至少隔离为不可调度地址，不从 Claude 同号文件接管。
+    log("无法恢复会话归属: " + err.message);
+    if (typeof sid === "string" && SID_RE.test(sid) && !defaultCatalog.isForeign(sid)) {
+      defaultCatalog.holdRecovered({ publicSessionId: sid, harnessId: "invalid-recovery" });
+    }
+  }
+}
+const intrList = (v) => (Array.isArray(v) ? v : v ? [v] : []).filter((e) => e && typeof e === "object" && e.id).slice(-INTR_MAX)
+  .map(e => !e.sessionProject && projectOf(e) ? { ...e, sessionProject: projectOf(e) } : e);
 // 读的时候顺手丢掉会话已经不在了的（老版本回收时没清）：没建会话的照留
 const diskInterrupted = readStateStrict(INTR_FILE, { shape: intrList, fallback: () => [] }).data;
 // 非法标识不需要探测历史文件。合法标识等回收站事务恢复完成再判定。
@@ -100,7 +131,7 @@ function filterInterrupted() {
   // 只在启动识别上一任留下的旧卡。恢复重放时刚生成的中断记录可能尚无 JSONL。
   if (filteredOnBoot) return;
   filteredOnBoot = true;
-  const filtered = INTERRUPTED.filter(e => !e.sessionId || e.harnessId || sessionPresence(e.sessionId) !== "missing");
+  const filtered = INTERRUPTED.filter(e => !e.sessionId || e.harnessId || unsent(e) || sessionPresence(e.sessionId, projectOf(e)) !== "missing");
   if (filtered.length !== INTERRUPTED.length) INTERRUPTED = filtered;
 }
 // 加载时滤掉的中断卡也要落盘；否则恢复同号会话后旧卡会回来。
@@ -129,16 +160,20 @@ export function setInterrupted(list) {
 }
 /** 这个会话又跑起来了：去掉它的中断记录。没建立会话的（sid 为空）互相分不清，一律不在这里清 ——
  *  界面「重发」「忽略」时按记录 id 单独清（/api/interrupted/dismiss）。以前空会话号会把别的未建会话的中断记录一起清掉（#149-2） */
-export function dropInterrupted(sid) {
-  if (!sid) return false;
-  const left = INTERRUPTED.filter((e) => e.sessionId !== sid);
+export function dropInterrupted(run) {
+  const left = INTERRUPTED.filter(e => !matchesReceipt(e, run));
   if (left.length === INTERRUPTED.length) return false;
   INTERRUPTED = left;
   return true;
 }
-export function clearInterrupted(sid) {
+// 仅整会话回收时允许清除同 SID 下全部项目的回执。
+export function dropAllInterrupted(sid) {
+  if (sid && INTERRUPTED.some(e => e.sessionId === sid)) INTERRUPTED = INTERRUPTED.filter(e => e.sessionId !== sid);
+}
+export function clearInterrupted(target) {
+  const run = typeof target === "string" ? { sessionId: target } : target;
   const prev = INTERRUPTED, prevMarked = markedInterrupted;
-  if (!dropInterrupted(sid)) return true;
+  if (!dropInterrupted(run)) return true;
   if (!persistInterrupted()) {
     INTERRUPTED = prev;
     // MARK 已先写成功、INTR 后写失败时，两份权威不能只回滚其中一份。
@@ -154,12 +189,7 @@ export function clearInterrupted(sid) {
 }
 /** 启动时要认领投递结果的模块在这里挂（定时任务记失败、去重）。若销账失败，钩子可返回仍需保留的交接证据。 */
 export const RECOVER_HOOKS = [];
-/** 启动时调一次：上一任留下的标记 → 中断记录 + 挂起的队列。
- *  标记是唯一的来源：中断记录和队列都落了盘才把它换掉 / 删掉。以前一读完就删，
- *  这时再被系统结束（或中断记录没写上），没建会话的那几轮和排着的消息就都没了（0.6.9 审计 #183）。
- *  写好了但标记没来得及删、下次又读一遍：按记录 id、消息 id 去重，不会出两张卡、两条消息 */
-export function recoverRunMark() {
-  filterInterrupted();
+function readRunMark() {
   let m;
   try { m = JSON.parse(fs.readFileSync(RUN_MARK, "utf8")); } catch (e) {
     if (e.code !== "ENOENT") {
@@ -173,16 +203,35 @@ export function recoverRunMark() {
     warnRecover("上次的运行状态没恢复（记录读不了或格式不对），中断的轮次和排队的消息不会出现；原文件已留底。");
     return;
   }
+  return m;
+}
+/** 启动时调一次：上一任留下的标记 → 中断记录 + 挂起的队列。
+ *  标记是唯一的来源：中断记录和队列都落了盘才把它换掉 / 删掉。以前一读完就删，
+ *  这时再被系统结束（或中断记录没写上），没建会话的那几轮和排着的消息就都没了（0.6.9 审计 #183）。
+ *  写好了但标记没来得及删、下次又读一遍：按记录 id、消息 id 去重，不会出两张卡、两条消息 */
+export function recoverRunMark() {
+  const m = readRunMark();
+  // MARK 的回执快照先于 INTR 提交，不能让已被取代的旧文件占住会话地址。
+  const hasSnapshot = Array.isArray(m?.interrupted);
+  const receipts = hasSnapshot ? intrList(m.interrupted) : INTERRUPTED;
+  for (const e of receipts) holdForeign(e);
+  if (!hasSnapshot) filterInterrupted();
+  if (!m) return;
+  const interrupted = hasSnapshot ? receipts : INTERRUPTED;
+  // 已完成的轮次也能替排队项补全会话号，但不生成中断卡。
+  const runs = (Array.isArray(m.runs) ? m.runs : m.run ? [m.run] : []).filter((r) => r && r.id).sort((a, b) => (a.startedAt || 0) - (b.startedAt || 0));
+  const queued = (Array.isArray(m.queue) ? m.queue : []).filter((q) => q && q.id && typeof q.message === "string");
+  for (const r of runs) {
+    restoreLane(r);
+    if (!r.done) holdForeign(r);
+  }
+  for (const q of queued) holdForeign(q, restoredSid(q));
   // 被结束的那几轮没走收尾，会话记录没重新封签：下一轮会被当成「在应用外被改过」去提醒模型（0.6.9 审计 195-A.8）。
   // 起进程时拍的底存在标记里：记录只是在那之后往后追加了（claude 自己写的），照常封签；前面被改了才标 edited
   for (const r of Array.isArray(m.runs) ? m.runs : []) {
     if (!r || r.harnessId || !r.sessionId || !r.sealBase || !Number.isFinite(r.sealBase.size) || typeof r.sealBase.hash !== "string") continue;
     try { const f = findSessionFile(String(r.sessionId), typeof r.cwd === "string" ? r.cwd : undefined, r.sessionProject || "")?.file; if (f) sealSession(String(r.sessionId), f, { base: r.sealBase }); } catch (e) { log(`[封签] ${e.message}`); }
   }
-  // 已完成的轮次也能替排队项补全会话号，但不生成中断卡。
-  const runs = (Array.isArray(m.runs) ? m.runs : m.run ? [m.run] : []).filter((r) => r && r.id).sort((a, b) => (a.startedAt || 0) - (b.startedAt || 0));
-  const queued = (Array.isArray(m.queue) ? m.queue : []).filter((q) => q && q.id && typeof q.message === "string");
-  for (const r of runs) restoreLane(r);
   const cause = m.app && APP_ID && m.app !== APP_ID ? "update" : m.stop ? "stop" : null;
   const now = Date.now(), fresh = runs.filter((r) => !r.done).map((r) => {
     log(`⚠️ 上一轮没跑完就被结束了（会话 ${r.sessionId || "未建立"}），已标为中断`);
@@ -192,14 +241,12 @@ export function recoverRunMark() {
     if (side.length) e.sideTools = side; else delete e.sideTools;
     return e;
   });
-  const hasSnapshot = Array.isArray(m.interrupted);
-  const interrupted = hasSnapshot ? intrList(m.interrupted) : INTERRUPTED;
   let committed = true;
   markedInterrupted = null;
   if (fresh.length || hasSnapshot) {
     // 上次没处理的中断记录留着；同一个会话以这次的为准。
-    const sids = new Set(fresh.map((r) => r.sessionId).filter(Boolean)), ids = new Set(fresh.map((r) => r.id));
-    INTERRUPTED = intrList([...interrupted.filter((e) => !ids.has(e.id) && !(e.sessionId && sids.has(e.sessionId))), ...fresh]);
+    const ids = new Set(fresh.map(r => r.id));
+    INTERRUPTED = intrList([...interrupted.filter(e => !ids.has(e.id) && !fresh.some(r => matchesReceipt(e, r))), ...fresh]);
     // 无论原标记带不带快照，都记下「标记必须与这份回执一致」：之后 INTR 的任何变化都会先同步标记；
     // 标记写不进时清 INTR 也会一并失败，不留「界面说已忽略、旧 runs 还在盘上、下次启动复活」的窗口（复核 P2-1）。
     markedInterrupted = INTERRUPTED;
@@ -218,9 +265,12 @@ export function recoverRunMark() {
   // 第一次回执写失败时保留原件；以后状态变了，saveRunMark 把未提交的回执和新工作一起存。
   if (committed && !saveRunMark()) log("⚠️ 运行标记没更新上，下次启动会再恢复一次（按 id 去重）");
 }
+function restoredSid(q) {
+  return q.sessionId || RUN_SESSIONS.get(q.follow) || (typeof q.lane === "string" && sidOfLane(q.lane));
+}
 function restoreQueue(queued) {
   for (const q of queued) {
-    const sid = q.sessionId || RUN_SESSIONS.get(q.follow) || (typeof q.lane === "string" && sidOfLane(q.lane));
+    const sid = restoredSid(q);
     const at = !q.harnessId && sid && sessionPresence(sid, q.sessionProject || "");
     // 确认删除后才清理；临时读错不能把唯一的待发正文从磁盘抹掉。
     if (at === "missing") { log(`  会话 ${sid} 已不在，丢掉它排着的一条消息`); continue; }

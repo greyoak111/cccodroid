@@ -51,6 +51,8 @@ function save() {
 /** SIGTERM 收尾：把 300ms 防抖里还没落盘的那一段写下去（server.mjs 的退出流程要调，195-W.2） */
 export function flushSessModel() { clearTimeout(saveT); saveT = 0; return saveNow(); }
 onShutdown("会话模型", flushSessModel);   // 退出流程 runShutdown() 会调；不再靠 server.mjs 记得（196-状态写.2）
+// 移动前把防抖中的钉选落盘，崩溃重入时才能从旧项目继续迁移。
+export function flushPendingSessModel() { return !saveT || flushSessModel(); }
 /** 会话彻底删掉时清掉它钉的模型/接口（196-真机.1） */
 export function forgetSessModel(sid) {
   if (sid && !canPin(sid)) return false;
@@ -68,6 +70,21 @@ export function forgetSessModel(sid) {
 
 // 同 SID 的手工副本可以属于不同项目，模型/接口选择不能再互相串。普通单副本仍兼容旧的 SID 键。
 const modelKey = (sid, project) => project ? sid + "\0" + project : sid;
+/** 只搬明确绑定源项目的记录。清单重放时保留目标的新选择，不改旧版共享 SID 键。 */
+export function moveSessModel(sid, fromProject, toProject) {
+  if (!validSessionProject(fromProject) || !validSessionProject(toProject) || !canPin(sid, fromProject) || !canPin(sid, toProject)) return false;
+  if (fromProject === toProject) return true;
+  if (stateUnread(FILE)) DB = readStateStrict(FILE, { shape: sessShape, fallback: () => ({}) }).data;
+  if (stateUnread(FILE)) return false;
+  const from = modelKey(sid, fromProject), to = modelKey(sid, toProject);
+  if (!Object.hasOwn(DB, from)) return true;
+  const before = DB;
+  DB = { ...before, [to]: before[to] ?? before[from] };
+  delete DB[from];
+  if (saveNow()) return true;
+  DB = before;
+  return false;
+}
 function sessRecord(sid, project = "") {
   if (!sid || !canPin(sid, project)) return null;
   if (project && DB[modelKey(sid, project)]) return DB[modelKey(sid, project)];

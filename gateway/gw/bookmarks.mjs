@@ -7,7 +7,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { CFG, PATHS, SID_RE, log, tz } from "./config.mjs";
-import { isObj, loadState, saveState, stateUnread } from "./statefile.mjs";
+import { isObj, loadState, readStateStrict, saveState, stateUnread } from "./statefile.mjs";
 import { NEXT, readJsonObj, sendJson } from "./http.mjs";
 import { NAMES, findSessionCopies, findSessionFile, peekSession, validSessionProject } from "./session-index.mjs";
 import { archivedTitle } from "./archive-store.mjs";
@@ -50,6 +50,30 @@ export function forgetBookmarks(sid) {
   const before = BM;
   BM = BM.filter((b) => b.sid !== sid);
   if (BM.length === before.length || save()) return true;
+  BM = before;
+  return false;
+}
+
+/** cwd 改写会改变后续消息的字节偏移，跳转时用 UUID 重新定位。目标已认领的段落保留原书签。 */
+export function moveBookmarks(sid, fromProject, toProject) {
+  if (!SID_RE.test(sid) || !validSessionProject(fromProject) || !validSessionProject(toProject)) return false;
+  if (fromProject === toProject) return true;
+  if (!BM || stateUnread(FILE)) BM = readStateStrict(FILE, { shape: bmShape, fallback: () => [], max: 4 << 20 }).data;
+  if (stateUnread(FILE)) return false;
+  const source = (b) => b.sid === sid && b.project === fromProject;
+  if (!BM.some(source)) return true;
+  const key = (b) => b.uuid + "\0" + b.para;
+  const claimed = new Set(BM.filter((b) => b.sid === sid && b.project === toProject).map(key));
+  const before = BM;
+  BM = [];
+  for (const b of before) {
+    if (!source(b)) BM.push(b);
+    else if (!claimed.has(key(b))) {
+      BM.push({ ...b, project: toProject, off: -1 });
+      claimed.add(key(b));
+    }
+  }
+  if (save()) return true;
   BM = before;
   return false;
 }

@@ -1,4 +1,4 @@
-import { bindRunSession, requeueUndelivered } from "./queue-lanes.mjs";
+import { bindFollowProject, bindRunSession, requeueUndelivered } from "./queue-lanes.mjs";
 import { rememberPrivilege } from "./execution-plan.mjs";
 import crypto from "node:crypto";
 import { spawn } from "node:child_process";
@@ -14,7 +14,7 @@ import { usageAdd, usageIsPrompt, usageMeter } from "./usage.mjs";
 import { contextWindowOf, translate, hookBlocked } from "./stream.mjs";
 import { autoTitle } from "./autotitle.mjs";
 import { agentBook, takeAgentNote, putAgentNote } from "./agents.mjs";
-import { findSessionFile } from "./session-index.mjs";
+import { findSessionFile, sessionProjectMatchesCwd } from "./session-index.mjs";
 import { setSessModel } from "./sessmodel.mjs";
 import { noteManaged } from "./sessmanaged.mjs";
 import { inlineImagesSync } from "./inlineimg.mjs";
@@ -359,10 +359,20 @@ export function attachClaudeStream({ item, run, emit, route, P, model, cwd, mess
     if (!run.newSession || run.ended || run.fileSeen || !run.sessionId) return;
     let found = null;
     try { found = findSessionFile(String(run.sessionId), run.cwd, run.sessionProject); } catch { found = null; }
-    if (!found) return;
+    // findSessionFile 在 cwd 未命中时可能返回其他目录的同号副本。不能把它绑定给这一轮。
+    if (!found || !sessionProjectMatchesCwd(found.project, run.cwd)) return;
     run.fileSeen = true;
+    run.sessionProject = found.project;
+    run.req.sessionProject = found.project;
+    bindFollowProject(run);
+    for (const frame of run.log || []) {
+      if (frame.type === "run_start" || frame.type === "init") frame.sessionProject = found.project;
+    }
     emit({ type: "session_created", sessionId: run.sessionId, project: found.project, runId: run.id, cwd: run.cwd });
+    publishState(); // 连同新项目一起写回运行标记，并刷新后接入的视图
   };
+  // CLI 可能在第一个增量之后才写文件。插话前按需再核验一次，不给每个 token 增加磁盘扫描。
+  run.noteSessionFile = noteSessionFile;
   const onInit = (init) => {
     if (wrapped && !run.claudePid) {
       run.needStrictSeal = true;
@@ -435,7 +445,7 @@ export function attachClaudeStream({ item, run, emit, route, P, model, cwd, mess
     turnSawMainOutput = false;
     // 这一轮走到了结果（答完或报错）：不再是「没跑完」（FIND-040）
     clearIncomplete(run.sessionId);
-    if (run.intrPending && !r.is_error) { run.intrPending = false; clearInterrupted(run.sessionId); }
+    if (run.intrPending && !r.is_error) { run.intrPending = false; clearInterrupted(run); }
     // 空闲时送进去的斜杠命令：这个 result 一般就是它的（送进去前这一轮已经答完）。
     // 送进去后后台任务有变、命令自己又还没动静：这个多半是后台任务回报那一轮的，不认领（认领了会在命令还没办完时关 stdin，复核 v067b-3）；
     // 每条命令最多让一次，之后的 result 照认：命令自己的轮次里也会动后台任务，让了它自己的 result 就会永远挂着（DeepSeek 复核 v067c 中-2）。

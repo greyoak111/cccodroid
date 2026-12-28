@@ -41,6 +41,22 @@ export class SessionCatalog {
     return !!copies && copies.values().next().value.harnessId !== CLAUDE_HARNESS;
   }
 
+  // 恢复凭据只证明公开归属与最低代次，绝不从运行日志构造原生句柄。
+  holdRecovered({ publicSessionId, projectKey = "", harnessId, generation = 1 }) {
+    checkAddress(publicSessionId, projectKey);
+    assertHarnessId(harnessId);
+    if (harnessId === CLAUDE_HARNESS) throw new TypeError("expected foreign harness");
+    if (!Number.isSafeInteger(generation) || generation < 1) throw new TypeError("invalid generation");
+    const copies = this.#sessions.get(publicSessionId) || new Map();
+    if (copies.size && copies.values().next().value.harnessId !== harnessId) throw new Error("session harness conflict");
+    const old = copies.get(projectKey);
+    if (old && old.generation >= generation) return;
+    if (this.#active.has(publicSessionId)) throw new Error("session busy");
+    copies.set(projectKey, Object.freeze({ publicSessionId, projectKey, harnessId, generation, pending: true }));
+    this.#sessions.set(publicSessionId, copies);
+    this.#revision++;
+  }
+
   bind({ publicSessionId, harnessId, nativeSessionRef, projectKey = "", generation = 1 }) {
     checkAddress(publicSessionId, projectKey);
     assertHarnessId(harnessId);
@@ -52,7 +68,7 @@ export class SessionCatalog {
     const copies = this.#sessions.get(publicSessionId) || new Map();
     if (copies.size && copies.values().next().value.harnessId !== harnessId) throw new Error("session harness conflict");
     const old = copies.get(projectKey);
-    if (old && generation <= old.generation) {
+    if (old && (generation < old.generation || (!old.pending && generation === old.generation))) {
       if (generation === old.generation && nativeSessionRef === old.nativeSessionRef) return old;
       throw new Error("stale session generation");
     }
@@ -74,6 +90,7 @@ export class SessionCatalog {
     const binding = projectKey ? copies.get(projectKey) : first;
     if (first.harnessId === CLAUDE_HARNESS) return binding ?? claudeBinding(publicSessionId, projectKey);
     if (!binding) throw new Error("session_project_mismatch");
+    if (binding.pending) throw new Error("unbound_harness");
     this.#registry.require(binding.harnessId);
     return binding;
   }

@@ -11,7 +11,7 @@ import { CFG, PATHS, log, tz } from "./config.mjs";
 import { dec, fileKind, NEXT, readJsonObj, sendJson } from "./http.mjs";
 import { invalidateSessionPeek, findSessionCopies, findSessionFile, isSessionRewinding, peekSession, validSessionProject } from "./session-index.mjs";
 import { listSessions } from "./sessions.mjs";
-import { resumeSessionMove, sessionMoveJournal, startSessionMove } from "./sessionmove.mjs";
+import { resumePublishedMove, resumeSessionMove, sessionMoveJournal, startSessionMove } from "./sessionmove.mjs";
 import { trashSession } from "./session-trash.mjs";
 import { termEnv } from "./terminal.mjs";
 import { killTree } from "./claude.mjs";
@@ -235,6 +235,10 @@ export function moveSession(sid, projectId, sourceProject = "") {
   // 源文件可能已在崩溃前删掉：有匹配清单时仍可完成封签和清理；没有清单才报找不到。
   if (!inPlace && occupied(journal)) return resumeSessionMove(base);
   if (!found) throw new Error(tz("找不到这个会话"));
+  if (inPlace) {
+    const resumed = resumePublishedMove(base);
+    if (resumed) return resumed;
+  }
   // 目录名只是 cwd 把非字母数字换成 -：slug-a 和 slug_a 落在同一个目录。目录相同不等于已经在目标项目，
   // 记录里的 cwd 不一样就照样改写（原地换），只是附件目录不用搬（#98 03-004）
   if (!inPlace && (occupied(dst) || occupied(sideDst))) throw new Error(tz("目标项目已有同号会话或附件，没有移动或覆盖。"));

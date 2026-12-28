@@ -1,6 +1,6 @@
 import { defaultCatalog } from "./session-catalog.mjs";
 import { clearQueue, dropSessionLane, queueFirst, queueLast, takeQueued } from "./queue-lanes.mjs";
-import { RECOVER_WARNS, INTERRUPTED, dropInterrupted, holdForStorage, restoreInterruptedSnapshot, interruptionDirty, saveRunMark, setInterrupted } from "./queue-journal.mjs";
+import { RECOVER_WARNS, INTERRUPTED, dropAllInterrupted, holdForStorage, restoreInterruptedSnapshot, interruptionDirty, saveRunMark, setInterrupted } from "./queue-journal.mjs";
 import { runTag, runEmit, flushPend } from "./run-events.mjs";
 export { RECOVER_WARNS, INTERRUPTED, saveRunMark, setInterrupted, runTag, runEmit, flushPend };
 export { _resetRunMarkForTest, clearInterrupted, forgetRecoveryHandoff, RECOVER_HOOKS, recoverRunMark } from "./queue-journal.mjs";
@@ -142,7 +142,7 @@ TRASH_HOOKS.push((id) => {
   idleDisarm(id);
   forgetRunSessionState(id);
   forgetTasksSeen(id);
-  dropInterrupted(id);
+  dropAllInterrupted(id);
   const incompleteSaved = clearIncomplete(id);   // 别把旧未完成标记留给同号的将来（FIND-040）
   // 排着的消息也丢掉：不然名额一空就拿已删的会话号去 --resume，claude 报 No conversation found，这条消息悄悄没了（0.6.9 审计 195-W.1）
   // 注意：必须先借 RUN_SESSIONS 反查挂起跟进项所属会话并清掉队列，最后再删 RUN_SESSIONS 映射
@@ -156,12 +156,12 @@ TRASH_HOOKS.push((id) => {
 export const START_GUARDS = [];
 function checkStartable(q, mutate = true) {
   const options = { dryRun: !mutate };
-  if (q.harnessId) {
+  if (q.harnessId || defaultCatalog.isForeign(sidForItem(q))) {
     // 尚未重新绑定的恢复项继续挂起，尤其不能作为同号 Claude 任务放行。
     let bound;
     try { bound = defaultCatalog.resolve(sidForItem(q), q.sessionProject || ""); }
     catch { bound = null; }
-    if (bound?.harnessId !== q.harnessId || bound.generation !== q.generation) {
+    if (!bound || bound.harnessId !== q.harnessId || bound.generation !== q.generation) {
       if (mutate) q.held = true;
       return "hold";
     }
@@ -389,7 +389,7 @@ const SID_OK = /^[A-Za-z0-9_-]{1,80}$/;
 export const strList = (a, n, len, total) => capList(a, n, len, total);
 export function enqueue(body, commitHandoff, { requireDurable = false } = {}) {
   let sessionProject = body.sessionId && typeof body.sessionProject === "string" ? body.sessionProject : "";
-  if (body.sessionId && !sessionProject) {
+  if (body.sessionId && !sessionProject && !defaultCatalog.isForeign(String(body.sessionId))) {
     const copies = findSessionCopies(String(body.sessionId));
     if (copies.length === 1) sessionProject = copies[0].project;
   }
@@ -416,6 +416,8 @@ export function enqueue(body, commitHandoff, { requireDurable = false } = {}) {
   };
   const target = sidForItem(item);
   if (target && !defaultCatalog.isClaude(target, sessionProject)) {
+    if (!defaultCatalog.supports(target, "resumableSession", sessionProject))
+      return { status: 409, error: "unsupported_harness" };
     const binding = defaultCatalog.resolve(target, sessionProject);
     item.sessionProject = binding.projectKey;
     item.harnessId = binding.harnessId;
@@ -456,6 +458,7 @@ export function enqueue(body, commitHandoff, { requireDurable = false } = {}) {
 
 function tryInject(run, item) {
   if (!run.inject) return false;
+  if (run.newSession && !run.fileSeen) run.noteSessionFile?.("inject");
   // 同 SID 的另一份项目副本绝不能共享 stdin：否则正文直接写进当前进程正在续的那份记录。
   if ((run.sessionProject || "") !== (item.sessionProject || "")) return false;
   // 定时任务 / 无人值守的条目只能自己单跑一轮：塞进别人的轮次，它的工具限制、预算、时长上限、收尾钩子全不生效（审查 B05；
@@ -565,6 +568,7 @@ export async function routeQueue(req, res, u, p) {
     // 字段都有上限（审查 v0513b 低-3）：排队 50 条 × 不限长的正文能把内存吃满；会话号这类直接进 claude 的参数
     if (String(b.message).length > MSG_MAX) return sendJson(res, 413, { error: "too_long", message: tz("这条消息太长了（超过 200 万字），改成文件发吧。") });
     const item = enqueue({ ...b, internal: false, auto: undefined });   // auto（空闲压缩轮）也只许网关自己设（审查 10-30 第九份 后端低8）
+    if (item.error) return sendJson(res, item.status, { error: item.error });
     const out = { ok: true, id: item.id, injected: !!item.injected, started: RUNS.has(item.id) };
     if (idem) { IDEM.set(idem, { at: Date.now(), hash: fingerprint, res: out }); idemPrune(); }
     return sendJson(res, 200, out);

@@ -29,6 +29,10 @@ const previousPaths = { claude: PATHS.claude, loader: PATHS.loader, claudeLoader
 PATHS.claude = process.execPath;
 PATHS.loader = PATHS.claudeLoader = cli;
 const { startRun } = await import("../gw/run.mjs");
+// 本文件的假 CLI 只解析聊天 stdin，后台标题进程读的是纯文本，不能复用这份脚本。
+const { SETTINGS } = await import("../gw/settings-store.mjs");
+const titleModel = SETTINGS.titleModel;
+SETTINGS.titleModel = "off";
 const { RUNS } = await import("../gw/runs.mjs");
 const { onPublish } = await import("../gw/bus.mjs");
 const { listSessions } = await import("../gw/sessions.mjs");
@@ -38,6 +42,7 @@ const originalFetch = globalThis.fetch;
 globalThis.fetch = async () => { throw new Error("fixture must not send a request"); };
 after(() => {
   off();
+  SETTINGS.titleModel = titleModel;
   globalThis.fetch = originalFetch;
   Object.assign(PATHS, previousPaths);
   if (hadProviders) fs.writeFileSync(providerFile, hadProviders); else fs.rmSync(providerFile, { force: true });
@@ -128,8 +133,27 @@ const sessionSource = fs.readFileSync(new URL("../web/app/04-session-flow.js", i
 const take = (text, start, end) => text.slice(text.indexOf(start), text.indexOf(end));
 const nodes = () => ({ classList: { add() {}, remove() {} }, querySelector() { return null; }, childElementCount: 0, innerHTML: "" });
 
-test("前端：session_created 事件重读会话列表", () => {
-  assert.match(sessionSource, /case "session_created": return loadSessions\(\);/);
+test("前端：session_created 重读列表，仅把本轮项目绑定给当前视图", () => {
+  const calls = [], view = {sessionId:"test",sessionProject:null,runIds:new Set(["mine"])};
+  const box = { view, runSid:new Map(), loadSessions:()=>calls.push("list"),
+    saveUiState:()=>calls.push("save"), refreshSessModel:()=>calls.push("refresh") };
+  vm.runInNewContext(take(sessionSource, "  function onBus(", "  function onHello("), box);
+  const event = {type:"session_created",sessionId:"test",project:"-b",runId:"mine"};
+  box.onBus({...event,runId:"other"});
+  assert.equal(view.sessionProject,null);
+  box.onBus(event);
+  box.onBus({...event,project:"-a"});
+  assert.equal(view.sessionProject,"-b");
+  assert.deepEqual(calls,["list","save","refresh","list","list"]);
+  // 重放顺序是补过项目的 init 在前，session_created 在后。
+  view.sessionProject = null;
+  box.sessRefInView = (sid, project) => sid === view.sessionId && project === view.sessionProject;
+  box.detachRun = id => assert.fail("补项目之前错误摘掉了 " + id);
+  box.loadCaps = () => {};
+  box.onBus({type:"init",sessionId:"test",runId:"mine",sessionProject:"-b"});
+  assert.equal(view.sessionProject,"-b");
+  box.onBus(event);
+  assert.deepEqual(calls.slice(5),["save","refresh","list"]);
 });
 
 function runHello(helloCount, resume, dropped) {
@@ -165,4 +189,38 @@ test("前端：断线后还续得上（resume=true）靠补发事件，不重拉
 });
 test("前端：断线后续不上（resume=false）的重连按磁盘重读列表", () => {
   assert.equal(runHello(1, false, true).sessions, 1);
+});
+
+test("首轮落盘后同项目插话直接到假 CLI stdin，首帧、状态和崩溃标记同步带项目", async () => {
+  const { enqueue, QUEUE, snapshot } = await import("../gw/queue.mjs");
+  const id = "r6-inject", sid = crypto.randomUUID(), project = path.basename(proj);
+  const receipt = path.join(root,"stdin-receipt");
+  const other = path.join(PATHS.projects,"other",sid+".jsonl");
+  fs.mkdirSync(path.dirname(other), {recursive:true});
+  fs.writeFileSync(other, lineFor(sid));
+  // 先放一份不属于本轮 cwd 的同号文件，init 时不能误认。真正落盘后等待第二条 stdin。
+  script([{raw:"IFS= read -r first"},init(sid),status,
+    {type:"stream_event",event:{type:"content_block_delta",delta:{type:"text_delta",text:"hi"}}},
+    {sleep:0.1},writeStep(sid),
+    {raw:`IFS= read -r line && printf '%s\\n' "$line" > '${receipt}' && printf '%s\\n' "$line"`},result]);
+  try {
+    await startRun({id, message:"fixture", cwd:root});
+    await until(()=>fs.existsSync(transcriptOf(sid)) || endOf(id));
+    const run = RUNS.get(id);
+    fs.unlinkSync(other); // 后续消息即使没指定目录，也能从唯一副本补齐项目
+    const item = enqueue({message:"inject-now",sessionId:sid,mode:"inject"});
+    assert.equal(createdOf(id)[0]?.sessionProject,project);
+    assert.equal(run.sessionProject,project);
+    assert.equal(run.log.find(e=>e.type==="run_start").sessionProject,project);
+    assert.equal(snapshot().runs.find(r=>r.id===id).sessionProject,project);
+    assert.equal(JSON.parse(fs.readFileSync(path.join(home,"ccapp-run-mark.json"))).runs.find(r=>r.id===id).sessionProject,project);
+    assert.equal(item.sessionProject,project);
+    assert.equal(item.injected,true);
+    assert.equal(QUEUE.length,0);
+    await until(()=>endOf(id));
+    assert.match(JSON.parse(fs.readFileSync(receipt)).message.content.toString(), /inject-now/);
+  } finally {
+    RUNS.get(id)?.child?.kill();
+    fs.rmSync(other,{force:true});
+  }
 });

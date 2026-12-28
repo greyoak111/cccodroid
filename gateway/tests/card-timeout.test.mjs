@@ -56,3 +56,21 @@ test("超时前点了停止：按停止收尾，不记中断", async () => {
   await new Promise((r) => setTimeout(r, 150));
   assert.ok(!INTERRUPTED.some((e) => e.id === "t171-c"));
 });
+
+test("项目确认卡超时后顶层项目可见，旧卡从 req.sessionProject 恢复同一地址", async () => {
+  const fs = await import("node:fs");
+  const vm = await import("node:vm");
+  CARD.timeout = 30;
+  setInterrupted([]);
+  const run = { ...fakeRun("r6-card","same"), sessionProject:"-a", req:{sessionProject:"-a"} };
+  assert.equal(await ask(run, []), null);
+  const rec = INTERRUPTED.find(e=>e.id===run.id);
+  assert.equal(rec.sessionProject, "-a");
+  assert.equal(rec.why,"card");
+  const source = fs.readFileSync(new URL("../web/app/04-session-flow.js", import.meta.url),"utf8");
+  const box = {};
+  vm.runInNewContext(source.slice(source.indexOf("  function intrList("),source.indexOf("  function renderInterrupted(")), box);
+  const old = {...rec,sessionProject:""};
+  assert.equal(box.intrList(old)[0].sessionProject, "-a");
+  assert.equal(box.intrList({...rec,req:{sessionProject:"-b"}})[0].sessionProject,"-a");
+});

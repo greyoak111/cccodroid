@@ -60,6 +60,17 @@ export function bindRunSession(run) {
   while (RUN_SESSIONS.size > 500) RUN_SESSIONS.delete(RUN_SESSIONS.keys().next().value);
 }
 
+// init 前追发的消息只认领了新会话车道。落盘确认目录后，连同尚在 stdin 中的消息一起补齐，
+// 否则恢复时会得到只有 SID 没有项目的挂起项，严格比对项目的视图将看不见它。
+export function bindFollowProject(run) {
+  if (!run.sessionProject || !run.sessionId) return;
+  for (const q of [...QUEUE, ...(run.pendingInject || []), ...(run.slashFlight || [])]) {
+    if (q.sessionId || q.sessionProject || !q.follow || q.harnessId) continue;
+    if ((q.follow === run.id || laneOfItem(q) === run.lane) && sidForItem(q) === run.sessionId)
+      q.sessionProject = run.sessionProject;
+  }
+}
+
 export function requeueUndelivered(run) {
   // 调用方明确要求清空时，未送达输入也一并丢弃，不能在收尾时悄悄加回来。
   if (run.dropQueue) { run.pendingInject = []; run.slashFlight = []; return; }

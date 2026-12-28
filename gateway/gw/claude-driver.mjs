@@ -13,6 +13,7 @@ import { captureExecutionRoute } from "./execution-route.mjs";
 import { bridgeSwitching, claudeAtLeast, claudeCmd, claudeEnv, currentModelInfo, safeModePerm, settingsArgs } from "./claude.mjs";
 import { RUNS, reserveRun, runFlag } from "./runs.mjs";
 import { markIncomplete } from "./incomplete.mjs";
+import { hasInterrupted } from "./queue-journal.mjs";
 import { END_HOOKS, INTERRUPTED, abortRun, endRun, holdLane, idleDisarm, laneOfItem, publishState, runTag, saveRunMark, setInterrupted, sidForItem } from "./queue.mjs";
 import { LOCAL_CMD_RE, handleLocalCommand } from "./modelcmd.mjs";
 import { ensureLlama, localCustomActive, localRunAttach } from "./local.mjs";
@@ -54,7 +55,7 @@ export function askCard(run, emit, { key, tool, input, guard, what, yes, no }) {
       log(`${runTag(run)} ⏹ ${what}：${Math.round(CARD.timeout / 60e3)} 分钟没人确认，这一轮停下`);
       holdLane(run); run.aborted = true;
       setInterrupted([...INTERRUPTED.filter((e) => e.id !== run.id),
-        { id: run.id, sessionId: run.sessionId || null, text: String(run.text || "").slice(0, 64 << 10), ...(String(run.text || "").length > 64 << 10 ? { textCut: true } : {}),
+        { id: run.id, sessionId: run.sessionId || null, sessionProject: run.sessionProject || "", text: String(run.text || "").slice(0, 64 << 10), ...(String(run.text || "").length > 64 << 10 ? { textCut: true } : {}),
           ...(run.req && Object.keys(run.req).length ? { req: run.req } : {}), startedAt: run.startedAt, at: Date.now(), why: "card" }]);   // 同运行标记（195-AA.5）
       emit({ type: "perm_resolved", id, behavior: "cancel" });
       done(null);
@@ -131,7 +132,7 @@ async function startClaudeTurn(lease) {
   reserveLane(run);
   runFlag(true);
   // 等本轮确实答出来才撤旧中断卡。启动失败仍可以选择继续。
-  run.intrPending = !!run.sessionId && INTERRUPTED.some(e => e.sessionId === run.sessionId);
+  run.intrPending = hasInterrupted(run);
   if (run.sessionId) { bindRunSession(run); idleDisarm(run.sessionId); }
   if (run.sessionId) markIncomplete(run.sessionId, run.id);   // 这一轮开跑：先记上，拿到结果再清（FIND-040）
   const emit = lease.forward;

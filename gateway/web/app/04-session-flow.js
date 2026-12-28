@@ -1004,6 +1004,13 @@
       runSid.set(ev.runId, { sid: ev.sessionId, project: ev.sessionProject || "" });
       if (runSid.size > 500) runSid.delete(runSid.keys().next().value);
     }
+    // 断线全量重放时 init 可能已被补上项目，必须先认领，再做副本比对，不能提前摘掉本轮。
+    if ((ev.type === "session_created" || ev.type === "init") && ev.sessionId && view.sessionId === ev.sessionId &&
+        !view.sessionProject && view.runIds.has(ev.runId) && (ev.sessionProject || ev.project)) {
+      view.sessionProject = ev.sessionProject || ev.project;
+      saveUiState();
+      refreshSessModel();
+    }
     if (ev.type === "error") recordFailNote(ev);
     switch (ev.type) {
       case "hello": return onHello(ev);
@@ -1488,7 +1495,10 @@
   /** 网关给的中断记录：列表（旧网关是单条对象或 null） */
   // 答完了、只剩后台任务：任务清零后网关还要等一会儿才收尾（claude 可能接着起一轮），这段时间别显示「在跑（0 个）」（195-P.9）
   function idleStatus(n) { return n > 0 ? t("就绪 · {n} 个后台任务运行中", { n }) : t("就绪 · 后台任务收尾中"); }
-  function intrList(v) { return (Array.isArray(v) ? v : v ? [v] : []).filter((e) => e && e.id); }
+  function intrList(v) {
+    return (Array.isArray(v) ? v : v ? [v] : []).filter(e => e && e.id)
+      .map(e => e.sessionProject || !e.req?.sessionProject ? e : { ...e, sessionProject: e.req.sessionProject });
+  }
   /** 上一轮被系统结束（App 连同网关被杀）：每个被打断的会话底部各挂一张卡，给「继续」 */
   function renderInterrupted(list) {
     let el = $("intr-card");

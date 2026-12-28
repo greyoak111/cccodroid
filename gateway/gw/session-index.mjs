@@ -126,15 +126,18 @@ function peekSessionRaw(file) {
 // 项目目录名是会话正文的第二段身份：显示标题、短号和 SID 都不足以区分手工复制出的多份记录。
 export const validSessionProject = (p) => typeof p === "string" && p.length > 0 && p.length <= 220 &&
   p !== "." && p !== ".." && !/[/\\\0]/.test(p);
-export function findSessionCopies(id) {
+export function findSessionCopies(id, { strict = false } = {}) {
   if (!SID_RE.test(id) || !defaultCatalog.isClaude(id)) return [];
   let dirs = [];
   try { dirs = fs.readdirSync(PATHS.projects, { withFileTypes: true }).filter((d) => d.isDirectory()); }
-  catch { return []; }
+  catch (e) { return strict && e.code !== "ENOENT" ? null : []; }
   const out = [];
   for (const d of dirs) {
     const file = path.join(PATHS.projects, d.name, id + ".jsonl");
-    try { if (fs.statSync(file).isFile()) out.push({ file, project: d.name }); } catch { /* 枚举后文件可能已移动 */ }
+    try { if (fs.statSync(file).isFile()) out.push({ file, project: d.name }); } catch (e) {
+      // 清除无项目的旧回执必须能证明没有其他副本，I/O 失败不能算作缺失。
+      if (strict && e.code !== "ENOENT") return null;
+    }
   }
   return out;
 }
