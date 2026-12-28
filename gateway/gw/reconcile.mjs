@@ -304,7 +304,9 @@ export function reconcileFacts() {
     ...bad.slice(0, 6).map((f) => `  - ${one(tzFill(f))}${f.fix ? " —— " + one(f.fix, 160) : ""}`)];
 }
 
-if (PREFIX && LIVE) setTimeout(() => { reconcileRun().catch(() => {}); }, 60e3).unref?.();
+export function startReconcile() {
+  if (PREFIX && LIVE) setTimeout(() => { reconcileRun().catch(() => {}); }, 60e3).unref?.();
+}
 
 // ── 修补（排障页每条的「修补」和顶部「全部修补」）──────────────────────────────
 // 按上次核对的结果排步骤：先模块（组件要用它）、再组件，都在网关里一个接一个重装、等做完；

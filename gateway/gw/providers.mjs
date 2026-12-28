@@ -8,7 +8,7 @@ import { MODEL_ID_RE, dropModelCache, extraModelsOf, normalizeModels } from "./m
 import { RUNS } from "./runs.mjs";
 import { NEXT, fetchText, readJsonObj, sendJson } from "./http.mjs";
 import { readSmallFile } from "./saferead.mjs";
-import { isObj, loadState, saveState, stateUnread } from "./statefile.mjs";
+import { writeAtomic, isObj, readStateStrict, saveState, stateUnread } from "./statefile.mjs";
 import { onShutdown } from "./crashguard.mjs";
 
 // ── 厂商配置（不写死任何一家）─────────────────────────────────────────
@@ -590,10 +590,11 @@ export const LLAMA_PORT = Number(process.env.CCAPP_LLAMA_PORT) || 8811;
 // llama-server 用 --api-key-file 读它（Bearer、X-Api-Key 两种头都认）。存在 home/.cache 里（0600），
 // 跨网关重启不变 —— 还活着的 llama-server 和新起的网关对得上
 export const LLAMA_KEY_FILE = path.join(CFG.home, ".cache", "llama-api-key");
+let llamaKeyPending = false;
 export const LLAMA_KEY = !PREFIX ? "local" : (() => {
   try { const k = fs.readFileSync(LLAMA_KEY_FILE, "utf8").trim(); if (/^[0-9a-f]{48}$/.test(k)) return k; } catch {}
   const k = crypto.randomBytes(24).toString("hex");
-  try { fs.mkdirSync(path.dirname(LLAMA_KEY_FILE), { recursive: true }); fs.writeFileSync(LLAMA_KEY_FILE, k + "\n", { mode: 0o600 }); } catch {}
+  llamaKeyPending = true;
   return k;
 })();
 if (PREFIX) PRESETS.local = {
@@ -736,7 +737,7 @@ function provShape(j) {
 function loadProviders() {
   // 读坏了（语法错、形状不对）：原文件留底成 .bad-*（厂商 Key 都在里面），按空表起。
   // 以前是静默回落空表，下一次保存就把整份连 Key 一起覆盖掉（0.6.9 审计 P1-1）
-  const r = loadState(PROVIDERS_FILE, { shape: provShape, fallback: () => null, max: 4 << 20 });
+  const r = readStateStrict(PROVIDERS_FILE, { shape: provShape, fallback: () => null, max: 4 << 20 });
   if (r.data) {
     PROVIDERS_RAW = r.data;
     const raw = readSmallFile(PROVIDERS_FILE, 4 << 20);
@@ -1201,7 +1202,7 @@ function billShape(j) {
 }
 // 账本用无原型对象：provider id 为 __proto__ 时不能把 since/spends/tok 写到 Object.prototype
 // 语法坏了 / 太大：原文件留底成 .bad-*，不再当空账本、500ms 后整份写回把消费历史清零（0.6.9 审计 195-Z.5）
-let BILL = (() => { const out = Object.create(null); Object.assign(out, loadState(BILL_FILE, { shape: (j) => (isObj(j) ? billShape(j) : undefined) }).data); return out; })();
+let BILL = (() => { const out = Object.create(null); Object.assign(out, readStateStrict(BILL_FILE, { shape: (j) => (isObj(j) ? billShape(j) : undefined) }).data); return out; })();
 let billSaveT = null;
 // 直接写目标文件会先截断：写一半被杀/满盘就把整个账本毁了，下次启动只能当空账本。临时文件 + fsync + 换名
 const flushBill = () => { if (!billSaveT) return; clearTimeout(billSaveT); billSaveT = null; saveState(BILL_FILE, BILL, { pretty: false }); };
@@ -1513,6 +1514,7 @@ export function billAfterRun(id) {
 export let PROVIDER = BUILTIN_PROVIDER;
 
 /** 逐级回落取密钥：生效厂商自带 → 环境变量 → 历史配置文件 */
+let seedKey = null;
 function loadApiKey(p) {
   if (!p || p.login) return null;
   if (p.endpointLost) return null;   // 线路失配：哪把 Key 都不带（196-凭据.1）
@@ -1548,6 +1550,16 @@ function loadApiKey(p) {
     const j = JSON.parse(fs.readFileSync(SEED_FILE, "utf8"));
     const k = j.apiKey || j.API_KEY || j.token || j.DEEPSEEK_API_KEY;
     if (k) {
+      seedKey = k;
+      return k;
+    }
+  } catch { /* 未配置共享种子 */ }
+  return null;
+}
+export function initializeProviderFiles() {
+  if (llamaKeyPending && writeAtomic(LLAMA_KEY_FILE, LLAMA_KEY + "\n")) llamaKeyPending = false;
+  if (seedKey && seedKey === API_KEY) {
+    const k = seedKey;
       try {
         fs.mkdirSync(path.dirname(PATHS.config), { recursive: true });
         fs.writeFileSync(PATHS.config, JSON.stringify({ apiKey: k }, null, 2), { mode: 0o600 });
@@ -1559,10 +1571,8 @@ function loadApiKey(p) {
           log(`[key] 已清空共享区的 seed 文件 ${SEED_FILE}`);
         } catch (e) { log(`[key] 共享区清空失败（不影响使用）: ${e.message}`); }
       } catch (e) { log(`[key] 私有目录写入失败: ${e.message}`); }
-      return k;
-    }
-  } catch {}
-  return null;
+    seedKey = null;
+  }
 }
 
 export let API_KEY = null;   // 在 SETTINGS 载入后按「生效厂商」解析

@@ -58,7 +58,7 @@ test("AccessAuth-P3-1 回归：Cookie 写请求缺 Origin 与 Fetch Metadata 时
 });
 
 test("Access-CE3 / 生产 URL 令牌入口：server 只让已鉴权请求改语言，且生产不种 ?t= Cookie", () => {
-  const src = fs.readFileSync(new URL("../server.mjs", import.meta.url), "utf8");
+  const src = fs.readFileSync(new URL("../gw/index.mjs", import.meta.url), "utf8");
   assert.match(src, /if \(req\.ccAuthed\) reqLang\(req\);/);
   assert.doesNotMatch(src, /\n\s*reqLang\(req\);/, "不得保留无鉴权条件的全局语言更新");
   assert.match(src, /if \(!PREFIX && req\.method === "GET" && \(p === "\/" \|\| p === "\/index\.html"\) && cookieHostOk\(req\) && tokenOk\(u\.searchParams\.get\("t"\) \|\| ""\)\)/);

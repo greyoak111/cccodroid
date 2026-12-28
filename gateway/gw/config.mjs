@@ -94,12 +94,14 @@ export const noCred = (s) => s.replace(/(\b[a-z][a-z0-9+.-]*:\/\/)[^\/\s@]+@/gi,
 // 日志有上限（审查 10-30 第九份 高3）：超过 4 MB 挪成 gateway.log.1（只留一份旧的），单行截到 4000 字，
 // 别让反复请求把私有目录写满
 const LOG_MAX = 4 << 20;
-let logSize = -1;
+let logSize = -1, logEnabled = false;
+export function enableFileLog() { logEnabled = true; }
 export const log = (...a) => {
   let line = noCred(`[${logTime()}] ${a.join(" ")}`);
   if (!LIVE) return;
   if (line.length > 4000) line = line.slice(0, 4000) + " …";
   console.log(line);
+  if (!logEnabled) return;
   try {
     if (logSize < 0) logSize = fs.existsSync(LOG_FILE) ? fs.statSync(LOG_FILE).size : 0;
     if (logSize > LOG_MAX) { fs.renameSync(LOG_FILE, LOG_FILE + ".1"); logSize = 0; }

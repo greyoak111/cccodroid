@@ -161,45 +161,47 @@ function devUpdStatus() {
 }
 
 // 自动：启动 1 分钟后、之后每 30 分钟看一眼，距上次自动检查超过 6 小时就查并按自动设置安装；本进程未查过则静默首查
-if (!PREFIX) {
-  const tick = async () => {
-    if (devUpd.auto && Date.now() - (devUpd.lastAutoCheck || 0) >= 6 * 3600_000) {
-      await devUpdCheck(false);
-      if (devUpd.auto && devUpd.claude.state === "available") devUpdInstall();
-    } else if (!devUpd.checkedOnce) {
-      await devUpdCheck(true);
-    }
-  };
-  setTimeout(tick, 60_000).unref?.();
-  setInterval(tick, 30 * 60_000).unref?.();
-}
+export function startDevChecks() {
+  if (!PREFIX) {
+    const tick = async () => {
+      if (devUpd.auto && Date.now() - (devUpd.lastAutoCheck || 0) >= 6 * 3600_000) {
+        await devUpdCheck(false);
+        if (devUpd.auto && devUpd.claude.state === "available") devUpdInstall();
+      } else if (!devUpd.checkedOnce) {
+        await devUpdCheck(true);
+      }
+    };
+    setTimeout(tick, 60_000).unref?.();
+    setInterval(tick, 30 * 60_000).unref?.();
+  }
 
-// cccodroid：Claude Code 若是官方清单拿不到时靠 npm 签名装上的（版本目录里有 .npm-only），或者版本目录里还没存签过名的清单
-// （0.6.3 以前装的；网关每轮起 claude 前靠它核程序，见 claudeseal.mjs），连得上官方清单时补核一次 sha256、存下清单
-// （install-claude.mjs --recheck）。启动 2 分钟后、之后每 6 小时看一眼
-if (PREFIX && process.env.CCAPP_BIN) {
-  const dest = path.join(CFG.home, ".local", "share", "cccodroid", "claude");
-  const script = path.join(process.env.CCAPP_BIN, "..", "scripts", "install-claude.mjs");
-  let rechecking = false;
-  const recheck = () => {
-    if (rechecking) return;
-    let pending = false;
-    try { pending = fs.readdirSync(dest).some((d) => /^\d/.test(d) && fs.existsSync(path.join(dest, d, "claude")) && (fs.existsSync(path.join(dest, d, ".npm-only")) || fs.existsSync(path.join(dest, d, ".mismatch")) || !fs.existsSync(path.join(dest, d, "manifest.json.sig")))); } catch {}
-    if (!pending || !fs.existsSync(script)) return;
-    rechecking = true;
-    execFile(path.join(PREFIX, "bin", "node"), [script, "--recheck"], { env: termEnv(), timeout: 600000 }, (e, out) => {
-      rechecking = false;
-      const msg = String(out || "").trim();
-      if (msg) log("[claude 补核] " + msg.replace(/\n/g, "；"));
-      if (e && e.code === 3) ledger("verify", false, "Claude Code 与官方清单不符（npm 来源）", msg);
-      else if (/^✓/m.test(msg)) ledger("verify", true, "Claude Code 已按官方清单补核", msg);
-    });
-  };
-  setTimeout(recheck, 120_000).unref?.();
-  setInterval(recheck, 6 * 3600_000).unref?.();
-  // 起 claude 前发现版本目录里没有签名清单（claudeseal.mjs）：别等 6 小时。发行版补核拿到清单之前不起，用户在等，一分钟内最多补核一次
-  let lastAsk = 0;
-  onSealUnknown(() => { if (Date.now() - lastAsk < 60_000) return; lastAsk = Date.now(); setTimeout(recheck, 1000).unref?.(); });
+  // cccodroid：Claude Code 若是官方清单拿不到时靠 npm 签名装上的（版本目录里有 .npm-only），或者版本目录里还没存签过名的清单
+  // （0.6.3 以前装的；网关每轮起 claude 前靠它核程序，见 claudeseal.mjs），连得上官方清单时补核一次 sha256、存下清单
+  // （install-claude.mjs --recheck）。启动 2 分钟后、之后每 6 小时看一眼
+  if (PREFIX && process.env.CCAPP_BIN) {
+    const dest = path.join(CFG.home, ".local", "share", "cccodroid", "claude");
+    const script = path.join(process.env.CCAPP_BIN, "..", "scripts", "install-claude.mjs");
+    let rechecking = false;
+    const recheck = () => {
+      if (rechecking) return;
+      let pending = false;
+      try { pending = fs.readdirSync(dest).some((d) => /^\d/.test(d) && fs.existsSync(path.join(dest, d, "claude")) && (fs.existsSync(path.join(dest, d, ".npm-only")) || fs.existsSync(path.join(dest, d, ".mismatch")) || !fs.existsSync(path.join(dest, d, "manifest.json.sig")))); } catch {}
+      if (!pending || !fs.existsSync(script)) return;
+      rechecking = true;
+      execFile(path.join(PREFIX, "bin", "node"), [script, "--recheck"], { env: termEnv(), timeout: 600000 }, (e, out) => {
+        rechecking = false;
+        const msg = String(out || "").trim();
+        if (msg) log("[claude 补核] " + msg.replace(/\n/g, "；"));
+        if (e && e.code === 3) ledger("verify", false, "Claude Code 与官方清单不符（npm 来源）", msg);
+        else if (/^✓/m.test(msg)) ledger("verify", true, "Claude Code 已按官方清单补核", msg);
+      });
+    };
+    setTimeout(recheck, 120_000).unref?.();
+    setInterval(recheck, 6 * 3600_000).unref?.();
+    // 起 claude 前发现版本目录里没有签名清单（claudeseal.mjs）：别等 6 小时。发行版补核拿到清单之前不起，用户在等，一分钟内最多补核一次
+    let lastAsk = 0;
+    onSealUnknown(() => { if (Date.now() - lastAsk < 60_000) return; lastAsk = Date.now(); setTimeout(recheck, 1000).unref?.(); });
+  }
 }
 
 /** 开发端的 priv 状态：真跑一次 priv 'id -u'（rish → Shizuku），拿到 2000/0 才算就绪 */

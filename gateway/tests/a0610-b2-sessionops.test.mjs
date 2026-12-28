@@ -156,8 +156,10 @@ test("回收失败保留正文、附件和状态；连回滚也失败则由恢�
 
 test("重启先收口文件，再重放已经提交的回收通知；半截恢复可重试", () => {
   // 不监听端口、不启动真实网关；核对启动位置，下面用退出的子进程验两阶段的磁盘行为。
-  const server = fs.readFileSync(new URL("../server.mjs", import.meta.url), "utf8");
-  assert.match(server, /server\.listen\(CFG\.port[^\n]*\{\n[\s\S]*?recoverTrash\(\{ hooks: false \}\);[^\n]*\n[^\n]*recoverRunMark\(\);[^\n]*\n[^\n]*recoverTrash\(\);/);
+  const server = fs.readFileSync(new URL("../gw/index.mjs", import.meta.url), "utf8");
+  const entry = fs.readFileSync(new URL("../server.mjs", import.meta.url), "utf8");
+  assert.match(entry, /server\.listen\(CFG\.port[\s\S]*?await import\("\.\/gw\/index\.mjs"\)[\s\S]*?startGateway\(server\)/);
+  assert.match(server, /function startGateway\(server\)[\s\S]*?recoverTrash\(\{ hooks: false \}\);[^\n]*\n[^\n]*recoverRunMark\(\);[^\n]*\n[^\n]*recoverTrash\(\);/);
   const partial = withSide(makeSession()), committed = withSide(makeSession());
   const seen = [];
   TRASH_HOOKS.push((id) => { if (id === partial.sid || id === committed.sid) seen.push(id); });

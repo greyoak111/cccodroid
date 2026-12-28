@@ -132,7 +132,9 @@ function busWrite(res, line) {
   } catch { dropClient(res); try { res.destroy(); } catch {} }
 }
 // 心跳只发给直接写的连接：还在补发 / 背压排水（res.__q）的连接本身就在出数据，心跳排到积压后面也没意义
-if (LIVE) setInterval(() => { for (const c of BUS.clients) if (!c.__q) busWrite(c, 'data: {"type":"hb"}\n\n'); }, 10000).unref();
+export function startHeartbeat() {
+  if (LIVE) setInterval(() => { for (const c of BUS.clients) if (!c.__q) busWrite(c, 'data: {"type":"hb"}\n\n'); }, 10000).unref();
+}
 const BUS_WHY_RE = /^(stall|lag|boot|connecting|vis|gone|nohello)$/;
 // 诊断日志按 why 做 10s 限频聚合，避免异常重连循环同步写盘冲刷 gateway.log
 const sseLogGate = new Map();

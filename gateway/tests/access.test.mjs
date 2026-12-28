@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import crypto from "node:crypto";
-import { BOOT, COOKIE, EMPTY_SHA, SESSION, TOKEN, UI_HOST, cookieHostOk, denyReason, proof, sigOk, staticMac, tokenOk } from "../gw/access.mjs";
+import { initializeAccess, BOOT, COOKIE, EMPTY_SHA, SESSION, TOKEN, UI_HOST, cookieHostOk, denyReason, proof, sigOk, staticMac, tokenOk } from "../gw/access.mjs";
 
 const PORT = process.env.CCAPP_PORT || "8799";
 // 连接进的监听地址默认跟着 Host 走（真实情况）；转发场景单独给 local
@@ -16,6 +16,7 @@ const HOST = `127.0.0.1:${PORT}`;
 const UIH = process.env.CCAPP_PREFIX ? `${UI_HOST}:${PORT}` : HOST;
 
 test("令牌：生成在 CCAPP_HOME 里，64 位十六进制、文件只有自己能读", () => {
+  initializeAccess();
   assert.match(TOKEN, /^[0-9a-f]{64}$/);
   const f = path.join(process.env.CCAPP_HOME, ".gateway-token");
   assert.equal(fs.readFileSync(f, "utf8").trim(), TOKEN);

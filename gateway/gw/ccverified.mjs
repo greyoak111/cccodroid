@@ -75,7 +75,9 @@ export async function verifiedInfo(lang = "zh") {
 }
 
 // 服务起来 15 秒后取一次（Java 的自动更新要用磁盘上那份），之后每 3 小时
-if (LIVE) {
-  setTimeout(() => refreshVerified().catch(() => {}), 15000).unref?.();
-  setInterval(() => refreshVerified().catch(() => {}), EVERY).unref?.();
+export function startVerified() {
+  if (LIVE) {
+    setTimeout(() => refreshVerified().catch(() => {}), 15000).unref?.();
+    setInterval(() => refreshVerified().catch(() => {}), EVERY).unref?.();
+  }
 }

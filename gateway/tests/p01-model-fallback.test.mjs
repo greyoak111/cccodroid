@@ -61,7 +61,7 @@ test("内嵌清单标 inline，可以作为可靠的本地配置校验", async (
 });
 
 // 直接执行 server.mjs 的启动校验函数体，不只测试一个脱离调用方的来源标记。
-const server = fs.readFileSync(new URL("../server.mjs", import.meta.url), "utf8");
+const server = fs.readFileSync(new URL("../gw/index.mjs", import.meta.url), "utf8");
 const marker = server.indexOf("// 启动后校验一次模型名");
 const start = server.indexOf("setTimeout(async () => {", marker);
 const end = server.indexOf("}, 2500);", start);

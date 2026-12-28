@@ -7,7 +7,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { CFG, PATHS, log, tz } from "./config.mjs";
-import { isObj, loadState, saveState, stateUnread } from "./statefile.mjs";
+import { isObj, loadState, readStateStrict, saveState, stateUnread } from "./statefile.mjs";
 import { NEXT, readJsonObj, sendJson } from "./http.mjs";
 import { NAMES, findSessionCopies, findSessionFile, peekSession, sessionPresence, validSessionProject } from "./sessions.mjs";
 import { archivedTitle } from "./archive-store.mjs";
@@ -32,7 +32,7 @@ const bmShape = (j) => {
     }))
     .slice(-TOTAL);
 };
-let BM = loadState(FILE, { shape: bmShape, fallback: () => [], max: 4 << 20 }).data;
+let BM = readStateStrict(FILE, { shape: bmShape, fallback: () => [], max: 4 << 20 }).data;
 function save() {
   const ok = saveState(FILE, BM, { pretty: false });
   if (!ok) log("书签保存失败（存储满了或没有权限）");

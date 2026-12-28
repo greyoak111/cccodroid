@@ -8,7 +8,7 @@ import { claudeEnv, killTree, readLedger } from "./claude.mjs";
 import { NEXT, readJsonObj, sendJson } from "./http.mjs";
 import { devPrivStatus } from "./devside.mjs";
 import { isInjected } from "./integrity.mjs";
-import { isObj, loadState, saveState, writeAtomic } from "./statefile.mjs";
+import { isObj, readStateStrict, saveState, writeAtomic } from "./statefile.mjs";
 import { onShutdown } from "./crashguard.mjs";
 
 // ── 本应用耗电统计（设置页「耗电」卡）──────────────────────────────────────────
@@ -47,7 +47,7 @@ const usageShape = (j) => {
   let st = null; try { st = fs.lstatSync(USAGE_FILE); } catch {}
   // 文件在但读不了（不是普通文件 / 太大）：别用默认值把它覆盖掉
   if (st && (!st.isFile() || st.size > (8 << 20))) USAGE_UNREADABLE = true;
-  else Object.assign(USAGE, loadState(USAGE_FILE, { shape: usageShape, fallback: usageDefault, max: 8 << 20 }).data);
+  else Object.assign(USAGE, readStateStrict(USAGE_FILE, { shape: usageShape, fallback: usageDefault, max: 8 << 20 }).data);
 }
 let usageTimer = null;
 function usageWrite() {
@@ -64,9 +64,11 @@ function usageSave(now) {
 /** SIGTERM 收尾：把防抖里还没落盘的那一段写下去（server.mjs 的退出流程要调，195-W.2） */
 export function flushUsage() { clearTimeout(usageTimer); usageTimer = null; return usageWrite(); }
 onShutdown("用量", flushUsage);   // 退出流程 runShutdown() 会调；不再靠 server.mjs 记得（196-状态写.2）
-if (!fs.existsSync(USAGE_FILE)) { USAGE.v = 2; usageSave(true); }
-// 0.3.13 前的数据没有 c / mt / st：启动一会儿后从会话记录补上（不动别的数）
-else if ((USAGE.v || 1) < 2 && USAGE.imported) setTimeout(() => usageImport(true).catch((e) => log("使用统计补算失败：" + e.message)), 20000);
+export function startUsage() {
+  if (!fs.existsSync(USAGE_FILE)) { USAGE.v = 2; usageSave(true); }
+  // 0.3.13 前的数据没有 c / mt / st：启动一会儿后从会话记录补上（不动别的数）
+  else if ((USAGE.v || 1) < 2 && USAGE.imported) setTimeout(() => usageImport(true).catch((e) => log("使用统计补算失败：" + e.message)), 20000);
+}
 function usageBucket(buckets, key) {
   return buckets[key] || (buckets[key] = { m: 0, t: 0, tl: 0, i: 0, o: 0, c: 0, s: [], md: {}, mt: {}, st: {} });
 }
@@ -363,7 +365,7 @@ const energyShape = (j) => {
   e.levels = e.levels.filter((x) => Array.isArray(x) && x.length >= 3 && Number.isFinite(+x[0]));
   return e;
 };
-Object.assign(energy, loadState(ENERGY_FILE, { shape: energyShape, fallback: energyDefault, max: 8 << 20 }).data);
+Object.assign(energy, readStateStrict(ENERGY_FILE, { shape: energyShape, fallback: energyDefault, max: 8 << 20 }).data);
 const MY_UID = process.getuid();
 const CLK_TCK = 100;   // 安卓内核一律 100
 
@@ -467,9 +469,11 @@ async function energySample() {
 }
 let energyBusy = null;
 const energySampleOnce = () => (energyBusy ||= energySample().finally(() => { energyBusy = null; }));
-if (LIVE) {
-  setTimeout(() => energySampleOnce().catch(() => {}), 20e3).unref();
-  setInterval(() => energySampleOnce().catch(() => {}), ENERGY_STEP).unref();
+export function startEnergy() {
+  if (LIVE) {
+    setTimeout(() => energySampleOnce().catch(() => {}), 20e3).unref();
+    setInterval(() => energySampleOnce().catch(() => {}), ENERGY_STEP).unref();
+  }
 }
 
 /** 给设置页：view = hour（近 24 小时）/ day（近 14 天）/ week（近 12 周，周一起） */

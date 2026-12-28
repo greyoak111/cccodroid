@@ -10,7 +10,7 @@
 // 这之后才出现的、又没记过的会话，才是外部/无头会话。
 import path from "node:path";
 import { CFG, log } from "./config.mjs";
-import { isObj, loadState, saveState } from "./statefile.mjs";
+import { isObj, readStateStrict, saveState } from "./statefile.mjs";
 import { onShutdown } from "./crashguard.mjs";
 
 const FILE = path.join(CFG.home, "ccapp-managed-sessions.json");
@@ -28,7 +28,7 @@ const shape = (j) => {
   return { since: Number.isFinite(+j.since) ? +j.since : 0, ids };
 };
 
-let DB = loadState(FILE, { shape, fallback: () => ({ since: 0, ids: {} }) }).data;
+let DB = readStateStrict(FILE, { shape, fallback: () => ({ since: 0, ids: {} }) }).data;
 let saveT = 0;
 
 function saveNow() {
@@ -46,7 +46,9 @@ function save() {
 }
 
 // 第一次运行到这一版：把此刻当分界。已有的会话都更早，照旧当应用会话。
-if (!DB.since) { DB.since = Date.now(); saveNow(); }
+export function initializeManagedSessions() {
+  if (!DB.since) { DB.since = Date.now(); saveNow(); }
+}
 
 /** SIGTERM 收尾：把防抖里还没写的那一段落盘（和 sessmodel 同一套） */
 export function flushManagedSessions() {

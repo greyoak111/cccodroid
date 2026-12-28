@@ -239,7 +239,11 @@ const diskInterrupted = (() => {
   try { return intrList(JSON.parse(fs.readFileSync(INTR_FILE, "utf8"))); } catch {}
   return [];
 })();
-export let INTERRUPTED = diskInterrupted.filter((e) => { try { return !e.sessionId || !sessionGone(e.sessionId); } catch { return true; } });
+export let INTERRUPTED = diskInterrupted;
+function filterInterrupted() {
+  const filtered = INTERRUPTED.filter(e => !e.sessionId || !sessionGone(e.sessionId));
+  if (filtered.length !== INTERRUPTED.length) INTERRUPTED = filtered;
+}
 // 加载时滤掉的中断卡也要落盘；否则恢复同号会话后旧卡会回来。
 let savedInterrupted = INTERRUPTED.length === diskInterrupted.length ? INTERRUPTED : diskInterrupted;
 function persistInterrupted() {
@@ -309,6 +313,7 @@ export const RECOVER_HOOKS = [];
  *  这时再被系统结束（或中断记录没写上），没建会话的那几轮和排着的消息就都没了（0.6.9 审计 #183）。
  *  写好了但标记没来得及删、下次又读一遍：按记录 id、消息 id 去重，不会出两张卡、两条消息 */
 export function recoverRunMark() {
+  filterInterrupted();
   let m;
   try { m = JSON.parse(fs.readFileSync(RUN_MARK, "utf8")); } catch (e) {
     if (e.code !== "ENOENT") {

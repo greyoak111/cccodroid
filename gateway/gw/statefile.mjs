@@ -28,7 +28,7 @@ export function keepBad(file, why) {
     const dir = path.dirname(file), base = path.basename(file) + ".bad-";
     const olds = fs.readdirSync(dir).filter((n) => n.startsWith(base)).sort();
     for (const n of olds.slice(0, Math.max(0, olds.length - BAD_KEEP))) fs.rmSync(path.join(dir, n), { force: true });
-  } catch {}
+  } catch { /* 留底已成功，旧备份清理允许重试 */ }
   return dst;
 }
 
@@ -39,9 +39,12 @@ export function keepBad(file, why) {
  * 返回 { data, missing, bad, kept }：missing = 文件本来就没有；bad = 读坏了；kept = 原文件已经留底（或者本来就不用留）。
  *   bad && !kept：原文件还在原处、没读进来 —— data 只是默认值，别缓存成「当前状态」；写它会被拒（见 UNREAD）
  */
-export function loadState(file, { shape = (j) => j, fallback = () => ({}), max = 8 << 20 } = {}) {
+const pending = new Map();
+export function readStateStrict(file, options = {}) {
+  const { shape = (j) => j, fallback = () => ({}), max = 8 << 20 } = options;
   let st = null;
   const key = path.resolve(file);
+  pending.delete(key);
   try { st = fs.lstatSync(file); } catch (e) { if (e.code === "ENOENT") { UNREAD.delete(key); return { data: fallback(), missing: true, bad: false, kept: true }; } }
   const raw = st && st.isFile() && st.size <= max ? readSmallFile(file, max) : null;
   let why = null, data;
@@ -52,10 +55,35 @@ export function loadState(file, { shape = (j) => j, fallback = () => ({}), max =
     if (!why) { try { data = shape(j); } catch { data = undefined; } if (data === undefined) why = "内容的格式不对"; }
   }
   if (!why) { UNREAD.delete(key); return { data, missing: false, bad: false, kept: true }; }
-  const kept = !!keepBad(file, why);
+  UNREAD.add(key);
+  pending.set(key, { why, st });
+  return { data: fallback(), missing: false, bad: true, kept: false };
+}
+
+// 只修复读过且未被替换的坏文件。外部换过内容时保持拒写，等显式重读。
+export function recoverState(file) {
+  const key = path.resolve(file);
+  const record = pending.get(key);
+  if (!record || !UNREAD.has(key)) return !UNREAD.has(key);
+  const { why, st } = record;
+  if (st) {
+    let now;
+    try { now = fs.lstatSync(file); } catch { return false; }
+    if (now.dev !== st.dev || now.ino !== st.ino || now.ctimeMs !== st.ctimeMs || now.size !== st.size) return false;
+  }
+  const kept = !!st && !!keepBad(file, why);
   if (kept) UNREAD.delete(key);
   else { UNREAD.add(key); log(`⚠️ 状态文件 ${path.basename(file)} ${why}，也没能留底：原文件不动，读成功之前不往里写`); }
-  return { data: fallback(), missing: false, bad: true, kept };
+  if (kept) pending.delete(key);
+  return kept;
+}
+export function recoverPendingStates() {
+  for (const file of pending.keys()) recoverState(file);
+}
+export function loadState(file, options) {
+  const r = readStateStrict(file, options);
+  if (r.bad) r.kept = recoverState(file);
+  return r;
 }
 
 /** 写 JSON 状态文件：同目录临时文件（名字唯一）→ fsync → 换名。成功 true；失败记日志、清临时文件、返回 false（调用方要如实报给用户） */
@@ -82,8 +110,8 @@ export function writeAtomic(file, data, { mode = 0o600 } = {}) {
     fs.renameSync(tmp, file);
     return true;
   } catch (e) {
-    if (fd != null) { try { fs.closeSync(fd); } catch {} }
-    try { fs.rmSync(tmp, { force: true }); } catch {}
+    if (fd != null) { try { fs.closeSync(fd); } catch { /* 保留原写入错误 */ } }
+    try { fs.rmSync(tmp, { force: true }); } catch { /* 交给 sweepTemps 重试 */ }
     log(`⚠️ 写 ${path.basename(file)} 失败：${e.code || e.message}`);
     return false;
   }

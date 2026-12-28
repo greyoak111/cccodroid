@@ -7,7 +7,7 @@ import path from "node:path";
 import { spawn } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { CFG } from "../gw/config.mjs";
-import { asArr, asObj, loadState, saveState, writeAtomic } from "../gw/statefile.mjs";
+import { asArr, asObj, readStateStrict, recoverState, loadState, saveState, writeAtomic } from "../gw/statefile.mjs";
 
 const D = path.join(CFG.home, "statefile-test");
 fs.rmSync(D, { recursive: true, force: true });
@@ -107,4 +107,19 @@ test("stdout 断了（孤儿网关）：照旧退出", async () => {
     c.on("close", res);
   });
   assert.equal(rc, 0);
+});
+
+test("严格读取不动盘，恢复不挪走读取后被外部修好的文件", () => {
+  const f = path.join(D, "cold.json");
+  fs.writeFileSync(f, "broken");
+  assert.equal(readStateStrict(f).kept, false);
+  assert.equal(fs.readFileSync(f, "utf8"), "broken");
+  assert.equal(saveState(f, {}), false);
+  fs.writeFileSync(f, '{"restored":true}');
+  assert.equal(recoverState(f), false);
+  assert.equal(readStateStrict(f).data.restored,true);
+  fs.writeFileSync(f, "{");
+  readStateStrict(f);
+  assert.equal(recoverState(f), true);
+  assert.equal(bads(f).length,1);
 });

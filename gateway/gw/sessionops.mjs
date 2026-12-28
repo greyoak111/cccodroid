@@ -19,7 +19,7 @@ import { checkSession, forgetSeal, neutralizeMarkers, resealAfterEdit, sealSessi
 import { UC_SEALED, ucPending } from "./userconf.mjs";
 import { forEachLine, lineWriter, writeAll, zipEntries, zipExtract, zipToFile } from "./bigfile.mjs";
 import { archiveDb, archiveForget, archiveImport, saveArchive } from "./archive-store.mjs";
-import { isObj, loadState, saveState, stateUnread } from "./statefile.mjs";
+import { isObj, readStateStrict, saveState, stateUnread } from "./statefile.mjs";
 import { noteManaged } from "./sessmanaged.mjs";
 
 // ── 会话管理：回收站 / 导出 / 导入 ─────────────────────────────────────
@@ -174,7 +174,7 @@ const UNDO = new Map();
 const ORPHAN_FILE = path.join(CFG.home, "ccapp-session-orphans.json");
 const ORPHAN_HEADS = new Map();
 function loadOrphans() {
-  const r = loadState(ORPHAN_FILE, {
+  const r = readStateStrict(ORPHAN_FILE, {
     shape: (j) => {
       if (!isObj(j)) return undefined;
       const o = {};

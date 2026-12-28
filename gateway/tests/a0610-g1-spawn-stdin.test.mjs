@@ -60,7 +60,8 @@ test("随机数照常收到：proof 用「令牌 + 启动随机数」派生的�
   const key = crypto.randomBytes(32).toString("hex");
   let out = "";
   const script = `import fs from "node:fs";
-    const { proof } = await import(${JSON.stringify(ACCESS)});
+    const { proof, initializeAccess } = await import(${JSON.stringify(ACCESS)});
+    initializeAccess();
     const token = fs.readFileSync(${JSON.stringify(TOKEN_FILE)}, "utf8").trim();
     console.log(JSON.stringify({ proof: proof(${JSON.stringify(NONCE)}, "127.0.0.2"), token }));
   `;
@@ -87,7 +88,8 @@ test("Node 自己起的子进程：stdin 是 socketpair，也读得到随机数"
   // 重开失败时退回阻塞读，不能把交来的随机数丢了，不然派生钥匙对不上、界面认不出网关。
   const key = crypto.randomBytes(32).toString("hex");
   const script = `import fs from "node:fs";
-    const { proof } = await import(${JSON.stringify(ACCESS)});
+    const { proof, initializeAccess } = await import(${JSON.stringify(ACCESS)});
+    initializeAccess();
     const token = fs.readFileSync(${JSON.stringify(TOKEN_FILE)}, "utf8").trim();
     console.log(JSON.stringify({ proof: proof(${JSON.stringify(NONCE)}, "127.0.0.2"), token }));
   `;

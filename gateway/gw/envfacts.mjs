@@ -112,7 +112,9 @@ export function envFactsRerun() {
 }
 // 定时器里读 modules.json / 拼 key，坏状态文件的形状问题不能带走网关（0.6.9 审计 198 P1-19）
 const envFactsTickSafe = guarded("envFactsTick", envFactsTick);
-if (PREFIX) { setTimeout(envFactsTickSafe, 2 * 60e3).unref?.(); setInterval(envFactsTickSafe, 5 * 60e3).unref?.(); }
+export function startEnvFacts() {
+  if (PREFIX) { setTimeout(envFactsTickSafe, 2 * 60e3).unref?.(); setInterval(envFactsTickSafe, 5 * 60e3).unref?.(); }
+}
 
 // 这里拼的名字、版本都来自 home 下的文件（组件记录、pkg 清单、模块表），claude 自己就写得动：
 // 一律压成单行、限长，换行和控制符不让它带进成段的「指令」（11-04 报告）

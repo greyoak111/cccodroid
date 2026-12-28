@@ -15,7 +15,7 @@ import { runOfSession } from "./runs.mjs";
 import { archiveBrief, archiveDb, archivedTitle } from "./archive-store.mjs";
 import { NEXT, readJsonObj, sendJson } from "./http.mjs";
 import { isInjected } from "./integrity.mjs";
-import { isObj, loadState, saveState } from "./statefile.mjs";
+import { isObj, readStateStrict, saveState } from "./statefile.mjs";
 import { looksBackground } from "./sessmanaged.mjs";
 
 // ── 会话重命名表 ──────────────────────────────────────────────────────
@@ -26,7 +26,7 @@ const namesShape = (j) => {
   for (const [id, v] of Object.entries(j)) if (typeof v === "string" && v) out[id] = v;
   return out;
 };
-export let NAMES = loadState(PATHS.names, { shape: namesShape, fallback: () => ({}) }).data;
+export let NAMES = readStateStrict(PATHS.names, { shape: namesShape, fallback: () => ({}) }).data;
 // 会话标题只在这里定：用户改过的 > 建档的最新一章题名 > 第一句提问。列表、详情、搜索都走它，免得顶栏和侧栏各说各的（#44）
 const sessionTitle = (id, meta) => NAMES[id] || archivedTitle(id) || meta.title;
 
@@ -51,7 +51,7 @@ const pinsShape = (j) => {
   return out;
 };
 // PINS 以前坏了不留下底，下一次保存就把用户置顶全盖掉（197-9.8）
-export let PINS = loadState(PINS_FILE, { shape: pinsShape, fallback: () => ({}) }).data;
+export let PINS = readStateStrict(PINS_FILE, { shape: pinsShape, fallback: () => ({}) }).data;
 export function savePins() {
   const ok = writeJsonTable(PINS_FILE, PINS);
   if (!ok) log("会话置顶没保存上（存储满了或没有权限）");

@@ -478,7 +478,7 @@ export function reapComponentRuns() {
   if (n) log(`[comp] 清掉上一任网关留下的 ${n} 个组件子进程`);
   return n;
 }
-if (PREFIX && LIVE) reapComponentRuns();
+
 
 export function compRun(job, cmd, args, opts = {}) {
   return new Promise((resolve, reject) => {
@@ -1062,7 +1062,9 @@ export function compHealSkills() {
 }
 
 // 启动后预取一次索引：首次打开「扩展」页时不用干等两份索引下载验签；顺带自愈旧版 linker64 写坏的 gh git 凭据助手
-if (PREFIX && LIVE) setTimeout(() => { compHealSkills(); ghHealGitCred().catch(() => {}); compIndex(false).catch(() => {}); }, 8000).unref?.();
+export function runComponentMaintenance() {
+  if (PREFIX && LIVE) setTimeout(() => { compHealSkills(); ghHealGitCred().catch(() => {}); compIndex(false).catch(() => {}); }, 8000).unref?.();
+}
 
 // 分批递归删一棵树：大组件的暂存 / 备份有几百 MB 几千文件，同步 rm 会占死事件循环被看门狗杀（复核 R2-P2-4）。
 // 删不掉的就留着（下次再清），别为清垃圾卡死。

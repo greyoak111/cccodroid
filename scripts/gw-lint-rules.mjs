@@ -51,7 +51,7 @@ export function inspect(file, text) {
     if (n.type === "CallExpression" || n.type === "NewExpression") {
       const name = n.callee.name || n.callee.property?.name;
       const op = aliases.get(name) || name;
-      if (mutates.test(op) && !(op === "openSync" && n.arguments[1]?.value === "r"))
+      if (mutates.test(op) && !(op === "openSync" && (n.arguments[1]?.value === "r" || /^fs\.constants\.O_RDONLY(?: \| fs\.constants\.O_(?:NOFOLLOW|NONBLOCK))*$/.test(n.arguments[1] && slice(n.arguments[1])))))
         effects.push({ at:at(n), key:file + "#" + op + "#" + digest(slice(n)) });
       if (functionNode(n.callee)) eager(n.callee.body);
       if (n.callee.name) eager(defs.get(name)?.body);

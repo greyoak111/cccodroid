@@ -9,7 +9,7 @@ import path from "node:path";
 import { execFile, execFileSync } from "node:child_process";
 import { isDeepStrictEqual } from "node:util";
 import { CFG, LIVE, log, tz } from "./config.mjs";
-import { isObj, loadState, saveState, writeAtomic } from "./statefile.mjs";
+import { isObj, readStateStrict, saveState, writeAtomic } from "./statefile.mjs";
 import { guarded } from "./crashguard.mjs";
 import { dec, NEXT, readJsonObj, sendJson } from "./http.mjs";
 import { END_HOOKS, INTERRUPTED, QUEUE, RECOVER_HOOKS, START_GUARDS, enqueue, forgetRecoveryHandoff, runnableQueueCount, wasResumed } from "./queue.mjs";
@@ -30,9 +30,11 @@ const sysTz = () => { try { return execFileSync("getprop", ["persist.sys.timezon
 let TZ_FROM_PROP = false, TZ_CHECKED = 0, TZ_CHECKING = false;
 // 以前只在「node 解析成 UTC」时才记下系统时区并开启跟随：本机解析对了 Asia/Shanghai，followSysTz 就永远不执行，
 // 出差 / 手动改时区后「每天 09:00」还按旧时区跑（197-5.2）。拿到 getprop 的值就跟随，启动时 TZ 没设的顺手设上
-{
-  const z = sysTz();
-  if (z) { if (!process.env.TZ) process.env.TZ = z; TZ_FROM_PROP = true; }
+export function initializeTimeZone() {
+  {
+    const z = sysTz();
+    if (z) { if (!process.env.TZ) process.env.TZ = z; TZ_FROM_PROP = true; }
+  }
 }
 function followSysTz(now) {
   if (!TZ_FROM_PROP || TZ_CHECKING || now - TZ_CHECKED < 5 * 60000) return;
@@ -75,9 +77,9 @@ const schedShape = (j) => {
   d.monthlySeeded = !!j.monthlySeeded;
   return d;
 };
-const DB = loadState(FILE, { shape: schedShape, fallback: schedDefault }).data;
+const DB = readStateStrict(FILE, { shape: schedShape, fallback: schedDefault }).data;
 // 运行记录也按形状过一遍：数组里混进 null 时 tick 里的 byId(RUNLOG[i].taskId) 会抛
-let RUNLOG = loadState(RUNS_FILE, {
+let RUNLOG = readStateStrict(RUNS_FILE, {
   shape: (j) => Array.isArray(j) ? j.filter((r) => isObj(r) && typeof r.taskId === "string") : undefined,
   fallback: () => [],
 }).data;
@@ -325,23 +327,27 @@ function refreshNext(t, from = Date.now()) {
 }
 // 盘上的 nextAt 可能是旧时区算的：启动时按当前时区把未来的时刻重新排一遍（197-5.3）。
 // 已经到点的不动，交给 tick 按「错过了」处理
-{
-  const now = Date.now();
-  let changed = false;
-  for (const t of DB.tasks) if (t.on && t.nextAt != null && t.nextAt > now) { refreshNext(t, now); changed = true; }
-  if (changed) save();
+export function refreshSchedule() {
+  {
+    const now = Date.now();
+    let changed = false;
+    for (const t of DB.tasks) if (t.on && t.nextAt != null && t.nextAt > now) { refreshNext(t, now); changed = true; }
+    if (changed) save();
+  }
 }
 // 月度统计不再被 RUNLOG 的 500 条上限截断（197-5.11）：第一次启动用现有运行记录补种，之后由 addRun 累加
 function monthKey(ms) { const d = new Date(ms); return d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0"); }
-if (!DB.monthlySeeded) {
-  const m = {};
-  for (const r of RUNLOG) {
-    const b = m[monthKey(+r.at || 0)] || (m[monthKey(+r.at || 0)] = { cost: 0, runs: 0, ok: 0, err: 0, skip: 0 });
-    if (r.st === "skip") b.skip++; else b.runs++;
-    if (r.st === "ok") b.ok++; else if (r.st === "err") b.err++;
-    b.cost += +r.cost || 0;
+export function seedMonthly() {
+  if (!DB.monthlySeeded) {
+    const m = {};
+    for (const r of RUNLOG) {
+      const b = m[monthKey(+r.at || 0)] || (m[monthKey(+r.at || 0)] = { cost: 0, runs: 0, ok: 0, err: 0, skip: 0 });
+      if (r.st === "skip") b.skip++; else b.runs++;
+      if (r.st === "ok") b.ok++; else if (r.st === "err") b.err++;
+      b.cost += +r.cost || 0;
+    }
+    DB.monthly = m; DB.monthlySeeded = true; save();
   }
-  DB.monthly = m; DB.monthlySeeded = true; save();
 }
 
 // ── 条件：充电 / 电量 / Wi-Fi ──

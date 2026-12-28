@@ -20,7 +20,7 @@ import { rewriteLines } from "./bigfile.mjs";
 import { lineageForget } from "./lineage.mjs";
 import { pathBlocked, writeNoFollow } from "./files.mjs";
 import { holdsPrivate, isPrivate, isProtectedRoot } from "./pathguard.mjs";
-import { loadState, saveState } from "./statefile.mjs";
+import { readStateStrict, saveState } from "./statefile.mjs";
 import { syncGitSafe } from "./gitsafe.mjs";
 import { ghProxy } from "./pget.mjs";
 
@@ -30,7 +30,7 @@ export const PROJ_COLORS = ["#c96442", "#2f6aa8", "#3d7a2a", "#8a5cb8", "#b08a2e
 const SAME = ["", "follow"];   // 「跟随全局」存成空串
 
 // 读坏了（语法错、不是数组）原文件留底成 .bad-*，别让下一次保存把整张表覆盖掉（gw/statefile.mjs）
-export let PROJECTS = loadState(FILE, { shape: (j) => (Array.isArray(j) ? j.filter((p) => p && typeof p.id === "string" && typeof p.path === "string") : undefined), fallback: () => [] }).data;
+export let PROJECTS = readStateStrict(FILE, { shape: (j) => (Array.isArray(j) ? j.filter((p) => p && typeof p.id === "string" && typeof p.path === "string") : undefined), fallback: () => [] }).data;
 /** 落盘成功 true；失败 false —— 调用方要如实回报，别说「已保存」（0.6.9 审计 195-N.1） */
 function save() {
   const ok = saveState(FILE, PROJECTS, { mode: 0o644 });

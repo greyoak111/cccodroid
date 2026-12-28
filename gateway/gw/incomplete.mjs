@@ -8,7 +8,7 @@
 // 存储：home/ccapp-incomplete.json  { 会话号: { at, runId } }，留最近 1000 条。
 import path from "node:path";
 import { CFG, LAST_LANG, log, tr, tz } from "./config.mjs";
-import { isObj, loadState, saveState } from "./statefile.mjs";
+import { isObj, readStateStrict, saveState } from "./statefile.mjs";
 
 const FILE = path.join(CFG.home, "ccapp-incomplete.json");
 const MAX = 1000;
@@ -21,7 +21,7 @@ const shape = (j) => {
   }
   return out;
 };
-const { data: DB, bad, kept } = loadState(FILE, { shape, fallback: () => ({}) });
+const { data: DB, bad, kept } = readStateStrict(FILE, { shape, fallback: () => ({}) });
 let dirty = bad && !kept;
 function saveNow() {
   const ids = Object.keys(DB);

@@ -148,58 +148,63 @@ export function appGuard(root, { onRestart, expect, onBadList } = {}) {
 let idleTimer = null;
 const FILES_SHA = process.env.CCAPP_FILES_SHA || "";
 delete process.env.CCAPP_FILES_SHA;
-export const APP = appGuard(HERE, {
-  expect: FILES_SHA,
-  // 刚起来、还没有回话和终端：直接退出，应用重拉前按安装包还原（AppFiles.tampered 也核 FILES 自己）
-  onBadList(why) {
-    log(`⚠️ [应用文件] ${why}，退出等应用按安装包还原`);
-    tamperRecord("runtime", [why]);
-    setImmediate(() => process.exit(3));
-  },
-  onRestart() {
-    if (idleTimer) return;
-    // 等空闲再退：正在跑的回话和终端不打断。退出后 GatewayService 一秒后重拉，起之前按安装包还原
-    idleTimer = setInterval(async () => {
-      try {
-        const [{ RUNS }, { TERMS }] = await Promise.all([import("./runs.mjs"), import("./terminal.mjs")]);
-        if (RUNS.size || [...TERMS.values()].some((t) => t.alive)) return;
-        log("[应用文件] 空闲了，重启网关还原");
-        process.kill(process.pid, "SIGTERM");
-      } catch (e) {
-        log("[应用文件] 空闲重启检查出错: " + (e?.message || e));
-      }
-    }, 5000);
-    idleTimer.unref?.();
-  },
-});
-// 网关里翻译提示语要执行 web/lang-*.js：只给核过的字节（200-14-01）
-if (APP) setLangReader((rel) => APP.code(rel));
-// 网关自己的模块：启动时静态 import 的那批在应用核过之后马上就读完了，之后用到才 import 的（十来处）要再读盘 ——
-// 这时候盘上的可能已经被换过。挂一个加载钩子：files/app 里的代码一律用核过的字节（gw/ 等在快照里，直接用内存里那份），
-// 对不上、或安装包里根本没有的，不加载并要求重启还原
-if (APP && typeof module.registerHooks !== "function") log("⚠️ [应用文件] 这个 node 没有 module.registerHooks，后来才加载的网关模块不核");
-if (APP && typeof module.registerHooks === "function") {
-  const base = pathToFileURL(HERE + path.sep).href;
-  module.registerHooks({
-    load(url, ctx, next) {
-      // 软链解析后可能变成安装目录外的 file: URL：不能放行，否则等于跳过清单核对（审查 11-05）
-      if (!url.startsWith(base)) {
-        if (url.startsWith("file:")) { APP.restart(`${url}（安装包外的文件）`); throw new Error(`[应用文件] ${url} 不在安装目录里`); }
-        return next(url, ctx);
-      }
-      const rel = decodeURIComponent(url.slice(base.length).replace(/[?#].*$/, ""));
-      const buf = APP.code(rel);
-      if (!buf) { APP.restart(`${rel}（加载时和安装包对不上）`); throw new Error(`[应用文件] ${rel} 和安装包对不上，拒绝加载`); }
-      // 格式自己定，不往下调默认加载：下一层是 boot.mjs 的钩子，它按盘上现读的字节核，盘上被改了会直接退出；
-      // 这里有核过的那份就用它，盘上的等 check() 写回、或空闲时重启再还原，不打断正在跑的回话
-      const format = /\.mjs$/.test(rel) ? "module" : /\.cjs$/.test(rel) ? "commonjs" : /\.json$/.test(rel) ? "json" : null;
-      if (format) return { format, source: buf, shortCircuit: true };
-      const r = next(url, ctx);
-      return { ...r, source: buf, shortCircuit: true };
+export let APP = null;
+export function initializeAppFiles() {
+  APP = appGuard(HERE, {
+    expect: FILES_SHA,
+    // 刚起来、还没有回话和终端：直接退出，应用重拉前按安装包还原（AppFiles.tampered 也核 FILES 自己）
+    onBadList(why) {
+      log(`⚠️ [应用文件] ${why}，退出等应用按安装包还原`);
+      tamperRecord("runtime", [why]);
+      setImmediate(() => process.exit(3));
+    },
+    onRestart() {
+      if (idleTimer) return;
+      // 等空闲再退：正在跑的回话和终端不打断。退出后 GatewayService 一秒后重拉，起之前按安装包还原
+      idleTimer = setInterval(async () => {
+        try {
+          const [{ RUNS }, { TERMS }] = await Promise.all([import("./runs.mjs"), import("./terminal.mjs")]);
+          if (RUNS.size || [...TERMS.values()].some((t) => t.alive)) return;
+          log("[应用文件] 空闲了，重启网关还原");
+          process.kill(process.pid, "SIGTERM");
+        } catch (e) {
+          log("[应用文件] 空闲重启检查出错: " + (e?.message || e));
+        }
+      }, 5000);
+      idleTimer.unref?.();
     },
   });
+  // 网关里翻译提示语要执行 web/lang-*.js：只给核过的字节（200-14-01）
+  if (APP) setLangReader((rel) => APP.code(rel));
+  // 网关自己的模块：启动时静态 import 的那批在应用核过之后马上就读完了，之后用到才 import 的（十来处）要再读盘 ——
+  // 这时候盘上的可能已经被换过。挂一个加载钩子：files/app 里的代码一律用核过的字节（gw/ 等在快照里，直接用内存里那份），
+  // 对不上、或安装包里根本没有的，不加载并要求重启还原
+  if (APP && typeof module.registerHooks !== "function") log("⚠️ [应用文件] 这个 node 没有 module.registerHooks，后来才加载的网关模块不核");
+  if (APP && typeof module.registerHooks === "function") {
+    const base = pathToFileURL(HERE + path.sep).href;
+    module.registerHooks({
+      load(url, ctx, next) {
+        // 软链解析后可能变成安装目录外的 file: URL：不能放行，否则等于跳过清单核对（审查 11-05）
+        if (!url.startsWith(base)) {
+          if (url.startsWith("file:")) { APP.restart(`${url}（安装包外的文件）`); throw new Error(`[应用文件] ${url} 不在安装目录里`); }
+          return next(url, ctx);
+        }
+        const rel = decodeURIComponent(url.slice(base.length).replace(/[?#].*$/, ""));
+        const buf = APP.code(rel);
+        if (!buf) { APP.restart(`${rel}（加载时和安装包对不上）`); throw new Error(`[应用文件] ${rel} 和安装包对不上，拒绝加载`); }
+        // 格式自己定，不往下调默认加载：下一层是 boot.mjs 的钩子，它按盘上现读的字节核，盘上被改了会直接退出；
+        // 这里有核过的那份就用它，盘上的等 check() 写回、或空闲时重启再还原，不打断正在跑的回话
+        const format = /\.mjs$/.test(rel) ? "module" : /\.cjs$/.test(rel) ? "commonjs" : /\.json$/.test(rel) ? "json" : null;
+        if (format) return { format, source: buf, shortCircuit: true };
+        const r = next(url, ctx);
+        return { ...r, source: buf, shortCircuit: true };
+      },
+    });
+  }
+  // 10 秒一次：只是 lstat 几十个文件；guard 钩子每次工具调用都重新起、建档规范模型随时会读，窗口别留太长
 }
-// 10 秒一次：只是 lstat 几十个文件；guard 钩子每次工具调用都重新起、建档规范模型随时会读，窗口别留太长
-if (APP) setInterval(() => { try { APP.check(); } catch {} }, 10e3).unref?.();
+export function startAppChecks() {
+  if (APP) setInterval(() => { try { APP.check(); } catch {} }, 10e3).unref?.();
+}
 /** 每轮起 claude 前调：小目录被改的先写回 */
 export const checkAppFiles = () => { try { return APP ? APP.check() : []; } catch { return []; } };

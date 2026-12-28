@@ -5,7 +5,7 @@ import path from "node:path";
 import crypto from "node:crypto";
 import { CFG, PATHS, PERM_MODES, log } from "./config.mjs";
 import { readHeadFile, readSmallFile } from "./saferead.mjs";
-import { isObj, loadState, writeAtomic } from "./statefile.mjs";
+import { isObj, readStateStrict, writeAtomic } from "./statefile.mjs";
 
 // ── 设置（模型 / 权限模式 / 目录 …）──────────────────────────────────
 export const SETTINGS = {
@@ -63,9 +63,13 @@ export function capList(a, n, len, total = Infinity) {
 // 盘上那份最后是什么样（网关自己读进来 / 写出去时记下）：跑着的时候被别人改了，起下一轮前写回内存里的（见 settingsDiskCheck）
 let DISK_H = null;
 const hashOf = (s) => crypto.createHash("sha256").update(s).digest("hex");
+let migrationPending = false;
+export function migrateSettings() {
+  if (migrationPending && saveSettings()) migrationPending = false;
+}
 function loadSettings() {
   // 读坏了（语法错、不是对象、太大）原文件留底成 .bad-*：以前静默回落默认，下一次保存就把模型、附加目录、权限模式这些全盖掉（0.6.9 审计 195-Z.1 / Y.7）
-  const st = loadState(PATHS.settings, { shape: (j) => (isObj(j) ? j : undefined), max: 4 << 20 });
+  const st = readStateStrict(PATHS.settings, { shape: (j) => (isObj(j) ? j : undefined), max: 4 << 20 });
   const had = !st.missing && !st.bad;
   if (had) {
     Object.assign(SETTINGS, st.data);
@@ -89,7 +93,7 @@ function loadSettings() {
       SETTINGS.permissionMode = "default";
     }
     SETTINGS.permMigrated = 1;
-    if (had) setImmediate(saveSettings);
+    if (had) migrationPending = true;
   }
   if (!PERM_MODES.includes(SETTINGS.permissionMode)) SETTINGS.permissionMode = "default";
   // 旧版面板存的是小写 explanatory / 不存在的 concise —— claude 只认 Explanatory、Learning 和自定义的
@@ -97,9 +101,9 @@ function loadSettings() {
   if (SETTINGS.outputStyle === "concise") SETTINGS.outputStyle = null;
   // 以前有个界面上没有入口、只能经接口写的 appendSystemPrompt，每轮接在系统提示后面：
   // 应用自己不留「改系统提示词」的口子（要给项目定规矩用 CLAUDE.md，那是 Claude Code 自己的机制），旧值清掉
-  if ("appendSystemPrompt" in SETTINGS) { delete SETTINGS.appendSystemPrompt; setImmediate(saveSettings); }
+  if ("appendSystemPrompt" in SETTINGS) { delete SETTINGS.appendSystemPrompt; migrationPending = true; }
   // 敏感操作再确认没有关闭口子：旧设置里存过 false 的改回 true，别让一次误写跨重启生效
-  if (SETTINGS.guard !== true) { SETTINGS.guard = true; setImmediate(saveSettings); }
+  if (SETTINGS.guard !== true) { SETTINGS.guard = true; migrationPending = true; }
   SETTINGS.remoteNotices = SETTINGS.remoteNotices !== false;
   SETTINGS.ghProxy = SETTINGS.ghProxy === true;
 }

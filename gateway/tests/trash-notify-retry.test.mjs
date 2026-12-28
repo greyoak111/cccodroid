@@ -66,8 +66,8 @@ test("重启会落盘清除回收会话的旧中断记录，恢复后不会回�
     f.boot(setup + `
       assert.equal(get(meta).tx.phase, 'notify');
       assert.equal(get(INTR)[0].sessionId, sid);
-      // 先加载 queue 时历史检查已经可用，旧卡没露到内存里；先加载 providers 时留到通知清。
-      assert.deepEqual(Q.INTERRUPTED.map((e) => e.id), ${queueFirst} ? [] : ['old']);
+      // 不同导入顺序一致，等文件恢复再过滤旧卡。
+      assert.deepEqual(Q.INTERRUPTED.map((e) => e.id), ['old']);
       ops.recoverTrash({ hooks: false });
       Q.recoverRunMark();
       ops.recoverTrash();

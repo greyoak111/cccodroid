@@ -7,7 +7,7 @@
 // 存储：home/ccapp-session-models.json  { 会话号: { model, effort, provider, at } }，留最近 3000 条。
 import path from "node:path";
 import { CFG, log, tz } from "./config.mjs";
-import { isObj, loadState, saveState, stateUnread } from "./statefile.mjs";
+import { isObj, loadState, readStateStrict, saveState, stateUnread } from "./statefile.mjs";
 import { NEXT, readJsonObj, sendJson } from "./http.mjs";
 import { PROVIDER, providerById } from "./providers.mjs";
 import { SETTINGS } from "./settings-store.mjs";
@@ -32,7 +32,7 @@ const sessShape = (j) => {
   }
   return out;
 };
-let DB = loadState(FILE, { shape: sessShape, fallback: () => ({}) }).data;
+let DB = readStateStrict(FILE, { shape: sessShape, fallback: () => ({}) }).data;
 let saveT = 0;
 function saveNow() {
   const ids = Object.keys(DB);

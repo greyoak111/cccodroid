@@ -1,7 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { CFG, PATHS, log } from "./config.mjs";
-import { isObj, loadState, saveState } from "./statefile.mjs";
+import { isObj, readStateStrict, saveState } from "./statefile.mjs";
 import { SETTINGS } from "./settings-store.mjs";
 import { PROVIDER, fetchKeyed, keyOf, modelsUrlOk, providerBrief, providerById } from "./providers.mjs";
 import { NEXT, fetchJsonCapped, sendJson } from "./http.mjs";
@@ -141,7 +141,7 @@ const windowsShape = (j) => {
   }
   return out;
 };
-let WINDOWS = loadState(PATHS.windows, { shape: windowsShape, fallback: () => ({}) }).data;
+let WINDOWS = readStateStrict(PATHS.windows, { shape: windowsShape, fallback: () => ({}) }).data;
 export function learnWindow(result, p = PROVIDER) {
   if (!p.nativeModels) return;
   let changed = false;

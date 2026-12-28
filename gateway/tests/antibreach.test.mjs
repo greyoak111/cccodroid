@@ -202,7 +202,8 @@ test("迁移旧的暂停：工作区项目级的 disableAllHooks:true 也转过�
 });
 
 test("启动随机数：经 stdin 交进来，证明身份换成派生钥匙；没交就用令牌", async () => {
-  const { TOKEN } = await import("../gw/access.mjs");
+  const { TOKEN, initializeAccess } = await import("../gw/access.mjs");
+  initializeAccess();
   const hm = (k, m) => crypto.createHmac("sha256", k).update(m).digest("hex");
   const n = "a".repeat(32);
   const code = `import("${new URL("../gw/access.mjs", import.meta.url).href}").then((a) => console.log(a.proof("${n}", "127.0.0.2")))`;
@@ -229,6 +230,7 @@ test("部署布局下的加载钩子：后来才 import 的网关模块被换过
     .map((f) => crypto.createHash("sha256").update(fs.readFileSync(path.join(root, "gw", f))).digest("hex") + " gw/" + f);
   fs.writeFileSync(path.join(root, "FILES"), files.join("\n") + "\n");
   const code = `const a = await import(${JSON.stringify(new URL("file://" + path.join(root, "gw", "appfiles.mjs")).href)});
+    a.initializeAppFiles();
     if (!a.APP) throw new Error("APP 没启用");
     const fs = await import("node:fs");
     fs.writeFileSync(${JSON.stringify(path.join(root, "gw", "zz-late.mjs"))}, "export const v = 666;\\n");

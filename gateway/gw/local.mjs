@@ -339,13 +339,16 @@ function llamaReap() {
   try { fs.rmSync(LLAMA_PID, { force: true }); } catch {}
 }
 // 空闲自动停：没有在跑的会话、十分钟没用过，就把模型卸掉还内存
-if (PREFIX) {
-  if (LIVE) llamaReap();
-  setInterval(guarded("llama idle", () => {
-    if (!LL.child) return;
-    if (RUNS.size) { LL.lastUse = Date.now(); return; }
-    if (Date.now() - LL.lastUse > LLAMA_IDLE_MS) llamaStop("空闲");
-  }), 60e3).unref?.();
+export function startLocal() {
+  if (PREFIX && LIVE) installLocalSkill();
+  if (PREFIX) {
+    if (LIVE) llamaReap();
+    setInterval(guarded("llama idle", () => {
+      if (!LL.child) return;
+      if (RUNS.size) { LL.lastUse = Date.now(); return; }
+      if (Date.now() - LL.lastUse > LLAMA_IDLE_MS) llamaStop("空闲");
+    }), 60e3).unref?.();
+  }
 }
 
 // ── 端侧模型下载：内置目录（llama.cpp 能跑的主流开源模型，Q4_K_M 量化，sha256 取自 HuggingFace LFS 记录），curl 断点续传 ──
@@ -574,7 +577,7 @@ function installLocalSkill() {
     log("[local] 已装 local-model-mode 技能");
   } catch (e) { log(`[local] 技能没装上：${e.message}`); }
 }
-if (PREFIX && LIVE) installLocalSkill();
+
 
 /** 把应用界面叫回前台。cccodroid 由 App 进程做（Shizuku 或通知）；开发端直接 priv am start */
 export function toFront(text) {

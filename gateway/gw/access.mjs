@@ -15,17 +15,20 @@ import { writeAtomic } from "./statefile.mjs";
 //      之后界面的 fetch / EventSource / <img src> 都自动带上，前端不用改。
 //   令牌跨网关重启保持不变；删掉文件即轮换。Cookie 的值见下面 SESSION。
 const TOKEN_FILE = process.env.CCAPP_TOKEN_FILE || path.join(CFG.home, ".gateway-token");
+let generated = false;
 export const TOKEN = (() => {
   try {
     const t = fs.readFileSync(TOKEN_FILE, "utf8").trim();
-    if (/^[0-9a-f]{64}$/.test(t)) { try { fs.chmodSync(TOKEN_FILE, 0o600); } catch {} return t; }
-  } catch {}
-  const t = crypto.randomBytes(32).toString("hex");
-  if (!writeAtomic(TOKEN_FILE, t + "\n", { mode: 0o600 })) {
-    throw new Error(`failed to persist gateway token: ${TOKEN_FILE}`);
-  }
-  return t;
+    if (/^[0-9a-f]{64}$/.test(t)) return t;
+  } catch (e) { if (e.code !== "ENOENT") throw e; }
+  generated = true;
+  return crypto.randomBytes(32).toString("hex");
 })();
+export function initializeAccess() {
+  if (!generated) return fs.chmodSync(TOKEN_FILE, 0o600);
+  if (!writeAtomic(TOKEN_FILE, TOKEN + "\n", { mode: 0o600 })) throw new Error("gateway token write failed");
+  generated = false;
+}
 // Cookie 不按端口隔离：同一个浏览器里开着两个网关（开发端 8790 + cccodroid 8791）时，同名 Cookie 会互相覆盖，
 // 所以名字里带上端口
 export const COOKIE = `cc_t_${CFG.port}`;

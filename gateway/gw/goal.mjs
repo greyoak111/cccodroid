@@ -199,16 +199,18 @@ export async function goalCheckAsync(sid, project = "") {
   publish({ type: "goal", sessionId: sid, sessionProject: f.project || "", goal: g });
 }
 let goalTicking = false;
-if (LIVE) setInterval(() => {
-  if (goalTicking) return;
-  goalTicking = true;
-  (async () => {
-    for (const r of [...RUNS.values()]) {
-      const project = r.sessionProject || "";
-      await goalCheckAsync(r.sessionId, project); tasksCheck(r.sessionId, project);
-    }
-  })().catch(() => {}).finally(() => { goalTicking = false; });
-}, 4000).unref?.();
+export function startGoalPolling() {
+  if (LIVE) setInterval(() => {
+    if (goalTicking) return;
+    goalTicking = true;
+    (async () => {
+      for (const r of [...RUNS.values()]) {
+        const project = r.sessionProject || "";
+        await goalCheckAsync(r.sessionId, project); tasksCheck(r.sessionId, project);
+      }
+    })().catch(() => {}).finally(() => { goalTicking = false; });
+  }, 4000).unref?.();
+}
 
 // 任务清单（TaskCreate / TaskUpdate）：claude 存在 ~/.claude/tasks/<会话号>/<编号>.json，--resume 沿用同一会话号，所以每轮换进程也接得上
 const TASKS_DIR = path.join(CFG.home, ".claude", "tasks");
