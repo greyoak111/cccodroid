@@ -4,6 +4,7 @@ import { CFG, PATHS, log } from "./config.mjs";
 import { isObj, readStateStrict, saveState } from "./statefile.mjs";
 import { SETTINGS } from "./settings-store.mjs";
 import { PROVIDER, fetchKeyed, keyOf, modelsUrlOk, providerBrief } from "./providers.mjs";
+import { CLAUDE_MODELS } from "./provider-catalog.mjs";
 import { guessModelsUrls, inlineModels } from "./provider-probe.mjs";
 import { fetchJsonCapped } from "./http.mjs";
 import { localModels } from "./local-models.mjs";
@@ -45,37 +46,18 @@ export function isLoginMode(p = PROVIDER) { return !!(p && p.login && !keyOf(p))
 // 窗口一开始不知道（官方清单要令牌才能拉），跑过一轮后从 result.modelUsage 学到，见 learnWindow。
 // claude --effort 认的全部档位（claude --help 原文：low, medium, high, xhigh, max）。
 export const CLAUDE_EFFORT = ["low", "medium", "high", "xhigh", "max"];
-// 完整 ID 使用原厂模型页与 Claude Code 型号配置；别名会随账户、组织和 pin 移动，能力保持未知。
-// default_level 是 Claude Code 默认；官方只给 API 默认而没给 CC 默认时保留 null。
-const LOGIN_MODELS = [
-  ["opus", "Opus（当前别名）"], ["sonnet", "Sonnet（当前别名）"], ["haiku", "Haiku（当前别名）"], ["fable", "Fable（当前别名）"],
-  ["claude-fable-5-2", "Fable 5.2", 1000000, 128000, CLAUDE_EFFORT, "medium"],
-  ["claude-opus-5-5", "Opus 5.5", 1000000, 128000, CLAUDE_EFFORT, "medium"],
-  ["claude-sonnet-5-5", "Sonnet 5.5", 1000000, 128000, CLAUDE_EFFORT, "medium"],
-  ["claude-haiku-5-5", "Haiku 5.5", 1000000, 128000, CLAUDE_EFFORT, "medium"],
-  ["claude-fable-5-1", "Fable 5.1", 1000000, 128000, CLAUDE_EFFORT, "high"],
-  ["claude-fable-5", "Fable 5", 1000000, 128000, CLAUDE_EFFORT, "high"],
-  ["claude-opus-5", "Opus 5", 1000000, 128000, CLAUDE_EFFORT, "high"],
-  ["claude-opus-4-8", "Opus 4.8", 1000000, 128000, CLAUDE_EFFORT, "high"],
-  ["claude-opus-4-7", "Opus 4.7", 1000000, 128000, CLAUDE_EFFORT, "xhigh"],
-  ["claude-opus-4-6", "Opus 4.6", 1000000, 128000, ["low", "medium", "high", "max"], "high"],
-  ["claude-opus-4-5-20251101", "Opus 4.5（已弃用，2027-01-22 退役）", 200000, 64000, ["low", "medium", "high"], null],
-  ["claude-sonnet-5", "Sonnet 5", 1000000, 128000, CLAUDE_EFFORT, "high"],
-  ["claude-sonnet-4-6", "Sonnet 4.6", 1000000, 128000, ["low", "medium", "high", "max"], "high"],
-  ["claude-haiku-4-5-20251001", "Haiku 4.5", 200000, 64000, [], null],
-  ["claude-mythos-5-2", "Mythos 5.2（受限）", 1000000, 128000, CLAUDE_EFFORT, null],
-  ["claude-mythos-5-1", "Mythos 5.1（受限）", 1000000, 128000, CLAUDE_EFFORT, null],
-  ["claude-mythos-5", "Mythos 5（受限）", 1000000, 128000, CLAUDE_EFFORT, null],
-].map(([id, name, context_window = 0, max_output_tokens = 0, levels, default_level = null]) => ({
-  id, name, context_window, max_output_tokens, input_modalities: ["text", "image"],
-  ...(levels ? { effort: { supported_levels: [...levels], default_level } } : {}),
-}));
+const LOGIN_MODELS = CLAUDE_MODELS;
 
 export function effortLevelsOf(model, p = PROVIDER) {
-  // [] 可能是官方明确不支持，也可能是调用方拿着未知能力；两者都不能凭空造档位。
-  // 需要区分原因时使用 model.effort 是否存在，而不是按 nativeModels 猜。
-  const lv = model && model.effort && model.effort.supported_levels;
-  return Array.isArray(lv) ? lv.filter((x) => CLAUDE_EFFORT.includes(x)) : [];
+  // 明确给了 effort（含 supported_levels: []）或畸形对象（supported_levels 非数组）按显式值处理，畸形一律 fail-closed。
+  if (model && model.effort != null) {
+    const lv = model.effort.supported_levels;
+    return Array.isArray(lv) ? lv.filter((x) => CLAUDE_EFFORT.includes(x)) : [];
+  }
+  // 自定义接口（第三方兼容端口／自建网关）的 /models 多数只回 OpenAI 形状 { id }，不带 effort 元数据；
+  // 默认档位保持 null（选「默认」不发 --effort），同时开放五档供用户手动指定。内置预置目录仍严格按官方证据 fail-closed。
+  if (p && p.custom && !p.local && !p.login) return [...CLAUDE_EFFORT];
+  return [];
 }
 
 // 从 result.modelUsage 学到的真实窗口（按四元组记，落盘）—— 官方账户拿不到 /models，只能这样补
@@ -343,6 +325,7 @@ function mergeKnown(list, known, configured = false) {
       return { ...m, name: m.name && m.name !== m.id ? m.name : (k.name || m.id),
         context_window: m.context_window || k.context_window || 0,
         max_output_tokens: m.max_output_tokens || k.max_output_tokens || 0,
+        input_modalities: m.input_modalities?.length > 1 ? m.input_modalities : (k.input_modalities || m.input_modalities),
         effort: m.effort || k.effort || null };
     });
 }

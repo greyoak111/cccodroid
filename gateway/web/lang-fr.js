@@ -3386,4 +3386,6 @@ window.I18N_DICT["fr"] = {
   "换了主机，请先填写新地址的 API Key": "L’hôte a changé ; saisissez d’abord la clé API de la nouvelle adresse",
   "模型清单地址须与端点同主机同端口，且非本机须使用 https": "L’URL de la liste des modèles doit partager le même hôte et port que le point de terminaison, et utiliser https sauf en local",
   "服务器拒绝访问（403）：可能是地区、网络或防火墙限制，不一定是密钥问题": "Accès refusé (403) : peut provenir d’une restriction de région, de réseau ou de pare-feu plutôt que de la clé",
+  "自定义接口未返回思考档位说明；选「默认」不发送参数，手动选择后按所选档位发送。": "Ce point de terminaison personnalisé n’a pas indiqué les niveaux de réflexion ; « Par défaut » n’envoie aucun paramètre, et un choix manuel envoie le niveau sélectionné.",
+  "（自定义接口手动指定）": " (sélection manuelle sur point de terminaison personnalisé)",
 };

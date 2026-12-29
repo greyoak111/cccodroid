@@ -3386,4 +3386,6 @@ window.I18N_DICT["es"] = {
   "换了主机，请先填写新地址的 API Key": "El servidor cambió; introduce primero la API Key de la nueva dirección",
   "模型清单地址须与端点同主机同端口，且非本机须使用 https": "La URL de la lista de modelos debe compartir servidor y puerto con el punto de acceso, y usar https salvo en local",
   "服务器拒绝访问（403）：可能是地区、网络或防火墙限制，不一定是密钥问题": "Acceso denegado (403): puede deberse a restricciones de región, red o cortafuegos y no necesariamente a la clave",
+  "自定义接口未返回思考档位说明；选「默认」不发送参数，手动选择后按所选档位发送。": "Este punto de acceso personalizado no informó los niveles de reflexión; «Predeterminado» no envía ningún parámetro y al elegir uno manualmente se envía ese nivel.",
+  "（自定义接口手动指定）": " (selección manual en punto de acceso personalizado)",
 };

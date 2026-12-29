@@ -432,7 +432,10 @@
       levels.map((l) => `<option value="${esc(l)}">${esc(l)}</option>`).join("");
     sel.value = current && levels.includes(current) ? current : "";
     sel.disabled = !levels.length;
-    $("effort-info").textContent = levels.length ? t("档位越高思考越久。这是默认值；单个会话在输入栏下面另选")
+    $("effort-info").textContent = levels.length
+      ? (known === false
+          ? t("自定义接口未返回思考档位说明；选「默认」不发送参数，手动选择后按所选档位发送。")
+          : t("档位越高思考越久。这是默认值；单个会话在输入栏下面另选"))
       : known ? t("官方明确说明当前模型不支持调节思考强度；不会发送档位。")
       : t("官方未公布当前模型的思考档位；不会猜测或发送档位。");
   }

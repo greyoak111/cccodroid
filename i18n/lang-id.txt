@@ -3383,3 +3383,5 @@
 3383	Host berubah; isi dulu API Key untuk alamat baru
 3384	URL daftar model harus memiliki host dan port yang sama dengan endpoint, serta memakai https kecuali lokal
 3385	Akses ditolak (403): mungkin karena pembatasan wilayah, jaringan, atau firewall, belum tentu masalah kunci
+3386	Endpoint kustom tidak mengembalikan info tingkat berpikir; memilih «Default» tidak mengirim parameter, sedangkan memilih manual akan mengirim tingkat yang dipilih.
+3387	 (pilihan manual pada endpoint kustom)

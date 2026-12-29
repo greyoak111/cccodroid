@@ -322,6 +322,31 @@ const SENSENOVA_MODELS = [
   catalogModel("sensenova-6.8-flash-lite", "SenseNova 6.8 Flash Lite", 262144, 65536, E_LMH, "high"),
   catalogModel("deepseek-flash", "DeepSeek V4.1 Flash (SenseNova)", 1048576, 393216, E_LHM, "high"),
 ];
+// 完整 ID 使用原厂模型页与 Claude Code 型号配置；别名会随账户、组织和 pin 移动，能力保持未知。
+// default_level 是 Claude Code 默认；官方只给 API 默认而没给 CC 默认时保留 null。
+export const CLAUDE_MODELS = [
+  ["opus", "Opus（当前别名）"], ["sonnet", "Sonnet（当前别名）"], ["haiku", "Haiku（当前别名）"], ["fable", "Fable（当前别名）"],
+  ["claude-fable-5-2", "Fable 5.2", 1000000, 128000, E_ALL, "medium"],
+  ["claude-opus-5-5", "Opus 5.5", 1000000, 128000, E_ALL, "medium"],
+  ["claude-sonnet-5-5", "Sonnet 5.5", 1000000, 128000, E_ALL, "medium"],
+  ["claude-haiku-5-5", "Haiku 5.5", 1000000, 128000, E_ALL, "medium"],
+  ["claude-fable-5-1", "Fable 5.1", 1000000, 128000, E_ALL, "high"],
+  ["claude-fable-5", "Fable 5", 1000000, 128000, E_ALL, "high"],
+  ["claude-opus-5", "Opus 5", 1000000, 128000, E_ALL, "high"],
+  ["claude-opus-4-8", "Opus 4.8", 1000000, 128000, E_ALL, "high"],
+  ["claude-opus-4-7", "Opus 4.7", 1000000, 128000, E_ALL, "xhigh"],
+  ["claude-opus-4-6", "Opus 4.6", 1000000, 128000, E_LMH_MAX, "high"],
+  ["claude-opus-4-5-20251101", "Opus 4.5（已弃用，2027-01-22 退役）", 200000, 64000, E_LMH, null],
+  ["claude-sonnet-5", "Sonnet 5", 1000000, 128000, E_ALL, "high"],
+  ["claude-sonnet-4-6", "Sonnet 4.6", 1000000, 128000, E_LMH_MAX, "high"],
+  ["claude-haiku-4-5-20251001", "Haiku 4.5", 200000, 64000, E_NONE, null],
+  ["claude-mythos-5-2", "Mythos 5.2（受限）", 1000000, 128000, E_ALL, null],
+  ["claude-mythos-5-1", "Mythos 5.1（受限）", 1000000, 128000, E_ALL, null],
+  ["claude-mythos-5", "Mythos 5（受限）", 1000000, 128000, E_ALL, null],
+].map(([id, name, context_window = 0, max_output_tokens = 0, levels, default_level = null]) => ({
+  id, name, context_window, max_output_tokens, input_modalities: ["text", "image"],
+  ...(levels ? { effort: { supported_levels: [...levels], default_level } } : {}),
+}));
 export const PROVIDER_CATALOG = {
   anthropic: {
     label: "Claude 账户登录", labelEn: "Claude account sign-in", group: "claude", login: true, nativeModels: true,
@@ -336,6 +361,7 @@ export const PROVIDER_CATALOG = {
     keyUrl: "https://platform.claude.com/settings/keys",
     hint: "Claude 开发者平台的 API Key，按量计费。",
     hintEn: "An API key from the Claude Developer Platform, billed per use.",
+    fallbackModels: CLAUDE_MODELS,
   },
   deepseek: {
     label: "DeepSeek", group: "third", authStyle: "bearer", modelsAuth: "bearer",

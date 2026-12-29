@@ -2,7 +2,8 @@
 import "../gw/config.mjs";   // 放最前：没走 scripts/test.mjs（没有临时 home）就在这里拦下，下面一行都不跑
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { applyCatalog, buildCatalog, catalogKeys, compactLineOf, effortLevelsOf, fetchModels, normalizeModels } from "../gw/models.mjs";
+import { applyCatalog, buildCatalog, catalogKeys, compactLineOf, effortLevelsOf, fetchModels, normEffort, normalizeModels } from "../gw/models.mjs";
+import { PROVIDER_CATALOG } from "../gw/provider-catalog.mjs";
 
 // 同一 id 在不同厂商目录里窗口不一样：m2 有 200000/4000 两票，128000/0 一票
 const RAW = {
@@ -62,16 +63,30 @@ test("catalogKeys：配置里写死的排前面，域名按 api.<名>.<后缀> �
   assert.deepEqual(catalogKeys({ baseUrl: "不是网址" }), []);
 });
 
-test("effortLevelsOf：未知和畸形档位都 fail-closed，只有明确数组保留有效档", () => {
+test("effortLevelsOf：内置接口未知和畸形档位都 fail-closed；自定义接口无元数据时开放手动五档但保留默认不发送", () => {
   assert.deepEqual(effortLevelsOf({ id: "m", effort: { supported_levels: { low: true } } }, { nativeModels: false }), []);
   assert.deepEqual(effortLevelsOf({ id: "m", effort: { supported_levels: { low: true } } }, { nativeModels: true }), []);
   assert.deepEqual(effortLevelsOf({ id: "m" }, { nativeModels: true }), []);
+  assert.deepEqual(effortLevelsOf({ id: "m", effort: null }, { id: "qwen", group: "third" }), []);
   assert.deepEqual(effortLevelsOf({ id: "m", effort: { supported_levels: ["low", "high", "invented"] } }, { nativeModels: false }), ["low", "high"]);
+
+  const customP = { id: "custom-api", custom: true };
+  assert.deepEqual(effortLevelsOf({ id: "claude-fable-5-2", effort: null }, customP), ["low", "medium", "high", "xhigh", "max"]);
+  assert.deepEqual(effortLevelsOf({ id: "gpt-6.2-sol" }, customP), ["low", "medium", "high", "xhigh", "max"]);
+  assert.equal(normEffort({ id: "gpt-6.2-sol", effort: null }, "", customP), null);
+  assert.equal(normEffort({ id: "gpt-6.2-sol", effort: null }, "high", customP), "high");
+  assert.deepEqual(effortLevelsOf({ id: "none", effort: { supported_levels: [], default_level: null } }, customP), []);
+  assert.deepEqual(effortLevelsOf({ id: "sub", effort: { supported_levels: ["low", "high"], default_level: "low" } }, customP), ["low", "high"]);
+  assert.deepEqual(effortLevelsOf({ id: "bad", effort: { supported_levels: { low: true } } }, customP), []);
 });
 
-test("动态 capabilities 不猜默认 high；未知窗口不按 200k 截断压缩线", () => {
-  const [m] = normalizeModels({ data: [{ id: "m", capabilities: { effort: { low: { supported: true }, high: { supported: true } } } }] });
+test("动态 capabilities 不猜默认 high、显式 supported:false 保留空数组；未知窗口不按 200k 截断压缩线", () => {
+  const [m, off] = normalizeModels({ data: [
+    { id: "m", capabilities: { effort: { low: { supported: true }, high: { supported: true } } } },
+    { id: "off", capabilities: { effort: { supported: false, low: { supported: false } } } },
+  ] });
   assert.deepEqual(m.effort, { supported_levels: ["low", "high"], default_level: null });
+  assert.deepEqual(off.effort, { supported_levels: [], default_level: null });
   assert.equal(compactLineOf(528000, 0, { nativeModels: false }), 528000);
   assert.equal(compactLineOf(528000, 256000, { nativeModels: false }), 256000);
 });
@@ -93,4 +108,22 @@ test("Claude 登录清单：动态别名保持未知，完整 ID 使用逐型号
   assert.deepEqual([haiku45.context_window, haiku45.max_output_tokens, haiku45.effort], [200000, 64000, { supported_levels: [], default_level: null }]);
   const fable52 = list.find((x) => x.id === "claude-fable-5-2");
   assert.deepEqual(fable52.effort, { supported_levels: ["low", "medium", "high", "xhigh", "max"], default_level: "medium" });
+});
+
+test("Claude API Key（anthropic-key）：/v1/models 仅返回裸 id 时自动按官方能力表补齐窗口与 effort", async () => {
+  const ak = {
+    ...PROVIDER_CATALOG["anthropic-key"],
+    id: "anthropic-key-fixture",
+    modelsUrl: "data:application/json," + encodeURIComponent(JSON.stringify({
+      data: [{ id: "claude-fable-5-2" }, { id: "claude-haiku-4-5-20251001" }],
+    })),
+  };
+  const list = await fetchModels(true, ak);
+  const fable = list.find((x) => x.id === "claude-fable-5-2");
+  assert.equal(fable.context_window, 1000000);
+  assert.deepEqual(effortLevelsOf(fable, ak), ["low", "medium", "high", "xhigh", "max"]);
+  assert.equal(fable.effort.default_level, "medium");
+  const haiku45 = list.find((x) => x.id === "claude-haiku-4-5-20251001");
+  assert.deepEqual(effortLevelsOf(haiku45, ak), []);
+  assert.deepEqual(haiku45.effort, { supported_levels: [], default_level: null });
 });

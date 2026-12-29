@@ -3386,4 +3386,6 @@ window.I18N_DICT["id"] = {
   "换了主机，请先填写新地址的 API Key": "Host berubah; isi dulu API Key untuk alamat baru",
   "模型清单地址须与端点同主机同端口，且非本机须使用 https": "URL daftar model harus memiliki host dan port yang sama dengan endpoint, serta memakai https kecuali lokal",
   "服务器拒绝访问（403）：可能是地区、网络或防火墙限制，不一定是密钥问题": "Akses ditolak (403): mungkin karena pembatasan wilayah, jaringan, atau firewall, belum tentu masalah kunci",
+  "自定义接口未返回思考档位说明；选「默认」不发送参数，手动选择后按所选档位发送。": "Endpoint kustom tidak mengembalikan info tingkat berpikir; memilih «Default» tidak mengirim parameter, sedangkan memilih manual akan mengirim tingkat yang dipilih.",
+  "（自定义接口手动指定）": " (pilihan manual pada endpoint kustom)",
 };

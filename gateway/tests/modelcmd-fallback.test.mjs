@@ -23,7 +23,7 @@ const originalFetch = globalThis.fetch;
 globalThis.fetch = async () => { throw new Error("fixture network down"); };
 const { handleLocalCommand } = await import("../gw/modelcmd.mjs");
 const { SETTINGS } = await import("../gw/settings-store.mjs");
-const { flushSessModel } = await import("../gw/sessmodel.mjs");
+const { flushSessModel, setSessModel } = await import("../gw/sessmodel.mjs");
 after(() => { flushSessModel(); globalThis.fetch = originalFetch; fs.rmSync(providerFile, { force: true }); });
 
 async function run(name, arg) {
@@ -63,13 +63,26 @@ test("/effort 只接受明确档位，不在 fallback 或远程清单下猜五�
   assert.match(third.replies[0].text, /不是有效档位/);
 });
 
-test("unknown 与明确不支持都不接受 /effort，且回复能区分原因", async () => {
+test("自定义接口无 effort 元数据时允许手动 /effort，显式不支持与内置未知仍分别拒绝", async () => {
   SETTINGS.model = "unknown-c"; SETTINGS.effort = null;
-  const unknown = await run("effort", "high");
-  assert.match(unknown.replies[0].text, /官方思考档位未知/);
+  const customOk = await run("effort", "high");
+  assert.match(customOk.replies[0].text, /思考强度已设为 \*\*high\*\*/);
+  flushSessModel();
+  let disk = JSON.parse(fs.readFileSync(path.join(CFG.home, "ccapp-session-models.json"), "utf8"));
+  assert.equal(disk[customOk.sid].effort, "high");
+
   SETTINGS.model = "none-d";
   const none = await run("effort", "high");
   assert.match(none.replies[0].text, /官方明确不支持/);
+
+  const builtinSid = crypto.randomUUID();
+  setSessModel(builtinSid, { provider: "jd", model: "GLM-5.2" });
+  const builtinReplies = [];
+  await handleLocalCommand("effort", "high", (text, tag) => { builtinReplies.push({ text, tag }); return { text, tag }; }, builtinSid);
+  assert.match(builtinReplies[0].text, /官方思考档位未知/);
+  flushSessModel();
+  disk = JSON.parse(fs.readFileSync(path.join(CFG.home, "ccapp-session-models.json"), "utf8"));
+  assert.equal(disk[builtinSid].effort, null);
 });
 
 test("model 子串或显示名多项匹配时拒绝，完整 ID 才精确切换", async () => {

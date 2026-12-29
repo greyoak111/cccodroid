@@ -3383,3 +3383,5 @@
 3383	El servidor cambió; introduce primero la API Key de la nueva dirección
 3384	La URL de la lista de modelos debe compartir servidor y puerto con el punto de acceso, y usar https salvo en local
 3385	Acceso denegado (403): puede deberse a restricciones de región, red o cortafuegos y no necesariamente a la clave
+3386	Este punto de acceso personalizado no informó los niveles de reflexión; «Predeterminado» no envía ningún parámetro y al elegir uno manualmente se envía ese nivel.
+3387	 (selección manual en punto de acceso personalizado)

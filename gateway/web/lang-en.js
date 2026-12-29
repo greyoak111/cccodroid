@@ -3386,4 +3386,6 @@ window.I18N_DICT.en = {
   "换了主机，请先填写新地址的 API Key": "Host changed; enter the API Key for the new address first",
   "模型清单地址须与端点同主机同端口，且非本机须使用 https": "Model list URL must share the same host and port as the endpoint, and use https unless local",
   "服务器拒绝访问（403）：可能是地区、网络或防火墙限制，不一定是密钥问题": "Access denied (403): may be a region, network, or firewall restriction rather than an invalid key",
+  "自定义接口未返回思考档位说明；选「默认」不发送参数，手动选择后按所选档位发送。": "This custom endpoint did not report supported effort levels; leaving it on Default sends none, while selecting a level sends --effort as chosen.",
+  "（自定义接口手动指定）": " (manual selection on custom endpoint)",
 };

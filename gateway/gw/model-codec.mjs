@@ -15,7 +15,8 @@ export function normalizeModels(j) {
     if (!effort && caps.effort && typeof caps.effort === "object") {
       const lv = ["low", "medium", "high", "xhigh", "max"]
         .filter((k) => caps.effort[k] && caps.effort[k].supported);
-      if (lv.length) effort = { supported_levels: lv, default_level: null };
+      if (lv.length || caps.effort.supported === false || LV.some((k) => typeof caps.effort[k]?.supported === "boolean"))
+        effort = { supported_levels: lv, default_level: null };
     }
     // 只认已知的输入类型：这串会显示在界面上，厂商 / 第三方接口返回什么都不能原样透传（审查 v0.5.5 Web-M1）
     const rawMods = Array.isArray(m.input_modalities) ? m.input_modalities

@@ -3383,3 +3383,5 @@
 3383	L’hôte a changé ; saisissez d’abord la clé API de la nouvelle adresse
 3384	L’URL de la liste des modèles doit partager le même hôte et port que le point de terminaison, et utiliser https sauf en local
 3385	Accès refusé (403) : peut provenir d’une restriction de région, de réseau ou de pare-feu plutôt que de la clé
+3386	Ce point de terminaison personnalisé n’a pas indiqué les niveaux de réflexion ; « Par défaut » n’envoie aucun paramètre, et un choix manuel envoie le niveau sélectionné.
+3387	 (sélection manuelle sur point de terminaison personnalisé)

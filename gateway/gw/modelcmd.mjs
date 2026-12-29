@@ -1,7 +1,7 @@
 import { LAST_LANG, log, tr, tz } from "./config.mjs";
 import { effectiveAutoCompact, updateSettings } from "./settings-store.mjs";
 import { PROVIDER, providerById } from "./providers.mjs";
-import { defaultCompactLine, effortLevelsOf, fetchModels, normEffort } from "./models.mjs";
+import { CLAUDE_EFFORT, defaultCompactLine, effortLevelsOf, fetchModels, normEffort } from "./models.mjs";
 import { effectiveModel, setSessModel } from "./sessmodel.mjs";
 
 // 本地命令不经过 sendJson：在 reply 前按最近一次请求的界面语言即时翻译（#280）。
@@ -23,7 +23,7 @@ export async function handleLocalCommand(name, arg, reply, sid, stopped = () => 
   const curId = now.model, curEff = now.effort;
   // 只认同名的：指定的型号不在清单里就当不知道窗口，别借默认或第一项的（#82）；没指定才按那家默认 / 第一项
   const want = curId || P.defaultModel;
-  const cur = want ? models.find((m) => m.id === want) : models[0];
+  const cur = want ? models.find((m) => m.id === want) : (!P.nativeModels ? models[0] : undefined);
   const commit = (patch) => {
     // 等清单期间这个会话真跑的那家可能被改了（比如项目默认接口 A→B，审查 #122-2）：这里选中的型号是按旧那家的
     // 清单校验的，不能再写到新那家名下。同一家里型号、思考强度被别处（会话面板、设置页）改了也一样：
@@ -45,9 +45,9 @@ export async function handleLocalCommand(name, arg, reply, sid, stopped = () => 
   const scope = sid ? L("（只改这个会话）") : L("（改的是全局默认）");
   const join = (items) => items.join(L("、"));
   const modelWindow = (m) => m && m.context_window ? `${Math.round(m.context_window / 1024)}k` : L("未知");
-  const modelEfforts = (m) => m && m.effort
+  const modelEfforts = (m) => m && Array.isArray(m.effort?.supported_levels)
     ? (m.effort.supported_levels.length ? m.effort.supported_levels.join(" / ") : L("不支持"))
-    : L("未知");
+    : (P.custom && !P.local && !P.login ? `${CLAUDE_EFFORT.join(" / ")}${L("（自定义接口手动指定）")}` : L("未知"));
 
   // ── /autocompact ──
   // 交给 claude 自己处理的话：它写进 ~/.claude/settings.json，但我们下发的 CLAUDE_CODE_AUTO_COMPACT_WINDOW
