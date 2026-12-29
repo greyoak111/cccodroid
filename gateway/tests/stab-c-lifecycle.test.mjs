@@ -50,11 +50,71 @@ test("FIND-003：没人动过界面时照旧接回上次会话，草稿按会话
   assert.deepEqual(swaps, [[null, "s-last"]]);
 });
 
-test("FIND-003：本地已有会话 / 已在跑 / 已发过消息，都不覆盖", () => {
+test("FIND-003：本地已有会话 / 已选项目 / 已在跑 / 已发过消息，都不覆盖", () => {
   assert.equal(loadAdopt({ sessionId: "s-local" }).adopt("s-last"), false);
+  assert.equal(loadAdopt({ projectId: "proj-mcdroid" }).adopt("s-last"), false);
   assert.equal(loadAdopt({ runIds: new Set(["r1"]) }).adopt("s-last"), false);
   assert.equal(loadAdopt({ lastRunId: "r1" }).adopt("s-last"), false);
   assert.equal(loadAdopt().adopt(null), false);
+});
+
+test("新对话选定项目后跨重启持久化：saveUiState/loadUiState 与 onHello 重置均保住 projectId，冷启动加载项目表", () => {
+  const src01 = app("01-core.js");
+  const store = new Map();
+  const localStorage = {
+    getItem: (k) => (store.has(k) ? store.get(k) : null),
+    setItem: (k, v) => store.set(k, String(v)),
+    removeItem: (k) => store.delete(k),
+  };
+  const view = { sessionId: null, sessionProject: null, projectId: "proj-mcdroid" };
+  const state = { ctxUsed: 0 };
+  const ui = load(cut(src01, "  const LS_SID =", "  // 自动跟到底"), { view, state, localStorage }, ["saveUiState", "loadUiState"]);
+  ui.saveUiState();
+  assert.equal(store.get("ccapp.projectId"), "proj-mcdroid");
+  assert.equal(store.has("ccapp.sessionId"), false);
+
+  // 模拟重启后冷启动读取
+  view.projectId = null;
+  assert.equal(ui.loadUiState(), null);
+  assert.equal(view.projectId, "proj-mcdroid");
+
+  // 模拟首个 hello（resume:false）触发 resetView 后再恢复 keepProj，localStorage 里的 projectId 不被 resetView 冲掉
+  const nodes = () => ({ classList: { add() {}, remove() {} }, querySelector() { return null; }, childElementCount: 0, innerHTML: "" });
+  const hView = { sessionId: null, sessionProject: null, projectId: "proj-mcdroid", userNav: false, gen: 0, runIds: new Set(), cids: new Set(), next: null, anchor: "", cursor: null, title: "", pendingMerge: null };
+  const hBox = {
+    view: hView, state: { pendingModel: null, ctxTotal: 0 }, Set, Map, t: (s) => s, uiTag: "u1", helloCount: 0,
+    WROTE: new Map(), TOOL_CARDS: new Map(), TOOL_RESULTS: new Map(), clearToolResults() {}, dropCards() {}, PERMS: new Map(), runViews: new Map(),
+    histEl: nodes(), liveEl: nodes(), olderEl: nodes(), statEl: nodes(), statLast: {}, statStop() {},
+    stripHidden: () => ({}), paintTitle() {}, renderRunStrip() {}, renderPermBar() {}, agReset() {}, syncWindow() {}, pickViewRun() {}, renderQueue() {}, paintProjChip() {}, syncInterject() {},
+    saveUiState: () => {
+      if (hView.sessionId) { store.set("ccapp.sessionId", hView.sessionId); store.delete("ccapp.projectId"); }
+      else { store.delete("ccapp.sessionId"); if (hView.projectId) store.set("ccapp.projectId", hView.projectId); else store.delete("ccapp.projectId"); }
+    },
+    applyState() {}, beginReplay() {}, updateCtx() {}, renderSessions() {}, loadOlder() {}, showWelcome() {}, renderInterrupted() {}, calmStatus() {}, refreshSessModel() {},
+    isBusy: () => false, setStatus() {}, intrList: () => [{ sessionId: "s-intr" }], draftSwap() {},
+  };
+  const h = load(
+    cut(src04, "  function resetView(", "  /** 打开某个会话") + cut(src04, "  function onHello(", "  /** 「已连接」"),
+    hBox, ["onHello"],
+  );
+  h.onHello({ resume: false, interrupted: [{ sessionId: "s-intr" }], run: { id: "r1", sessionId: "s-other", ended: false } });
+  assert.equal(hView.sessionId, null, "已选定项目的新对话不被后台在跑或中断的旧会话抢走");
+  assert.equal(hView.projectId, "proj-mcdroid");
+  assert.equal(store.get("ccapp.projectId"), "proj-mcdroid", "onHello 重置视图后重新落盘保住 projectId");
+
+  // 首条消息落盘拿到 sessionId 后，自动切为按会话号与副本目录保存，清掉待发 projectId
+  view.sessionId = "s-created";
+  view.sessionProject = "-mcdroid";
+  ui.saveUiState();
+  assert.equal(store.get("ccapp.sessionId"), "s-created");
+  assert.equal(store.get("ccapp.sessionProject"), "-mcdroid");
+  assert.equal(store.has("ccapp.projectId"), false);
+  view.sessionId = null; view.sessionProject = null;
+  assert.equal(ui.loadUiState(), "s-created");
+  assert.equal(view.sessionProject, "-mcdroid");
+  assert.equal(view.projectId, null);
+
+  assert.ok(src19.includes("loadProjects()"), "boot 冷启动应并发加载项目表以渲染并校验项目标签");
 });
 
 test("FIND-003：点新对话 / 打开会话都会记下 userNav；新对话在空白页提前返回之前就记", () => {

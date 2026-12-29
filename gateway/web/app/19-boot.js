@@ -595,7 +595,7 @@
     // 等 refreshStatus 期间用户若已主动切会话或回前台建了 SSE，绝不能再强拆重连
     if (!es) connectBus(false);                   // hello 到了就会去取历史 / 接上正在跑的那一轮
 
-    await Promise.all([loadSettings(), loadCaps(), loadSessions()]);
+    await Promise.all([loadSettings(), loadCaps(), loadSessions(), loadProjects()]);
     // 启动时网关没起来 / 接口闪断：loadSettings 自己把错吞了，基础设置会长期停在默认值。
     // 隔一会儿看一眼，没拿到设置就补拉，最多三次（0.6.9 审计 195-N.3）
     const ensureSettings = (left) => setTimeout(async () => {

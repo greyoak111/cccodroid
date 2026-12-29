@@ -212,6 +212,7 @@
     closePage(); closeDrawer();
     newConversation();
     view.projectId = id || null;
+    saveUiState();
     paintProjChip();
   }
   function projMenu(p, anchor) {
@@ -422,8 +423,8 @@
   $("proj-chip")?.addEventListener("click", (e) => {
     const p = curProject();
     if (view.sessionId) return p && openProject(p.id);
-    popMenu(e.currentTarget, [{ label: t("不放进项目"), icon: view.projectId ? "" : PI.check, fn: () => { view.projectId = null; paintProjChip(); } },
-      ...PJ.list.map((x) => ({ label: x.name, icon: x.id === view.projectId ? PI.check : PI.folder, fn: () => { view.projectId = x.id; paintProjChip(); } }))], "up");
+    popMenu(e.currentTarget, [{ label: t("不放进项目"), icon: view.projectId ? "" : PI.check, fn: () => { view.projectId = null; saveUiState(); paintProjChip(); } },
+      ...PJ.list.map((x) => ({ label: x.name, icon: x.id === view.projectId ? PI.check : PI.folder, fn: () => { view.projectId = x.id; saveUiState(); paintProjChip(); } }))], "up");
   });
   // ── 会话：移到项目 ──
   function moveToProject(id, anchor, sourceProject = "") {
@@ -439,6 +440,7 @@
         if (view.sessionId === id && (!view.sessionProject || view.sessionProject === sourceProject)) {
           view.sessionProject = r.project || null;
           view.cwd = r.cwd || (pid ? (pjById(pid)?.path || view.cwd) : (state.settings?.workspace || ""));
+          saveUiState();
           paintProjChip();
           refreshSessModel();
         }

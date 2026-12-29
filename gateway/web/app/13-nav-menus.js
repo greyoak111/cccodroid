@@ -617,6 +617,7 @@
       PJ.list = (r.projects || []).map((p) => (/^#[0-9a-f]{6}$/i.test(p.color || "") ? p : { ...p, color: "" })); PJ.colors = r.colors || []; PJ.ws = r.workspace || ""; PJ.loaded = true; PJ.err = "";
     }
     catch (e) { if (!ok()) return; PJ.err = e.message || "?"; if (curPage === "projects" && !PJ.cur) renderProjects(); return; }   // 有缓存也重画：顶上要标出刷新失败（#49 P2-9）
+    if (!view.sessionId && view.projectId && !pjById(view.projectId)) { view.projectId = null; saveUiState(); }
     paintProjChip();
     if (curPage === "projects") renderProjects();
     if (curPage === "sessions") renderSessions();

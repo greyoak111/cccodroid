@@ -558,20 +558,32 @@ if (/[?&](t|k)=/.test(location.search) || /[#&]k=/.test(location.hash)) history.
   // ── 跨刷新要记住的东西 ────────────────────────────────────────────
   //  界面代码一变网关就会让前端自动 reload（uiTag 机制）。要是会话号只存在内存里，
   //  一刷新就悄悄开新会话了 —— 上下文全丢，而且毫无提示。必须落盘。
-  const LS_SID = "ccapp.sessionId", LS_CTX = "ccapp.ctxUsed";
+  const LS_SID = "ccapp.sessionId", LS_CTX = "ccapp.ctxUsed", LS_PROJ = "ccapp.projectId", LS_SPROJ = "ccapp.sessionProject";
   function saveUiState() {
     try {
-      // 有会话号就记；没有就删掉，让它回到「未定」——
-      // 这样下次开机还能问网关要"最近跑过的那条"，而不是默默开新会话。
-      if (view.sessionId) localStorage.setItem(LS_SID, view.sessionId);
-      else localStorage.removeItem(LS_SID);
+      // 有会话号就记会话号与所属项目副本；未开聊前若已选定新对话的项目（工作区），记下该项目号，
+      // 重启应用或 WebView 被系统回收后仍保住工作区绑定，不会退回通用工作目录。
+      if (view.sessionId) {
+        localStorage.setItem(LS_SID, view.sessionId);
+        if (view.sessionProject) localStorage.setItem(LS_SPROJ, view.sessionProject);
+        else localStorage.removeItem(LS_SPROJ);
+        localStorage.removeItem(LS_PROJ);
+      } else {
+        localStorage.removeItem(LS_SID);
+        localStorage.removeItem(LS_SPROJ);
+        if (view.projectId) localStorage.setItem(LS_PROJ, view.projectId);
+        else localStorage.removeItem(LS_PROJ);
+      }
       localStorage.setItem(LS_CTX, String(state.ctxUsed || 0));
     } catch {}
   }
   function loadUiState() {
     try {
       state.ctxUsed = Number(localStorage.getItem(LS_CTX)) || 0;
-      return localStorage.getItem(LS_SID) || null;
+      const sid = localStorage.getItem(LS_SID) || null;
+      view.sessionProject = sid ? (localStorage.getItem(LS_SPROJ) || null) : null;
+      view.projectId = sid ? null : (localStorage.getItem(LS_PROJ) || null);
+      return sid;
     } catch { return null; }
   }
   // 自动跟到底：用户一往上滑就停，回到底部附近再恢复。

@@ -248,7 +248,7 @@
    *  用户在启动窗口里已经自己点过「新对话」/ 打开过会话（view.userNav），或者已经发出消息，就不接：
    *  否则刚点开的空白新对话会被换回上一条，草稿也被搬走（FIND-003）。 */
   function adoptLastSession(sid) {
-    if (!sid || view.sessionId || view.userNav || view.runIds.size || view.cids.size || view.lastRunId) return false;
+    if (!sid || view.sessionId || view.projectId || view.userNav || view.runIds.size || view.cids.size || view.lastRunId) return false;
     draftSwap(view.sessionId, sid);
     view.sessionId = sid;
     saveUiState();
@@ -439,7 +439,7 @@
     view.cursor = r.cursor;
     if (initial) view.next = fwd && r.next < r.size ? r.next : null;
     view.title = r.title || "";
-    if (r.project && r.project !== view.sessionProject) { view.sessionProject = r.project; refreshSessModel(); }
+    if (r.project && r.project !== view.sessionProject) { view.sessionProject = r.project; saveUiState(); refreshSessModel(); }
     if (r.cwd) view.cwd = r.cwd;   // 旧会话不在最近 150 条里时，项目 chip 靠它认（0.6.9 审计 196-显示.3）
     // 请求在途时事件流已经送来更新的目标 / 清单：历史里的是旧快照，不许盖回去（审查 #50 S2-07）
     const fresh = view.liveAt < sent;
@@ -1234,9 +1234,9 @@
 
     // 续不上（首次连接 / 网关重启过 / 断太久）：本视图从头来 —— 历史重新取，
     // 正在跑的那一轮紧接着会被网关整轮重放过来
-    if (helloCount === 1 && ev.run && !ev.run.ended && !view.sessionId && !view.userNav) {
-      // 刚打开界面时网关正忙、本地又不知道看哪条（没有上次的会话号）：直接跟上那一轮。
-      // 本地记着会话号时不再改道：以前会覆盖用户最后查看的会话并交换草稿（0.6.9 审计 195-P.7）；
+    if (helloCount === 1 && ev.run && !ev.run.ended && !view.sessionId && !view.projectId && !view.userNav) {
+      // 刚打开界面时网关正忙、本地又不知道看哪条（没有上次的会话号、也没选定待发项目）：直接跟上那一轮。
+      // 本地记着会话号或已选好新对话项目时不再改道：以前会覆盖用户最后查看的会话/工作区并交换草稿（0.6.9 审计 195-P.7）；
       // 用户在启动窗口里已经自己点了新对话 / 打开过会话，也一样不跟（FIND-003）
       const sid1 = ev.run.sessionId || null;
       // 自动跟到别的会话也要按每会话草稿的契约交接（#120-3）：A 没发的字和附件留在 A，输入框换成 B 自己的草稿；
@@ -1246,7 +1246,7 @@
       view.sessionProject = ev.run.sessionProject || null;
       if (!sid1) view.runIds.add(ev.run.id);
       saveUiState();
-    } else if ((helloCount === 1 || bootRestart) && !ev.run && !view.sessionId && !view.userNav && intrList(ev.interrupted).pop()?.sessionId) {
+    } else if ((helloCount === 1 || bootRestart) && !ev.run && !view.sessionId && !view.projectId && !view.userNav && intrList(ev.interrupted).pop()?.sessionId) {
       // 刚打开、上一轮是被系统杀掉的：直接回到最近开始的那个会话，「继续」卡就挂在它底下；其余的在会话列表里标着
       // （最近那轮还没建会话就留在新会话页，「重发」卡在这里）
       const lastIntr = intrList(ev.interrupted).pop(), sid1 = lastIntr.sessionId;
@@ -1272,7 +1272,7 @@
     resetView(sid, !sid);
     if (pend) { view.anchor = pend.anchor || ""; view.resume = pend.resume ?? null; }
     else if (resume != null) view.resume = resume;
-    if (!sid && keepProj) { view.projectId = keepProj; paintProjChip(); }
+    if (!sid && keepProj) { view.projectId = keepProj; paintProjChip(); saveUiState(); }
     if (!sid) view.pendingMerge = keepMerge || null;
     view.runIds = keepRuns; view.cids = keepCids; view.cidRuns = keepCidRuns;
     // 没建会话的轮次（停在启动前确认卡上、或刚起还没拿到会话号）：发它的草稿页切走后 cid 对不上，哪页都认不出来。
@@ -1549,7 +1549,7 @@
         // 面板都在别的段里，用它们的公开设置（view.projectId + paintProjChip / state.pendingModel + refreshSessModel），别另写一套
         const req = it.req || {};
         if (!view.sessionId) {
-          if (req.projectId) { view.projectId = req.projectId; paintProjChip(); }
+          if (req.projectId) { view.projectId = req.projectId; saveUiState(); paintProjChip(); }
           if (req.pin) { state.pendingModel = req.pin; refreshSessModel(); }
           if (req.mergeFrom) view.pendingMerge = req.mergeFrom;
         }
