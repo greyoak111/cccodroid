@@ -705,9 +705,9 @@
     "usr/libexec/termux/command-not-found": "# 命令没找到（bash.bashrc 的 command_not_found_handle 调它）：模块化工具包（cccodroid 0.3.9 起）里，\n# 看看这个命令是不是在还没装的模块里，告诉用户去哪装。整包工具包没有 modules.json，就只报找不到\nu=$(cd \"$(dirname \"$0\")/../..\" && pwd)\nif [ -f \"$u/libexec/devkit/modules.json\" ] && [ -f \"$u/bin/node\" ]; then\n  _run_node() {\n    if [ \"$CCAPP_EXEC\" = \"loader\" ] && [ -z \"$LD_PRELOAD\" ] && [ -e /system/bin/linker64 ]; then\n      /system/bin/linker64 \"$u/bin/node\" \"$@\"\n    else\n      \"$u/bin/node\" \"$@\"\n    fi\n  }\n  _run_node -e '\nconst [f, cmd] = process.argv.slice(1), u = require(\"path\").dirname(require(\"path\").dirname(require(\"path\").dirname(f)));\nconst mj = JSON.parse(require(\"fs\").readFileSync(f, \"utf8\"));\nconst m = (mj.modules || []).find((x) => x.kind === \"module\" && (x.commands || []).includes(cmd) && !require(\"fs\").existsSync(u + \"/\" + x.dir + \"/.ok\"));\nif (!m) process.exit(1);\n// 连同还没装的依赖（共享层）一起算\nconst ok = (x) => x.kind === \"base\" || require(\"fs\").existsSync(u + \"/\" + x.dir + \"/.ok\");\nconst mb = Math.round([m, ...(m.deps || []).map((d) => mj.modules.find((x) => x.id === d)).filter((x) => x && !ok(x))].reduce((s, x) => s + (x.installed || 0), 0) / 1048576);\nconsole.error(cmd + \"：在工具包的「\" + m.name.zh + \"」模块里，还没装。到 扩展 → 工具包模块 装上即可（约 \" + mb + \" MB）。\");\nconsole.error(cmd + \": part of the \\u201c\" + m.name.en + \"\\u201d toolkit module, which is not installed. Install it under Extensions \\u2192 Toolkit modules (about \" + mb + \" MB).\");\n' \"$u/libexec/devkit/modules.json\" \"$1\" && exit 127\nfi\necho \"$1: command not found\" >&2\nexit 127"
   },
   "fetch": {
-    "usr/lib/python3.14/ensurepip/_bundled/pip-26.2.2-py3-none-any.whl": {
-      "url": "https://files.pythonhosted.org/packages/3f/06/3e4420302363fbb71be3c7f35ce042f54bfca330e3e66b3a2e3c4cca579f/pip-26.2.2-py3-none-any.whl",
-      "sha256": "fd7f4dfa8190e014013b9f08f3e973f4e4c26ffd179a204895533a7254813a70",
+    "usr/lib/python3.14/ensurepip/_bundled/pip-26.3-py3-none-any.whl": {
+      "url": "https://files.pythonhosted.org/packages/07/25/ee8c38ae72d66b844ce8eb9711ba905dba21ca1a8a0c960057c41cd23337/pip-26.3-py3-none-any.whl",
+      "sha256": "f3b60b20ffaadd4415ed7957212a38ac63fa4c5fa375bd0f4a797777940fad13",
       "why": "Termux 的 python 删了 ensurepip 自带的 wheel（指望 pkg 装 python-pip），没有它 python -m venv 建不出带 pip 的环境。版本须与 ensurepip/__init__.py 的 _PIP_VERSION 一致（devkit.mjs 构建时核对，对不上直接失败；python 升级后照报错换 wheel）"
     }
   },
