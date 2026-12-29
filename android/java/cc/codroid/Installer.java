@@ -102,7 +102,7 @@ final class Installer {
         boolean useProxy = ghProxyEnabled();
         String proxy = useProxy ? ghProxy(url) : null;
         for (String a : alts) if (a != null && !cands.contains(a)) { cands.add(a); if (proxy == null && useProxy) proxy = ghProxy(a); }
-        if (cands.size() > 1 && (hostRank != null || size >= PROBE * 4)) {
+        if (cands.size() > 1 && (hostRank != null || size > 0)) {
             if (hostRank == null) ui.step("  " + Tr.t("测速中…"));
             cands = rank(cands, size);
         }

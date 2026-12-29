@@ -3380,4 +3380,10 @@ window.I18N_DICT.en = {
   "上次移动中断后，源或目标记录已经变了；为避免误删，没有继续。请先核对这两份会话记录。": "The source or destination record changed after the previous move was interrupted. Nothing further was changed to avoid accidental deletion. Check both session records first.",
   "会话移动的恢复记录不完整；没有删除或覆盖会话，请先核对源和目标记录。": "The recovery record for the session move is incomplete. No session was deleted or overwritten. Check the source and destination records first.",
   "为避免旧标签页覆盖其他窗口的 Web 入口，请刷新页面后再修改。": "To prevent an old tab from overwriting web entries in other windows, refresh the page before making changes.",
+  "指令": "Prompts",
+  "获取模型": "Fetch models",
+  "已获取 {n} 个模型": "Fetched {n} models",
+  "换了主机，请先填写新地址的 API Key": "Host changed; enter the API Key for the new address first",
+  "模型清单地址须与端点同主机同端口，且非本机须使用 https": "Model list URL must share the same host and port as the endpoint, and use https unless local",
+  "服务器拒绝访问（403）：可能是地区、网络或防火墙限制，不一定是密钥问题": "Access denied (403): may be a region, network, or firewall restriction rather than an invalid key",
 };

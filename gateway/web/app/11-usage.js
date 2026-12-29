@@ -533,7 +533,8 @@
         <option value="bearer" ${v.authStyle !== "x-api-key" ? "selected" : ""}>${t("认证：Authorization: Bearer（多数第三方）")}</option>
         <option value="x-api-key" ${v.authStyle === "x-api-key" ? "selected" : ""}>${t("认证：x-api-key（Anthropic 风格）")}</option>
       </select>
-      <input id="cc-model" placeholder="${t("默认模型名（必填，claude 不认识第三方模型）")}" value="${esc(v.defaultModel || "")}">
+      <div class="cu-row"><input id="cc-model" placeholder="${t("默认模型名（必填，claude 不认识第三方模型）")}" value="${esc(v.defaultModel || "")}"><button type="button" class="btn sm ghost" data-act="models">${t("获取模型")}</button></div>
+      <div id="cc-model-picks" class="row-actions hidden"></div>
       <input id="cc-fast" placeholder="${t("快模型名（选填，子代理用；留空同上）")}" value="${esc(v.fastModel || "")}">
       <input id="cc-models" placeholder="${t("模型清单地址（选填；不填会按接口地址自动查找 /models）")}" value="${esc(v.modelsUrl || "")}">
       <input id="cc-ctx" inputmode="numeric" placeholder="${t("上下文窗口（选填，token 数，1k=1024；不填按 200k 算）")}" value="${esc(v.contextWindow)}">
@@ -575,11 +576,45 @@ Context window: 200k (optional; only if the provider doesn't report one)</pre>
         try { return await fn(); }
         finally { box._busy = false; if (btn && btn.isConnected) btn.disabled = false; }
       };
+      if (act === "pick-model") {
+        const mid = (btn && btn.dataset && btn.dataset.model) || (e.target.dataset && e.target.dataset.model);
+        if (mid && $("cc-model")) $("cc-model").value = mid;
+        return;
+      }
       if (act === "use") return runLocked(() => useProvider(p));
       if (act === "test") return runLocked(() => testAndShow(p.id));
       // 这张卡属于哪一家、还是不是刚才那一份 DOM：await 回来的旧回执只许动仍在原卡上的视图（BUG-UIFS-004）
       const keyEl = $("pc-key"), labelEl = $("cc-label");
       const live = () => state.provView === cardId && $("cc-label") === labelEl && $("pc-key") === keyEl;
+      if (act === "models") {
+        const mBody = {
+          id: p ? p.id : "", baseUrl: $("cc-base").value.trim(),
+          authStyle: $("cc-auth").value, modelsUrl: $("cc-models").value.trim(), apiKey: $("pc-key").value.trim(),
+        };
+        if (!mBody.baseUrl) return toast(t("端点地址要以 http:// 或 https:// 开头"), true);
+        const resEl = $("pc-result"), picksEl = $("cc-model-picks"), modelSnap = $("cc-model").value;
+        if (resEl) { resEl.className = "prov-state"; resEl.textContent = t("正在读取模型清单…"); }
+        return runLocked(async () => {
+          let r;
+          try { r = await post("/api/providers/models", mBody); } catch (e2) { r = { ok: false, message: e2.message }; }
+          if (!live()) return;
+          if (!r || !r.ok || !Array.isArray(r.models) || !r.models.length) {
+            const msg = (r && r.message) || t("服务不支持读取模型清单，请手填模型名称。");
+            if (resEl) { resEl.className = "prov-state err"; resEl.textContent = msg; }
+            return toast(msg, true);
+          }
+          if (!$("cc-model").value.trim() && $("cc-model").value === modelSnap) $("cc-model").value = r.models[0].id;
+          if (picksEl) {
+            picksEl.classList && picksEl.classList.remove("hidden");
+            picksEl.innerHTML = r.models.slice(0, 24).map((m) =>
+              `<button type="button" class="btn sm ghost" data-act="pick-model" data-model="${esc(m.id)}">${esc(m.id)}</button>`
+            ).join("");
+          }
+          const okMsg = t("已获取 {n} 个模型", { n: r.models.length });
+          if (resEl) { resEl.className = "prov-state ok"; resEl.textContent = okMsg; }
+          return toast(okMsg);
+        });
+      }
       if (act === "clear") {
         if (!confirm(t("清除 {name} 的 Key？", { name: p.label }))) return;
         return runLocked(async () => {
@@ -608,13 +643,14 @@ Context window: 200k (optional; only if the provider doesn't report one)</pre>
           if (wasActive) await loadModels(true);
         });
       }
-      const submitted = provDraftCurrent(box);
+      let submitted = provDraftCurrent(box);
       const body = {
         id: p ? p.id : "", label: $("cc-label").value.trim(), baseUrl: $("cc-base").value.trim(),
         authStyle: $("cc-auth").value, defaultModel: $("cc-model").value.trim(), fastModel: $("cc-fast").value.trim(),
         modelsUrl: $("cc-models").value.trim(), apiKey: $("pc-key").value.trim(), inlineImages: $("cc-inline").checked,
       };
-      if (!body.defaultModel) return toast(t("默认模型名必填"), true);
+      const canAutoDiscover = !body.defaultModel && !!body.baseUrl && !!(body.apiKey || (p && p.hasKey) || /^data:/i.test(body.modelsUrl));
+      if (!body.defaultModel && !canAutoDiscover) return toast(t("默认模型名必填"), true);
       // 上下文窗口：k / m 按二进制（1k=1024、1m=1048576），与型号面板的显示口径一致（#222）；清单不报窗口时默认/快模型按它算（#67）
       const cw = $("cc-ctx").value.trim().replace(/[,_]/g, "").replace(/^0+(?:\.0+)?$/, ""), cm = /^(\d+(?:\.\d+)?)\s*([km]?)$/i.exec(cw);
       body.contextWindow = cw ? (cm ? Math.round(Number(cm[1]) * ({ k: 1024, m: 1048576 }[cm[2].toLowerCase()] || 1)) : -1) : 0;
@@ -632,6 +668,22 @@ Context window: 200k (optional; only if the provider doesn't report one)</pre>
         if (!body.extraModels.some((m) => m.id === lm[1])) body.extraModels.push({ id: lm[1], contextWindow: w });
       }
       return runLocked(async () => {
+        if (!body.defaultModel) {
+          let dm;
+          try {
+            dm = await post("/api/providers/models", {
+              id: body.id, baseUrl: body.baseUrl, authStyle: body.authStyle, modelsUrl: body.modelsUrl, apiKey: body.apiKey,
+            });
+          } catch (e2) { dm = { ok: false, message: e2.message }; }
+          if (!dm || !dm.ok || !Array.isArray(dm.models) || !dm.models.length) {
+            return toast(dm && dm.message ? t("拉取模型清单失败：{msg}", { msg: dm.message }) : t("默认模型名必填"), true);
+          }
+          body.defaultModel = dm.models[0].id;
+          if (live() && JSON.stringify(provDraftCurrent(box)) === JSON.stringify(submitted)) {
+            $("cc-model").value = body.defaultModel;
+            submitted = provDraftCurrent(box);
+          }
+        }
         let r;
         try { r = await post("/api/providers/save", body); } catch (e2) { return toast(e2.message, true); }
         // 换了主机又没给新 Key：网关把旧 Key 清掉了，得说清楚、让用户重新填（0.6.9 审计 P1-2）

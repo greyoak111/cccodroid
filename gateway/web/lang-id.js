@@ -3380,4 +3380,10 @@ window.I18N_DICT["id"] = {
   "上次移动中断后，源或目标记录已经变了；为避免误删，没有继续。请先核对这两份会话记录。": "Catatan sumber atau tujuan berubah setelah pemindahan sebelumnya terhenti. Proses tidak dilanjutkan untuk mencegah penghapusan yang tidak disengaja. Periksa dulu kedua catatan sesi.",
   "会话移动的恢复记录不完整；没有删除或覆盖会话，请先核对源和目标记录。": "Catatan pemulihan pemindahan sesi tidak lengkap. Tidak ada sesi yang dihapus atau ditimpa. Periksa dulu catatan sumber dan tujuan.",
   "为避免旧标签页覆盖其他窗口的 Web 入口，请刷新页面后再修改。": "Agar tab lama tidak menimpa entri web di jendela lain, muat ulang halaman sebelum mengubahnya.",
+  "指令": "Perintah",
+  "获取模型": "Ambil model",
+  "已获取 {n} 个模型": "Berhasil mengambil {n} model",
+  "换了主机，请先填写新地址的 API Key": "Host berubah; isi dulu API Key untuk alamat baru",
+  "模型清单地址须与端点同主机同端口，且非本机须使用 https": "URL daftar model harus memiliki host dan port yang sama dengan endpoint, serta memakai https kecuali lokal",
+  "服务器拒绝访问（403）：可能是地区、网络或防火墙限制，不一定是密钥问题": "Akses ditolak (403): mungkin karena pembatasan wilayah, jaringan, atau firewall, belum tentu masalah kunci",
 };

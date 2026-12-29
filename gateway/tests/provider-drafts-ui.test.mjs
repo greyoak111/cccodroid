@@ -120,3 +120,58 @@ test("删除接口后草稿彻底失效；旧回执不抢回视图，也不丢�
   assert.ok(!h.box.innerHTML.includes("https://delete-draft.example"));
   assert.ok(!h.box.innerHTML.includes("fixture-delete-key"));
 });
+
+test("自定义卡「获取模型」：自动填入空的默认模型并渲染点选胶囊；点击胶囊可切换型号", async () => {
+  const h = loadCustomCard();
+  h.setView("__new__");
+  const picks = { innerHTML: "", classList: { remove() { picks.shown = true; } } };
+  const els = customEls({
+    "cc-base": { value: "https://api.example/anthropic" }, "cc-model": { value: "" },
+    "pc-key": { value: "sk-new-secret-key" }, "cc-model-picks": picks,
+  });
+  h.setCard(els); h.render(null);
+  h.postImpl = async (c) => {
+    assert.equal(c.p, "/api/providers/models");
+    assert.equal(c.body.baseUrl, "https://api.example/anthropic");
+    assert.equal(c.body.apiKey, "sk-new-secret-key");
+    return { ok: true, models: [{ id: "claude-sonnet-5-5" }, { id: "claude-haiku-5-5" }] };
+  };
+  await h.run("models");
+  assert.equal(els["cc-model"].value, "claude-sonnet-5-5");
+  assert.equal(picks.shown, true);
+  assert.match(picks.innerHTML, /data-model="claude-haiku-5-5"/);
+
+  await h.box.onclick({ target: { dataset: { act: "pick-model", model: "claude-haiku-5-5" } } });
+  assert.equal(els["cc-model"].value, "claude-haiku-5-5");
+});
+
+test("自定义卡未填默认模型直接保存：有地址与密钥时自动拉取首个模型再保存；拉取失败才报错", async () => {
+  const h = loadCustomCard();
+  h.setView("__new__");
+  const els = customEls({
+    "cc-base": { value: "https://auto.example/anthropic" }, "cc-model": { value: "" },
+    "pc-key": { value: "sk-auto-secret-key" },
+  });
+  h.setCard(els); h.render(null);
+  h.postImpl = async (c) => {
+    if (c.p === "/api/providers/models") return { ok: true, models: [{ id: "auto-picked-model" }] };
+    if (c.p === "/api/providers/save") return { ok: true, id: "custom-auto" };
+    throw new Error("unexpected " + c.p);
+  };
+  await h.run("save");
+  assert.equal(h.postCalls.length, 2);
+  assert.equal(h.postCalls[0].p, "/api/providers/models");
+  assert.equal(h.postCalls[1].p, "/api/providers/save");
+  assert.equal(h.postCalls[1].body.defaultModel, "auto-picked-model");
+  assert.equal(els["cc-model"].value, "auto-picked-model");
+  assert.equal(h.reloadLog.length, 1);
+
+  // 地址和密钥都没给时，仍同步拦截「默认模型名必填」
+  const empty = loadCustomCard();
+  empty.setView("__new__");
+  empty.setCard(customEls({ "cc-base": { value: "" }, "cc-model": { value: "" }, "pc-key": { value: "" } }));
+  empty.render(null);
+  await empty.run("save");
+  assert.equal(empty.postCalls.length, 0);
+  assert.equal(empty.toastLog.at(-1)?.m, "默认模型名必填");
+});

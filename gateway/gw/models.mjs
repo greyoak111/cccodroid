@@ -4,11 +4,12 @@ import { CFG, PATHS, log } from "./config.mjs";
 import { isObj, readStateStrict, saveState } from "./statefile.mjs";
 import { SETTINGS } from "./settings-store.mjs";
 import { PROVIDER, fetchKeyed, keyOf, modelsUrlOk, providerBrief } from "./providers.mjs";
+import { guessModelsUrls, inlineModels } from "./provider-probe.mjs";
 import { fetchJsonCapped } from "./http.mjs";
 import { localModels } from "./local-models.mjs";
 import { MODEL_ID_RE, extraModelsOf, normalizeModels, okWindow } from "./model-codec.mjs";
 import { cacheOf, expireModelCache, loadModelList, modelAlias, modelScope, modelScopeKey } from "./model-cache.mjs";
-export { MODEL_ID_RE, extraModelsOf, normalizeModels, expireModelCache };
+export { MODEL_ID_RE, extraModelsOf, normalizeModels, expireModelCache, guessModelsUrls, inlineModels };
 export { dropModelCache } from "./model-cache.mjs";
 
 /** 走官方账户登录（且没填密钥）时：凭据只归 claude 自己管。
@@ -292,23 +293,6 @@ export async function fetchModels(force, p = PROVIDER, { guess = false, withSour
   });
   return withSource ? r : r.list;
 }
-/** 由接口地址猜清单地址：去掉末尾的 /anthropic、/v1 之类，拼 /v1/models、/models；再试主机根上的 /v1/models */
-export function guessModelsUrls(baseUrl) {
-  let u; try { u = new URL(String(baseUrl || "")); } catch { return []; }
-  const root = u.origin;
-  let p = u.pathname.replace(/\/+$/, "");
-  const out = [];
-  const add = (x) => { if (!out.includes(x)) out.push(x); };
-  for (let i = 0; i < 3; i++) {
-    const m = /\/(anthropic|claude|v1|messages)$/i.exec(p);
-    if (!m) break;
-    p = p.slice(0, -m[0].length);
-  }
-  add(root + p + "/v1/models");
-  add(root + p + "/models");
-  add(root + "/v1/models");
-  return out;
-}
 /** 分页的清单（Anthropic 官方 /v1/models 默认一页 20 个，带 has_more / last_id）：顺着 after_id 接着拉，最多 10 页。
  *  不分页的厂商第一页里没有 has_more，原样返回；后面哪页出错就用已经拿到的（0.6.9 审计 195-U.7） */
 async function morePages(url, headers, j) {
@@ -328,18 +312,6 @@ async function morePages(url, headers, j) {
     } catch (e) { log(`拉模型清单第 ${i + 2} 页出错: ${e.message}`); break; }
   }
   return { ...j, data };
-}
-/** data: 形式的内嵌清单 → 归一后的列表；不是 data: 或解不开就 null。只认 JSON，限 256 KB */
-export function inlineModels(url) {
-  if (typeof url !== "string" || !/^data:/i.test(url) || url.length > 512 << 10) return null;
-  const m = /^data:application\/json(;charset=[\w-]+)?(;base64)?,(.*)$/is.exec(url);
-  if (!m) return null;
-  try {
-    const text = m[2] ? Buffer.from(m[3], "base64").toString("utf8") : decodeURIComponent(m[3]);
-    if (text.length > 256 << 10) return null;
-    const list = normalizeModels(JSON.parse(text));
-    return list.length ? list : null;
-  } catch { return null; }
 }
 
 /** 已缓存的那家清单（不发请求）；没拉过就是目录里写的（配了内嵌清单就用它，冷启动也拿得到窗口） */

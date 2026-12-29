@@ -3377,3 +3377,9 @@
 3377	Catatan sumber atau tujuan berubah setelah pemindahan sebelumnya terhenti. Proses tidak dilanjutkan untuk mencegah penghapusan yang tidak disengaja. Periksa dulu kedua catatan sesi.
 3378	Catatan pemulihan pemindahan sesi tidak lengkap. Tidak ada sesi yang dihapus atau ditimpa. Periksa dulu catatan sumber dan tujuan.
 3379	Agar tab lama tidak menimpa entri web di jendela lain, muat ulang halaman sebelum mengubahnya.
+3380	Perintah
+3381	Ambil model
+3382	Berhasil mengambil {n} model
+3383	Host berubah; isi dulu API Key untuk alamat baru
+3384	URL daftar model harus memiliki host dan port yang sama dengan endpoint, serta memakai https kecuali lokal
+3385	Akses ditolak (403): mungkin karena pembatasan wilayah, jaringan, atau firewall, belum tentu masalah kunci

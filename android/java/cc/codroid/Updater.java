@@ -422,12 +422,38 @@ final class Updater {
     private String installedDevkitSha() { return env.devkitInfo().optString("sha256", ""); }
     /** 同一个文件在 dl.cccodroid.net 上的地址：GitHub 下得不顺时接着续传（内容照样核 sha256） */
     static String devkitMirror(String base, String file) { return Installer.DEVKIT_MIRROR + tagOf(base) + "/" + file; }
+    /** 小清单与签名文件（modules.json / devkit.lock.json / *.sig）在主站 Cloudflare 双栈边缘上的镜像地址 */
+    static String devkitCfMirror(String base, String file) { return MIRROR + "/devkit/" + tagOf(base) + "/" + file; }
 
     /** 本 APK 绑定的那一版工具包的清单（assets/devkit-pin.json，打包时从 Release 的 devkit.lock.json 摘出来）。
      *  首装从镜像下、本地文件认身份，都拿它当准：校验值跟着 APK 走，不靠下载来源 */
     static JSONObject devkitPin(Context c) {
         try (java.io.InputStream in = c.getAssets().open("devkit-pin.json")) {
             return new JSONObject(new String(readAll(in), StandardCharsets.UTF_8));
+        } catch (Exception e) { return null; }
+    }
+
+    /** 校验随包内置的 devkit-modules.json 与钉子里的字节数和 sha256 是否完全一致 */
+    static byte[] verifyPinnedModules(byte[] raw, long wantBytes, String wantSha) {
+        if (raw == null || wantSha == null || wantSha.isEmpty()) return null;
+        if (wantBytes > 0 && raw.length != wantBytes) return null;
+        try {
+            String got = Installer.hex(java.security.MessageDigest.getInstance("SHA-256").digest(raw));
+            return wantSha.equals(got) ? raw : null;
+        } catch (Exception e) { return null; }
+    }
+
+    static byte[] verifyPinnedModules(byte[] raw, JSONObject pin) {
+        if (raw == null || pin == null) return null;
+        JSONObject pm = pin.optJSONObject("modules");
+        return pm == null ? null : verifyPinnedModules(raw, pm.optLong("bytes", -1), pm.optString("sha256", ""));
+    }
+
+    /** 读取 APK 内置的模块清单（assets/devkit-modules.json，首装选模块零网络请求，彻底消除 ~0.1 MB 前置卡死） */
+    static byte[] devkitPinnedModules(Context c, JSONObject pin) {
+        if (c == null || pin == null || pin.optJSONObject("modules") == null) return null;
+        try (java.io.InputStream in = c.getAssets().open("devkit-modules.json")) {
+            return verifyPinnedModules(readAll(in), pin);
         } catch (Exception e) { return null; }
     }
 
@@ -911,13 +937,16 @@ final class Updater {
         } catch (Exception e) { return false; }
     }
 
-    /** 工具包 Release 里的小文件：先 GitHub，连不上换 dl.cccodroid.net（同一份文件）。返回 true = 来自镜像 */
+    /** 工具包 Release 里的小文件：依次试 GitHub、走 Cloudflare 的 cccodroid.net、直连 dl.cccodroid.net（同一份文件）。返回 true = 来自镜像 */
     private static boolean fetchDevkitFile(String base, String name, byte[][] out) throws IOException { return fetchDevkitFile(base, name, out, 0); }
     private static boolean fetchDevkitFile(String base, String name, byte[][] out, long deadline) throws IOException {
         try { out[0] = Installer.httpGetSmall(base + name, deadline == 0 ? 0 : msLeft(deadline)); return false; }
         catch (IOException e) {
-            try { out[0] = Installer.httpGetSmall(devkitMirror(base, name), deadline == 0 ? 0 : msLeft(deadline)); return true; }
-            catch (IOException e2) { throw new IOException(Tr.t("GitHub 和 cccodroid.net 镜像都连不上：") + e.getMessage()); }
+            try { out[0] = Installer.httpGetSmall(devkitCfMirror(base, name), deadline == 0 ? 0 : msLeft(deadline)); return true; }
+            catch (IOException ignored) {
+                try { out[0] = Installer.httpGetSmall(devkitMirror(base, name), deadline == 0 ? 0 : msLeft(deadline)); return true; }
+                catch (IOException e2) { throw new IOException(Tr.t("GitHub 和 cccodroid.net 镜像都连不上：") + e.getMessage()); }
+            }
         }
     }
 

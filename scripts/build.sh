@@ -77,8 +77,11 @@ echo "  工具包来源：$(tr "\n" " " < "$A/assets/devkit-sources.txt")"
 # 绑定那一版的清单（首装从镜像下、认本地文件时以它为准）。必须和 devkit-sources.txt 的第一个地址是同一版
 DK_BASE=$(head -1 "$A/assets/devkit-sources.txt")
 if [ -n "$DEVKIT_BASES" ]; then node "$ROOT/scripts/pin-devkit.mjs" "$DK_BASE" "$A/assets/devkit-pin.json" || exit 1
-else cp "$ROOT/devkit-pin.json" "$A/assets/devkit-pin.json"; fi
-node -e 'const p=JSON.parse(require("fs").readFileSync(process.argv[1],"utf8"));if(p.base!==process.argv[2]){console.error("✗ devkit-pin.json 是 "+p.base+"，devkit-sources.txt 是 "+process.argv[2]+"：跑 node scripts/pin-devkit.mjs 重新生成");process.exit(1)}' "$A/assets/devkit-pin.json" "$DK_BASE" || exit 1
+else
+  cp "$ROOT/devkit-pin.json" "$A/assets/devkit-pin.json"
+  if [ -f "$ROOT/devkit-modules.json" ]; then cp "$ROOT/devkit-modules.json" "$A/assets/devkit-modules.json"; else rm -f "$A/assets/devkit-modules.json"; fi
+fi
+node -e 'const fs=require("fs"),c=require("crypto"),p=JSON.parse(fs.readFileSync(process.argv[1],"utf8"));if(p.base!==process.argv[2]){console.error("✗ devkit-pin.json 是 "+p.base+"，devkit-sources.txt 是 "+process.argv[2]+"：跑 node scripts/pin-devkit.mjs 重新生成");process.exit(1)}if(p.modules){const mf=process.argv[3];if(!fs.existsSync(mf)||c.createHash("sha256").update(fs.readFileSync(mf)).digest("hex")!==p.modules.sha256){console.error("✗ devkit-modules.json 缺失或与 devkit-pin.json 哈希不符：跑 node scripts/pin-devkit.mjs 重新生成");process.exit(1)}}' "$A/assets/devkit-pin.json" "$DK_BASE" "$A/assets/devkit-modules.json" || exit 1
 # 原生小库与小程序一律进 APK 的原生库目录（lib/arm64-v8a，名字得是 lib*.so）：安装时系统解到 /data/app/…/lib/arm64，
 # 应用自己的 uid 也改不了，起网关、起 claude 时直接从那里加载，没有「核过之后被换」的窗口（安全 4 第 1 层）。路径由 Env.java 经环境变量交出去
 NL="$A/nativelib"; rm -rf "$NL"; mkdir -p "$NL" "$A/assets/app/lib"     # build/ 下面会被 javac 那步整个清掉，先放这里、打包前拷过去

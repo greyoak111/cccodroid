@@ -8,5 +8,6 @@ devkit/cache/
 out/
 cache/
 android/assets/devkit-pin.json
+android/assets/devkit-modules.json
 android/nativelib/
 android/assets/gwpin.json

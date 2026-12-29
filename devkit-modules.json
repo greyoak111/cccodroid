@@ -1,0 +1,4442 @@
+{
+  "format": 1,
+  "compat": 1,
+  "target": "cc.codroid",
+  "snapshot": "main Sat, 21 Nov 2026 12:51:45 UTC · glibc Tue, 20 Oct 2026 19:54:04 UTC",
+  "base": "base",
+  "built": "2026-11-21T13:18:22.906Z",
+  "modules": [
+    {
+      "id": "base",
+      "kind": "base",
+      "required": true,
+      "deps": [],
+      "users": [],
+      "full": true,
+      "name": {
+        "zh": "基础",
+        "en": "Base"
+      },
+      "desc": {
+        "zh": "命令行基本工具、git/ssh、Python、Node.js、adb，以及运行 Claude Code 需要的 glibc。必装。",
+        "en": "Core command-line tools, git/ssh, Python, Node.js, adb, and the glibc that Claude Code runs on. Required."
+      },
+      "uses": [
+        "claude",
+        "git",
+        "terminal",
+        "shizuku"
+      ],
+      "dir": "libexec/devkit",
+      "gz": {
+        "file": "devkit-base-cc.codroid.tar.gz",
+        "sha256": "289af5522b5bdb394cccb692352a1ee13b6b6abff490bb57d5269dc2867844d1",
+        "bytes": 128635021
+      },
+      "tar": {
+        "bytes": 379405824,
+        "sha256": "f8a65edcf93a0d697e9056c97b85fa234d86695d11ad1ce4d7b4363eb78bc5a8"
+      },
+      "installed": 366757109,
+      "files": 12058,
+      "commands": [
+        "[",
+        "adb",
+        "add-trusted-certificate",
+        "addpart",
+        "append2simg",
+        "apt",
+        "apt-get",
+        "arp",
+        "attr",
+        "avbtool",
+        "awk",
+        "b2sum",
+        "base32",
+        "base64",
+        "basename",
+        "basenc",
+        "bash",
+        "bits",
+        "blkpr",
+        "blockdev",
+        "brotli",
+        "bunzip2",
+        "bzcat",
+        "bzcmp",
+        "bzdiff",
+        "bzgrep",
+        "bzip2",
+        "bzip2recover",
+        "bzless",
+        "bzmore",
+        "cal",
+        "cat",
+        "chacl",
+        "chcon",
+        "chcpu",
+        "chgrp",
+        "chmod",
+        "choom",
+        "chown",
+        "chroot",
+        "chrt",
+        "chsh",
+        "cksum",
+        "clear",
+        "cmd",
+        "cmp",
+        "col",
+        "colcrt",
+        "colrm",
+        "column",
+        "comm",
+        "compile_et",
+        "coresched",
+        "coreutils",
+        "cp",
+        "csplit",
+        "ctrlaltdel",
+        "curl",
+        "curl-config",
+        "cut",
+        "dalvikvm",
+        "dash",
+        "date",
+        "dd",
+        "delpart",
+        "df",
+        "dialog",
+        "diff",
+        "diff3",
+        "dir",
+        "dircolors",
+        "dirname",
+        "dmesg",
+        "dnsdomainname",
+        "dos2unix",
+        "drill",
+        "du",
+        "e2fsdroid",
+        "echo",
+        "ed",
+        "editor",
+        "egrep",
+        "enosys",
+        "env",
+        "exch",
+        "expand",
+        "expr",
+        "ext2simg",
+        "factor",
+        "fadvise",
+        "fallocate",
+        "false",
+        "fastboot",
+        "fgrep",
+        "file",
+        "filecap",
+        "fincore",
+        "find",
+        "flock",
+        "fmt",
+        "fold",
+        "free",
+        "fsck.cramfs",
+        "fsck.minix",
+        "fsfreeze",
+        "ftp",
+        "funzip",
+        "fuser",
+        "gawk",
+        "gdbm_dump",
+        "gdbm_load",
+        "gdbmtool",
+        "getfacl",
+        "getfattr",
+        "getopt",
+        "getprop",
+        "git",
+        "git-cvsserver",
+        "git-receive-pack",
+        "git-shell",
+        "git-upload-archive",
+        "git-upload-pack",
+        "grep",
+        "groups",
+        "gss-client",
+        "gss-server",
+        "gunzip",
+        "gzexe",
+        "gzip",
+        "hardlink",
+        "head",
+        "hexdump",
+        "hostname",
+        "hugetop",
+        "hwclock",
+        "hx-grammar",
+        "id",
+        "ifconfig",
+        "img2simg",
+        "install",
+        "ionice",
+        "ipmaddr",
+        "iptunnel",
+        "irqtop",
+        "ischroot",
+        "isosize",
+        "join",
+        "k5srvutil",
+        "kadmin",
+        "kadmin.local",
+        "kadmind",
+        "kdb5_util",
+        "kdestroy",
+        "kill",
+        "killall",
+        "kinit",
+        "klist",
+        "kpasswd",
+        "kprop",
+        "kpropd",
+        "kproplog",
+        "krb5-config",
+        "krb5-send-pr",
+        "krb5kdc",
+        "ksu",
+        "kswitch",
+        "ktutil",
+        "kvno",
+        "ldattach",
+        "ldns-config",
+        "less",
+        "link",
+        "linux32",
+        "linux64",
+        "ln",
+        "logcat",
+        "logger",
+        "login",
+        "logname",
+        "look",
+        "losetup",
+        "lpadd",
+        "lpdump",
+        "lpflash",
+        "lpmake",
+        "lpunpack",
+        "ls",
+        "lsclocks",
+        "lscpu",
+        "lsfd",
+        "lsipc",
+        "lsirq",
+        "lsns",
+        "lsof",
+        "lzcat",
+        "lzcmp",
+        "lzdiff",
+        "lzegrep",
+        "lzfgrep",
+        "lzgrep",
+        "lzless",
+        "lzma",
+        "lzmadec",
+        "lzmainfo",
+        "lzmore",
+        "mac2unix",
+        "make_f2fs",
+        "mcookie",
+        "md5sum",
+        "mii-tool",
+        "mkdir",
+        "mkdtboimg",
+        "mke2fs.android",
+        "mkfifo",
+        "mkfs",
+        "mkfs.bfs",
+        "mkfs.cramfs",
+        "mkfs.minix",
+        "mknod",
+        "mktemp",
+        "more",
+        "mv",
+        "namei",
+        "nameif",
+        "nano",
+        "ncursesw6-config",
+        "netcap",
+        "netstat",
+        "nice",
+        "nl",
+        "node",
+        "nohup",
+        "npm",
+        "nproc",
+        "npx",
+        "nsenter",
+        "numfmt",
+        "od",
+        "openssl",
+        "pager",
+        "passwd",
+        "paste",
+        "patch",
+        "pathchk",
+        "pcre2-config",
+        "peekfd",
+        "pgrep",
+        "pidof",
+        "ping",
+        "ping6",
+        "pip",
+        "pip3",
+        "pip3.14",
+        "pipesz",
+        "pkg",
+        "pkill",
+        "plipconfig",
+        "pm",
+        "pmap",
+        "pr",
+        "printenv",
+        "printf",
+        "prlimit",
+        "prtstat",
+        "ps",
+        "pscap",
+        "pslog",
+        "pstree",
+        "ptx",
+        "pwd",
+        "pwdx",
+        "pwlogin",
+        "py3clean",
+        "py3compile",
+        "pydoc",
+        "pydoc3",
+        "pydoc3.14",
+        "python",
+        "python-config",
+        "python3",
+        "python3-config",
+        "python3.14",
+        "python3.14-config",
+        "rarp",
+        "readlink",
+        "readprofile",
+        "realpath",
+        "red",
+        "rename",
+        "renice",
+        "repack_bootimg",
+        "reset",
+        "resizepart",
+        "rev",
+        "rm",
+        "rmdir",
+        "route",
+        "rtcwake",
+        "run-parts",
+        "runcon",
+        "savelog",
+        "scalar",
+        "sclient",
+        "scp",
+        "scpa",
+        "script",
+        "scriptlive",
+        "scriptreplay",
+        "sdiff",
+        "sed",
+        "seq",
+        "setarch",
+        "setfacl",
+        "setfattr",
+        "setpgid",
+        "setpriv",
+        "setsid",
+        "setterm",
+        "settings",
+        "sftp",
+        "sftpa",
+        "sh",
+        "sha1sum",
+        "sha224sum",
+        "sha256sum",
+        "sha384sum",
+        "sha512sum",
+        "shred",
+        "shuf",
+        "sim_client",
+        "sim_server",
+        "simg2img",
+        "slattach",
+        "sleep",
+        "sload_f2fs",
+        "sort",
+        "split",
+        "sserver",
+        "ssh",
+        "ssh-add",
+        "ssh-agent",
+        "ssh-copy-id",
+        "ssh-keygen",
+        "ssh-keyscan",
+        "ssha",
+        "sshd",
+        "stat",
+        "stdbuf",
+        "stty",
+        "su",
+        "sum",
+        "sync",
+        "sysctl",
+        "tac",
+        "tail",
+        "tar",
+        "taskset",
+        "tee",
+        "telnet",
+        "tempfile",
+        "termux-apps-info-app-version-name",
+        "termux-apps-info-app-version-name.bash",
+        "termux-apps-info-app-version-name.sh",
+        "termux-apps-info-env-variable",
+        "termux-apps-info-env-variable.bash",
+        "termux-apps-info-env-variable.sh",
+        "termux-exec-ld-preload-lib",
+        "termux-exec-system-linker-exec",
+        "termux-fix-shebang",
+        "termux-scoped-env-variable",
+        "termux-scoped-env-variable.bash",
+        "termux-scoped-env-variable.sh",
+        "test",
+        "tftp",
+        "timeout",
+        "tload",
+        "top",
+        "touch",
+        "tr",
+        "tree",
+        "true",
+        "truncate",
+        "tset",
+        "tsort",
+        "tty",
+        "uclampset",
+        "ul",
+        "uname",
+        "uname26",
+        "uncompress",
+        "unexpand",
+        "uniq",
+        "unix2dos",
+        "unix2mac",
+        "unlink",
+        "unlzma",
+        "unpack_bootimg",
+        "unshare",
+        "unxz",
+        "unzip",
+        "unzipsfx",
+        "unzstd",
+        "uptime",
+        "uuclient",
+        "uuserver",
+        "vdir",
+        "vmstat",
+        "waitpid",
+        "watch",
+        "wc",
+        "wcurl",
+        "wdctl",
+        "whereis",
+        "which",
+        "whoami",
+        "xargs",
+        "xdg-open",
+        "xz",
+        "xzcat",
+        "xzcmp",
+        "xzdec",
+        "xzdiff",
+        "xzegrep",
+        "xzfgrep",
+        "xzgrep",
+        "xzless",
+        "xzmore",
+        "yes",
+        "zcat",
+        "zcmp",
+        "zdiff",
+        "zegrep",
+        "zfgrep",
+        "zforce",
+        "zgrep",
+        "zip",
+        "zipcloak",
+        "zipgrep",
+        "zipinfo",
+        "zipnote",
+        "zipsplit",
+        "zmore",
+        "znew",
+        "zramctl",
+        "zstd",
+        "zstdcat",
+        "zstdgrep",
+        "zstdless",
+        "zstdmt"
+      ],
+      "key": [
+        "bash",
+        "git",
+        "ssh",
+        "curl",
+        "python3",
+        "pip",
+        "node",
+        "npm",
+        "adb"
+      ],
+      "firstRun": [
+        "android-tools",
+        "npm",
+        "openssh",
+        "python",
+        "python-pip",
+        "termux-exec"
+      ],
+      "packages": [
+        {
+          "name": "abseil-cpp",
+          "version": "20260817.0",
+          "source": "abseil-cpp"
+        },
+        {
+          "name": "android-tools",
+          "version": "37.0.0p1-3",
+          "source": "android-tools"
+        },
+        {
+          "name": "attr",
+          "version": "2.6.0",
+          "source": "attr"
+        },
+        {
+          "name": "bash",
+          "version": "5.3.20",
+          "source": "bash"
+        },
+        {
+          "name": "brotli",
+          "version": "1.2.1",
+          "source": "brotli"
+        },
+        {
+          "name": "bzip2",
+          "version": "1.0.8-8",
+          "source": "bzip2"
+        },
+        {
+          "name": "c-ares",
+          "version": "1.34.9",
+          "source": "c-ares"
+        },
+        {
+          "name": "ca-certificates",
+          "version": "1:2026.11.05-1",
+          "source": "ca-certificates"
+        },
+        {
+          "name": "coreutils",
+          "version": "9.12",
+          "source": "coreutils"
+        },
+        {
+          "name": "curl",
+          "version": "8.23.0",
+          "source": "curl"
+        },
+        {
+          "name": "dash",
+          "version": "0.5.13.6",
+          "source": "dash"
+        },
+        {
+          "name": "debianutils",
+          "version": "5.24",
+          "source": "debianutils"
+        },
+        {
+          "name": "dialog",
+          "version": "1.3-20260721-0",
+          "source": "dialog"
+        },
+        {
+          "name": "diffutils",
+          "version": "3.12-2",
+          "source": "diffutils"
+        },
+        {
+          "name": "dos2unix",
+          "version": "7.5.7",
+          "source": "dos2unix"
+        },
+        {
+          "name": "ed",
+          "version": "1.22.6",
+          "source": "ed"
+        },
+        {
+          "name": "file",
+          "version": "5.48-3",
+          "source": "file"
+        },
+        {
+          "name": "findutils",
+          "version": "4.11.0",
+          "source": "findutils"
+        },
+        {
+          "name": "fmt",
+          "version": "1:12.2.1",
+          "source": "fmt"
+        },
+        {
+          "name": "gawk",
+          "version": "5.4.2",
+          "source": "gawk"
+        },
+        {
+          "name": "gdbm",
+          "version": "1.26-1",
+          "source": "gdbm"
+        },
+        {
+          "name": "git",
+          "version": "2.56.1",
+          "source": "git"
+        },
+        {
+          "name": "glibc",
+          "version": "2.44",
+          "source": "glibc"
+        },
+        {
+          "name": "grep",
+          "version": "3.12-3",
+          "source": "grep"
+        },
+        {
+          "name": "gzip",
+          "version": "1.15",
+          "source": "gzip"
+        },
+        {
+          "name": "inetutils",
+          "version": "2.8-1",
+          "source": "inetutils"
+        },
+        {
+          "name": "krb5",
+          "version": "1.22.3",
+          "source": "krb5"
+        },
+        {
+          "name": "ldns",
+          "version": "1.9.2",
+          "source": "ldns"
+        },
+        {
+          "name": "less",
+          "version": "710",
+          "source": "less"
+        },
+        {
+          "name": "libacl",
+          "version": "2.4.0",
+          "source": "libacl"
+        },
+        {
+          "name": "libandroid-glob",
+          "version": "0.6-3",
+          "source": "libandroid-glob"
+        },
+        {
+          "name": "libandroid-posix-semaphore",
+          "version": "0.1-4",
+          "source": "libandroid-posix-semaphore"
+        },
+        {
+          "name": "libandroid-selinux",
+          "version": "14.0.0.11-1",
+          "source": "libandroid-selinux"
+        },
+        {
+          "name": "libandroid-support",
+          "version": "29-1",
+          "source": "libandroid-support"
+        },
+        {
+          "name": "libbz2",
+          "version": "1.0.8-8",
+          "source": "libbz2"
+        },
+        {
+          "name": "libc++",
+          "version": "30",
+          "source": "libc++"
+        },
+        {
+          "name": "libcap-ng",
+          "version": "2:0.9.6",
+          "source": "libcap-ng"
+        },
+        {
+          "name": "libcrypt",
+          "version": "0.2-6",
+          "source": "libcrypt"
+        },
+        {
+          "name": "libcurl",
+          "version": "8.23.0",
+          "source": "libcurl"
+        },
+        {
+          "name": "libdb",
+          "version": "18.1.40-6",
+          "source": "libdb"
+        },
+        {
+          "name": "libedit",
+          "version": "20260512-3.1-0",
+          "source": "libedit"
+        },
+        {
+          "name": "libexpat",
+          "version": "2.10.0",
+          "source": "libexpat"
+        },
+        {
+          "name": "libffi",
+          "version": "3.8.1",
+          "source": "libffi"
+        },
+        {
+          "name": "libgmp",
+          "version": "6.3.0-2",
+          "source": "libgmp"
+        },
+        {
+          "name": "libiconv",
+          "version": "1.19.1",
+          "source": "libiconv"
+        },
+        {
+          "name": "libicu",
+          "version": "79.1",
+          "source": "libicu"
+        },
+        {
+          "name": "liblz4",
+          "version": "1.11.1",
+          "source": "liblz4"
+        },
+        {
+          "name": "liblzma",
+          "version": "5.8.4",
+          "source": "liblzma"
+        },
+        {
+          "name": "libmagic",
+          "version": "5.48-3",
+          "source": "libmagic"
+        },
+        {
+          "name": "libmpfr",
+          "version": "4.2.2",
+          "source": "libmpfr"
+        },
+        {
+          "name": "libnghttp2",
+          "version": "1.71.0",
+          "source": "libnghttp2"
+        },
+        {
+          "name": "libnghttp3",
+          "version": "1.19.0",
+          "source": "libnghttp3"
+        },
+        {
+          "name": "libngtcp2",
+          "version": "1.26.0",
+          "source": "libngtcp2"
+        },
+        {
+          "name": "libprotobuf",
+          "version": "2:36.2-1",
+          "source": "libprotobuf"
+        },
+        {
+          "name": "libresolv-wrapper",
+          "version": "1.1.8",
+          "source": "libresolv-wrapper"
+        },
+        {
+          "name": "libsmartcols",
+          "version": "2.42.4",
+          "source": "libsmartcols"
+        },
+        {
+          "name": "libsqlite",
+          "version": "3.54.1-1",
+          "source": "libsqlite"
+        },
+        {
+          "name": "libssh2",
+          "version": "1.11.1-2",
+          "source": "libssh2"
+        },
+        {
+          "name": "libtirpc",
+          "version": "1.3.8",
+          "source": "libtirpc"
+        },
+        {
+          "name": "linux-api-headers-glibc",
+          "version": "7.2",
+          "source": "linux-api-headers-glibc"
+        },
+        {
+          "name": "lsof",
+          "version": "4.99.7",
+          "source": "lsof"
+        },
+        {
+          "name": "nano",
+          "version": "9.3",
+          "source": "nano"
+        },
+        {
+          "name": "ncurses",
+          "version": "6.6.20260307+really6.5.20250830",
+          "source": "ncurses"
+        },
+        {
+          "name": "ncurses-ui-libs",
+          "version": "6.6.20260307+really6.5.20250830",
+          "source": "ncurses-ui-libs"
+        },
+        {
+          "name": "net-tools",
+          "version": "2.10.0-1",
+          "source": "net-tools"
+        },
+        {
+          "name": "nodejs",
+          "version": "26.13.1",
+          "source": "nodejs"
+        },
+        {
+          "name": "npm",
+          "version": "12.2.3",
+          "source": "npm"
+        },
+        {
+          "name": "openssh",
+          "version": "10.6p2",
+          "source": "openssh"
+        },
+        {
+          "name": "openssh-sftp-server",
+          "version": "10.6p2",
+          "source": "openssh-sftp-server"
+        },
+        {
+          "name": "openssl",
+          "version": "1:3.6.5",
+          "source": "openssl"
+        },
+        {
+          "name": "openssl-tool",
+          "version": "1:3.6.5",
+          "source": "openssl-tool"
+        },
+        {
+          "name": "patch",
+          "version": "2.8.1",
+          "source": "patch"
+        },
+        {
+          "name": "pcre2",
+          "version": "10.49",
+          "source": "pcre2"
+        },
+        {
+          "name": "procps",
+          "version": "4.0.7-2",
+          "source": "procps"
+        },
+        {
+          "name": "psmisc",
+          "version": "23.7-1",
+          "source": "psmisc"
+        },
+        {
+          "name": "python",
+          "version": "3.14.10",
+          "source": "python"
+        },
+        {
+          "name": "python-pip",
+          "version": "26.3-1",
+          "source": "python-pip"
+        },
+        {
+          "name": "readline",
+          "version": "8.3.6",
+          "source": "readline"
+        },
+        {
+          "name": "resolv-conf",
+          "version": "1.3",
+          "source": "resolv-conf"
+        },
+        {
+          "name": "sed",
+          "version": "4.10",
+          "source": "sed"
+        },
+        {
+          "name": "tar",
+          "version": "1.35-3",
+          "source": "tar"
+        },
+        {
+          "name": "termux-auth",
+          "version": "1.5.0-1",
+          "source": "termux-auth"
+        },
+        {
+          "name": "termux-core",
+          "version": "0.4.0-1",
+          "source": "termux-core"
+        },
+        {
+          "name": "termux-exec",
+          "version": "1:2.5.0-1",
+          "source": "termux-exec"
+        },
+        {
+          "name": "termux-tools",
+          "version": "1.46.0+really1.45.0-1",
+          "source": "termux-tools"
+        },
+        {
+          "name": "tree",
+          "version": "2.3.2",
+          "source": "tree"
+        },
+        {
+          "name": "unzip",
+          "version": "6.0-10",
+          "source": "unzip"
+        },
+        {
+          "name": "util-linux",
+          "version": "2.42.4",
+          "source": "util-linux"
+        },
+        {
+          "name": "which",
+          "version": "2.25",
+          "source": "which"
+        },
+        {
+          "name": "xz-utils",
+          "version": "5.8.4",
+          "source": "xz-utils"
+        },
+        {
+          "name": "zip",
+          "version": "3.0-7",
+          "source": "zip"
+        },
+        {
+          "name": "zlib",
+          "version": "1.4",
+          "source": "zlib"
+        },
+        {
+          "name": "zstd",
+          "version": "1.5.7-1",
+          "source": "zstd"
+        },
+        {
+          "name": "pip-26.2.2-py3-none-any.whl",
+          "version": "26.2.2",
+          "source": "pypi"
+        },
+        {
+          "name": "tzdata",
+          "version": "2026.6",
+          "source": "pypi"
+        }
+      ]
+    },
+    {
+      "id": "lib-clang",
+      "kind": "shared",
+      "required": false,
+      "deps": [
+        "base"
+      ],
+      "users": [
+        "build",
+        "go",
+        "rust",
+        "native"
+      ],
+      "full": true,
+      "name": {
+        "zh": "共享运行库（clang）",
+        "en": "Shared libraries (clang)"
+      },
+      "desc": {
+        "zh": "被 build、go、rust、native 共用的大库，没有模块用到时自动卸载。",
+        "en": "Large library shared by build, go, rust, native; removed automatically when no module needs it."
+      },
+      "uses": [],
+      "dir": "libexec/devkit/modules/lib-clang",
+      "gz": {
+        "file": "devkit-lib-clang-cc.codroid.tar.gz",
+        "sha256": "5035af6918c1664495c378d0f634603b4a09767e854fea37a553337546393023",
+        "bytes": 144536178
+      },
+      "tar": {
+        "bytes": 511930368,
+        "sha256": "12145424e84729941061f17100f8447781f8f81572cc0968c369492b7f4c1621"
+      },
+      "installed": 504870599,
+      "files": 7453,
+      "commands": [
+        "aarch64-linux-android-ar",
+        "aarch64-linux-android-clang",
+        "aarch64-linux-android-clang++",
+        "aarch64-linux-android-cpp",
+        "aarch64-linux-android-g++",
+        "aarch64-linux-android-gcc",
+        "aarch64-linux-android-ld",
+        "aarch64-linux-android-nm",
+        "aarch64-linux-android-objdump",
+        "aarch64-linux-android-ranlib",
+        "aarch64-linux-android-readelf",
+        "aarch64-linux-android-strip",
+        "addr2line",
+        "amdgpu-arch",
+        "analyze-build",
+        "ar",
+        "bugpoint",
+        "c++",
+        "c++filt",
+        "cc",
+        "clang",
+        "clang++",
+        "clang++-21",
+        "clang-21",
+        "clang-apply-replacements",
+        "clang-change-namespace",
+        "clang-check",
+        "clang-cl",
+        "clang-cpp",
+        "clang-doc",
+        "clang-extdef-mapping",
+        "clang-format",
+        "clang-include-cleaner",
+        "clang-include-fixer",
+        "clang-installapi",
+        "clang-linker-wrapper",
+        "clang-move",
+        "clang-nvlink-wrapper",
+        "clang-offload-bundler",
+        "clang-offload-packager",
+        "clang-query",
+        "clang-refactor",
+        "clang-reorder-fields",
+        "clang-repl",
+        "clang-scan-deps",
+        "clang-sycl-linker",
+        "clang-tblgen",
+        "clang-tidy",
+        "clangd",
+        "cpp",
+        "diagtool",
+        "dlltool",
+        "dsymutil",
+        "dwp",
+        "find-all-symbols",
+        "g++",
+        "gcc",
+        "git-clang-format",
+        "hmaptool",
+        "intercept-build",
+        "ld",
+        "ld.lld",
+        "ld64.lld",
+        "llc",
+        "lld",
+        "lld-link",
+        "lli",
+        "llvm-addr2line",
+        "llvm-ar",
+        "llvm-as",
+        "llvm-bcanalyzer",
+        "llvm-bitcode-strip",
+        "llvm-c-test",
+        "llvm-cat",
+        "llvm-cfi-verify",
+        "llvm-cgdata",
+        "llvm-config",
+        "llvm-cov",
+        "llvm-ctxprof-util",
+        "llvm-cvtres",
+        "llvm-cxxdump",
+        "llvm-cxxfilt",
+        "llvm-cxxmap",
+        "llvm-debuginfo-analyzer",
+        "llvm-debuginfod",
+        "llvm-debuginfod-find",
+        "llvm-diff",
+        "llvm-dis",
+        "llvm-dlltool",
+        "llvm-dwarfdump",
+        "llvm-dwarfutil",
+        "llvm-dwp",
+        "llvm-exegesis",
+        "llvm-extract",
+        "llvm-gsymutil",
+        "llvm-ifs",
+        "llvm-install-name-tool",
+        "llvm-jitlink",
+        "llvm-lib",
+        "llvm-libtool-darwin",
+        "llvm-link",
+        "llvm-lipo",
+        "llvm-lto",
+        "llvm-lto2",
+        "llvm-mc",
+        "llvm-mca",
+        "llvm-ml",
+        "llvm-ml64",
+        "llvm-modextract",
+        "llvm-mt",
+        "llvm-nm",
+        "llvm-objcopy",
+        "llvm-objdump",
+        "llvm-opt-report",
+        "llvm-otool",
+        "llvm-pdbutil",
+        "llvm-profdata",
+        "llvm-profgen",
+        "llvm-ranlib",
+        "llvm-rc",
+        "llvm-readelf",
+        "llvm-readobj",
+        "llvm-readtapi",
+        "llvm-reduce",
+        "llvm-remarkutil",
+        "llvm-rtdyld",
+        "llvm-sim",
+        "llvm-size",
+        "llvm-split",
+        "llvm-stress",
+        "llvm-strings",
+        "llvm-strip",
+        "llvm-symbolizer",
+        "llvm-tblgen",
+        "llvm-tli-checker",
+        "llvm-undname",
+        "llvm-windres",
+        "llvm-xray",
+        "modularize",
+        "nm",
+        "nvptx-arch",
+        "objcopy",
+        "objdump",
+        "offload-arch",
+        "opt",
+        "pp-trace",
+        "ranlib",
+        "readelf",
+        "readtapi",
+        "reduce-chunk-list",
+        "run-clang-tidy",
+        "sancov",
+        "sanstats",
+        "scan-build",
+        "scan-build-py",
+        "scan-view",
+        "size",
+        "split-file",
+        "strings",
+        "strip",
+        "verify-uselistorder",
+        "wasm-ld",
+        "windres",
+        "xml2-config"
+      ],
+      "key": [],
+      "firstRun": [
+        "libcompiler-rt"
+      ],
+      "packages": [
+        {
+          "name": "clang",
+          "version": "21.1.8-3",
+          "source": "clang"
+        },
+        {
+          "name": "libcompiler-rt",
+          "version": "21.1.8-3",
+          "source": "libcompiler-rt"
+        },
+        {
+          "name": "libllvm",
+          "version": "21.1.8-3",
+          "source": "libllvm"
+        },
+        {
+          "name": "libxml2",
+          "version": "2.15.4-1",
+          "source": "libxml2"
+        },
+        {
+          "name": "lld",
+          "version": "21.1.8-3",
+          "source": "lld"
+        },
+        {
+          "name": "llvm",
+          "version": "21.1.8-3",
+          "source": "llvm"
+        },
+        {
+          "name": "ndk-sysroot",
+          "version": "30",
+          "source": "ndk-sysroot"
+        }
+      ]
+    },
+    {
+      "id": "lib-guile",
+      "kind": "shared",
+      "required": false,
+      "deps": [
+        "base"
+      ],
+      "users": [
+        "build",
+        "lisp"
+      ],
+      "full": true,
+      "name": {
+        "zh": "共享运行库（guile）",
+        "en": "Shared libraries (guile)"
+      },
+      "desc": {
+        "zh": "被 build、lisp 共用的大库，没有模块用到时自动卸载。",
+        "en": "Large library shared by build, lisp; removed automatically when no module needs it."
+      },
+      "uses": [],
+      "dir": "libexec/devkit/modules/lib-guile",
+      "gz": {
+        "file": "devkit-lib-guile-cc.codroid.tar.gz",
+        "sha256": "597c3c7f3f8b99eb1d7f58d19eee9ac84577493cae4e9b4bbed41289763a9f84",
+        "bytes": 13988521
+      },
+      "tar": {
+        "bytes": 65289216,
+        "sha256": "a11d190dfd5634b869f12112c49cdfdb5490b5b79c89bf96a32a98d80be2321c"
+      },
+      "installed": 64340153,
+      "files": 969,
+      "commands": [
+        "guild",
+        "guile",
+        "guile-config",
+        "guile-snarf",
+        "guile-tools"
+      ],
+      "key": [],
+      "firstRun": [],
+      "packages": [
+        {
+          "name": "guile",
+          "version": "3.0.11-1",
+          "source": "guile"
+        },
+        {
+          "name": "libandroid-spawn",
+          "version": "0.3",
+          "source": "libandroid-spawn"
+        },
+        {
+          "name": "libgc",
+          "version": "8.2.12",
+          "source": "libgc"
+        },
+        {
+          "name": "libunistring",
+          "version": "1.5",
+          "source": "libunistring"
+        }
+      ]
+    },
+    {
+      "id": "lib-libllvm",
+      "kind": "shared",
+      "required": false,
+      "deps": [
+        "base"
+      ],
+      "users": [
+        "build",
+        "graphics",
+        "media",
+        "go",
+        "rust",
+        "native"
+      ],
+      "full": true,
+      "name": {
+        "zh": "共享运行库（libllvm）",
+        "en": "Shared libraries (libllvm)"
+      },
+      "desc": {
+        "zh": "被 build、graphics、media、go、rust、native 共用的大库，没有模块用到时自动卸载。",
+        "en": "Large library shared by build, graphics, media, go, rust, native; removed automatically when no module needs it."
+      },
+      "uses": [],
+      "dir": "libexec/devkit/modules/lib-libllvm",
+      "gz": {
+        "file": "devkit-lib-libllvm-cc.codroid.tar.gz",
+        "sha256": "203b6cd034f78682eca222a35913d4a704879b911fa8a6c714923cdd01764d29",
+        "bytes": 50972632
+      },
+      "tar": {
+        "bytes": 171922432,
+        "sha256": "8aa2ff8c163e3ce4048bea5db4711b718643db0bc2d370969fb34d819830d2b6"
+      },
+      "installed": 169723800,
+      "files": 2305,
+      "commands": [
+        "dlltool",
+        "dwp",
+        "readtapi",
+        "windres",
+        "xml2-config"
+      ],
+      "key": [],
+      "firstRun": [],
+      "packages": [
+        {
+          "name": "libllvm",
+          "version": "21.1.8-3",
+          "source": "libllvm"
+        },
+        {
+          "name": "libxml2",
+          "version": "2.15.4-1",
+          "source": "libxml2"
+        }
+      ]
+    },
+    {
+      "id": "lib-openjdk-21",
+      "kind": "shared",
+      "required": false,
+      "deps": [
+        "base"
+      ],
+      "users": [
+        "android",
+        "jvm"
+      ],
+      "full": true,
+      "name": {
+        "zh": "共享运行库（openjdk-21）",
+        "en": "Shared libraries (openjdk-21)"
+      },
+      "desc": {
+        "zh": "被 android、jvm 共用的大库，没有模块用到时自动卸载。",
+        "en": "Large library shared by android, jvm; removed automatically when no module needs it."
+      },
+      "uses": [],
+      "dir": "libexec/devkit/modules/lib-openjdk-21",
+      "gz": {
+        "file": "devkit-lib-openjdk-21-cc.codroid.tar.gz",
+        "sha256": "bddfd5d83738a6e0b90f15414e6a5fc304f2b94640a5099e3c5bf9a4def31ef6",
+        "bytes": 145717841
+      },
+      "tar": {
+        "bytes": 292989952,
+        "sha256": "06a265118c4d341f7e27632666a09b0ea28573b833c80a3b69b55b35d17ac57a"
+      },
+      "installed": 287657681,
+      "files": 4936,
+      "commands": [
+        "aserver",
+        "dbus-cleanup-sockets",
+        "dbus-daemon",
+        "dbus-launch",
+        "dbus-monitor",
+        "dbus-run-session",
+        "dbus-send",
+        "dbus-test-tool",
+        "dbus-update-activation-environment",
+        "dbus-uuidgen",
+        "jar",
+        "jarsigner",
+        "java",
+        "javac",
+        "javadoc",
+        "javap",
+        "jcmd",
+        "jconsole",
+        "jdb",
+        "jdeprscan",
+        "jdeps",
+        "jfr",
+        "jhsdb",
+        "jimage",
+        "jinfo",
+        "jlink",
+        "jmap",
+        "jmod",
+        "jpackage",
+        "jps",
+        "jrunscript",
+        "jshell",
+        "jstack",
+        "jstat",
+        "jstatd",
+        "jwebserver",
+        "keytool",
+        "pa-info",
+        "pacat",
+        "pacmd",
+        "pactl",
+        "pamon",
+        "paplay",
+        "parec",
+        "parecord",
+        "pasuspender",
+        "pulseaudio",
+        "rmiregistry",
+        "serialver"
+      ],
+      "key": [],
+      "firstRun": [
+        "dbus",
+        "pulseaudio"
+      ],
+      "packages": [
+        {
+          "name": "alsa-lib",
+          "version": "1.2.16.1",
+          "source": "alsa-lib"
+        },
+        {
+          "name": "alsa-plugins",
+          "version": "1.2.12-1",
+          "source": "alsa-plugins"
+        },
+        {
+          "name": "ca-certificates-java",
+          "version": "1:2026.11.05-1",
+          "source": "ca-certificates-java"
+        },
+        {
+          "name": "dbus",
+          "version": "1.16.4",
+          "source": "dbus"
+        },
+        {
+          "name": "libandroid-execinfo",
+          "version": "0.1-3",
+          "source": "libandroid-execinfo"
+        },
+        {
+          "name": "libandroid-shmem",
+          "version": "0.7",
+          "source": "libandroid-shmem"
+        },
+        {
+          "name": "libandroid-spawn",
+          "version": "0.3",
+          "source": "libandroid-spawn"
+        },
+        {
+          "name": "libandroid-stub",
+          "version": "30-3",
+          "source": "libandroid-stub"
+        },
+        {
+          "name": "libandroid-sysv-semaphore",
+          "version": "0.1-1",
+          "source": "libandroid-sysv-semaphore"
+        },
+        {
+          "name": "libflac",
+          "version": "1.5.0-1",
+          "source": "libflac"
+        },
+        {
+          "name": "libjpeg-turbo",
+          "version": "3.2.1",
+          "source": "libjpeg-turbo"
+        },
+        {
+          "name": "libltdl",
+          "version": "2.6.2",
+          "source": "libltdl"
+        },
+        {
+          "name": "libmp3lame",
+          "version": "4.0-1",
+          "source": "libmp3lame"
+        },
+        {
+          "name": "libmpg123",
+          "version": "1.33.7",
+          "source": "libmpg123"
+        },
+        {
+          "name": "libogg",
+          "version": "1.3.6-1",
+          "source": "libogg"
+        },
+        {
+          "name": "libopus",
+          "version": "1.6.1",
+          "source": "libopus"
+        },
+        {
+          "name": "libsndfile",
+          "version": "1.2.2-3",
+          "source": "libsndfile"
+        },
+        {
+          "name": "libsoxr",
+          "version": "0.1.3-8",
+          "source": "libsoxr"
+        },
+        {
+          "name": "libvorbis",
+          "version": "1.3.7-4",
+          "source": "libvorbis"
+        },
+        {
+          "name": "libwebrtc-audio-processing",
+          "version": "2.1",
+          "source": "libwebrtc-audio-processing"
+        },
+        {
+          "name": "libx11",
+          "version": "1.8.14",
+          "source": "libx11"
+        },
+        {
+          "name": "libxau",
+          "version": "1.0.12-2",
+          "source": "libxau"
+        },
+        {
+          "name": "libxcb",
+          "version": "1.17.0-1",
+          "source": "libxcb"
+        },
+        {
+          "name": "libxdmcp",
+          "version": "1.1.5-2",
+          "source": "libxdmcp"
+        },
+        {
+          "name": "littlecms",
+          "version": "2.20",
+          "source": "littlecms"
+        },
+        {
+          "name": "openjdk-21",
+          "version": "21.0.13.1",
+          "source": "openjdk-21"
+        },
+        {
+          "name": "pulseaudio",
+          "version": "17.0-5",
+          "source": "pulseaudio"
+        },
+        {
+          "name": "speexdsp",
+          "version": "1.2.1-1",
+          "source": "speexdsp"
+        },
+        {
+          "name": "xorg-util-macros",
+          "version": "1.20.2",
+          "source": "xorg-util-macros"
+        },
+        {
+          "name": "xorgproto",
+          "version": "2026.1",
+          "source": "xorgproto"
+        }
+      ]
+    },
+    {
+      "id": "cli",
+      "kind": "module",
+      "required": false,
+      "deps": [
+        "base"
+      ],
+      "users": [],
+      "full": true,
+      "name": {
+        "zh": "命令行增强",
+        "en": "CLI extras"
+      },
+      "desc": {
+        "zh": "rg、fd、bat、delta、helix、jq/yq、sqlite、man、tmux、git-lfs、fc-list：Claude 搜代码、看差异更快，终端和字体排查也更顺手。",
+        "en": "rg, fd, bat, delta, helix, jq/yq, sqlite, man, tmux, git-lfs, fc-list: faster code search/diffs, terminal multiplexer, Git LFS and font lookup."
+      },
+      "uses": [
+        "search"
+      ],
+      "dir": "libexec/devkit/modules/cli",
+      "gz": {
+        "file": "devkit-cli-cc.codroid.tar.gz",
+        "sha256": "2cf374427e07d3a57325cd64f1f768945aecf70d48d50d238b6c38cc0534bbf9",
+        "bytes": 42899262
+      },
+      "tar": {
+        "bytes": 108865024,
+        "sha256": "ce2b8a55194a2acb2c4d9d406821f21f61c9d8dd80746816f370fe1e7372b330"
+      },
+      "installed": 106482599,
+      "files": 1930,
+      "commands": [
+        "apropos",
+        "bat",
+        "delta",
+        "demandoc",
+        "fc-cache",
+        "fc-cat",
+        "fc-conflist",
+        "fc-list",
+        "fc-match",
+        "fc-pattern",
+        "fc-query",
+        "fc-scan",
+        "fc-validate",
+        "fd",
+        "freetype-config",
+        "git-lfs",
+        "git2",
+        "hx",
+        "jq",
+        "libpng-config",
+        "libpng16-config",
+        "makewhatis",
+        "man",
+        "mandoc",
+        "onig-config",
+        "rg",
+        "soelim",
+        "sqlite3",
+        "tmux",
+        "whatis",
+        "yq"
+      ],
+      "key": [
+        "rg",
+        "fd",
+        "bat",
+        "delta",
+        "hx",
+        "jq",
+        "yq",
+        "sqlite3",
+        "man",
+        "tmux",
+        "git-lfs",
+        "fc-list",
+        "fc-match"
+      ],
+      "firstRun": [
+        "git-delta",
+        "mandoc"
+      ],
+      "packages": [
+        {
+          "name": "bash-completion",
+          "version": "2.18.0",
+          "source": "bash-completion"
+        },
+        {
+          "name": "bat",
+          "version": "0.26.1-1",
+          "source": "bat"
+        },
+        {
+          "name": "fd",
+          "version": "10.5.2",
+          "source": "fd"
+        },
+        {
+          "name": "fontconfig",
+          "version": "2.18.4",
+          "source": "fontconfig"
+        },
+        {
+          "name": "fontconfig-utils",
+          "version": "2.18.4",
+          "source": "fontconfig-utils"
+        },
+        {
+          "name": "freetype",
+          "version": "2.15.0",
+          "source": "freetype"
+        },
+        {
+          "name": "git-delta",
+          "version": "0.21.2",
+          "source": "git-delta"
+        },
+        {
+          "name": "git-lfs",
+          "version": "3.8.1",
+          "source": "git-lfs"
+        },
+        {
+          "name": "helix",
+          "version": "25.07.1-2",
+          "source": "helix"
+        },
+        {
+          "name": "jq",
+          "version": "1.8.2",
+          "source": "jq"
+        },
+        {
+          "name": "libevent",
+          "version": "2.1.13",
+          "source": "libevent"
+        },
+        {
+          "name": "libgit2",
+          "version": "1.9.7",
+          "source": "libgit2"
+        },
+        {
+          "name": "libpng",
+          "version": "1.6.59",
+          "source": "libpng"
+        },
+        {
+          "name": "mandoc",
+          "version": "1.14.6-8",
+          "source": "mandoc"
+        },
+        {
+          "name": "oniguruma",
+          "version": "6.9.10-1",
+          "source": "oniguruma"
+        },
+        {
+          "name": "ripgrep",
+          "version": "15.2.0",
+          "source": "ripgrep"
+        },
+        {
+          "name": "sqlite",
+          "version": "3.54.1-1",
+          "source": "sqlite"
+        },
+        {
+          "name": "tmux",
+          "version": "3.8",
+          "source": "tmux"
+        },
+        {
+          "name": "ttf-dejavu",
+          "version": "2.37-8",
+          "source": "ttf-dejavu"
+        },
+        {
+          "name": "utf8proc",
+          "version": "2.12.0",
+          "source": "utf8proc"
+        },
+        {
+          "name": "yq",
+          "version": "4.54.3",
+          "source": "yq"
+        }
+      ]
+    },
+    {
+      "id": "build",
+      "kind": "module",
+      "required": false,
+      "deps": [
+        "base",
+        "lib-clang",
+        "lib-guile",
+        "lib-libllvm"
+      ],
+      "users": [],
+      "full": true,
+      "name": {
+        "zh": "C/C++ 构建",
+        "en": "C/C++ build"
+      },
+      "desc": {
+        "zh": "clang、lld、binutils、nasm、cmake、ninja、make、bison、flex、gperf、libtool、ccache、gdb、strace、patchelf：在手机上编译、调试原生程序。",
+        "en": "clang, lld, binutils, nasm, cmake, ninja, make, bison, flex, gperf, libtool, ccache, gdb, strace, patchelf: compile and debug native programs on the phone."
+      },
+      "uses": [
+        "native-build"
+      ],
+      "dir": "libexec/devkit/modules/build",
+      "gz": {
+        "file": "devkit-build-cc.codroid.tar.gz",
+        "sha256": "9a51029949e3e4ad4c66b7c1f6daeb968ad27d655014e4f6ff4693298824e805",
+        "bytes": 38972428
+      },
+      "tar": {
+        "bytes": 128619520,
+        "sha256": "f0f37d1bfccaaaf243e1da49fe49bf798d103e8f172412545a740d108d9e72e0"
+      },
+      "installed": 123007996,
+      "files": 5743,
+      "commands": [
+        "as",
+        "bison",
+        "ccache",
+        "cmake",
+        "cpack",
+        "ctest",
+        "ed2k-link",
+        "edonr256-hash",
+        "edonr512-hash",
+        "elfedit",
+        "flex",
+        "flex++",
+        "gaddr2line",
+        "gapplication",
+        "gar",
+        "gc++filt",
+        "gcore",
+        "gdb",
+        "gdb-add-index",
+        "gdbus",
+        "gdbus-codegen",
+        "gi-compile-repository",
+        "gi-decompile-typelib",
+        "gi-inspect-typelib",
+        "gio",
+        "gio-querymodules",
+        "glib-compile-resources",
+        "glib-compile-schemas",
+        "glib-genmarshal",
+        "glib-mkenums",
+        "gnm",
+        "gobjcopy",
+        "gobjdump",
+        "gobject-query",
+        "gost12-256-hash",
+        "gost12-512-hash",
+        "gperf",
+        "gprof",
+        "granlib",
+        "greadelf",
+        "gresource",
+        "gsettings",
+        "gsize",
+        "gstack",
+        "gstrings",
+        "gstrip",
+        "gtester",
+        "has160-hash",
+        "ld.bfd",
+        "libtool",
+        "libtool-next-version",
+        "libtoolize",
+        "m4",
+        "magnet-link",
+        "make",
+        "nasm",
+        "ndisasm",
+        "ninja",
+        "patchelf",
+        "pkg-config",
+        "rhash",
+        "sfv-hash",
+        "strace",
+        "strace-log-merge",
+        "tiger-hash",
+        "tth-hash",
+        "whirlpool-hash",
+        "xxh128sum",
+        "xxh32sum",
+        "xxh3sum",
+        "xxh64sum",
+        "xxhsum",
+        "yacc"
+      ],
+      "key": [
+        "as",
+        "nasm",
+        "make",
+        "cmake",
+        "ninja",
+        "pkg-config",
+        "bison",
+        "flex",
+        "gperf",
+        "libtool",
+        "ccache",
+        "gdb",
+        "strace",
+        "patchelf"
+      ],
+      "firstRun": [
+        "glib"
+      ],
+      "packages": [
+        {
+          "name": "argp",
+          "version": "1.5.0-1",
+          "source": "argp"
+        },
+        {
+          "name": "binutils",
+          "version": "2.47",
+          "source": "binutils"
+        },
+        {
+          "name": "bison",
+          "version": "3.8.2-4",
+          "source": "bison"
+        },
+        {
+          "name": "ccache",
+          "version": "4.14.3",
+          "source": "ccache"
+        },
+        {
+          "name": "cmake",
+          "version": "4.5.1",
+          "source": "cmake"
+        },
+        {
+          "name": "flex",
+          "version": "2.7.3",
+          "source": "flex"
+        },
+        {
+          "name": "gdb",
+          "version": "18.1-1",
+          "source": "gdb"
+        },
+        {
+          "name": "glib",
+          "version": "2.90.1",
+          "source": "glib"
+        },
+        {
+          "name": "gperf",
+          "version": "3.3-1",
+          "source": "gperf"
+        },
+        {
+          "name": "json-c",
+          "version": "0.19",
+          "source": "json-c"
+        },
+        {
+          "name": "jsoncpp",
+          "version": "1.9.8",
+          "source": "jsoncpp"
+        },
+        {
+          "name": "libarchive",
+          "version": "3.8.11",
+          "source": "libarchive"
+        },
+        {
+          "name": "libdw",
+          "version": "0.197",
+          "source": "libdw"
+        },
+        {
+          "name": "libelf",
+          "version": "0.197",
+          "source": "libelf"
+        },
+        {
+          "name": "libhiredis",
+          "version": "1.5.1",
+          "source": "libhiredis"
+        },
+        {
+          "name": "libltdl",
+          "version": "2.6.2",
+          "source": "libltdl"
+        },
+        {
+          "name": "libthread-db",
+          "version": "22-2",
+          "source": "libthread-db"
+        },
+        {
+          "name": "libtool",
+          "version": "2.6.2",
+          "source": "libtool"
+        },
+        {
+          "name": "libuv",
+          "version": "1.53.0",
+          "source": "libuv"
+        },
+        {
+          "name": "m4",
+          "version": "1.4.21",
+          "source": "m4"
+        },
+        {
+          "name": "make",
+          "version": "4.4.1-1",
+          "source": "make"
+        },
+        {
+          "name": "nasm",
+          "version": "3.02",
+          "source": "nasm"
+        },
+        {
+          "name": "ninja",
+          "version": "1.13.2",
+          "source": "ninja"
+        },
+        {
+          "name": "patchelf",
+          "version": "0.19.3",
+          "source": "patchelf"
+        },
+        {
+          "name": "pkg-config",
+          "version": "0.29.2-3",
+          "source": "pkg-config"
+        },
+        {
+          "name": "rhash",
+          "version": "1.4.6-1",
+          "source": "rhash"
+        },
+        {
+          "name": "strace",
+          "version": "7.3",
+          "source": "strace"
+        },
+        {
+          "name": "xxhash",
+          "version": "0.8.4",
+          "source": "xxhash"
+        }
+      ]
+    },
+    {
+      "id": "autotools",
+      "kind": "module",
+      "required": false,
+      "deps": [
+        "base"
+      ],
+      "users": [],
+      "full": false,
+      "name": {
+        "zh": "Autotools 与 Perl",
+        "en": "Autotools & Perl"
+      },
+      "desc": {
+        "zh": "autoconf、automake、m4、perl（约 75 MB）：从源码跑 ./configure / autoreconf 编译经典 GNU 项目时按需安装。",
+        "en": "autoconf, automake, m4 and perl (~75 MB): install on demand when building classic GNU/autotools projects from source."
+      },
+      "uses": [
+        "native-build"
+      ],
+      "dir": "libexec/devkit/modules/autotools",
+      "gz": {
+        "file": "devkit-autotools-cc.codroid.tar.gz",
+        "sha256": "ff079c62ced6a433c4354e3a2d2a44988f5fbbb7d4113cb2a4abe96ecd939bdf",
+        "bytes": 23334022
+      },
+      "tar": {
+        "bytes": 74366976,
+        "sha256": "87b10272905a83f5745f071233e9ce4a3fecd0668c4adbbfaa301673d89fe12a"
+      },
+      "installed": 71302861,
+      "files": 3076,
+      "commands": [
+        "aclocal",
+        "aclocal-1.20",
+        "autoconf",
+        "autoheader",
+        "autom4te",
+        "automake",
+        "automake-1.20",
+        "autoreconf",
+        "autoscan",
+        "autoupdate",
+        "corelist",
+        "cpan",
+        "enc2xs",
+        "encguess",
+        "h2ph",
+        "h2xs",
+        "ifnames",
+        "instmodsh",
+        "json_pp",
+        "libnetcfg",
+        "m4",
+        "make",
+        "perl",
+        "perlbug",
+        "perldoc",
+        "perlivp",
+        "perlthanks",
+        "piconv",
+        "pl2pm",
+        "pod2html",
+        "pod2man",
+        "pod2text",
+        "pod2usage",
+        "podchecker",
+        "prove",
+        "ptar",
+        "ptardiff",
+        "ptargrep",
+        "shasum",
+        "splain",
+        "streamzip",
+        "xsubpp",
+        "zipdetails"
+      ],
+      "key": [
+        "autoconf",
+        "automake",
+        "autoreconf",
+        "m4",
+        "perl"
+      ],
+      "firstRun": [],
+      "packages": [
+        {
+          "name": "autoconf",
+          "version": "2.73",
+          "source": "autoconf"
+        },
+        {
+          "name": "automake",
+          "version": "1.20",
+          "source": "automake"
+        },
+        {
+          "name": "libandroid-utimes",
+          "version": "0.4",
+          "source": "libandroid-utimes"
+        },
+        {
+          "name": "m4",
+          "version": "1.4.21",
+          "source": "m4"
+        },
+        {
+          "name": "make",
+          "version": "4.4.1-1",
+          "source": "make"
+        },
+        {
+          "name": "perl",
+          "version": "5.44.0-1",
+          "source": "perl"
+        }
+      ]
+    },
+    {
+      "id": "android",
+      "kind": "module",
+      "required": false,
+      "deps": [
+        "base",
+        "lib-openjdk-21"
+      ],
+      "users": [],
+      "full": true,
+      "name": {
+        "zh": "安卓打包",
+        "en": "Android build"
+      },
+      "desc": {
+        "zh": "JDK 21、aapt2、d8、apksigner：在手机上打 APK。",
+        "en": "JDK 21, aapt2, d8, apksigner: build APKs on the phone."
+      },
+      "uses": [
+        "apk"
+      ],
+      "dir": "libexec/devkit/modules/android",
+      "gz": {
+        "file": "devkit-android-cc.codroid.tar.gz",
+        "sha256": "96faf46a4af1bdcc0b9b28de67428ae45503c433120c966c7ffa4d5160d1ee83",
+        "bytes": 18785897
+      },
+      "tar": {
+        "bytes": 26105856,
+        "sha256": "c06850f619218f64111657cd9187ea1dca183d4edd9dee0afecce9f62d89a4ab"
+      },
+      "installed": 26064143,
+      "files": 29,
+      "commands": [
+        "aapt2",
+        "apksigner",
+        "d8",
+        "libpng-config",
+        "libpng16-config",
+        "r8"
+      ],
+      "key": [
+        "aapt2",
+        "d8",
+        "apksigner"
+      ],
+      "firstRun": [],
+      "packages": [
+        {
+          "name": "aapt2",
+          "version": "16.0.0.4-4",
+          "source": "aapt2"
+        },
+        {
+          "name": "apksigner",
+          "version": "37.0.0",
+          "source": "apksigner"
+        },
+        {
+          "name": "d8",
+          "version": "37.0.0",
+          "source": "d8"
+        },
+        {
+          "name": "libpng",
+          "version": "1.6.59",
+          "source": "libpng"
+        },
+        {
+          "name": "libzopfli",
+          "version": "1.0.3-5",
+          "source": "libzopfli"
+        }
+      ]
+    },
+    {
+      "id": "graphics",
+      "kind": "module",
+      "required": false,
+      "deps": [
+        "base",
+        "lib-libllvm"
+      ],
+      "users": [],
+      "full": true,
+      "name": {
+        "zh": "GPU 图形",
+        "en": "GPU graphics"
+      },
+      "desc": {
+        "zh": "Mesa、Vulkan 加载器等公共图形库，Blender、浏览器等 GPU 组件要用。",
+        "en": "Mesa, the Vulkan loader and other shared graphics libraries used by GPU components such as Blender and the browser."
+      },
+      "uses": [
+        "gpu-components"
+      ],
+      "dir": "libexec/devkit/modules/graphics",
+      "gz": {
+        "file": "devkit-graphics-cc.codroid.tar.gz",
+        "sha256": "cbd220130376fcd22e50d17073cb528715a40c66486e43cc5ebef13db561da4c",
+        "bytes": 10355196
+      },
+      "tar": {
+        "bytes": 44706304,
+        "sha256": "f338903a1e39c808c0a88d55220eecddee49e0aa610db400e0888c30a44e16b5"
+      },
+      "installed": 40414242,
+      "files": 4061,
+      "commands": [
+        "wayland-scanner"
+      ],
+      "key": [],
+      "firstRun": [],
+      "packages": [
+        {
+          "name": "libandroid-shmem",
+          "version": "0.7",
+          "source": "libandroid-shmem"
+        },
+        {
+          "name": "libdrm",
+          "version": "2.4.134",
+          "source": "libdrm"
+        },
+        {
+          "name": "libglvnd",
+          "version": "1.7.0-1",
+          "source": "libglvnd"
+        },
+        {
+          "name": "libwayland",
+          "version": "1.26.0",
+          "source": "libwayland"
+        },
+        {
+          "name": "libx11",
+          "version": "1.8.14",
+          "source": "libx11"
+        },
+        {
+          "name": "libxau",
+          "version": "1.0.12-2",
+          "source": "libxau"
+        },
+        {
+          "name": "libxcb",
+          "version": "1.17.0-1",
+          "source": "libxcb"
+        },
+        {
+          "name": "libxdmcp",
+          "version": "1.1.5-2",
+          "source": "libxdmcp"
+        },
+        {
+          "name": "libxext",
+          "version": "1.3.7",
+          "source": "libxext"
+        },
+        {
+          "name": "libxfixes",
+          "version": "6.0.2",
+          "source": "libxfixes"
+        },
+        {
+          "name": "libxshmfence",
+          "version": "1.3.3-1",
+          "source": "libxshmfence"
+        },
+        {
+          "name": "libxxf86vm",
+          "version": "1.1.7",
+          "source": "libxxf86vm"
+        },
+        {
+          "name": "mesa",
+          "version": "26.3.1",
+          "source": "mesa"
+        },
+        {
+          "name": "vulkan-loader",
+          "version": "0.0.3",
+          "source": "vulkan-loader"
+        },
+        {
+          "name": "vulkan-loader-generic",
+          "version": "1.4.369",
+          "source": "vulkan-loader-generic"
+        },
+        {
+          "name": "xorg-util-macros",
+          "version": "1.20.2",
+          "source": "xorg-util-macros"
+        },
+        {
+          "name": "xorgproto",
+          "version": "2026.1",
+          "source": "xorgproto"
+        }
+      ]
+    },
+    {
+      "id": "media",
+      "kind": "module",
+      "required": false,
+      "deps": [
+        "base",
+        "lib-libllvm"
+      ],
+      "users": [],
+      "full": true,
+      "name": {
+        "zh": "音视频",
+        "en": "Audio & video"
+      },
+      "desc": {
+        "zh": "ffmpeg（带 MediaCodec 硬件编码）：转码、剪辑、抽帧。",
+        "en": "ffmpeg (with MediaCodec hardware encoding): transcode, cut, extract frames."
+      },
+      "uses": [
+        "media"
+      ],
+      "dir": "libexec/devkit/modules/media",
+      "gz": {
+        "file": "devkit-media-cc.codroid.tar.gz",
+        "sha256": "aff686d8a7961249a1456bf69fd8f30fbadec089153fa95e0081365ffc97578e",
+        "bytes": 73916767
+      },
+      "tar": {
+        "bytes": 211576832,
+        "sha256": "0e2d1e256078dfaca4e9eb906de9b955e391863428613c5cd3d5ab199b7e0fea"
+      },
+      "installed": 204824567,
+      "files": 6594,
+      "commands": [
+        "SvtAv1EncApp",
+        "bs2bconvert",
+        "bs2bstream",
+        "cairo-trace",
+        "cllayerinfo",
+        "curve_keygen",
+        "cwebp",
+        "dav1d",
+        "dwebp",
+        "ffmpeg",
+        "ffprobe",
+        "fftw-wisdom",
+        "fftw-wisdom-to-conf",
+        "fftwf-wisdom",
+        "fftwl-wisdom",
+        "freetype-config",
+        "fribidi",
+        "gapplication",
+        "gdbus",
+        "gdbus-codegen",
+        "gi-compile-repository",
+        "gi-decompile-typelib",
+        "gi-inspect-typelib",
+        "gif2webp",
+        "gio",
+        "gio-querymodules",
+        "glib-compile-resources",
+        "glib-compile-schemas",
+        "glib-genmarshal",
+        "glib-mkenums",
+        "glslang",
+        "glslangValidator",
+        "gobject-query",
+        "gresource",
+        "gsettings",
+        "gtester",
+        "img2webp",
+        "libpng-config",
+        "libpng16-config",
+        "rubberband",
+        "rubberband-r3",
+        "vmaf",
+        "wayland-scanner",
+        "webpinfo",
+        "webpmux"
+      ],
+      "key": [
+        "ffmpeg",
+        "ffprobe"
+      ],
+      "firstRun": [
+        "ffmpeg",
+        "glib"
+      ],
+      "packages": [
+        {
+          "name": "ffmpeg",
+          "version": "9.0.2-2",
+          "source": "ffmpeg"
+        },
+        {
+          "name": "fftw",
+          "version": "3.3.11",
+          "source": "fftw"
+        },
+        {
+          "name": "fontconfig",
+          "version": "2.18.4",
+          "source": "fontconfig"
+        },
+        {
+          "name": "freetype",
+          "version": "2.15.0",
+          "source": "freetype"
+        },
+        {
+          "name": "fribidi",
+          "version": "1.0.18",
+          "source": "fribidi"
+        },
+        {
+          "name": "game-music-emu",
+          "version": "0.6.5",
+          "source": "game-music-emu"
+        },
+        {
+          "name": "giflib",
+          "version": "6.1.3",
+          "source": "giflib"
+        },
+        {
+          "name": "glib",
+          "version": "2.90.1",
+          "source": "glib"
+        },
+        {
+          "name": "glslang",
+          "version": "16.6.0",
+          "source": "glslang"
+        },
+        {
+          "name": "harfbuzz",
+          "version": "15.2.0",
+          "source": "harfbuzz"
+        },
+        {
+          "name": "highway",
+          "version": "1.4.0-1",
+          "source": "highway"
+        },
+        {
+          "name": "libandroid-execinfo",
+          "version": "0.1-3",
+          "source": "libandroid-execinfo"
+        },
+        {
+          "name": "libandroid-shmem",
+          "version": "0.7",
+          "source": "libandroid-shmem"
+        },
+        {
+          "name": "libandroid-stub",
+          "version": "30-3",
+          "source": "libandroid-stub"
+        },
+        {
+          "name": "libaom",
+          "version": "3.15.3",
+          "source": "libaom"
+        },
+        {
+          "name": "libass",
+          "version": "0.17.5",
+          "source": "libass"
+        },
+        {
+          "name": "libbluray",
+          "version": "1.5.1",
+          "source": "libbluray"
+        },
+        {
+          "name": "libbs2b",
+          "version": "3.1.0-2",
+          "source": "libbs2b"
+        },
+        {
+          "name": "libcairo",
+          "version": "1.18.6",
+          "source": "libcairo"
+        },
+        {
+          "name": "libdav1d",
+          "version": "1.5.5",
+          "source": "libdav1d"
+        },
+        {
+          "name": "libdrm",
+          "version": "2.4.134",
+          "source": "libdrm"
+        },
+        {
+          "name": "libdvdnav",
+          "version": "7.0.0",
+          "source": "libdvdnav"
+        },
+        {
+          "name": "libdvdread",
+          "version": "7.1.1",
+          "source": "libdvdread"
+        },
+        {
+          "name": "libflac",
+          "version": "1.5.0-1",
+          "source": "libflac"
+        },
+        {
+          "name": "libgraphite",
+          "version": "1.3.15",
+          "source": "libgraphite"
+        },
+        {
+          "name": "libjpeg-turbo",
+          "version": "3.2.1",
+          "source": "libjpeg-turbo"
+        },
+        {
+          "name": "libjxl",
+          "version": "0.13.0",
+          "source": "libjxl"
+        },
+        {
+          "name": "liblzo",
+          "version": "2.10-5",
+          "source": "liblzo"
+        },
+        {
+          "name": "libmp3lame",
+          "version": "4.0-1",
+          "source": "libmp3lame"
+        },
+        {
+          "name": "libmpg123",
+          "version": "1.33.7",
+          "source": "libmpg123"
+        },
+        {
+          "name": "libmysofa",
+          "version": "1.3.5",
+          "source": "libmysofa"
+        },
+        {
+          "name": "libogg",
+          "version": "1.3.6-1",
+          "source": "libogg"
+        },
+        {
+          "name": "libopencore-amr",
+          "version": "0.1.6-1",
+          "source": "libopencore-amr"
+        },
+        {
+          "name": "libopenmpt",
+          "version": "0.8.10",
+          "source": "libopenmpt"
+        },
+        {
+          "name": "libopus",
+          "version": "1.6.1",
+          "source": "libopus"
+        },
+        {
+          "name": "libpixman",
+          "version": "0.46.4-1",
+          "source": "libpixman"
+        },
+        {
+          "name": "libplacebo",
+          "version": "7.387.0",
+          "source": "libplacebo"
+        },
+        {
+          "name": "libpng",
+          "version": "1.6.59",
+          "source": "libpng"
+        },
+        {
+          "name": "librav1e",
+          "version": "0.8.1",
+          "source": "librav1e"
+        },
+        {
+          "name": "libsamplerate",
+          "version": "0.2.2-4",
+          "source": "libsamplerate"
+        },
+        {
+          "name": "libsndfile",
+          "version": "1.2.2-3",
+          "source": "libsndfile"
+        },
+        {
+          "name": "libsodium",
+          "version": "1.0.22-1",
+          "source": "libsodium"
+        },
+        {
+          "name": "libsoxr",
+          "version": "0.1.3-8",
+          "source": "libsoxr"
+        },
+        {
+          "name": "libsrt",
+          "version": "1.5.7",
+          "source": "libsrt"
+        },
+        {
+          "name": "libssh",
+          "version": "0.12.2",
+          "source": "libssh"
+        },
+        {
+          "name": "libtheora",
+          "version": "1.2.0-1",
+          "source": "libtheora"
+        },
+        {
+          "name": "libtiff",
+          "version": "4.7.2",
+          "source": "libtiff"
+        },
+        {
+          "name": "libudfread",
+          "version": "1.2.0",
+          "source": "libudfread"
+        },
+        {
+          "name": "libv4l",
+          "version": "1.32.0-1",
+          "source": "libv4l"
+        },
+        {
+          "name": "libvidstab",
+          "version": "1.1.2",
+          "source": "libvidstab"
+        },
+        {
+          "name": "libvmaf",
+          "version": "3.2.1",
+          "source": "libvmaf"
+        },
+        {
+          "name": "libvo-amrwbenc",
+          "version": "0.1.3-2",
+          "source": "libvo-amrwbenc"
+        },
+        {
+          "name": "libvorbis",
+          "version": "1.3.7-4",
+          "source": "libvorbis"
+        },
+        {
+          "name": "libvpx",
+          "version": "1:1.17.0",
+          "source": "libvpx"
+        },
+        {
+          "name": "libwayland",
+          "version": "1.26.0",
+          "source": "libwayland"
+        },
+        {
+          "name": "libwebp",
+          "version": "1.6.0.0.0.1+really1.6.0",
+          "source": "libwebp"
+        },
+        {
+          "name": "libx11",
+          "version": "1.8.14",
+          "source": "libx11"
+        },
+        {
+          "name": "libx264",
+          "version": "1:0.164.3191-1",
+          "source": "libx264"
+        },
+        {
+          "name": "libx265",
+          "version": "4.3",
+          "source": "libx265"
+        },
+        {
+          "name": "libxau",
+          "version": "1.0.12-2",
+          "source": "libxau"
+        },
+        {
+          "name": "libxcb",
+          "version": "1.17.0-1",
+          "source": "libxcb"
+        },
+        {
+          "name": "libxdmcp",
+          "version": "1.1.5-2",
+          "source": "libxdmcp"
+        },
+        {
+          "name": "libxext",
+          "version": "1.3.7",
+          "source": "libxext"
+        },
+        {
+          "name": "libxrender",
+          "version": "0.9.13",
+          "source": "libxrender"
+        },
+        {
+          "name": "libxshmfence",
+          "version": "1.3.3-1",
+          "source": "libxshmfence"
+        },
+        {
+          "name": "libzimg",
+          "version": "3.0.6",
+          "source": "libzimg"
+        },
+        {
+          "name": "libzmq",
+          "version": "4.3.5-2",
+          "source": "libzmq"
+        },
+        {
+          "name": "littlecms",
+          "version": "2.20",
+          "source": "littlecms"
+        },
+        {
+          "name": "mesa-vulkan-icd-swrast",
+          "version": "26.3.1",
+          "source": "mesa-vulkan-icd-swrast"
+        },
+        {
+          "name": "ocl-icd",
+          "version": "2.3.5",
+          "source": "ocl-icd"
+        },
+        {
+          "name": "rubberband",
+          "version": "4.0.0-1",
+          "source": "rubberband"
+        },
+        {
+          "name": "svt-av1",
+          "version": "4.3.0",
+          "source": "svt-av1"
+        },
+        {
+          "name": "ttf-dejavu",
+          "version": "2.37-8",
+          "source": "ttf-dejavu"
+        },
+        {
+          "name": "vulkan-icd",
+          "version": "0.1-1",
+          "source": "vulkan-icd"
+        },
+        {
+          "name": "vulkan-loader-generic",
+          "version": "1.4.369",
+          "source": "vulkan-loader-generic"
+        },
+        {
+          "name": "xorg-util-macros",
+          "version": "1.20.2",
+          "source": "xorg-util-macros"
+        },
+        {
+          "name": "xorgproto",
+          "version": "2026.1",
+          "source": "xorgproto"
+        },
+        {
+          "name": "xvidcore",
+          "version": "1.3.7-1",
+          "source": "xvidcore"
+        }
+      ]
+    },
+    {
+      "id": "extra",
+      "kind": "module",
+      "required": false,
+      "deps": [
+        "base"
+      ],
+      "users": [],
+      "full": true,
+      "name": {
+        "zh": "文档与数据",
+        "en": "Docs & data"
+      },
+      "desc": {
+        "zh": "typst、duckdb、imagemagick：排版出 PDF、分析表格数据、处理图片。",
+        "en": "typst, duckdb, imagemagick: typeset PDFs, analyse tabular data, process images."
+      },
+      "uses": [
+        "docs"
+      ],
+      "dir": "libexec/devkit/modules/extra",
+      "gz": {
+        "file": "devkit-extra-cc.codroid.tar.gz",
+        "sha256": "0176427041ae4a4a463609de608b70d46e95a9a3b8c3348a1ccdd0c33ea56289",
+        "bytes": 148355393
+      },
+      "tar": {
+        "bytes": 391660544,
+        "sha256": "96d53ef4880f0eba59d92f6c93d44d8a41e4f760c465e7d9414ef777da3e5e3a"
+      },
+      "installed": 382531019,
+      "files": 9038,
+      "commands": [
+        "4channels",
+        "Magick++-config",
+        "MagickCore-config",
+        "MagickWand-config",
+        "SvtAv1EncApp",
+        "acyclic",
+        "animate",
+        "annotate",
+        "any2djvu",
+        "avifdec",
+        "avifenc",
+        "avifgainmaputil",
+        "bcomps",
+        "bdftogd",
+        "bzz",
+        "c44",
+        "cairo-trace",
+        "ccomps",
+        "circo",
+        "cjb2",
+        "cluster",
+        "compare",
+        "composite",
+        "conjure",
+        "convert",
+        "convertfilestopdf",
+        "convertfilestops",
+        "convertformat",
+        "convertsegfilestopdf",
+        "convertsegfilestops",
+        "converttopdf",
+        "converttops",
+        "cpaldjvu",
+        "csepdjvu",
+        "cwebp",
+        "dav1d",
+        "dcraw_emu",
+        "dcraw_half",
+        "ddjvu",
+        "dec265",
+        "delaunay",
+        "dijkstra",
+        "display",
+        "djvm",
+        "djvmcvt",
+        "djvudigital",
+        "djvudump",
+        "djvuextract",
+        "djvumake",
+        "djvups",
+        "djvused",
+        "djvuserve",
+        "djvutoxml",
+        "djvutxt",
+        "djvuxmlparser",
+        "dot",
+        "dot2gxl",
+        "dot_sandbox",
+        "dot_static",
+        "duckdb",
+        "dvipdf",
+        "dwebp",
+        "edgepaint",
+        "eps2eps",
+        "exr2aces",
+        "exrenvmap",
+        "exrheader",
+        "exrinfo",
+        "exrmakepreview",
+        "exrmaketiled",
+        "exrmanifest",
+        "exrmetrics",
+        "exrmultipart",
+        "exrmultiview",
+        "exrstdattr",
+        "fdp",
+        "fftw-wisdom",
+        "fftw-wisdom-to-conf",
+        "fftwf-wisdom",
+        "fftwl-wisdom",
+        "fileinfo",
+        "freetype-config",
+        "fribidi",
+        "gapplication",
+        "gc",
+        "gd2copypal",
+        "gd2togif",
+        "gd2topng",
+        "gdbus",
+        "gdbus-codegen",
+        "gdcmpgif",
+        "gdk-pixbuf-csource",
+        "gdk-pixbuf-pixdata",
+        "gdk-pixbuf-query-loaders",
+        "gdparttopng",
+        "gdtopng",
+        "gi-compile-repository",
+        "gi-decompile-typelib",
+        "gi-inspect-typelib",
+        "gif2webp",
+        "giftogd2",
+        "gio",
+        "gio-querymodules",
+        "glib-compile-resources",
+        "glib-compile-schemas",
+        "glib-genmarshal",
+        "glib-mkenums",
+        "gml2gv",
+        "gobject-query",
+        "graphml2gv",
+        "gresource",
+        "gs",
+        "gsbj",
+        "gsdj",
+        "gsdj500",
+        "gsettings",
+        "gslj",
+        "gslp",
+        "gsnd",
+        "gsx",
+        "gtester",
+        "gts-config",
+        "gts2dxf",
+        "gts2oogl",
+        "gts2stl",
+        "gtscheck",
+        "gtscompare",
+        "gtstemplate",
+        "gv2gml",
+        "gv2gxl",
+        "gvcolor",
+        "gvgen",
+        "gvmap",
+        "gvmap.sh",
+        "gvpack",
+        "gvpack_static",
+        "gvpr",
+        "gvpr_static",
+        "gxl2dot",
+        "gxl2gv",
+        "half_mt",
+        "identify",
+        "imagetops",
+        "img2webp",
+        "import",
+        "jbig2dec",
+        "libpng-config",
+        "libpng16-config",
+        "lprsetup.sh",
+        "magick",
+        "magick-script",
+        "mem_image",
+        "mm2gv",
+        "mogrify",
+        "montage",
+        "multirender_test",
+        "neato",
+        "nop",
+        "osage",
+        "pango-list",
+        "pango-segmentation",
+        "pango-view",
+        "patchwork",
+        "pdf2dsc",
+        "pdf2ps",
+        "pf2afm",
+        "pfbtopfa",
+        "pngtogd",
+        "pngtogd2",
+        "postprocessing_benchmark",
+        "pphs",
+        "printafm",
+        "prune",
+        "ps2ascii",
+        "ps2epsi",
+        "ps2pdf",
+        "ps2pdf12",
+        "ps2pdf13",
+        "ps2pdf14",
+        "ps2pdfwr",
+        "ps2ps",
+        "ps2ps2",
+        "raw-identify",
+        "rawtextdump",
+        "rsvg-convert",
+        "sccmap",
+        "sfdp",
+        "simple_dcraw",
+        "stl2gts",
+        "stream",
+        "transform",
+        "tred",
+        "twopi",
+        "typst",
+        "unflatten",
+        "unix-lpr.sh",
+        "unprocessed_raw",
+        "webpinfo",
+        "webpmux",
+        "webpng",
+        "xml2-config",
+        "xtractprotos",
+        "zipcmp",
+        "zipmerge",
+        "ziptool"
+      ],
+      "key": [
+        "typst",
+        "duckdb",
+        "magick"
+      ],
+      "firstRun": [
+        "gdk-pixbuf",
+        "glib",
+        "graphviz"
+      ],
+      "packages": [
+        {
+          "name": "djvulibre",
+          "version": "3.5.30",
+          "source": "djvulibre"
+        },
+        {
+          "name": "duckdb",
+          "version": "2.0.1",
+          "source": "duckdb"
+        },
+        {
+          "name": "fftw",
+          "version": "3.3.11",
+          "source": "fftw"
+        },
+        {
+          "name": "fontconfig",
+          "version": "2.18.4",
+          "source": "fontconfig"
+        },
+        {
+          "name": "freetype",
+          "version": "2.15.0",
+          "source": "freetype"
+        },
+        {
+          "name": "fribidi",
+          "version": "1.0.18",
+          "source": "fribidi"
+        },
+        {
+          "name": "gdk-pixbuf",
+          "version": "2.44.8-1",
+          "source": "gdk-pixbuf"
+        },
+        {
+          "name": "ghostscript",
+          "version": "10.08.0",
+          "source": "ghostscript"
+        },
+        {
+          "name": "giflib",
+          "version": "6.1.3",
+          "source": "giflib"
+        },
+        {
+          "name": "glib",
+          "version": "2.90.1",
+          "source": "glib"
+        },
+        {
+          "name": "graphviz",
+          "version": "16.1.2",
+          "source": "graphviz"
+        },
+        {
+          "name": "harfbuzz",
+          "version": "15.2.0",
+          "source": "harfbuzz"
+        },
+        {
+          "name": "highway",
+          "version": "1.4.0-1",
+          "source": "highway"
+        },
+        {
+          "name": "imagemagick",
+          "version": "7.1.2.36",
+          "source": "imagemagick"
+        },
+        {
+          "name": "imath",
+          "version": "3.2.3",
+          "source": "imath"
+        },
+        {
+          "name": "jbig2dec",
+          "version": "0.20-2",
+          "source": "jbig2dec"
+        },
+        {
+          "name": "leptonica",
+          "version": "1.87.0",
+          "source": "leptonica"
+        },
+        {
+          "name": "libandroid-execinfo",
+          "version": "0.1-3",
+          "source": "libandroid-execinfo"
+        },
+        {
+          "name": "libandroid-shmem",
+          "version": "0.7",
+          "source": "libandroid-shmem"
+        },
+        {
+          "name": "libaom",
+          "version": "3.15.3",
+          "source": "libaom"
+        },
+        {
+          "name": "libavif",
+          "version": "1.4.2",
+          "source": "libavif"
+        },
+        {
+          "name": "libcairo",
+          "version": "1.18.6",
+          "source": "libcairo"
+        },
+        {
+          "name": "libdav1d",
+          "version": "1.5.5",
+          "source": "libdav1d"
+        },
+        {
+          "name": "libde265",
+          "version": "1.1.3",
+          "source": "libde265"
+        },
+        {
+          "name": "libduckdb",
+          "version": "2.0.1",
+          "source": "libduckdb"
+        },
+        {
+          "name": "libgd",
+          "version": "1:2.3.3-7",
+          "source": "libgd"
+        },
+        {
+          "name": "libgraphite",
+          "version": "1.3.15",
+          "source": "libgraphite"
+        },
+        {
+          "name": "libgts",
+          "version": "0.7.6-3",
+          "source": "libgts"
+        },
+        {
+          "name": "libheif",
+          "version": "1.23.7",
+          "source": "libheif"
+        },
+        {
+          "name": "libidn",
+          "version": "1.44",
+          "source": "libidn"
+        },
+        {
+          "name": "libjasper",
+          "version": "4.2.9-1",
+          "source": "libjasper"
+        },
+        {
+          "name": "libjpeg-turbo",
+          "version": "3.2.1",
+          "source": "libjpeg-turbo"
+        },
+        {
+          "name": "libjxl",
+          "version": "0.13.0",
+          "source": "libjxl"
+        },
+        {
+          "name": "liblqr",
+          "version": "0.4.3-1",
+          "source": "liblqr"
+        },
+        {
+          "name": "libltdl",
+          "version": "2.6.2",
+          "source": "libltdl"
+        },
+        {
+          "name": "liblzo",
+          "version": "2.10-5",
+          "source": "liblzo"
+        },
+        {
+          "name": "libpixman",
+          "version": "0.46.4-1",
+          "source": "libpixman"
+        },
+        {
+          "name": "libpng",
+          "version": "1.6.59",
+          "source": "libpng"
+        },
+        {
+          "name": "libraqm",
+          "version": "0.11.0",
+          "source": "libraqm"
+        },
+        {
+          "name": "librav1e",
+          "version": "0.8.1",
+          "source": "librav1e"
+        },
+        {
+          "name": "libraw",
+          "version": "0.22.3",
+          "source": "libraw"
+        },
+        {
+          "name": "librsvg",
+          "version": "2.63.4",
+          "source": "librsvg"
+        },
+        {
+          "name": "libtiff",
+          "version": "4.7.2",
+          "source": "libtiff"
+        },
+        {
+          "name": "libwebp",
+          "version": "1.6.0.0.0.1+really1.6.0",
+          "source": "libwebp"
+        },
+        {
+          "name": "libx11",
+          "version": "1.8.14",
+          "source": "libx11"
+        },
+        {
+          "name": "libx264",
+          "version": "1:0.164.3191-1",
+          "source": "libx264"
+        },
+        {
+          "name": "libx265",
+          "version": "4.3",
+          "source": "libx265"
+        },
+        {
+          "name": "libxau",
+          "version": "1.0.12-2",
+          "source": "libxau"
+        },
+        {
+          "name": "libxcb",
+          "version": "1.17.0-1",
+          "source": "libxcb"
+        },
+        {
+          "name": "libxdmcp",
+          "version": "1.1.5-2",
+          "source": "libxdmcp"
+        },
+        {
+          "name": "libxext",
+          "version": "1.3.7",
+          "source": "libxext"
+        },
+        {
+          "name": "libxft",
+          "version": "2.3.9-1",
+          "source": "libxft"
+        },
+        {
+          "name": "libxml2",
+          "version": "2.15.4-1",
+          "source": "libxml2"
+        },
+        {
+          "name": "libxrender",
+          "version": "0.9.13",
+          "source": "libxrender"
+        },
+        {
+          "name": "libzip",
+          "version": "1.12.1",
+          "source": "libzip"
+        },
+        {
+          "name": "littlecms",
+          "version": "2.20",
+          "source": "littlecms"
+        },
+        {
+          "name": "openexr",
+          "version": "3.5.4",
+          "source": "openexr"
+        },
+        {
+          "name": "openjpeg",
+          "version": "2.5.4",
+          "source": "openjpeg"
+        },
+        {
+          "name": "pango",
+          "version": "1.58.2",
+          "source": "pango"
+        },
+        {
+          "name": "svt-av1",
+          "version": "4.3.0",
+          "source": "svt-av1"
+        },
+        {
+          "name": "ttf-dejavu",
+          "version": "2.37-8",
+          "source": "ttf-dejavu"
+        },
+        {
+          "name": "typst",
+          "version": "0.15.1",
+          "source": "typst"
+        },
+        {
+          "name": "xorg-util-macros",
+          "version": "1.20.2",
+          "source": "xorg-util-macros"
+        },
+        {
+          "name": "xorgproto",
+          "version": "2026.1",
+          "source": "xorgproto"
+        }
+      ]
+    },
+    {
+      "id": "go",
+      "kind": "module",
+      "required": false,
+      "deps": [
+        "base",
+        "lib-clang",
+        "lib-libllvm"
+      ],
+      "users": [],
+      "full": false,
+      "name": {
+        "zh": "Go 语言",
+        "en": "Go"
+      },
+      "desc": {
+        "zh": "Go 工具链、gopls、goimports/gofumpt、gotestsum、govulncheck、golangci-lint、dlv：写、查、测、调 Go 程序。",
+        "en": "Go toolchain, gopls, goimports/gofumpt, gotestsum, govulncheck, golangci-lint and dlv: write, inspect, test and debug Go."
+      },
+      "uses": [],
+      "dir": "libexec/devkit/modules/go",
+      "gz": {
+        "file": "devkit-go-cc.codroid.tar.gz",
+        "sha256": "ab7e86449bd02c35da226f00b4d3ad461d7f08c61b56f142865fc7cfcfa7379f",
+        "bytes": 101950643
+      },
+      "tar": {
+        "bytes": 336573952,
+        "sha256": "09e1430706eff32169fa9bb1ce42f158f42f6675aa4473eb1f9eae670f7bea81"
+      },
+      "installed": 328783347,
+      "files": 7898,
+      "commands": [
+        "dlv",
+        "go",
+        "gofmt",
+        "gofumpt",
+        "goimports",
+        "golangci-lint",
+        "gopls",
+        "gotestsum",
+        "govulncheck"
+      ],
+      "key": [
+        "go",
+        "gofmt",
+        "gopls",
+        "goimports",
+        "gofumpt",
+        "gotestsum",
+        "govulncheck",
+        "golangci-lint",
+        "dlv"
+      ],
+      "firstRun": [],
+      "packages": [
+        {
+          "name": "delve",
+          "version": "1.27.2-1",
+          "source": "delve"
+        },
+        {
+          "name": "gofumpt",
+          "version": "0.12.0-1",
+          "source": "gofumpt"
+        },
+        {
+          "name": "goimports",
+          "version": "0.53.0",
+          "source": "goimports"
+        },
+        {
+          "name": "golang",
+          "version": "3:1.27.4-1",
+          "source": "golang"
+        },
+        {
+          "name": "golangci-lint",
+          "version": "2.15.0-1",
+          "source": "golangci-lint"
+        },
+        {
+          "name": "gopls",
+          "version": "0.24.0-1",
+          "source": "gopls"
+        },
+        {
+          "name": "gotestsum",
+          "version": "1.13.0-1",
+          "source": "gotestsum"
+        },
+        {
+          "name": "govulncheck",
+          "version": "1.10.0",
+          "source": "govulncheck"
+        }
+      ]
+    },
+    {
+      "id": "node",
+      "kind": "module",
+      "required": false,
+      "deps": [
+        "base"
+      ],
+      "users": [],
+      "full": false,
+      "name": {
+        "zh": "Node.js 生态",
+        "en": "Node.js ecosystem"
+      },
+      "desc": {
+        "zh": "pnpm、yarn、bun、deno：npm 之外再装几个包管理器和运行时。",
+        "en": "pnpm, yarn, bun and deno: package managers and runtimes beyond the bundled npm."
+      },
+      "uses": [],
+      "dir": "libexec/devkit/modules/node",
+      "gz": {
+        "file": "devkit-node-cc.codroid.tar.gz",
+        "sha256": "23cf16b5ce190b37aba78f1f4456dbaa5c0f84a8b4647ff3fb2e470da011d7d8",
+        "bytes": 111406833
+      },
+      "tar": {
+        "bytes": 247728640,
+        "sha256": "7912a428880e8376970672dbf9984d2965012edabdfd1b77e85e16118ef51855"
+      },
+      "installed": 247683496,
+      "files": 32,
+      "commands": [
+        "bun",
+        "bunx",
+        "deno",
+        "pnpm",
+        "pnpx",
+        "yarn",
+        "yarnpkg"
+      ],
+      "key": [
+        "pnpm",
+        "yarn",
+        "bun",
+        "deno"
+      ],
+      "firstRun": [],
+      "packages": [
+        {
+          "name": "bun",
+          "version": "1.4.5",
+          "source": "bun"
+        },
+        {
+          "name": "deno",
+          "version": "1:2.9.8",
+          "source": "deno"
+        },
+        {
+          "name": "libandroid-stub",
+          "version": "30-3",
+          "source": "libandroid-stub"
+        },
+        {
+          "name": "pnpm",
+          "version": "12.22.0",
+          "source": "pnpm"
+        },
+        {
+          "name": "yarn",
+          "version": "1.22.22",
+          "source": "yarn"
+        }
+      ]
+    },
+    {
+      "id": "rust",
+      "kind": "module",
+      "required": false,
+      "deps": [
+        "base",
+        "lib-clang",
+        "lib-libllvm"
+      ],
+      "users": [],
+      "full": false,
+      "name": {
+        "zh": "Rust 语言",
+        "en": "Rust"
+      },
+      "desc": {
+        "zh": "rustc、cargo、clippy、rustfmt、rust-analyzer（会复用 C/C++ 构建的 clang/lld/libllvm 共享层）：写、查、编 Rust 项目。",
+        "en": "rustc, cargo, clippy, rustfmt and rust-analyzer (reuses the clang/lld/libllvm shared layer with C/C++ build)."
+      },
+      "uses": [],
+      "dir": "libexec/devkit/modules/rust",
+      "gz": {
+        "file": "devkit-rust-cc.codroid.tar.gz",
+        "sha256": "77ecdf012cb41a30f8f71b38874de4c9298c82742269aab668f8479bd171d19c",
+        "bytes": 235341632
+      },
+      "tar": {
+        "bytes": 735010816,
+        "sha256": "a267b296b2ded214d2693e164fa67be78c3ef2779b12cbd223c8989718450ce1"
+      },
+      "installed": 730498940,
+      "files": 3987,
+      "commands": [
+        "cargo",
+        "cargo-clippy",
+        "cargo-fmt",
+        "clippy-driver",
+        "rust-analyzer",
+        "rust-gdb",
+        "rust-gdbgui",
+        "rust-lld",
+        "rust-lldb",
+        "rustc",
+        "rustdoc",
+        "rustfmt"
+      ],
+      "key": [
+        "rustc",
+        "cargo",
+        "rust-analyzer",
+        "rustfmt",
+        "cargo-clippy"
+      ],
+      "firstRun": [],
+      "packages": [
+        {
+          "name": "libandroid-execinfo",
+          "version": "0.1-3",
+          "source": "libandroid-execinfo"
+        },
+        {
+          "name": "rust",
+          "version": "1.100.0-1",
+          "source": "rust"
+        },
+        {
+          "name": "rust-analyzer",
+          "version": "20261116",
+          "source": "rust-analyzer"
+        },
+        {
+          "name": "rust-src",
+          "version": "1.100.0-1",
+          "source": "rust-src"
+        },
+        {
+          "name": "rust-std-aarch64-linux-android",
+          "version": "1.100.0-1",
+          "source": "rust-std-aarch64-linux-android"
+        }
+      ]
+    },
+    {
+      "id": "python-tools",
+      "kind": "module",
+      "required": false,
+      "deps": [
+        "base"
+      ],
+      "users": [],
+      "full": false,
+      "name": {
+        "zh": "Python 现代工具",
+        "en": "Python tools"
+      },
+      "desc": {
+        "zh": "uv、ruff（约 54 MB）：极速 Python 包管理、虚拟环境与代码检查格式化，不改动基础 Python/pip。",
+        "en": "uv and ruff (~54 MB): fast Python package/venv manager and linter/formatter without altering base Python/pip."
+      },
+      "uses": [],
+      "dir": "libexec/devkit/modules/python-tools",
+      "gz": {
+        "file": "devkit-python-tools-cc.codroid.tar.gz",
+        "sha256": "e997821ba6acb2205dc1436b7d1a32a9bb798705d0ce2d87e8891f4936db3f26",
+        "bytes": 26776557
+      },
+      "tar": {
+        "bytes": 56820736,
+        "sha256": "76ab610bbc625b57dd5c4a27f895b0000fe90f8d32b0e12ffc7feede3707115a"
+      },
+      "installed": 56799303,
+      "files": 14,
+      "commands": [
+        "ruff",
+        "uv",
+        "uvx"
+      ],
+      "key": [
+        "uv",
+        "uvx",
+        "ruff"
+      ],
+      "firstRun": [
+        "uv"
+      ],
+      "packages": [
+        {
+          "name": "ruff",
+          "version": "0.17.6",
+          "source": "ruff"
+        },
+        {
+          "name": "uv",
+          "version": "0.13.9",
+          "source": "uv"
+        }
+      ]
+    },
+    {
+      "id": "jvm",
+      "kind": "module",
+      "required": false,
+      "deps": [
+        "base",
+        "lib-openjdk-21"
+      ],
+      "users": [],
+      "full": false,
+      "name": {
+        "zh": "JVM 语言",
+        "en": "JVM languages"
+      },
+      "desc": {
+        "zh": "Kotlin、Scala、Groovy、Maven（约 340 MB）：复用工具包自带的 JDK 21，在手机上写 JVM 语言。",
+        "en": "Kotlin, Scala, Groovy and Maven (~340 MB): write JVM languages on the phone, reusing the bundled JDK 21."
+      },
+      "uses": [],
+      "dir": "libexec/devkit/modules/jvm",
+      "gz": {
+        "file": "devkit-jvm-cc.codroid.tar.gz",
+        "sha256": "67fe426e64923eb0825db649f30919174a0171b41f5cc5fa82db9d9f11e7bb0c",
+        "bytes": 327408184
+      },
+      "tar": {
+        "bytes": 354723328,
+        "sha256": "1c2b2115b4649901592985e47e28a712fe08adba1c3d6ff8cbf6f46671eddd3a"
+      },
+      "installed": 354023069,
+      "files": 542,
+      "commands": [
+        "grape",
+        "groovy",
+        "groovyConsole",
+        "groovyc",
+        "groovydoc",
+        "groovysh",
+        "java2groovy",
+        "kapt",
+        "kotlin",
+        "kotlinc",
+        "kotlinc-js",
+        "kotlinc-jvm",
+        "kotlinc-wasm",
+        "kotlinr",
+        "mvn",
+        "mvnDebug",
+        "mvnyjp",
+        "scala",
+        "scala-cli.jar",
+        "scalac",
+        "scaladoc",
+        "startGroovy"
+      ],
+      "key": [
+        "kotlin",
+        "kotlinc",
+        "scala",
+        "scalac",
+        "groovy",
+        "groovyc",
+        "mvn"
+      ],
+      "firstRun": [],
+      "packages": [
+        {
+          "name": "groovy",
+          "version": "6.0.0",
+          "source": "groovy"
+        },
+        {
+          "name": "kotlin",
+          "version": "2.4.21",
+          "source": "kotlin"
+        },
+        {
+          "name": "maven",
+          "version": "3.10.1",
+          "source": "maven"
+        },
+        {
+          "name": "scala",
+          "version": "3.10.1",
+          "source": "scala"
+        }
+      ]
+    },
+    {
+      "id": "php",
+      "kind": "module",
+      "required": false,
+      "deps": [
+        "base"
+      ],
+      "users": [],
+      "full": false,
+      "name": {
+        "zh": "PHP",
+        "en": "PHP"
+      },
+      "desc": {
+        "zh": "PHP 8.5 与 Composer（约 82 MB）：命令行脚本、WordPress 等传统 Web 栈开发。",
+        "en": "PHP 8.5 and Composer (~82 MB): CLI scripting and classic web stacks like WordPress."
+      },
+      "uses": [],
+      "dir": "libexec/devkit/modules/php",
+      "gz": {
+        "file": "devkit-php-cc.codroid.tar.gz",
+        "sha256": "fcb6d86525c4f6b1b360f2241ef6ce19ba4c226d8aebe61668f8b0f9adca8868",
+        "bytes": 24517371
+      },
+      "tar": {
+        "bytes": 115358720,
+        "sha256": "92e8317750e3d32b9a7a32d10700a855d52687a4c4b59c0bcdeaa5e647bfadfb"
+      },
+      "installed": 114637162,
+      "files": 746,
+      "commands": [
+        "composer",
+        "composer.phar",
+        "cstool",
+        "dumpsexp",
+        "gpg-error",
+        "gpg-error-config",
+        "gpgrt-config",
+        "hmac256",
+        "libgcrypt-config",
+        "mpicalc",
+        "onig-config",
+        "php",
+        "php-cgi",
+        "php-config",
+        "phpdbg",
+        "phpize",
+        "tidy",
+        "xml2-config",
+        "xslt-config",
+        "yat2m",
+        "zipcmp",
+        "zipmerge",
+        "ziptool"
+      ],
+      "key": [
+        "php",
+        "composer"
+      ],
+      "firstRun": [],
+      "packages": [
+        {
+          "name": "capstone",
+          "version": "5.0.9",
+          "source": "capstone"
+        },
+        {
+          "name": "composer",
+          "version": "2.11.2",
+          "source": "composer"
+        },
+        {
+          "name": "libgcrypt",
+          "version": "1.12.4",
+          "source": "libgcrypt"
+        },
+        {
+          "name": "libgpg-error",
+          "version": "1.61",
+          "source": "libgpg-error"
+        },
+        {
+          "name": "libxml2",
+          "version": "2.15.4-1",
+          "source": "libxml2"
+        },
+        {
+          "name": "libxslt",
+          "version": "1.1.45-1",
+          "source": "libxslt"
+        },
+        {
+          "name": "libzip",
+          "version": "1.12.1",
+          "source": "libzip"
+        },
+        {
+          "name": "oniguruma",
+          "version": "6.9.10-1",
+          "source": "oniguruma"
+        },
+        {
+          "name": "php",
+          "version": "8.5.13",
+          "source": "php"
+        },
+        {
+          "name": "tidy",
+          "version": "5.9.14-next-3",
+          "source": "tidy"
+        }
+      ]
+    },
+    {
+      "id": "beam",
+      "kind": "module",
+      "required": false,
+      "deps": [
+        "base"
+      ],
+      "users": [],
+      "full": false,
+      "name": {
+        "zh": "Erlang 与 Elixir",
+        "en": "Erlang & Elixir"
+      },
+      "desc": {
+        "zh": "Erlang/OTP 29 与 Elixir 1.20（约 135 MB）：高并发分布式系统、Phoenix Web 框架。",
+        "en": "Erlang/OTP 29 and Elixir 1.20 (~135 MB): concurrent distributed systems and the Phoenix web framework."
+      },
+      "uses": [],
+      "dir": "libexec/devkit/modules/beam",
+      "gz": {
+        "file": "devkit-beam-cc.codroid.tar.gz",
+        "sha256": "f0352f12178c5716ebfd1b03843cc5fc62b32de7935174523f404d2edc18f1ca",
+        "bytes": 65172197
+      },
+      "tar": {
+        "bytes": 135230976,
+        "sha256": "bcf95f2bad451370f7ebc86615620af03017d51efceacc7aa425b66f6ddfa012"
+      },
+      "installed": 130768199,
+      "files": 4617,
+      "commands": [
+        "ct_run",
+        "dialyzer",
+        "elixir",
+        "elixirc",
+        "epmd",
+        "erl",
+        "erlc",
+        "escript",
+        "iex",
+        "mix",
+        "run_erl",
+        "to_erl",
+        "typer"
+      ],
+      "key": [
+        "erl",
+        "escript",
+        "elixir",
+        "iex",
+        "mix"
+      ],
+      "firstRun": [],
+      "packages": [
+        {
+          "name": "elixir",
+          "version": "1.20.5",
+          "source": "elixir"
+        },
+        {
+          "name": "erlang",
+          "version": "29.1.2",
+          "source": "erlang"
+        }
+      ]
+    },
+    {
+      "id": "lisp",
+      "kind": "module",
+      "required": false,
+      "deps": [
+        "base",
+        "lib-guile"
+      ],
+      "users": [],
+      "full": false,
+      "name": {
+        "zh": "Lisp 与 Scheme",
+        "en": "Lisp & Scheme"
+      },
+      "desc": {
+        "zh": "SBCL、ECL、Racket、Chicken、Guile、Janet、PicoLisp（约 170 MB）：Common Lisp、Scheme 与各 Lisp 方言，一次装齐。",
+        "en": "SBCL, ECL, Racket, Chicken, Guile, Janet and PicoLisp (~170 MB): Common Lisp, Scheme and other Lisp dialects in one install."
+      },
+      "uses": [],
+      "dir": "libexec/devkit/modules/lisp",
+      "gz": {
+        "file": "devkit-lisp-cc.codroid.tar.gz",
+        "sha256": "399fa18f99e3dbf3b368b1cfa349b19264fe8801dbbc313011c697250f39703c",
+        "bytes": 33061588
+      },
+      "tar": {
+        "bytes": 111866368,
+        "sha256": "2250f2b3c1bfa784037ce07eb3c97cfe6f4769526b74b2eb6c25b731f9831a71"
+      },
+      "installed": 107508372,
+      "files": 2829,
+      "commands": [
+        "chicken",
+        "chicken-csc",
+        "chicken-csi",
+        "chicken-do",
+        "chicken-install",
+        "chicken-profile",
+        "chicken-status",
+        "chicken-uninstall",
+        "ecl",
+        "ecl-config",
+        "janet",
+        "picolisp",
+        "pil",
+        "racket",
+        "raco",
+        "sbcl"
+      ],
+      "key": [
+        "sbcl",
+        "ecl",
+        "racket",
+        "raco",
+        "janet",
+        "pil"
+      ],
+      "firstRun": [
+        "picolisp"
+      ],
+      "packages": [
+        {
+          "name": "chicken",
+          "version": "6.1.0",
+          "source": "chicken"
+        },
+        {
+          "name": "ecl",
+          "version": "26.5.5",
+          "source": "ecl"
+        },
+        {
+          "name": "janet",
+          "version": "1.43.0",
+          "source": "janet"
+        },
+        {
+          "name": "libjanet",
+          "version": "1.43.0",
+          "source": "libjanet"
+        },
+        {
+          "name": "picolisp",
+          "version": "26.9",
+          "source": "picolisp"
+        },
+        {
+          "name": "racket",
+          "version": "9.3",
+          "source": "racket"
+        },
+        {
+          "name": "sbcl",
+          "version": "2.6.10",
+          "source": "sbcl"
+        }
+      ]
+    },
+    {
+      "id": "native",
+      "kind": "module",
+      "required": false,
+      "deps": [
+        "base",
+        "lib-clang",
+        "lib-libllvm"
+      ],
+      "users": [],
+      "full": false,
+      "name": {
+        "zh": "现代编译型语言",
+        "en": "Native-compiled languages"
+      },
+      "desc": {
+        "zh": "Nim、Crystal、D（ldc，约 193 MB）：三个现代编译型语言，都复用 C/C++ 构建的 clang/lld。",
+        "en": "Nim, Crystal and D (ldc, ~193 MB): three modern compiled languages, all reusing the clang/lld from C/C++ build."
+      },
+      "uses": [
+        "native-build"
+      ],
+      "dir": "libexec/devkit/modules/native",
+      "gz": {
+        "file": "devkit-native-cc.codroid.tar.gz",
+        "sha256": "dbd02561167f93c5b56b5fcd71e79551d5ae1894ad6aafce5df32c74e9cd2edc",
+        "bytes": 63897077
+      },
+      "tar": {
+        "bytes": 216735232,
+        "sha256": "690e20c2ac43efa02341dfe027d5984a59e40c13cccbd682ef4632d5ae2a3990"
+      },
+      "installed": 213254654,
+      "files": 3495,
+      "commands": [
+        "as",
+        "crystal",
+        "ddemangle",
+        "dub",
+        "dustmite",
+        "elfedit",
+        "gaddr2line",
+        "gar",
+        "gc++filt",
+        "gnm",
+        "gobjcopy",
+        "gobjdump",
+        "gprof",
+        "granlib",
+        "greadelf",
+        "gsize",
+        "gstrings",
+        "gstrip",
+        "koch",
+        "ld.bfd",
+        "ldc-build-runtime",
+        "ldc-profdata",
+        "ldc-prune-cache",
+        "ldc2",
+        "ldmd2",
+        "nim",
+        "nimble",
+        "nimgrep",
+        "nimpretty",
+        "nimsuggest",
+        "rdmd",
+        "shards",
+        "testament"
+      ],
+      "key": [
+        "nim",
+        "crystal",
+        "ldc2"
+      ],
+      "firstRun": [],
+      "packages": [
+        {
+          "name": "binutils",
+          "version": "2.47",
+          "source": "binutils"
+        },
+        {
+          "name": "crystal",
+          "version": "1.22.3-1",
+          "source": "crystal"
+        },
+        {
+          "name": "ldc",
+          "version": "1.30.0-3",
+          "source": "ldc"
+        },
+        {
+          "name": "libandroid-spawn",
+          "version": "0.3",
+          "source": "libandroid-spawn"
+        },
+        {
+          "name": "libgc",
+          "version": "8.2.12",
+          "source": "libgc"
+        },
+        {
+          "name": "libyaml",
+          "version": "0.2.6",
+          "source": "libyaml"
+        },
+        {
+          "name": "nim",
+          "version": "2.4.2-1",
+          "source": "nim"
+        }
+      ]
+    },
+    {
+      "id": "legacy",
+      "kind": "module",
+      "required": false,
+      "deps": [
+        "base"
+      ],
+      "users": [],
+      "full": false,
+      "name": {
+        "zh": "复古语言",
+        "en": "Retro languages"
+      },
+      "desc": {
+        "zh": "Tcl、Gforth（Forth）、GnuCOBOL、SWI-Prolog（约 37 MB）：老牌与复古语言。",
+        "en": "Tcl, Gforth (Forth), GnuCOBOL and SWI-Prolog (~37 MB): veteran and retro languages."
+      },
+      "uses": [],
+      "dir": "libexec/devkit/modules/legacy",
+      "gz": {
+        "file": "devkit-legacy-cc.codroid.tar.gz",
+        "sha256": "ffcc541a230cedc51f8f6c178d41ea1b6be45c6d5f3784a037869e1cfbd7f298",
+        "bytes": 12979278
+      },
+      "tar": {
+        "bytes": 39192064,
+        "sha256": "8cddb0ab034b0ef82bcf64636636cd016942f46242aef91d7db37678669738a4"
+      },
+      "installed": 36619047,
+      "files": 2270,
+      "commands": [
+        "cob-config",
+        "cobc",
+        "cobcrun",
+        "dltest",
+        "gforth",
+        "gforth-0.7.3",
+        "gforth-fast",
+        "gforth-fast-0.7.3",
+        "gforth-itc",
+        "gforth-itc-0.7.3",
+        "gforthmi",
+        "gforthmi-0.7.3",
+        "isql",
+        "iusql",
+        "odbc_config",
+        "odbcinst",
+        "slencheck",
+        "swipl",
+        "swipl-ld",
+        "swipl-win",
+        "tclsh",
+        "tclsh8.6",
+        "uuid",
+        "uuid-config",
+        "vbcheck",
+        "vbrecover",
+        "vmgen",
+        "vmgen-0.7.3",
+        "xml2-config"
+      ],
+      "key": [
+        "tclsh",
+        "gforth",
+        "cobc",
+        "swipl"
+      ],
+      "firstRun": [],
+      "packages": [
+        {
+          "name": "gforth",
+          "version": "0.7.3-3",
+          "source": "gforth"
+        },
+        {
+          "name": "gnucobol",
+          "version": "3.2-2",
+          "source": "gnucobol"
+        },
+        {
+          "name": "json-c",
+          "version": "0.19",
+          "source": "json-c"
+        },
+        {
+          "name": "libandroid-execinfo",
+          "version": "0.1-3",
+          "source": "libandroid-execinfo"
+        },
+        {
+          "name": "libarchive",
+          "version": "3.8.11",
+          "source": "libarchive"
+        },
+        {
+          "name": "libltdl",
+          "version": "2.6.2",
+          "source": "libltdl"
+        },
+        {
+          "name": "libmd",
+          "version": "1.3.0",
+          "source": "libmd"
+        },
+        {
+          "name": "libvbisam",
+          "version": "2.0-3",
+          "source": "libvbisam"
+        },
+        {
+          "name": "libxml2",
+          "version": "2.15.4-1",
+          "source": "libxml2"
+        },
+        {
+          "name": "libyaml",
+          "version": "0.2.6",
+          "source": "libyaml"
+        },
+        {
+          "name": "ossp-uuid",
+          "version": "1.6.6",
+          "source": "ossp-uuid"
+        },
+        {
+          "name": "swi-prolog",
+          "version": "11.1.0-1",
+          "source": "swi-prolog"
+        },
+        {
+          "name": "tcl",
+          "version": "8.6.16",
+          "source": "tcl"
+        },
+        {
+          "name": "unixodbc",
+          "version": "2.3.14-1",
+          "source": "unixodbc"
+        }
+      ]
+    },
+    {
+      "id": "haskell",
+      "kind": "module",
+      "required": false,
+      "deps": [
+        "base"
+      ],
+      "users": [],
+      "full": false,
+      "name": {
+        "zh": "Haskell",
+        "en": "Haskell"
+      },
+      "desc": {
+        "zh": "GHC 9.12 与 cabal（装后约 2.8 GB）：按需安装，写函数式程序。",
+        "en": "GHC 9.12 and cabal (~2.8 GB installed): install on demand for functional programming."
+      },
+      "uses": [],
+      "dir": "libexec/devkit/modules/haskell",
+      "gz": {
+        "file": "devkit-haskell-cc.codroid.tar.gz",
+        "sha256": "ada9de084da9511c1d2905c0200dbf65e29c0903ca0fa23a6c19379071b038d4",
+        "bytes": 471553120
+      },
+      "tar": {
+        "bytes": 3075795968,
+        "sha256": "bf1b0fcd33f9c1296ac3e0e55d7efd0e84cb0a9982270dd1a554425b9083cf06"
+      },
+      "installed": 3059225462,
+      "files": 9117,
+      "commands": [
+        "cabal",
+        "ghc",
+        "ghc-9.12.2",
+        "ghc-pkg",
+        "ghc-pkg-9.12.2",
+        "ghci",
+        "ghci-9.12.2",
+        "haddock",
+        "haddock-ghc-9.12.2",
+        "hp2ps",
+        "hp2ps-ghc-9.12.2",
+        "hpc",
+        "hpc-ghc-9.12.2",
+        "hsc2hs",
+        "hsc2hs-ghc-9.12.2",
+        "runghc",
+        "runghc-9.12.2",
+        "runhaskell",
+        "runhaskell-9.12.2"
+      ],
+      "key": [
+        "ghc",
+        "ghci",
+        "runghc",
+        "cabal"
+      ],
+      "firstRun": [],
+      "packages": [
+        {
+          "name": "cabal-install",
+          "version": "3.16.1.0-1",
+          "source": "cabal-install"
+        },
+        {
+          "name": "ghc",
+          "version": "9.12.2-5",
+          "source": "ghc"
+        },
+        {
+          "name": "libandroid-utimes",
+          "version": "0.4",
+          "source": "libandroid-utimes"
+        }
+      ]
+    }
+  ],
+  "release": "devkit-2026.11.21.2"
+}

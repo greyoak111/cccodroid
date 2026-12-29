@@ -7,7 +7,7 @@ import { SETTINGS, updateSettings } from "./settings-store.mjs";
 import { MODEL_ID_RE, extraModelsOf } from "./model-codec.mjs";
 import { dropModelCache } from "./model-cache.mjs";
 import { BUILTIN_PROVIDER, PROVIDER_CATALOG } from "./provider-catalog.mjs";
-import { plainRemote, probeProvider } from "./provider-probe.mjs";
+import { plainRemote, probeProvider, discoverModels } from "./provider-probe.mjs";
 import { billKind, billingForTest, queryBilling } from "./provider-billing.mjs";
 import { publish } from "./bus.mjs";
 import { RUNS } from "./runs.mjs";
@@ -506,6 +506,26 @@ export async function testProvider(id, keyScope = "") {
   return probeProvider(v);
 }
 
+/** 自定义接口保存前或保存时按所填参数拉取模型清单；未重填密钥时仅在端点与清单同源未变时复用已存密钥 */
+export async function discoverProviderModels(b = {}) {
+  const str = (x) => (typeof x === "string" ? x.trim() : "");
+  const id = b && b.id ? String(b.id) : "";
+  const rawBase = str(b?.baseUrl), cleanBase = rawBase.replace(/\/+$/, "").replace(/\/v1$/, "");
+  const modelsUrl = str(b?.modelsUrl), authStyle = b?.authStyle === "x-api-key" ? "x-api-key" : "bearer";
+  let apiKey = str(b?.apiKey);
+  if (!apiKey && id && !PRESETS[id]) {
+    const prev = PROVIDERS_RAW.providers[id] || {};
+    if (prev.apiKey) {
+      const origin = (u) => { try { return new URL(u).origin; } catch { return u || ""; } };
+      const sameOrigin = origin(cleanBase) && origin(cleanBase) === origin(prev.baseUrl) &&
+        (/^data:/i.test(modelsUrl) || origin(modelsUrl || cleanBase) === origin(prev.modelsUrl || prev.baseUrl));
+      if (!sameOrigin) return { ok: false, error: "key_host_changed", message: tz("换了主机，请先填写新地址的 API Key") };
+      apiKey = str(prev.apiKey);
+    }
+  }
+  return discoverModels({ baseUrl: rawBase, modelsUrl, authStyle, apiKey });
+}
+
 // 旧独立 Plan 的全局选择会合成主接口的 Plan 线路。延迟补查每次重读，不能保留已删除的密钥。
 function billingInfo(id, force) {
   return queryBilling(id, mergedActiveProvider(id) ? PROVIDER : PROVIDERS_CFG.providers[id], force);
@@ -735,6 +755,11 @@ export async function routeProviders(req, res, u, p) {
     const b = await readJsonObj(req, res);
     if (!b) return;
     return sendJson(res, 200, await testProvider(String(b.id || PROVIDER.id), String(b.keyScope || "")));
+  }
+  if (req.method === "POST" && p === "/api/providers/models") {
+    const b = await readJsonObj(req, res);
+    if (!b) return;
+    return sendJson(res, 200, await discoverProviderModels(b));
   }
   if (req.method === "GET" && p === "/api/billing") {
     return sendJson(res, 200, await billingInfo(String(u.searchParams.get("id") || PROVIDER.id), u.searchParams.get("refresh") === "1"));

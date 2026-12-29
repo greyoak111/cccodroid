@@ -19,7 +19,7 @@ const HIGH_PATHS = [
   [/^\.github\//, "CI 工作流：推到 main 后会带着签名钥匙跑"],
   [/^scripts\//, "构建 / 发版 / 签名脚本"],
   [/^devkit\//, "工具包构建配方（CI 里带签名钥匙跑）"],
-  [/^devkit-(pin\.json|sources\.txt)$/, "钉的工具包版本与下载源"],
+  [/^devkit-(pin\.json|modules\.json|sources\.txt)$/, "钉的工具包版本、模块清单与下载源"],
   [/^android\/AndroidManifest\.xml$/, "安卓权限与组件声明"],
   [/^android\/native\//, "原生 C 代码（预加载垫片 / seccomp / 终端宿主）"],
   [/^android\/prebuilt\//, "随包预构建二进制与加载器"],

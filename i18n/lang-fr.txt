@@ -3377,3 +3377,9 @@
 3377	L’enregistrement source ou de destination a changé après l’interruption du déplacement précédent. L’opération n’a pas continué afin d’éviter toute suppression accidentelle. Vérifiez d’abord ces deux enregistrements de session.
 3378	L’enregistrement de récupération du déplacement de session est incomplet. Aucune session n’a été supprimée ni écrasée. Vérifiez d’abord les enregistrements source et de destination.
 3379	Pour éviter qu’un ancien onglet n’écrase les entrées Web des autres fenêtres, actualisez la page avant de les modifier.
+3380	Invites
+3381	Charger les modèles
+3382	{n} modèles chargés
+3383	L’hôte a changé ; saisissez d’abord la clé API de la nouvelle adresse
+3384	L’URL de la liste des modèles doit partager le même hôte et port que le point de terminaison, et utiliser https sauf en local
+3385	Accès refusé (403) : peut provenir d’une restriction de région, de réseau ou de pare-feu plutôt que de la clé

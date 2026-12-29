@@ -1217,15 +1217,18 @@ public class MainActivity extends Activity {
             String c = chooseDevkitSource(pin, local);
             if ("github".equals(c) || "mirror".equals(c)) {
                 boolean m = "mirror".equals(c);
-                // 模块化工具包（钉子里有 modules.json）：取清单、按钉子核 sha256，让用户勾模块，再按块装
+                // 模块化工具包（钉子里有 modules.json）：优先用 APK 随包内置且核过 sha256 的清单（零网络请求），缺失时才走多源回退下载
                 org.json.JSONObject pm = pin.optJSONObject("modules");
                 if (pm != null) {
-                    String mf = pm.optString("file", "modules.json"), mgh = base + mf, mmir = Updater.devkitMirror(base, mf);
-                    File mj = ins.download(m ? mmir : mgh, m ? mgh : mmir, new File(env.files, mf), pm.optLong("bytes"), pm.optString("sha256"));
-                    byte[] bytes = java.nio.file.Files.readAllBytes(mj.toPath());
+                    byte[] bytes = Updater.devkitPinnedModules(this, pin);
+                    if (bytes == null) {
+                        String mf = pm.optString("file", "modules.json"), mgh = base + mf, mmir = Updater.devkitMirror(base, mf), mcf = Updater.devkitCfMirror(base, mf);
+                        File mj = ins.download(m ? mcf : mgh, m ? new String[]{ mmir, mgh } : new String[]{ mcf, mmir }, new File(env.files, mf), pm.optLong("bytes"), pm.optString("sha256"));
+                        bytes = java.nio.file.Files.readAllBytes(mj.toPath());
+                        mj.delete();
+                    }
                     java.util.List<String> want = chooseModules(new org.json.JSONObject(new String(bytes, java.nio.charset.StandardCharsets.UTF_8)));
                     ins.installModules(bytes, want, base, pin.getJSONObject("gz").getString("sha256"), m);
-                    mj.delete();
                     return;
                 }
                 File gz = ins.downloadDevkit(pin, m ? mirror : gh, m ? gh : mirror);

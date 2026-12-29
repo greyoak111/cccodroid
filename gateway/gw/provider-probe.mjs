@@ -1,6 +1,6 @@
 import { tz } from "./config.mjs";
 import { fetchText } from "./http.mjs";
-import { normalizeModels } from "./model-codec.mjs";
+import { MODEL_ID_RE, normalizeModels } from "./model-codec.mjs";
 
 /** 模型清单地址能不能带密钥去问：要 https、和接口地址同一个主机（审查 10-30 第九份 存疑4、v0.5.12 中1、v0.5.13 低1）。
  *  厂商配置能分享导入，别人塞个外站的 modelsUrl，一点「测试」或刷新型号就把密钥交出去了。
@@ -100,8 +100,8 @@ export async function probeProvider(v) {
     try { const j = JSON.parse(text); msg = j.error?.message || j.message || j.msg || msg; } catch { /* 非法 Location 或响应按下方失败分支处理 */ }
     msg = redactKey(String(msg == null ? "" : msg), key).slice(0, 200);   // 上游回显的认证值不外泄（UIFS-009）
     // 401 才是密钥问题；403 多半是地区 / 风控 / 防火墙拦的，不能一概说「密钥无效」（FIND-020）
-    const why = r.status === 401 ? "密钥无效或与线路不匹配"
-      : r.status === 403 ? "服务器拒绝访问（403）：可能是地区、网络或防火墙限制，不一定是密钥问题"
+    const why = r.status === 401 ? tz("密钥无效或与线路不匹配")
+      : r.status === 403 ? tz("服务器拒绝访问（403）：可能是地区、网络或防火墙限制，不一定是密钥问题")
       : `HTTP ${r.status}`;
     // 聚合平台（如 opencode Zen）同一个型号可能只走 OpenAI 协议：报 "does not support this protocol"。议题 #23
     const hint = /support(s|ed)? (this|the) protocol|unsupported protocol/i.test(msg) ? tz("（这个型号在这个地址上不支持 Anthropic 协议：换一个支持的型号，或换成平台给 Claude Code 用的那个地址）") : "";
@@ -109,4 +109,129 @@ export async function probeProvider(v) {
   } catch (e) {
     return { ok: false, message: tz("连不上：{err}", { err: redactKey(e.message, key) }) };
   }
+}
+
+/** 由接口地址猜清单地址：去掉末尾的 /anthropic、/v1 之类，拼 /v1/models、/models；再试主机根上的 /v1/models */
+export function guessModelsUrls(baseUrl) {
+  let u; try { u = new URL(String(baseUrl || "")); } catch { return []; }
+  const root = u.origin;
+  let p = u.pathname.replace(/\/+$/, "");
+  const out = [];
+  const add = (x) => { if (!out.includes(x)) out.push(x); };
+  for (let i = 0; i < 3; i++) {
+    const m = /\/(anthropic|claude|v1|messages)$/i.exec(p);
+    if (!m) break;
+    p = p.slice(0, -m[0].length);
+  }
+  add(root + p + "/v1/models");
+  add(root + p + "/models");
+  add(root + "/v1/models");
+  return out;
+}
+
+/** data: 形式的内嵌清单 → 归一后的列表；不是 data: 或解不开就 null。只认 JSON，限 256 KB */
+export function inlineModels(url) {
+  if (typeof url !== "string" || !/^data:/i.test(url) || url.length > 512 << 10) return null;
+  const m = /^data:application\/json(;charset=[\w-]+)?(;base64)?,(.*)$/is.exec(url);
+  if (!m) return null;
+  try {
+    const text = m[2] ? Buffer.from(m[3], "base64").toString("utf8") : decodeURIComponent(m[3]);
+    if (text.length > 256 << 10) return null;
+    const list = normalizeModels(JSON.parse(text));
+    return list.length ? list : null;
+  } catch { return null; }
+}
+
+const NON_CHAT_MODEL_RE = /embed|rerank|tts|asr|whisper|speech|audio|wanx|cogview|cogvideo|image-|moderation/i;
+
+/** 自定义接口保存前或保存时按所填端点拉取可选模型清单（同源 https / 本机回环限制与运行时一致） */
+export async function discoverModels({ baseUrl, modelsUrl, authStyle, apiKey } = {}) {
+  const rawBase = String(baseUrl || "").trim();
+  if (!/^https?:\/\//.test(rawBase)) return { ok: false, error: "bad_baseUrl", message: tz("端点地址要以 http:// 或 https:// 开头") };
+  const cleanBase = rawBase.replace(/\/+$/, "").replace(/\/v1$/, "");
+  const rawModels = String(modelsUrl || "").trim();
+  if (/^data:/i.test(rawModels)) {
+    const inl = (inlineModels(rawModels) || []).filter((m) => m && MODEL_ID_RE.test(m.id));
+    if (!inl.length) return { ok: false, error: "bad_modelsUrl", message: tz("服务不支持读取模型清单，请手填模型名称。") };
+    return { ok: true, models: inl.slice(0, 200).map((m) => ({ id: m.id, name: m.name || m.id, contextWindow: m.context_window || 0 })) };
+  }
+  const key = String(apiKey || "").trim();
+  if (!key) return { ok: false, error: "no_key", message: tz("还没填密钥") };
+  let urls;
+  if (rawModels) {
+    if (!modelsUrlOk({ baseUrl: cleanBase, modelsUrl: rawModels })) {
+      return { ok: false, error: "bad_modelsUrl", message: tz("模型清单地址须与端点同主机同端口，且非本机须使用 https") };
+    }
+    urls = [rawModels];
+  } else {
+    urls = [...new Set([...guessModelsUrls(cleanBase), ...guessModelsUrls(rawBase)])]
+      .filter((u) => modelsUrlOk({ baseUrl: cleanBase, modelsUrl: u }));
+    if (!urls.length) {
+      return { ok: false, error: "bad_modelsUrl", message: tz("模型清单地址须与端点同主机同端口，且非本机须使用 https") };
+    }
+  }
+  const headers = authStyle === "x-api-key"
+    ? { "x-api-key": key, "anthropic-version": "2023-06-01" }
+    : { Authorization: `Bearer ${key}` };
+  let lastMsg = "";
+  for (const url of urls) {
+    try {
+      const r = await fetchKeyed(url, { headers, signal: AbortSignal.timeout(15000) });
+      let text;
+      try { text = await fetchText(r); }
+      catch (e) {
+        if (/response too large/.test(String(e && e.message))) {
+          lastMsg = tz("地址回了 {s}，但响应体太大（超过 8 MB），没法确认密钥有效", { s: r.status });
+          continue;
+        }
+        throw e;
+      }
+      if (r.ok) {
+        let j = null; try { j = JSON.parse(text); } catch { /* 非 JSON 按下方失败分支记录 */ }
+        const err = j && typeof j === "object" && (j.error || j.type === "error" || j.success === false)
+          ? (j.error?.message || j.message || j.msg || (typeof j.error === "string" ? j.error : "")) : null;
+        if (j && typeof j === "object" && !Array.isArray(j) && err === null && (Array.isArray(j.data) || Array.isArray(j.models))) {
+          let merged = j;
+          if (Array.isArray(j.data) && j.has_more === true && typeof j.last_id === "string" && j.last_id) {
+            const data = [...j.data];
+            let cur = j;
+            for (let i = 0; i < 9 && cur && cur.has_more === true && typeof cur.last_id === "string" && cur.last_id; i++) {
+              try {
+                const pu = new URL(url);
+                pu.searchParams.set("after_id", cur.last_id);
+                if (!pu.searchParams.has("limit")) pu.searchParams.set("limit", "1000");
+                const pr = await fetchKeyed(pu.href, { headers, signal: AbortSignal.timeout(15000) });
+                if (!pr.ok) { try { await pr.body?.cancel(); } catch { /* 分页后续失败即止，保留已拉到的前页 */ } break; }
+                const pj = JSON.parse(await fetchText(pr));
+                if (!pj || !Array.isArray(pj.data) || !pj.data.length) break;
+                data.push(...pj.data);
+                cur = pj;
+              } catch { /* 后续页断流或非 JSON 时保留已拿到的分页条目 */ break; }
+            }
+            merged = { ...j, data };
+          }
+          const all = normalizeModels(merged).filter((m) => m && MODEL_ID_RE.test(m.id));
+          const chat = all.filter((m) => !NON_CHAT_MODEL_RE.test(m.id));
+          const picked = chat.length ? chat : all;
+          if (picked.length) {
+            return {
+              ok: true, modelsUrl: url,
+              models: picked.slice(0, 200).map((m) => ({ id: m.id, name: m.name || m.id, contextWindow: m.context_window || 0 })),
+            };
+          }
+        }
+        if (err) lastMsg = redactKey(String(err), key).slice(0, 200);
+        continue;
+      }
+      let msg = text.slice(0, 200);
+      try { const j = JSON.parse(text); msg = j.error?.message || j.message || j.msg || msg; } catch { /* 非 JSON 错误正文直接展示截断后的纯文本 */ }
+      msg = redactKey(String(msg == null ? "" : msg), key).slice(0, 200);
+      if (r.status === 401) return { ok: false, status: 401, message: `${tz("密钥无效或与线路不匹配")}${msg ? "：" + msg : ""}` };
+      if (r.status === 403) lastMsg = `${tz("服务器拒绝访问（403）：可能是地区、网络或防火墙限制，不一定是密钥问题")}${msg ? "：" + msg : ""}`;
+      else if (r.status !== 404 && !lastMsg) lastMsg = `HTTP ${r.status}${msg ? "：" + msg : ""}`;
+    } catch (e) {
+      if (!lastMsg) lastMsg = tz("连不上：{err}", { err: redactKey(e.message, key) });
+    }
+  }
+  return { ok: false, message: lastMsg || tz("服务不支持读取模型清单，请手填模型名称。") };
 }

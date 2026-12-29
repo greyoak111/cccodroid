@@ -191,14 +191,19 @@ step.pin = async () => {
   if (pin.tag !== TAG || pin.gz.sha256 !== gz) fail(`钉子不对：${pin.tag} ${pin.gz.sha256}`);
   if (pin.modules?.sha256 !== modulesSha) fail("钉子里 modules.json 的 sha256 和刚验过签的那份不一致");
   writeFresh(path.join(ROOT, "devkit-pin.json"), fs.readFileSync(tmp));
-  // devkit/README.md 里的包数与当前版本号（两处，改不到就停，别让文档悄悄过时）
+  const tmpMods = path.join(W, "devkit-modules.json"), rootMods = path.join(ROOT, "devkit-modules.json");
+  if (pin.modules) {
+    if (!fs.existsSync(tmpMods) || sha(fs.readFileSync(tmpMods)) !== modulesSha) fail("pin-devkit 产出的 devkit-modules.json 与 modules.json 哈希不符");
+    writeFresh(rootMods, fs.readFileSync(tmpMods));
+  } else fs.rmSync(rootMods, { force: true });
+  // devkit/README.md 里的包数与当前版本号（改不到就停，别让文档悄悄过时）
   const rp = path.join(ROOT, "devkit/README.md");
   let s = fs.readFileSync(rp, "utf8"), n = 0;
-  s = s.replace(/\| \d+ 个包：/, () => (n++, `| ${packages} 个包：`));
+  s = s.replace(/\| \d+ 个包：/, () => `| ${packages} 个包：`);
   s = s.replace(/共 \d+ 个包（devkit-[\d.]+/, () => (n++, `共 ${packages} 个包（${TAG}`));
-  if (n !== 2) fail("devkit/README.md 里没找到「| N 个包：」和「共 N 个包（devkit-…」两处，格式变了：改脚本或手改");
+  if (n !== 1) fail("devkit/README.md 里没找到「共 N 个包（devkit-…」，格式变了：改脚本或手改");
   writeFresh(rp, s);
-  const files = ["devkit-pin.json", "devkit-sources.txt", "devkit/README.md"];
+  const files = ["devkit-pin.json", ...(pin.modules ? ["devkit-modules.json"] : []), "devkit-sources.txt", "devkit/README.md"];
   fuseOk(ROOT, files);
   gitc(ROOT, "add", ...files);
   gitc(ROOT, "commit", "-q", "-m", `App 改钉工具包 ${TAG}${WHY ? "（" + WHY + "）" : ""}\n\n${packages} 个包，gz ${gz.slice(0, 12)}…\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>`);
@@ -238,17 +243,22 @@ step.market = async () => {
   return { commit, run: id };
 };
 
-// 市场索引：验签；每个配方在新底座上都有构建
+// 市场索引：验签；每个未标 skipBuild 的配方在新底座上都有构建
 async function checkMarket(gz = state.done.fetch.gz) {
   const body = await getBuf(`https://github.com/${MREPO}/releases/download/index/components.json`);
   const sig = (await getBuf(`https://github.com/${MREPO}/releases/download/index/components.json.sig`)).toString();
   if (!verifySig(body, sig)) fail("市场索引验签失败");
   const idx = JSON.parse(body);
-  const recipes = fs.readdirSync(path.join(MARKET, "recipes")).filter((d) => fs.statSync(path.join(MARKET, "recipes", d)).isDirectory());
+  const recipes = fs.readdirSync(path.join(MARKET, "recipes")).filter((d) => {
+    const dir = path.join(MARKET, "recipes", d);
+    if (!fs.statSync(dir).isDirectory()) return false;
+    const rf = path.join(dir, "recipe.json");
+    return !fs.existsSync(rf) || !json(rf).skipBuild;
+  });
   const miss = recipes.filter((id) => !idx.components[id]?.builds.some((b) => b.base === gz));
   if (miss.length) fail(`市场索引里这些组件没有 ${gz.slice(0, 12)} 的构建：${miss.join(" ")}`);
   const ver = recipes.filter((id) => idx.components[id].builds.find((b) => b.base === gz).verified).length;
-  say(`  ✓ 市场索引验签；${recipes.length} 个组件都有新底座的构建（其中 ${ver} 个已有验证或继承，其余待真机验）`);
+  say(`  ✓ 市场索引验签；${recipes.length} 个有效组件都有新底座的构建（其中 ${ver} 个已有验证或继承，其余待真机验）`);
 }
 
 step.chromium = async () => {
@@ -334,6 +344,10 @@ step.preview = async () => {
   const apk = path.join(ROOT, "dist/cccodroid.apk");
   const inApk = sh("unzip", ["-p", apk, "assets/devkit-pin.json"]);
   if (inApk !== fs.readFileSync(path.join(ROOT, "devkit-pin.json"), "utf8").trim()) fail("APK 里带的 devkit-pin.json 和仓库里的不一样");
+  if (fs.existsSync(path.join(ROOT, "devkit-modules.json"))) {
+    const modInApk = execFileSync("unzip", ["-p", apk, "assets/devkit-modules.json"], { maxBuffer: 64 << 20 });
+    if (sha(modInApk) !== sha(fs.readFileSync(path.join(ROOT, "devkit-modules.json")))) fail("APK 里带的 devkit-modules.json 和仓库里的不一样");
+  }
   const h = await shaFile(apk);
   const size = fs.statSync(apk).size;
   say(`  ✓ 预览包 ${apk}（${pv}，sha256 ${h.slice(0, 16)}…，钉 ${TAG}）`);

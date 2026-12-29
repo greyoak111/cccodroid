@@ -72,6 +72,22 @@ public class UpdaterDevkitStagedTest {
         eq("booted=false 期间 null action 不即时处理",
             MainActivity.immediateWhileBooting(null), false);
 
+        // 6. #297 首装内置模块清单校验与主站 Cloudflare 小清单镜像地址
+        byte[] sample = "{\"release\":\"devkit-2026.11.21.2\",\"modules\":[]}".getBytes(java.nio.charset.StandardCharsets.UTF_8);
+        String sampleSha = "";
+        try {
+            sampleSha = Installer.hex(java.security.MessageDigest.getInstance("SHA-256").digest(sample));
+        } catch (Exception e) { throw new RuntimeException(e); }
+        eq("内置 modules.json 长度与 sha256 吻合：直接放行免网络拉取",
+            Updater.verifyPinnedModules(sample, sample.length, sampleSha) == sample, true);
+        eq("内置 modules.json 长度不符：拒绝放行回退下载",
+            Updater.verifyPinnedModules(sample, sample.length + 1, sampleSha), null);
+        eq("内置 modules.json 哈希不符：拒绝放行回退下载",
+            Updater.verifyPinnedModules(sample, sample.length, "0000000000000000000000000000000000000000000000000000000000000000"), null);
+        eq("主站 Cloudflare 小清单镜像地址拼接正确",
+            Updater.devkitCfMirror("https://github.com/greyoak111/cccodroid/releases/download/devkit-2026.11.21.2/", "modules.json"),
+            "https://cccodroid.net/devkit/devkit-2026.11.21.2/modules.json");
+
         if (fail > 0) {
             System.err.println("UpdaterDevkitStagedTest FAILED: " + fail);
             System.exit(1);

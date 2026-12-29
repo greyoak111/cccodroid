@@ -3377,3 +3377,9 @@
 3377	El registro de origen o de destino cambió después de que se interrumpiera el movimiento anterior. No se continuó para evitar borrados accidentales. Comprueba primero ambos registros de sesión.
 3378	El registro de recuperación del movimiento de sesión está incompleto. No se eliminó ni sobrescribió ninguna sesión. Comprueba primero los registros de origen y destino.
 3379	Para evitar que una pestaña antigua sobrescriba las entradas web de otras ventanas, actualiza la página antes de modificarlas.
+3380	Indicaciones
+3381	Obtener modelos
+3382	Se obtuvieron {n} modelos
+3383	El servidor cambió; introduce primero la API Key de la nueva dirección
+3384	La URL de la lista de modelos debe compartir servidor y puerto con el punto de acceso, y usar https salvo en local
+3385	Acceso denegado (403): puede deberse a restricciones de región, red o cortafuegos y no necesariamente a la clave

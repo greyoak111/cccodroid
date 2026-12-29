@@ -3380,4 +3380,10 @@ window.I18N_DICT["es"] = {
   "上次移动中断后，源或目标记录已经变了；为避免误删，没有继续。请先核对这两份会话记录。": "El registro de origen o de destino cambió después de que se interrumpiera el movimiento anterior. No se continuó para evitar borrados accidentales. Comprueba primero ambos registros de sesión.",
   "会话移动的恢复记录不完整；没有删除或覆盖会话，请先核对源和目标记录。": "El registro de recuperación del movimiento de sesión está incompleto. No se eliminó ni sobrescribió ninguna sesión. Comprueba primero los registros de origen y destino.",
   "为避免旧标签页覆盖其他窗口的 Web 入口，请刷新页面后再修改。": "Para evitar que una pestaña antigua sobrescriba las entradas web de otras ventanas, actualiza la página antes de modificarlas.",
+  "指令": "Indicaciones",
+  "获取模型": "Obtener modelos",
+  "已获取 {n} 个模型": "Se obtuvieron {n} modelos",
+  "换了主机，请先填写新地址的 API Key": "El servidor cambió; introduce primero la API Key de la nueva dirección",
+  "模型清单地址须与端点同主机同端口，且非本机须使用 https": "La URL de la lista de modelos debe compartir servidor y puerto con el punto de acceso, y usar https salvo en local",
+  "服务器拒绝访问（403）：可能是地区、网络或防火墙限制，不一定是密钥问题": "Acceso denegado (403): puede deberse a restricciones de región, red o cortafuegos y no necesariamente a la clave",
 };

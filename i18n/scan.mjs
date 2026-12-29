@@ -157,6 +157,7 @@ function scanHtml(src) {
       if (attrList.includes(at)) keys.push({ key: decode(a[at]), line: lineAt(m.index), from: `[${at}]` });
       else issues.push({ line: lineAt(m.index), text: `${at}="${a[at]}"`, why: "属性没列进 data-i18n-attr" });
     }
+    if ("data-short" in a && HAN.test(a["data-short"]) && !inSkip) keys.push({ key: decode(a["data-short"]), line: lineAt(m.index), from: "[data-short]" });
     if (VOID.has(name) || m[0].endsWith("/>")) continue;
     const mode = "data-i18n-skip" in a ? "skip" : "data-i18n" in a ? "text" : "data-i18n-html" in a ? "html" : null;
     stack.push({ name, mode, start: m.index + m[0].length, line: lineAt(m.index) });
