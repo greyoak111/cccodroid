@@ -2,9 +2,9 @@
   "format": 1,
   "compat": 1,
   "target": "cc.codroid",
-  "snapshot": "main Sat, 21 Nov 2026 12:51:45 UTC · glibc Tue, 20 Oct 2026 19:54:04 UTC",
+  "snapshot": "main Tue, 29 Dec 2026 03:47:59 UTC · glibc Tue, 20 Oct 2026 19:54:04 UTC",
   "base": "base",
-  "built": "2026-11-21T13:18:22.906Z",
+  "built": "2026-12-29T05:08:12.074Z",
   "modules": [
     {
       "id": "base",
@@ -30,15 +30,15 @@
       "dir": "libexec/devkit",
       "gz": {
         "file": "devkit-base-cc.codroid.tar.gz",
-        "sha256": "289af5522b5bdb394cccb692352a1ee13b6b6abff490bb57d5269dc2867844d1",
-        "bytes": 128635021
+        "sha256": "712256d472f9bec13e707e1be72398e65d5eeded3ba41eedd341242eaa2d39f1",
+        "bytes": 132117760
       },
       "tar": {
-        "bytes": 379405824,
-        "sha256": "f8a65edcf93a0d697e9056c97b85fa234d86695d11ad1ce4d7b4363eb78bc5a8"
+        "bytes": 389236224,
+        "sha256": "5bdfbd9c3d9e9125ee6c31011868d6fb73ce5d65867e5183f2315e3d3cb7e016"
       },
-      "installed": 366757109,
-      "files": 12058,
+      "installed": 376398333,
+      "files": 12248,
       "commands": [
         "[",
         "adb",
@@ -517,7 +517,7 @@
         },
         {
           "name": "android-tools",
-          "version": "37.0.0p1-3",
+          "version": "37.0.1",
           "source": "android-tools"
         },
         {
@@ -547,17 +547,17 @@
         },
         {
           "name": "ca-certificates",
-          "version": "1:2026.11.05-1",
+          "version": "1:2026.12.03",
           "source": "ca-certificates"
         },
         {
           "name": "coreutils",
-          "version": "9.12",
+          "version": "9.13",
           "source": "coreutils"
         },
         {
           "name": "curl",
-          "version": "8.23.0",
+          "version": "8.24.0-1",
           "source": "curl"
         },
         {
@@ -567,7 +567,7 @@
         },
         {
           "name": "debianutils",
-          "version": "5.24",
+          "version": "5.25",
           "source": "debianutils"
         },
         {
@@ -582,7 +582,7 @@
         },
         {
           "name": "dos2unix",
-          "version": "7.5.7",
+          "version": "7.5.8",
           "source": "dos2unix"
         },
         {
@@ -617,7 +617,7 @@
         },
         {
           "name": "git",
-          "version": "2.56.1",
+          "version": "2.98.0",
           "source": "git"
         },
         {
@@ -642,12 +642,12 @@
         },
         {
           "name": "krb5",
-          "version": "1.22.3",
+          "version": "1.22.5",
           "source": "krb5"
         },
         {
           "name": "ldns",
-          "version": "1.9.2",
+          "version": "1.9.2-1",
           "source": "ldns"
         },
         {
@@ -672,13 +672,18 @@
         },
         {
           "name": "libandroid-selinux",
-          "version": "14.0.0.11-1",
+          "version": "14.0.0.11-2",
           "source": "libandroid-selinux"
         },
         {
           "name": "libandroid-support",
           "version": "29-1",
           "source": "libandroid-support"
+        },
+        {
+          "name": "libblkid",
+          "version": "2.42.4-1",
+          "source": "libblkid"
         },
         {
           "name": "libbz2",
@@ -692,17 +697,17 @@
         },
         {
           "name": "libcap-ng",
-          "version": "2:0.9.6",
+          "version": "2:1.0",
           "source": "libcap-ng"
         },
         {
           "name": "libcrypt",
-          "version": "0.2-6",
+          "version": "0.2-7",
           "source": "libcrypt"
         },
         {
           "name": "libcurl",
-          "version": "8.23.0",
+          "version": "8.24.0-1",
           "source": "libcurl"
         },
         {
@@ -717,12 +722,12 @@
         },
         {
           "name": "libexpat",
-          "version": "2.10.0",
+          "version": "2.11.0",
           "source": "libexpat"
         },
         {
           "name": "libffi",
-          "version": "3.8.1",
+          "version": "3.8.3",
           "source": "libffi"
         },
         {
@@ -742,12 +747,12 @@
         },
         {
           "name": "liblz4",
-          "version": "1.11.1",
+          "version": "1.12.0",
           "source": "liblz4"
         },
         {
           "name": "liblzma",
-          "version": "5.8.4",
+          "version": "5.8.5",
           "source": "liblzma"
         },
         {
@@ -756,23 +761,28 @@
           "source": "libmagic"
         },
         {
+          "name": "libmount",
+          "version": "2.42.4-1",
+          "source": "libmount"
+        },
+        {
           "name": "libmpfr",
           "version": "4.2.2",
           "source": "libmpfr"
         },
         {
           "name": "libnghttp2",
-          "version": "1.71.0",
+          "version": "1.72.0",
           "source": "libnghttp2"
         },
         {
           "name": "libnghttp3",
-          "version": "1.19.0",
+          "version": "1.20.0",
           "source": "libnghttp3"
         },
         {
           "name": "libngtcp2",
-          "version": "1.26.0",
+          "version": "1.27.1",
           "source": "libngtcp2"
         },
         {
@@ -787,17 +797,17 @@
         },
         {
           "name": "libsmartcols",
-          "version": "2.42.4",
+          "version": "2.42.4-1",
           "source": "libsmartcols"
         },
         {
           "name": "libsqlite",
-          "version": "3.54.1-1",
+          "version": "3.55.0",
           "source": "libsqlite"
         },
         {
           "name": "libssh2",
-          "version": "1.11.1-2",
+          "version": "1.11.1-3",
           "source": "libssh2"
         },
         {
@@ -817,27 +827,27 @@
         },
         {
           "name": "nano",
-          "version": "9.3",
+          "version": "9.4",
           "source": "nano"
         },
         {
           "name": "ncurses",
-          "version": "6.6.20260307+really6.5.20250830",
+          "version": "6.6.20260307+really6.5.20250830-1",
           "source": "ncurses"
         },
         {
           "name": "ncurses-ui-libs",
-          "version": "6.6.20260307+really6.5.20250830",
+          "version": "6.6.20260307+really6.5.20250830-1",
           "source": "ncurses-ui-libs"
         },
         {
           "name": "net-tools",
-          "version": "2.10.0-1",
+          "version": "2.10.0-2",
           "source": "net-tools"
         },
         {
           "name": "nodejs",
-          "version": "26.13.1",
+          "version": "26.15.1",
           "source": "nodejs"
         },
         {
@@ -847,23 +857,28 @@
         },
         {
           "name": "openssh",
-          "version": "10.6p2",
+          "version": "10.6p2-2",
           "source": "openssh"
         },
         {
           "name": "openssh-sftp-server",
-          "version": "10.6p2",
+          "version": "10.6p2-2",
           "source": "openssh-sftp-server"
         },
         {
           "name": "openssl",
-          "version": "1:3.6.5",
+          "version": "1:4.1.1",
           "source": "openssl"
         },
         {
           "name": "openssl-tool",
-          "version": "1:3.6.5",
+          "version": "1:4.1.1",
           "source": "openssl-tool"
+        },
+        {
+          "name": "openssl3",
+          "version": "3.6.5",
+          "source": "openssl3"
         },
         {
           "name": "patch",
@@ -872,7 +887,7 @@
         },
         {
           "name": "pcre2",
-          "version": "10.49",
+          "version": "10.50",
           "source": "pcre2"
         },
         {
@@ -887,12 +902,12 @@
         },
         {
           "name": "python",
-          "version": "3.14.10",
+          "version": "3.14.11",
           "source": "python"
         },
         {
           "name": "python-pip",
-          "version": "26.3-1",
+          "version": "26.3.1",
           "source": "python-pip"
         },
         {
@@ -902,7 +917,7 @@
         },
         {
           "name": "resolv-conf",
-          "version": "1.3",
+          "version": "1.3-1",
           "source": "resolv-conf"
         },
         {
@@ -917,7 +932,7 @@
         },
         {
           "name": "termux-auth",
-          "version": "1.5.0-1",
+          "version": "1.5.0-2",
           "source": "termux-auth"
         },
         {
@@ -942,22 +957,22 @@
         },
         {
           "name": "unzip",
-          "version": "6.0-10",
+          "version": "6.0-11",
           "source": "unzip"
         },
         {
           "name": "util-linux",
-          "version": "2.42.4",
+          "version": "2.42.4-1",
           "source": "util-linux"
         },
         {
           "name": "which",
-          "version": "2.25",
+          "version": "2.26",
           "source": "which"
         },
         {
           "name": "xz-utils",
-          "version": "5.8.4",
+          "version": "5.8.5",
           "source": "xz-utils"
         },
         {
@@ -972,12 +987,12 @@
         },
         {
           "name": "zstd",
-          "version": "1.5.7-1",
+          "version": "1.6.0",
           "source": "zstd"
         },
         {
-          "name": "pip-26.2.2-py3-none-any.whl",
-          "version": "26.2.2",
+          "name": "pip-26.3-py3-none-any.whl",
+          "version": "26.3",
           "source": "pypi"
         },
         {
@@ -1378,14 +1393,14 @@
       "dir": "libexec/devkit/modules/lib-openjdk-21",
       "gz": {
         "file": "devkit-lib-openjdk-21-cc.codroid.tar.gz",
-        "sha256": "bddfd5d83738a6e0b90f15414e6a5fc304f2b94640a5099e3c5bf9a4def31ef6",
-        "bytes": 145717841
+        "sha256": "868410cd6dc1f04da656f25bdb0a2ba625713afe935f76e6fd54e271768780ab",
+        "bytes": 145720511
       },
       "tar": {
-        "bytes": 292989952,
-        "sha256": "06a265118c4d341f7e27632666a09b0ea28573b833c80a3b69b55b35d17ac57a"
+        "bytes": 292996096,
+        "sha256": "c840a4a4f5e60aebe4c36539e5497e5589709b7e6ee65251962afd298a38de1d"
       },
-      "installed": 287657681,
+      "installed": 287662626,
       "files": 4936,
       "commands": [
         "aserver",
@@ -1456,12 +1471,12 @@
         },
         {
           "name": "ca-certificates-java",
-          "version": "1:2026.11.05-1",
+          "version": "1:2026.12.03",
           "source": "ca-certificates-java"
         },
         {
           "name": "dbus",
-          "version": "1.16.4",
+          "version": "1.16.6",
           "source": "dbus"
         },
         {
@@ -1481,7 +1496,7 @@
         },
         {
           "name": "libandroid-stub",
-          "version": "30-3",
+          "version": "30-4",
           "source": "libandroid-stub"
         },
         {
@@ -1491,12 +1506,12 @@
         },
         {
           "name": "libflac",
-          "version": "1.5.0-1",
+          "version": "1.5.0-2",
           "source": "libflac"
         },
         {
           "name": "libjpeg-turbo",
-          "version": "3.2.1",
+          "version": "3.2.2",
           "source": "libjpeg-turbo"
         },
         {
@@ -1506,7 +1521,7 @@
         },
         {
           "name": "libmp3lame",
-          "version": "4.0-1",
+          "version": "4.1",
           "source": "libmp3lame"
         },
         {
@@ -1619,15 +1634,15 @@
       "dir": "libexec/devkit/modules/cli",
       "gz": {
         "file": "devkit-cli-cc.codroid.tar.gz",
-        "sha256": "2cf374427e07d3a57325cd64f1f768945aecf70d48d50d238b6c38cc0534bbf9",
-        "bytes": 42899262
+        "sha256": "ded63bd82b871ade9237897952cd0c1a4bd88c51d61d4f66c931692aa38348dd",
+        "bytes": 44356082
       },
       "tar": {
-        "bytes": 108865024,
-        "sha256": "ce2b8a55194a2acb2c4d9d406821f21f61c9d8dd80746816f370fe1e7372b330"
+        "bytes": 111900160,
+        "sha256": "3b666ede0417e4a8d8053a198647e1cd9cc1c0f04b87b6b2da706f92d66cb14e"
       },
-      "installed": 106482599,
-      "files": 1930,
+      "installed": 109501453,
+      "files": 1940,
       "commands": [
         "apropos",
         "bat",
@@ -1636,6 +1651,7 @@
         "fc-cache",
         "fc-cat",
         "fc-conflist",
+        "fc-genconf",
         "fc-list",
         "fc-match",
         "fc-pattern",
@@ -1683,12 +1699,12 @@
       "packages": [
         {
           "name": "bash-completion",
-          "version": "2.18.0",
+          "version": "2.19.0",
           "source": "bash-completion"
         },
         {
           "name": "bat",
-          "version": "0.26.1-1",
+          "version": "0.27.0",
           "source": "bat"
         },
         {
@@ -1698,12 +1714,12 @@
         },
         {
           "name": "fontconfig",
-          "version": "2.18.4",
+          "version": "2.19.0",
           "source": "fontconfig"
         },
         {
           "name": "fontconfig-utils",
-          "version": "2.18.4",
+          "version": "2.19.0",
           "source": "fontconfig-utils"
         },
         {
@@ -1713,7 +1729,7 @@
         },
         {
           "name": "git-delta",
-          "version": "0.21.2",
+          "version": "0.25.0-1",
           "source": "git-delta"
         },
         {
@@ -1738,7 +1754,7 @@
         },
         {
           "name": "libgit2",
-          "version": "1.9.7",
+          "version": "2.0.0",
           "source": "libgit2"
         },
         {
@@ -1758,17 +1774,17 @@
         },
         {
           "name": "ripgrep",
-          "version": "15.2.0",
+          "version": "16.0.0",
           "source": "ripgrep"
         },
         {
           "name": "sqlite",
-          "version": "3.54.1-1",
+          "version": "3.55.0",
           "source": "sqlite"
         },
         {
           "name": "tmux",
-          "version": "3.8",
+          "version": "3.8a",
           "source": "tmux"
         },
         {
@@ -1783,7 +1799,7 @@
         },
         {
           "name": "yq",
-          "version": "4.54.3",
+          "version": "4.55.1",
           "source": "yq"
         }
       ]
@@ -1814,14 +1830,14 @@
       "dir": "libexec/devkit/modules/build",
       "gz": {
         "file": "devkit-build-cc.codroid.tar.gz",
-        "sha256": "9a51029949e3e4ad4c66b7c1f6daeb968ad27d655014e4f6ff4693298824e805",
-        "bytes": 38972428
+        "sha256": "8eb541a4fe01055759344f2a4e7a401b31ecd7f4e1fcac6f63b898da7b71312a",
+        "bytes": 39034421
       },
       "tar": {
-        "bytes": 128619520,
-        "sha256": "f0f37d1bfccaaaf243e1da49fe49bf798d103e8f172412545a740d108d9e72e0"
+        "bytes": 128790016,
+        "sha256": "1aefb858adbcaf84fa64acaa0de43f7eecd5fa6f4b4f73616bb6cb097a0bf86c"
       },
-      "installed": 123007996,
+      "installed": 123177799,
       "files": 5743,
       "commands": [
         "as",
@@ -1935,17 +1951,17 @@
         },
         {
           "name": "ccache",
-          "version": "4.14.3",
+          "version": "4.14.4",
           "source": "ccache"
         },
         {
           "name": "cmake",
-          "version": "4.5.1",
+          "version": "4.5.2",
           "source": "cmake"
         },
         {
           "name": "flex",
-          "version": "2.7.3",
+          "version": "2.7.27",
           "source": "flex"
         },
         {
@@ -1955,7 +1971,7 @@
         },
         {
           "name": "glib",
-          "version": "2.90.1",
+          "version": "2.90.3",
           "source": "glib"
         },
         {
@@ -1975,7 +1991,7 @@
         },
         {
           "name": "libarchive",
-          "version": "3.8.11",
+          "version": "3.8.12",
           "source": "libarchive"
         },
         {
@@ -2045,12 +2061,12 @@
         },
         {
           "name": "rhash",
-          "version": "1.4.6-1",
+          "version": "1.4.7",
           "source": "rhash"
         },
         {
           "name": "strace",
-          "version": "7.3",
+          "version": "7.4",
           "source": "strace"
         },
         {
@@ -2277,14 +2293,14 @@
       "dir": "libexec/devkit/modules/graphics",
       "gz": {
         "file": "devkit-graphics-cc.codroid.tar.gz",
-        "sha256": "cbd220130376fcd22e50d17073cb528715a40c66486e43cc5ebef13db561da4c",
-        "bytes": 10355196
+        "sha256": "66e477384c8b5557c00caee1b84984c7500352df763d4c1243139eccd016fde8",
+        "bytes": 10357189
       },
       "tar": {
-        "bytes": 44706304,
-        "sha256": "f338903a1e39c808c0a88d55220eecddee49e0aa610db400e0888c30a44e16b5"
+        "bytes": 44717056,
+        "sha256": "9cc4dee5c0e13eeae0d92862a7630ae64b94d234af769f10002eb30e0469919c"
       },
-      "installed": 40414242,
+      "installed": 40424426,
       "files": 4061,
       "commands": [
         "wayland-scanner"
@@ -2304,7 +2320,7 @@
         },
         {
           "name": "libglvnd",
-          "version": "1.7.0-1",
+          "version": "1.7.1",
           "source": "libglvnd"
         },
         {
@@ -2354,7 +2370,7 @@
         },
         {
           "name": "mesa",
-          "version": "26.3.1",
+          "version": "26.3.3",
           "source": "mesa"
         },
         {
@@ -2364,7 +2380,7 @@
         },
         {
           "name": "vulkan-loader-generic",
-          "version": "1.4.369",
+          "version": "1.4.372",
           "source": "vulkan-loader-generic"
         },
         {
@@ -2403,15 +2419,15 @@
       "dir": "libexec/devkit/modules/media",
       "gz": {
         "file": "devkit-media-cc.codroid.tar.gz",
-        "sha256": "aff686d8a7961249a1456bf69fd8f30fbadec089153fa95e0081365ffc97578e",
-        "bytes": 73916767
+        "sha256": "98b438041048f089cf92a8515ccea8b70135b26fe2679d979cc5028c4868ec81",
+        "bytes": 74796066
       },
       "tar": {
-        "bytes": 211576832,
-        "sha256": "0e2d1e256078dfaca4e9eb906de9b955e391863428613c5cd3d5ab199b7e0fea"
+        "bytes": 212515840,
+        "sha256": "da6867bd739770196a256a95ab7fe611f4a364dcae6ac2d87bf683949e908f15"
       },
-      "installed": 204824567,
-      "files": 6594,
+      "installed": 205760624,
+      "files": 6597,
       "commands": [
         "SvtAv1EncApp",
         "bs2bconvert",
@@ -2470,7 +2486,7 @@
       "packages": [
         {
           "name": "ffmpeg",
-          "version": "9.0.2-2",
+          "version": "9.1-6",
           "source": "ffmpeg"
         },
         {
@@ -2480,7 +2496,7 @@
         },
         {
           "name": "fontconfig",
-          "version": "2.18.4",
+          "version": "2.19.0",
           "source": "fontconfig"
         },
         {
@@ -2495,7 +2511,7 @@
         },
         {
           "name": "game-music-emu",
-          "version": "0.6.5",
+          "version": "0.6.6",
           "source": "game-music-emu"
         },
         {
@@ -2505,12 +2521,12 @@
         },
         {
           "name": "glib",
-          "version": "2.90.1",
+          "version": "2.90.3",
           "source": "glib"
         },
         {
           "name": "glslang",
-          "version": "16.6.0",
+          "version": "16.7.0",
           "source": "glslang"
         },
         {
@@ -2535,7 +2551,7 @@
         },
         {
           "name": "libandroid-stub",
-          "version": "30-3",
+          "version": "30-4",
           "source": "libandroid-stub"
         },
         {
@@ -2550,7 +2566,7 @@
         },
         {
           "name": "libbluray",
-          "version": "1.5.1",
+          "version": "1.5.2",
           "source": "libbluray"
         },
         {
@@ -2565,7 +2581,7 @@
         },
         {
           "name": "libdav1d",
-          "version": "1.5.5",
+          "version": "1.6.0",
           "source": "libdav1d"
         },
         {
@@ -2585,7 +2601,7 @@
         },
         {
           "name": "libflac",
-          "version": "1.5.0-1",
+          "version": "1.5.0-2",
           "source": "libflac"
         },
         {
@@ -2595,12 +2611,12 @@
         },
         {
           "name": "libjpeg-turbo",
-          "version": "3.2.1",
+          "version": "3.2.2",
           "source": "libjpeg-turbo"
         },
         {
           "name": "libjxl",
-          "version": "0.13.0",
+          "version": "0.13.0-1",
           "source": "libjxl"
         },
         {
@@ -2610,7 +2626,7 @@
         },
         {
           "name": "libmp3lame",
-          "version": "4.0-1",
+          "version": "4.1",
           "source": "libmp3lame"
         },
         {
@@ -2635,7 +2651,7 @@
         },
         {
           "name": "libopenmpt",
-          "version": "0.8.10",
+          "version": "0.8.11",
           "source": "libopenmpt"
         },
         {
@@ -2675,7 +2691,7 @@
         },
         {
           "name": "libsodium",
-          "version": "1.0.22-1",
+          "version": "1.0.23",
           "source": "libsodium"
         },
         {
@@ -2685,12 +2701,12 @@
         },
         {
           "name": "libsrt",
-          "version": "1.5.7",
+          "version": "1.5.7-1",
           "source": "libsrt"
         },
         {
           "name": "libssh",
-          "version": "0.12.2",
+          "version": "0.12.2-1",
           "source": "libssh"
         },
         {
@@ -2760,7 +2776,7 @@
         },
         {
           "name": "libx265",
-          "version": "4.3",
+          "version": "4.4",
           "source": "libx265"
         },
         {
@@ -2810,7 +2826,7 @@
         },
         {
           "name": "mesa-vulkan-icd-swrast",
-          "version": "26.3.1",
+          "version": "26.3.3",
           "source": "mesa-vulkan-icd-swrast"
         },
         {
@@ -2840,7 +2856,7 @@
         },
         {
           "name": "vulkan-loader-generic",
-          "version": "1.4.369",
+          "version": "1.4.372",
           "source": "vulkan-loader-generic"
         },
         {
@@ -2883,15 +2899,15 @@
       "dir": "libexec/devkit/modules/extra",
       "gz": {
         "file": "devkit-extra-cc.codroid.tar.gz",
-        "sha256": "0176427041ae4a4a463609de608b70d46e95a9a3b8c3348a1ccdd0c33ea56289",
-        "bytes": 148355393
+        "sha256": "a57eb1e01725ecfdd2488522403f30ebf694207b0d6a319454dbf15d93abb083",
+        "bytes": 155423151
       },
       "tar": {
-        "bytes": 391660544,
-        "sha256": "96d53ef4880f0eba59d92f6c93d44d8a41e4f760c465e7d9414ef777da3e5e3a"
+        "bytes": 403737600,
+        "sha256": "75394f5daf6b2b34e0aee6669a82ce5c7cb571257f8e8eb373feeccac62ac738"
       },
-      "installed": 382531019,
-      "files": 9038,
+      "installed": 394374032,
+      "files": 9241,
       "commands": [
         "4channels",
         "Magick++-config",
@@ -3117,7 +3133,7 @@
         },
         {
           "name": "duckdb",
-          "version": "2.0.1",
+          "version": "2.0.1-3",
           "source": "duckdb"
         },
         {
@@ -3127,7 +3143,7 @@
         },
         {
           "name": "fontconfig",
-          "version": "2.18.4",
+          "version": "2.19.0",
           "source": "fontconfig"
         },
         {
@@ -3147,7 +3163,7 @@
         },
         {
           "name": "ghostscript",
-          "version": "10.08.0",
+          "version": "10.08.1",
           "source": "ghostscript"
         },
         {
@@ -3157,12 +3173,12 @@
         },
         {
           "name": "glib",
-          "version": "2.90.1",
+          "version": "2.90.3",
           "source": "glib"
         },
         {
           "name": "graphviz",
-          "version": "16.1.2",
+          "version": "16.1.3",
           "source": "graphviz"
         },
         {
@@ -3177,7 +3193,7 @@
         },
         {
           "name": "imagemagick",
-          "version": "7.1.2.36",
+          "version": "7.1.2.39",
           "source": "imagemagick"
         },
         {
@@ -3222,7 +3238,7 @@
         },
         {
           "name": "libdav1d",
-          "version": "1.5.5",
+          "version": "1.6.0",
           "source": "libdav1d"
         },
         {
@@ -3232,7 +3248,7 @@
         },
         {
           "name": "libduckdb",
-          "version": "2.0.1",
+          "version": "2.0.1-3",
           "source": "libduckdb"
         },
         {
@@ -3252,7 +3268,7 @@
         },
         {
           "name": "libheif",
-          "version": "1.23.7",
+          "version": "1.23.7-1",
           "source": "libheif"
         },
         {
@@ -3262,17 +3278,17 @@
         },
         {
           "name": "libjasper",
-          "version": "4.2.9-1",
+          "version": "4.3.0",
           "source": "libjasper"
         },
         {
           "name": "libjpeg-turbo",
-          "version": "3.2.1",
+          "version": "3.2.2",
           "source": "libjpeg-turbo"
         },
         {
           "name": "libjxl",
-          "version": "0.13.0",
+          "version": "0.13.0-1",
           "source": "libjxl"
         },
         {
@@ -3312,12 +3328,12 @@
         },
         {
           "name": "libraw",
-          "version": "0.22.3",
+          "version": "0.22.3-1",
           "source": "libraw"
         },
         {
           "name": "librsvg",
-          "version": "2.63.4",
+          "version": "2.63.5",
           "source": "librsvg"
         },
         {
@@ -3342,7 +3358,7 @@
         },
         {
           "name": "libx265",
-          "version": "4.3",
+          "version": "4.4",
           "source": "libx265"
         },
         {
@@ -3382,7 +3398,7 @@
         },
         {
           "name": "libzip",
-          "version": "1.12.1",
+          "version": "1.12.1-1",
           "source": "libzip"
         },
         {
@@ -3392,7 +3408,7 @@
         },
         {
           "name": "openexr",
-          "version": "3.5.4",
+          "version": "3.5.5",
           "source": "openexr"
         },
         {
@@ -3402,7 +3418,7 @@
         },
         {
           "name": "pango",
-          "version": "1.58.2",
+          "version": "1.59.0",
           "source": "pango"
         },
         {
@@ -3417,7 +3433,7 @@
         },
         {
           "name": "typst",
-          "version": "0.15.1",
+          "version": "0.15.1-1",
           "source": "typst"
         },
         {
@@ -3455,15 +3471,15 @@
       "dir": "libexec/devkit/modules/go",
       "gz": {
         "file": "devkit-go-cc.codroid.tar.gz",
-        "sha256": "ab7e86449bd02c35da226f00b4d3ad461d7f08c61b56f142865fc7cfcfa7379f",
-        "bytes": 101950643
+        "sha256": "9d9418ab6bd6086223613ce9ce2ba55366f3351b7ff5b604070418ea1580887b",
+        "bytes": 110875658
       },
       "tar": {
-        "bytes": 336573952,
-        "sha256": "09e1430706eff32169fa9bb1ce42f158f42f6675aa4473eb1f9eae670f7bea81"
+        "bytes": 352081408,
+        "sha256": "304abae3cf5e8cfdfec03960cebc1103d043bcd3b1dcd160315a7b3b42aa5ca3"
       },
-      "installed": 328783347,
-      "files": 7898,
+      "installed": 344281971,
+      "files": 7908,
       "commands": [
         "dlv",
         "go",
@@ -3490,7 +3506,7 @@
       "packages": [
         {
           "name": "delve",
-          "version": "1.27.2-1",
+          "version": "1.28.0",
           "source": "delve"
         },
         {
@@ -3500,22 +3516,22 @@
         },
         {
           "name": "goimports",
-          "version": "0.53.0",
+          "version": "0.54.0",
           "source": "goimports"
         },
         {
           "name": "golang",
-          "version": "3:1.27.4-1",
+          "version": "3:1.27.5",
           "source": "golang"
         },
         {
           "name": "golangci-lint",
-          "version": "2.15.0-1",
+          "version": "2.16.0",
           "source": "golangci-lint"
         },
         {
           "name": "gopls",
-          "version": "0.24.0-1",
+          "version": "0.25.0",
           "source": "gopls"
         },
         {
@@ -3525,7 +3541,7 @@
         },
         {
           "name": "govulncheck",
-          "version": "1.10.0",
+          "version": "1.11.0",
           "source": "govulncheck"
         }
       ]
@@ -3551,21 +3567,22 @@
       "dir": "libexec/devkit/modules/node",
       "gz": {
         "file": "devkit-node-cc.codroid.tar.gz",
-        "sha256": "23cf16b5ce190b37aba78f1f4456dbaa5c0f84a8b4647ff3fb2e470da011d7d8",
-        "bytes": 111406833
+        "sha256": "47af65ec543552eb95528eb4efe85647ec1af3e0c1a5577bdcc34045090ae7d8",
+        "bytes": 140865110
       },
       "tar": {
-        "bytes": 247728640,
-        "sha256": "7912a428880e8376970672dbf9984d2965012edabdfd1b77e85e16118ef51855"
+        "bytes": 298598400,
+        "sha256": "23842be4f51d083486e40621ded19a9da3d85e36cf8e7040b5589ac4e308ebc8"
       },
-      "installed": 247683496,
-      "files": 32,
+      "installed": 298552550,
+      "files": 34,
       "commands": [
         "bun",
         "bunx",
         "deno",
         "pnpm",
         "pnpx",
+        "pnx",
         "yarn",
         "yarnpkg"
       ],
@@ -3579,22 +3596,22 @@
       "packages": [
         {
           "name": "bun",
-          "version": "1.4.5",
+          "version": "1.5.0",
           "source": "bun"
         },
         {
           "name": "deno",
-          "version": "1:2.9.8",
+          "version": "1:2.9.10",
           "source": "deno"
         },
         {
           "name": "libandroid-stub",
-          "version": "30-3",
+          "version": "30-4",
           "source": "libandroid-stub"
         },
         {
           "name": "pnpm",
-          "version": "12.22.0",
+          "version": "12.31.0",
           "source": "pnpm"
         },
         {
@@ -3627,14 +3644,14 @@
       "dir": "libexec/devkit/modules/rust",
       "gz": {
         "file": "devkit-rust-cc.codroid.tar.gz",
-        "sha256": "77ecdf012cb41a30f8f71b38874de4c9298c82742269aab668f8479bd171d19c",
-        "bytes": 235341632
+        "sha256": "6b1ab7c3ddd15cef719eed5607a7e98e01e2d074f1c10ceb739ccf6bc6abc424",
+        "bytes": 235550725
       },
       "tar": {
-        "bytes": 735010816,
-        "sha256": "a267b296b2ded214d2693e164fa67be78c3ef2779b12cbd223c8989718450ce1"
+        "bytes": 735578624,
+        "sha256": "171add440d569e42000ef82a57444ba7c791a6332ddf0249fbc28560b27f0654"
       },
-      "installed": 730498940,
+      "installed": 731067509,
       "files": 3987,
       "commands": [
         "cargo",
@@ -3666,22 +3683,22 @@
         },
         {
           "name": "rust",
-          "version": "1.100.0-1",
+          "version": "1.100.1-1",
           "source": "rust"
         },
         {
           "name": "rust-analyzer",
-          "version": "20261116",
+          "version": "20261228",
           "source": "rust-analyzer"
         },
         {
           "name": "rust-src",
-          "version": "1.100.0-1",
+          "version": "1.100.1-1",
           "source": "rust-src"
         },
         {
           "name": "rust-std-aarch64-linux-android",
-          "version": "1.100.0-1",
+          "version": "1.100.1-1",
           "source": "rust-std-aarch64-linux-android"
         }
       ]
@@ -3707,14 +3724,14 @@
       "dir": "libexec/devkit/modules/python-tools",
       "gz": {
         "file": "devkit-python-tools-cc.codroid.tar.gz",
-        "sha256": "e997821ba6acb2205dc1436b7d1a32a9bb798705d0ce2d87e8891f4936db3f26",
-        "bytes": 26776557
+        "sha256": "02772873fcc385a81964acf758ba7c421c262c3467167f872520e15d438af579",
+        "bytes": 27280997
       },
       "tar": {
-        "bytes": 56820736,
-        "sha256": "76ab610bbc625b57dd5c4a27f895b0000fe90f8d32b0e12ffc7feede3707115a"
+        "bytes": 57959936,
+        "sha256": "c1abe95a789b93318c56aeedf9870330e1b09598b039935136c2644533f2aeb2"
       },
-      "installed": 56799303,
+      "installed": 57938909,
       "files": 14,
       "commands": [
         "ruff",
@@ -3732,12 +3749,12 @@
       "packages": [
         {
           "name": "ruff",
-          "version": "0.17.6",
+          "version": "0.17.8",
           "source": "ruff"
         },
         {
           "name": "uv",
-          "version": "0.13.9",
+          "version": "0.14.0",
           "source": "uv"
         }
       ]
@@ -3764,15 +3781,15 @@
       "dir": "libexec/devkit/modules/jvm",
       "gz": {
         "file": "devkit-jvm-cc.codroid.tar.gz",
-        "sha256": "67fe426e64923eb0825db649f30919174a0171b41f5cc5fa82db9d9f11e7bb0c",
-        "bytes": 327408184
+        "sha256": "5b11772c21d3636dfc2e37df61e16afdb0d03f1e6ff5368e04d83301772e7920",
+        "bytes": 330555985
       },
       "tar": {
-        "bytes": 354723328,
-        "sha256": "1c2b2115b4649901592985e47e28a712fe08adba1c3d6ff8cbf6f46671eddd3a"
+        "bytes": 358052352,
+        "sha256": "8c7f638ff66d2657ad760550a07e297f36c0d7dfdf2f3176c6eff589fda4cbe1"
       },
-      "installed": 354023069,
-      "files": 542,
+      "installed": 357344998,
+      "files": 545,
       "commands": [
         "grape",
         "groovy",
@@ -3810,17 +3827,17 @@
       "packages": [
         {
           "name": "groovy",
-          "version": "6.0.0",
+          "version": "6.0.2",
           "source": "groovy"
         },
         {
           "name": "kotlin",
-          "version": "2.4.21",
+          "version": "2.5.0",
           "source": "kotlin"
         },
         {
           "name": "maven",
-          "version": "3.10.1",
+          "version": "3.10.3",
           "source": "maven"
         },
         {
@@ -3851,14 +3868,14 @@
       "dir": "libexec/devkit/modules/php",
       "gz": {
         "file": "devkit-php-cc.codroid.tar.gz",
-        "sha256": "fcb6d86525c4f6b1b360f2241ef6ce19ba4c226d8aebe61668f8b0f9adca8868",
-        "bytes": 24517371
+        "sha256": "4546577a6c30b3ef6e61221dcfad37ee81a9fb94f347977eee5ca4ea535f6fe8",
+        "bytes": 24549679
       },
       "tar": {
-        "bytes": 115358720,
-        "sha256": "92e8317750e3d32b9a7a32d10700a855d52687a4c4b59c0bcdeaa5e647bfadfb"
+        "bytes": 115402240,
+        "sha256": "034887b1f5b0653f096596c6a0d3184854e8af3eb890eace3df6a7dccc5bcb1e"
       },
-      "installed": 114637162,
+      "installed": 114679149,
       "files": 746,
       "commands": [
         "composer",
@@ -3898,12 +3915,12 @@
         },
         {
           "name": "composer",
-          "version": "2.11.2",
+          "version": "2.11.4",
           "source": "composer"
         },
         {
           "name": "libgcrypt",
-          "version": "1.12.4",
+          "version": "1.12.5",
           "source": "libgcrypt"
         },
         {
@@ -3923,7 +3940,7 @@
         },
         {
           "name": "libzip",
-          "version": "1.12.1",
+          "version": "1.12.1-1",
           "source": "libzip"
         },
         {
@@ -3933,7 +3950,7 @@
         },
         {
           "name": "php",
-          "version": "8.5.13",
+          "version": "8.5.14",
           "source": "php"
         },
         {
@@ -3964,14 +3981,14 @@
       "dir": "libexec/devkit/modules/beam",
       "gz": {
         "file": "devkit-beam-cc.codroid.tar.gz",
-        "sha256": "f0352f12178c5716ebfd1b03843cc5fc62b32de7935174523f404d2edc18f1ca",
-        "bytes": 65172197
+        "sha256": "3b953a4169e9354a2894ef331d73cd1e28df95779350919194196afce39f5457",
+        "bytes": 65280775
       },
       "tar": {
-        "bytes": 135230976,
-        "sha256": "bcf95f2bad451370f7ebc86615620af03017d51efceacc7aa425b66f6ddfa012"
+        "bytes": 135426048,
+        "sha256": "9789bad55b7ef15b7832c22ce35a611f14282df3045f43e5d9abd6b4d07e9be2"
       },
-      "installed": 130768199,
+      "installed": 130963561,
       "files": 4617,
       "commands": [
         "ct_run",
@@ -4004,7 +4021,7 @@
         },
         {
           "name": "erlang",
-          "version": "29.1.2",
+          "version": "29.2.1",
           "source": "erlang"
         }
       ]
@@ -4031,15 +4048,15 @@
       "dir": "libexec/devkit/modules/lisp",
       "gz": {
         "file": "devkit-lisp-cc.codroid.tar.gz",
-        "sha256": "399fa18f99e3dbf3b368b1cfa349b19264fe8801dbbc313011c697250f39703c",
-        "bytes": 33061588
+        "sha256": "8c5e18423d5056f938ab1621e0cdf14faa4d92fd093996ea6b15aeed66cbb7d8",
+        "bytes": 33342064
       },
       "tar": {
-        "bytes": 111866368,
-        "sha256": "2250f2b3c1bfa784037ce07eb3c97cfe6f4769526b74b2eb6c25b731f9831a71"
+        "bytes": 112408576,
+        "sha256": "6a89a5f70d67e58843eb805d6bcc7b96c8b32a6e3c47ce5729fe4d72a3d860dd"
       },
-      "installed": 107508372,
-      "files": 2829,
+      "installed": 108043454,
+      "files": 2832,
       "commands": [
         "chicken",
         "chicken-csc",
@@ -4082,27 +4099,27 @@
         },
         {
           "name": "janet",
-          "version": "1.43.0",
+          "version": "1.43.1",
           "source": "janet"
         },
         {
           "name": "libjanet",
-          "version": "1.43.0",
+          "version": "1.43.1",
           "source": "libjanet"
         },
         {
           "name": "picolisp",
-          "version": "26.9",
+          "version": "26.9-1",
           "source": "picolisp"
         },
         {
           "name": "racket",
-          "version": "9.3",
+          "version": "9.4",
           "source": "racket"
         },
         {
           "name": "sbcl",
-          "version": "2.6.10",
+          "version": "2.6.11",
           "source": "sbcl"
         }
       ]
@@ -4132,14 +4149,14 @@
       "dir": "libexec/devkit/modules/native",
       "gz": {
         "file": "devkit-native-cc.codroid.tar.gz",
-        "sha256": "dbd02561167f93c5b56b5fcd71e79551d5ae1894ad6aafce5df32c74e9cd2edc",
-        "bytes": 63897077
+        "sha256": "1bbba9f817edfd3afc4a91ef2aee3d16c20674e5adabc3fc3d7c350fcd1c874e",
+        "bytes": 64034687
       },
       "tar": {
-        "bytes": 216735232,
-        "sha256": "690e20c2ac43efa02341dfe027d5984a59e40c13cccbd682ef4632d5ae2a3990"
+        "bytes": 217108480,
+        "sha256": "6c548a0089c8fd07a4ac5157131599b8a990696f9f1903c0e498ca1b9931bf89"
       },
-      "installed": 213254654,
+      "installed": 213629965,
       "files": 3495,
       "commands": [
         "as",
@@ -4190,7 +4207,7 @@
         },
         {
           "name": "crystal",
-          "version": "1.22.3-1",
+          "version": "1.22.3-3",
           "source": "crystal"
         },
         {
@@ -4210,12 +4227,12 @@
         },
         {
           "name": "libyaml",
-          "version": "0.2.6",
+          "version": "0.2.7",
           "source": "libyaml"
         },
         {
           "name": "nim",
-          "version": "2.4.2-1",
+          "version": "2.4.4",
           "source": "nim"
         }
       ]
@@ -4241,15 +4258,15 @@
       "dir": "libexec/devkit/modules/legacy",
       "gz": {
         "file": "devkit-legacy-cc.codroid.tar.gz",
-        "sha256": "ffcc541a230cedc51f8f6c178d41ea1b6be45c6d5f3784a037869e1cfbd7f298",
-        "bytes": 12979278
+        "sha256": "efdebd4acf4fadd4f22f4d75c765bca663eff0a61965fbfd7ef43756fc90d980",
+        "bytes": 13587218
       },
       "tar": {
-        "bytes": 39192064,
-        "sha256": "8cddb0ab034b0ef82bcf64636636cd016942f46242aef91d7db37678669738a4"
+        "bytes": 40528896,
+        "sha256": "136194049de99677c8c96eed7a9a76908f7ed57de3ac0796e7cdc862c5f1accf"
       },
-      "installed": 36619047,
-      "files": 2270,
+      "installed": 37899958,
+      "files": 2309,
       "commands": [
         "cob-config",
         "cobc",
@@ -4272,7 +4289,7 @@
         "swipl-ld",
         "swipl-win",
         "tclsh",
-        "tclsh8.6",
+        "tclsh9.1",
         "uuid",
         "uuid-config",
         "vbcheck",
@@ -4311,7 +4328,7 @@
         },
         {
           "name": "libarchive",
-          "version": "3.8.11",
+          "version": "3.8.12",
           "source": "libarchive"
         },
         {
@@ -4336,7 +4353,7 @@
         },
         {
           "name": "libyaml",
-          "version": "0.2.6",
+          "version": "0.2.7",
           "source": "libyaml"
         },
         {
@@ -4346,12 +4363,12 @@
         },
         {
           "name": "swi-prolog",
-          "version": "11.1.0-1",
+          "version": "11.1.2",
           "source": "swi-prolog"
         },
         {
           "name": "tcl",
-          "version": "8.6.16",
+          "version": "9.1.0",
           "source": "tcl"
         },
         {
@@ -4438,5 +4455,5 @@
       ]
     }
   ],
-  "release": "devkit-2026.11.21.2"
+  "release": "devkit-2026.12.29"
 }
