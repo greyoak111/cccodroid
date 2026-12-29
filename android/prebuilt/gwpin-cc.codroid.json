@@ -1,10 +1,10 @@
 {
  "target": "cc.codroid",
- "key": "gwpin3:devkit-2026.11.21.2:da6f96cfa2bbdad8ba332efcac8a7c1b0e78cf553b3950697216a8977827885f",
+ "key": "gwpin3:devkit-2026.12.29:d2126b07014ebda7306eec9fc342cfc8bf4e26246278107e33b53a6c2b957812",
  "gw": {
   "node": {
    "src": "bin/node",
-   "sha256": "b512461c088810270d8501e84303f49886ff914d804626366b25d4dcae70c1cf"
+   "sha256": "3af51f4b846c843895ae046ed3d1ed7cc8581a40275c22a59e30d154d678c110"
   },
   "libtermux-exec-linker-ld-preload.so": {
    "src": "lib/libtermux-exec-linker-ld-preload.so",
@@ -19,20 +19,20 @@
    "sha256": "521b99c20535ffb3012d5d78cc54e83ae3b67fc60abafb661c4438176a9523c3"
   },
   "libsqlite3.so": {
-   "src": "lib/libsqlite3.so.3.54.1",
-   "sha256": "ebab3ed5ac97e8bd590d29b337cb47adda3f3c6402eca8264fdbc3ae6311299c"
+   "src": "lib/libsqlite3.so.3.55.0",
+   "sha256": "40d8c4da28c5217819d2fa0348cba92b63542be0557c0c6e08d3e749cc6ef2d8"
   },
   "libffi.so": {
    "src": "lib/libffi.so",
-   "sha256": "f0a0a03abd0bbbd4ef5bad1136b705b85c57cf8a968d64d787f8a43793e31948"
+   "sha256": "baf4ec18efdce86bc1bfe3320c0cb20810bfab186430506d3bd48ece94511905"
   },
-  "libcrypto.so.3": {
-   "src": "lib/libcrypto.so.3",
-   "sha256": "562227bd86977df203a1120f156b5c281794375806eac39d05dd5fd493c3d784"
+  "libcrypto.so.4": {
+   "src": "lib/libcrypto.so.4",
+   "sha256": "110e8c94c33e80aa2f78aa94656819232641f1010ecfebcd6ace118bb5bce9d3"
   },
-  "libssl.so.3": {
-   "src": "lib/libssl.so.3",
-   "sha256": "da54ebbcac8f65712205b4f05a06b14c5b40165d145dc99bbec5f8f7dd91700a"
+  "libssl.so.4": {
+   "src": "lib/libssl.so.4",
+   "sha256": "f83f080ff13c3aa97b9d2d559b9a9a0e711f6e9c0e843401d583b85460ce4698"
   },
   "libicui18n.so.79": {
    "src": "lib/libicui18n.so.79.1",
