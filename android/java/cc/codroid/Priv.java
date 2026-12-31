@@ -967,6 +967,7 @@ final class Priv {
     }
     /** 动到本应用、Shizuku / Sui 自己的命令：开了免确认也照样问。规则见 PrivRules.touchesSelf */
     static boolean touchesSelf(String text) { return PrivRules.touchesSelf(text, ctx.getPackageName()); }
+    static boolean touchesSelf(String[] argv, String envStr) { return PrivRules.touchesSelf(argv, envStr, ctx.getPackageName()); }
 
     /** 会话口令（32 位十六进制）。不认发起方自己的环境变量：同 uid 的进程都能读到别的会话的口令，再塞进自己的环境冒用（审查 0601 高-1）。
      *  沿父进程往上找到网关（本应用直接拉起、跑 server.mjs 的那个），只认网关的直接子进程身上的 —— 那是这一轮的 claude，
@@ -1267,10 +1268,7 @@ final class Priv {
 
     /** 弹窗展示命令：仅在严格 3 参数的 sh/-c 形式下缩略为 argv[2]，其余完整拼出 argv 防额外参数隐藏（P1-02） */
     static String execDisplayText(String[] argv, String envStr) {
-        boolean simpleSh = argv != null && argv.length == 3
-            && ("/system/bin/sh".equals(argv[0]) || "sh".equals(argv[0]))
-            && "-c".equals(argv[1]);
-        String body = simpleSh ? argv[2] : (argv == null ? "" : String.join(" ", argv));
+        String body = PrivRules.isSimpleSh(argv) ? argv[2] : (argv == null ? "" : String.join(" ", argv));
         return body + (envStr != null ? "\n\n[env] " + envStr : "");
     }
     /** 自保护检查文本：永远覆盖完整 argv 与 env，防止 sh -c "... $1" _ cc.codroid 绕过 touchesSelf/namesSelf（P1-02） */
@@ -1312,7 +1310,7 @@ final class Priv {
             || PrivRules.namesSelf(checkText, ctx.getPackageName());   // 免问的 am force-stop 等点了本应用 / Shizuku 的名：也要问（审查 0601c + P1-02）
         // 免确认：设置里打开了总开关，或这个会话已经点过「本会话都允许」。动到本应用自己、Shizuku / Sui 的命令照样问
         String sess = risky && "claude".equals(who) ? sessToken(peerPid) : null;
-        boolean self = risky && touchesSelf(checkText);
+        boolean self = risky && touchesSelf(argv, envStr);
         String pass = !risky || self ? null : noAsk() ? "免确认" : sess != null && SESS_OK.contains(sess) ? "本会话已允许" : null;
         if (pass != null) who = who + "·" + pass;
         else if (risky && !ask(text, who, a + "\0" + req.optString("cwd", "/") + "\0" + e, trustable(argv, req.optString("cwd", "/"), e), self ? null : sess, !self)) {

@@ -13,6 +13,13 @@ public final class PrivRulesTest {
         if (PrivRules.touchesSelf(cmd, "cc.codroid") != expect) { fail++; System.out.println("FAIL " + (expect ? "应当算动到自己" : "不该算动到自己") + "：" + cmd); }
     }
 
+    static void selfArgv(boolean expect, String envStr, String... argv) {
+        if (PrivRules.touchesSelf(argv, envStr, "cc.codroid") != expect) {
+            fail++;
+            System.out.println("FAIL argv " + (expect ? "应当算动到自己" : "不该算动到自己") + "：" + String.join(" ", argv) + (envStr != null ? " [env=" + envStr + "]" : ""));
+        }
+    }
+
     static void names(boolean expect, String cmd) {
         if (PrivRules.namesSelf(cmd, "cc.codroid") != expect) { fail++; System.out.println("FAIL namesSelf " + expect + "：" + cmd); }
     }
@@ -56,6 +63,20 @@ public final class PrivRulesTest {
         self(false, "settings put global window_animation_scale 0.5");
         self(false, "dumpsys shortcut | grep -c ShortcutInfo");
         self(false, "am force-stop com.foo; ssh-keygen -h");
+        self(false, "rm -f /sdcard/cccodroid/build.sh /data/local/tmp/a.awk");
+        // #302：完整 argv 判定 —— 严格三参数 /system/bin/sh -c 外壳不误伤普通命令，但仍拦子 shell、多参绕过、自定义 env 与点名
+        selfArgv(false, null, "/system/bin/sh", "-c", "input keyevent 3");
+        selfArgv(false, null, "sh", "-c", "pm install -r /data/local/tmp/bb.apk");
+        selfArgv(false, null, "/system/bin/sh", "-c", "rm -f /sdcard/cccodroid/x.sh");
+        selfArgv(false, null, "/system/bin/input", "keyevent", "3");
+        selfArgv(true, null, "/system/bin/sh", "-c", "sh /sdcard/cccodroid/x.sh idle1");
+        selfArgv(true, null, "/system/bin/sh", "-c", "echo x | /system/bin/sh");
+        selfArgv(true, null, "/system/bin/sh", "-c", "echo x | ./sh");
+        selfArgv(true, null, "/system/bin/sh", "-c", "am force-stop cc.codroid");
+        selfArgv(true, null, "/system/bin/sh", "-c", "pm uninstall $1", "_", "cc.codroid");
+        selfArgv(true, null, "/system/bin/sh", "-c", "echo hi", "cc.codroid");
+        selfArgv(true, "{\"LD_PRELOAD\":\"/sdcard/x.so\"}", "/system/bin/sh", "-c", "input keyevent 3");
+        selfArgv(true, null, "/system/bin/sh", "/sdcard/cccodroid/x.sh");
 
         // 查看类：直接跑（含 cc-mem、网关自己用的）
         sh(false, "pm list packages");

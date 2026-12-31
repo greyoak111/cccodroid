@@ -135,13 +135,20 @@ public final class Wave3SecurityTest {
             check("4.4 " + op + " allowed for gateway even in background (reconcile)", Priv.hostOpGateError(op, true, false) == null);
         }
         check("4.4 keepalive CLI allowed past socket gate (guarded by confirm inside handler)", Priv.hostOpGateError("keepalive", false, true) == null);
-        // P1-02：多参 sh -c 不得隐藏额外参数绕过自保护
+        // P1-02 + #302：多参 sh -c 不得隐藏额外参数绕过自保护；严格三参数 sh -c 不把外壳自身误判为 touchesSelf
         String[] extraArgv = { "/system/bin/sh", "-c", "pm uninstall $1", "_", "cc.codroid" };
         check("P1-02 execDisplayText shows extra args", Priv.execDisplayText(extraArgv, null).contains("cc.codroid"));
         String chk = Priv.execCheckText(extraArgv, null);
         check("P1-02 execCheckText triggers touchesSelf", PrivRules.touchesSelf(chk, "cc.codroid"));
+        check("P1-02 argv touchesSelf blocks extra args", PrivRules.touchesSelf(extraArgv, null, "cc.codroid"));
         check("P1-02 execCheckText triggers namesSelf", PrivRules.namesSelf(chk, "cc.codroid"));
+        String[] simpleSafe = { "/system/bin/sh", "-c", "input keyevent 3" };
         eq("P1-02 simple 3-arg sh -c still abbreviated", Priv.execDisplayText(new String[]{ "/system/bin/sh", "-c", "ls /sdcard" }, null), "ls /sdcard");
+        check("#302 simple 3-arg sh -c does not false-positive touchesSelf", !PrivRules.touchesSelf(simpleSafe, null, "cc.codroid"));
+        check("#302 simple 3-arg sh -c with self pkg still triggers touchesSelf",
+            PrivRules.touchesSelf(new String[]{ "/system/bin/sh", "-c", "am force-stop cc.codroid" }, null, "cc.codroid"));
+        check("#302 simple 3-arg sh -c with custom env still triggers touchesSelf",
+            PrivRules.touchesSelf(simpleSafe, "{\"PATH\":\"/sdcard\"}", "cc.codroid"));
         // P3-03：privDialogCopy 专有文案
         String[] screenCopy = MainActivity.privDialogCopy("screen", false, "开启屏幕读取");
         eq("P3-03 screen dialog title uses Claude", screenCopy[0], Tr.t("允许 Claude 读屏和点按？"));
