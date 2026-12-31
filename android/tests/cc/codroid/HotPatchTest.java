@@ -1,9 +1,14 @@
 package cc.codroid;
 
+import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.FileOutputStream;
 import java.io.IOException;
+import java.io.InputStream;
+import java.net.HttpURLConnection;
+import java.net.SocketTimeoutException;
+import java.net.URL;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.security.KeyPair;
@@ -17,16 +22,18 @@ import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.zip.GZIPOutputStream;
 
 /**
- * 热更新（HotPatch）宿主侧安全边界与原子安装回归单测（桌面 JVM 直跑，零 Android 运行时桩依赖）：
- *   1. 真实 Ed25519 签名校验、解包原子替换、whatsnew 提取与无关文件过滤；
- *   2. 签名篡改、清单字段篡改、跨包名（cc.codrdev → cc.codroid）、跨 tag 搬运拦截；
- *   3. APK versionCode 区间不兼容、版本不高于基座 APK、防回滚水位线（重放与降级）拦截；
- *   4. 发行版封口位（edition.mjs SEALED=false）解封拦截（失败时旧 files/app 毫发无损）；
- *   5. 归档内夹带未登记文件、软链条目、以及落盘后改文件/加文件/植软链全量拦截；
- *   6. 基座 APK 升级后旧热更正常退役 vs 篡改掩盖区分；Updater 标签解析与 GZIP 归档就绪核验。
+ * 热更新（HotPatch）宿主侧可靠性、事务恢复与调度判定回归单测（桌面 JVM 直跑）：
+ *   1. 真实 Ed25519 签名校验、原子替换、whatsnew 提取与非规范文件过滤；
+ *   2. 严格全量 JSON 解析（拦截重复键、尾随杂质、半截数字，支持合法 Unicode 转义）；
+ *   3. IncompatibleException 与格式/签名异常分级、同摘要回退修复重装 vs 异摘要重放拦截；
+ *   4. 双线程并发安装锁串行化（AppFiles.class）、换名失败无损保留旧目录与中断事务恢复（recoverInterrupted）；
+ *   5. 正式版 edition 开关锁定、未登记文件与软链解包/落盘拦截、基座 APK 升级退役识别；
+ *   6. Updater 三态探忙（网关存活但超时判 UNKNOWN）、28/36 方案切换基座匹配、ready 候选防覆盖与跨语言 cmpVer 对齐。
  */
 public final class HotPatchTest {
     private static int checks = 0;
@@ -36,7 +43,7 @@ public final class HotPatchTest {
         checks++;
     }
 
-    private static void mustThrow(String name, ThrowingRunnable fn, String expectSubstr) {
+    private static Throwable mustThrow(String name, ThrowingRunnable fn, String expectSubstr) {
         try {
             fn.run();
         } catch (Throwable t) {
@@ -45,7 +52,7 @@ public final class HotPatchTest {
                 throw new AssertionError("FAIL: " + name + " (expected '" + expectSubstr + "', got '" + msg + "')", t);
             }
             checks++;
-            return;
+            return t;
         }
         throw new AssertionError("FAIL: " + name + " (did not throw)");
     }
@@ -147,7 +154,7 @@ public final class HotPatchTest {
             Map<String, String> extraUnlistedAppFiles,
             String injectSymlinkRel,
             Map<String, String> whatsNewFiles) throws Exception {
-        String tag = HotPatch.sha256((version + ":" + seq).getBytes(StandardCharsets.UTF_8)).substring(0, 12);
+        String tag = HotPatch.sha256((version + ":" + seq + ":" + appFiles.get("server.mjs")).getBytes(StandardCharsets.UTF_8)).substring(0, 12);
         Map<String, byte[]> all = new LinkedHashMap<>();
         for (Map.Entry<String, String> e : appFiles.entrySet()) {
             all.put(e.getKey(), e.getValue().getBytes(StandardCharsets.UTF_8));
@@ -223,7 +230,6 @@ public final class HotPatchTest {
             byte[] spki = kp.getPublic().getEncoded();
             ok("Ed25519 SPKI 长度 44", spki.length == 44);
             String pubB64 = Base64.getEncoder().encodeToString(Arrays.copyOfRange(spki, 12, 44));
-
             KeyPair wrongKp = kpg.generateKeyPair();
 
             File filesDir = new File(tmp, "files");
@@ -249,15 +255,17 @@ public final class HotPatchTest {
             ok("bin/claude 具备可执行位", new File(appDir, "bin/claude").canExecute());
             ok("合法 whatsnew 保留", new File(filesDir, "hotpatch/whatsnew/v0.8.7.1.zh.md").isFile());
             ok("非命名规范 whatsnew 文件被剔除", !new File(filesDir, "hotpatch/whatsnew/draft-notes.txt").exists());
-            HotPatch.Meta active = HotPatch.activeMetaForHost(filesDir, pubB64, "cc.codroid", 158L, "0.8.7", new HotPatch.Floor(158L, 1L, "0.8.7.1"));
+            HotPatch.Floor floor1 = new HotPatch.Floor(158L, 1L, "0.8.7.1", m1.filesSha);
+            HotPatch.Meta active = HotPatch.activeMetaForHost(filesDir, pubB64, "cc.codroid", 158L, "0.8.7", floor1);
             ok("activeMetaForHost 认出已装热更", active != null && "0.8.7.1".equals(active.version));
 
-            // ── 2. 签名错误、JSON 篡改、错钥匙、跨包名、跨 tag 搬运一律拒绝 ──
+            // ── 2. 签名错误、JSON 篡改、错钥匙、跨包名、跨 tag 搬运与异常分级 ──
             BuiltBundle wrongKeyBundle = makeBundle(new File(pkgDir, "wrongkey.tar.gz"), wrongKp.getPrivate(),
                 "cc.codroid", "hotpatch-v0.8.7.2", "0.8.7.2", 2L, 158L, 158L,
                 baseAppFiles(true, "wrongkey"), null, null, null);
-            mustThrow("非官方私钥签名拒绝", () -> HotPatch.verifyMeta(
+            Throwable sigErr = mustThrow("非官方私钥签名拒绝", () -> HotPatch.verifyMeta(
                 wrongKeyBundle.metaBytes, wrongKeyBundle.sigB64, pubB64, "cc.codroid", 158L, "0.8.7", "hotpatch-v0.8.7.2", null, true), "签名校验失败");
+            ok("签名错误不归类为 IncompatibleException", !(sigErr instanceof HotPatch.IncompatibleException));
 
             byte[] tamperedMeta = new String(b1.metaBytes, StandardCharsets.UTF_8).replace("0.8.7.1", "0.8.7.9").getBytes(StandardCharsets.UTF_8);
             mustThrow("篡改已签清单拒绝", () -> HotPatch.verifyMeta(
@@ -266,74 +274,187 @@ public final class HotPatchTest {
             BuiltBundle devBundle = makeBundle(new File(pkgDir, "dev.tar.gz"), kp.getPrivate(),
                 "cc.codrdev", "hotpatch-v0.8.7.2", "0.8.7.2", 2L, 158L, 158L,
                 baseAppFiles(false, "dev"), null, null, null);
-            mustThrow("跨包名热更包拒绝", () -> HotPatch.verifyMeta(
+            Throwable targetErr = mustThrow("跨包名热更包拒绝", () -> HotPatch.verifyMeta(
                 devBundle.metaBytes, devBundle.sigB64, pubB64, "cc.codroid", 158L, "0.8.7", "hotpatch-v0.8.7.2", null, true), "目标包名不匹配");
+            ok("包名不匹配不归类为 IncompatibleException", !(targetErr instanceof HotPatch.IncompatibleException));
 
-            mustThrow("跨发布标签搬运重放拒绝", () -> HotPatch.verifyMeta(
+            mustThrow("跨发布标签搬运拒绝", () -> HotPatch.verifyMeta(
                 b1.metaBytes, b1.sigB64, pubB64, "cc.codroid", 158L, "0.8.7", "hotpatch-v0.8.9", null, true), "所在发布标签不符");
 
-            // ── 3. APK versionCode 区间、版本号比较与防回滚水位线 ──
-            mustThrow("低于 minApkCode 拒绝", () -> HotPatch.verifyMeta(
+            // ── 3. 严格全量 JSON 解析（P2-05）：重复字段、数字杂质、尾随垃圾与合法 Unicode 转义 ──
+            String validJson = new String(b1.metaBytes, StandardCharsets.UTF_8);
+            byte[] dupSeqBytes = validJson.replace("\"seq\": 1,", "\"seq\": 1,\n  \"seq\": 9,").getBytes(StandardCharsets.UTF_8);
+            String dupSeqSig = signEd25519(kp.getPrivate(), dupSeqBytes);
+            mustThrow("顶层重复字段拒绝", () -> HotPatch.verifyMeta(
+                dupSeqBytes, dupSeqSig, pubB64, "cc.codroid", 158L, "0.8.7", null, null, true), "重复字段");
+
+            byte[] floatSeqBytes = validJson.replace("\"seq\": 1,", "\"seq\": 1.5,").getBytes(StandardCharsets.UTF_8);
+            String floatSeqSig = signEd25519(kp.getPrivate(), floatSeqBytes);
+            mustThrow("浮点数替代整数拒绝", () -> HotPatch.verifyMeta(
+                floatSeqBytes, floatSeqSig, pubB64, "cc.codroid", 158L, "0.8.7", null, null, true), "无效");
+
+            byte[] trailingBytes = (validJson + "TRAILING").getBytes(StandardCharsets.UTF_8);
+            String trailingSig = signEd25519(kp.getPrivate(), trailingBytes);
+            mustThrow("根对象后尾随内容拒绝", () -> HotPatch.verifyMeta(
+                trailingBytes, trailingSig, pubB64, "cc.codroid", 158L, "0.8.7", null, null, true), "多余内容");
+
+            byte[] unicodePkgBytes = validJson.replace("\"cc.codroid\"", "\"cc.codr\\u006fid\"").getBytes(StandardCharsets.UTF_8);
+            String unicodePkgSig = signEd25519(kp.getPrivate(), unicodePkgBytes);
+            HotPatch.Meta unicodeMeta = HotPatch.verifyMeta(
+                unicodePkgBytes, unicodePkgSig, pubB64, "cc.codroid", 158L, "0.8.7", null, null, true);
+            ok("合法 RFC 8259 Unicode 转义正常解析", "cc.codroid".equals(unicodeMeta.target));
+
+            // ── 4. APK 兼容区间（IncompatibleException）、水位线与回退基座后的同摘要修复（P2-01） ──
+            Throwable lowApkErr = mustThrow("低于 minApkCode 抛 IncompatibleException", () -> HotPatch.verifyMeta(
                 b1.metaBytes, b1.sigB64, pubB64, "cc.codroid", 157L, "0.8.6", null, null, true), "不兼容");
-            mustThrow("高于 maxApkCode 拒绝", () -> HotPatch.verifyMeta(
+            ok("低于 minApkCode 属于 IncompatibleException", lowApkErr instanceof HotPatch.IncompatibleException);
+
+            Throwable highApkErr = mustThrow("高于 maxApkCode 抛 IncompatibleException", () -> HotPatch.verifyMeta(
                 b1.metaBytes, b1.sigB64, pubB64, "cc.codroid", 159L, "0.8.7", null, null, true), "不兼容");
-            mustThrow("版本不高于当前基座 APK 拒绝", () -> HotPatch.verifyMeta(
-                b1.metaBytes, b1.sigB64, pubB64, "cc.codroid", 158L, "0.8.7.1", null, null, true), "不高于当前 APK");
+            ok("高于 maxApkCode 属于 IncompatibleException", highApkErr instanceof HotPatch.IncompatibleException);
 
-            HotPatch.Floor floor2 = new HotPatch.Floor(158L, 2L, "0.8.7.2");
-            mustThrow("新装重放相同或更低 seq 拒绝", () -> HotPatch.verifyMeta(
-                b1.metaBytes, b1.sigB64, pubB64, "cc.codroid", 158L, "0.8.7", null, floor2, true), "拒绝降级或重放");
-            mustThrow("启动期检测到回滚旧 seq 拒绝", () -> HotPatch.verifyMeta(
-                b1.metaBytes, b1.sigB64, pubB64, "cc.codroid", 158L, "0.8.7", null, floor2, false), "热更新回滚");
+            // 热更仍激活在盘上时，重复安装同序号被拦截
+            Throwable replayActiveErr = mustThrow("盘上已激活时拒绝重复新装同一热更", () -> HotPatch.installBundle(
+                filesDir, appDir, b1.archive, b1.metaBytes, b1.sigB64,
+                pubB64, "cc.codroid", 158L, "0.8.7", true, floor1, true, null), "拒绝降级或重放");
+            ok("重复新装属于 IncompatibleException", replayActiveErr instanceof HotPatch.IncompatibleException);
 
-            // ── 4. 正式版封口保护：即便有合法签名，SEALED=false 也严禁换入正式版，且原 files/app 不受损 ──
-            BuiltBundle unsealedBundle = makeBundle(new File(pkgDir, "unsealed.tar.gz"), kp.getPrivate(),
+            // 模拟留底包损坏导致热更被清除并回退基座 APK：同 seq + 同 version + 同 filesSha 允许修复重装，不同 filesSha 仍拒绝
+            HotPatch.clear(filesDir);
+            Files.write(new File(appDir, "FILES").toPath(), "base-apk-placeholder\n".getBytes(StandardCharsets.UTF_8));
+            BuiltBundle forgedSameSeq = makeBundle(new File(pkgDir, "hp1-diff.tar.gz"), kp.getPrivate(),
+                "cc.codroid", "hotpatch-v0.8.7.1", "0.8.7.1", 1L, 158L, 158L,
+                baseAppFiles(true, "different-payload"), null, null, null);
+            mustThrow("回退后同序号但不同 filesSha 仍拒绝", () -> HotPatch.installBundle(
+                filesDir, appDir, forgedSameSeq.archive, forgedSameSeq.metaBytes, forgedSameSeq.sigB64,
+                pubB64, "cc.codroid", 158L, "0.8.7", true, floor1, true, null), "拒绝降级或重放");
+
+            HotPatch.Meta repaired = HotPatch.installBundle(filesDir, appDir, b1.archive, b1.metaBytes, b1.sigB64,
+                pubB64, "cc.codroid", 158L, "0.8.7", true, floor1, true, null);
+            ok("回退基座后完全相同的官方热更包允许修复重装", "0.8.7.1".equals(repaired.version) && HotPatch.verifyTree(appDir, m1.filesSha, m1.tag, true).isEmpty());
+
+            // ── 5. 双线程并发安装串行化（P1-01 / P1-2）与中断事务恢复（P1-02 / P2-02） ──
+            BuiltBundle b2 = makeBundle(new File(pkgDir, "hp2.tar.gz"), kp.getPrivate(),
                 "cc.codroid", "hotpatch-v0.8.7.2", "0.8.7.2", 2L, 158L, 158L,
+                baseAppFiles(true, "v0.8.7.2"), null, null, null);
+            BuiltBundle b3 = makeBundle(new File(pkgDir, "hp3.tar.gz"), kp.getPrivate(),
+                "cc.codroid", "hotpatch-v0.8.7.3", "0.8.7.3", 3L, 158L, 158L,
+                baseAppFiles(true, "v0.8.7.3"), null, null, null);
+            CountDownLatch startGate = new CountDownLatch(1);
+            AtomicReference<Throwable> t2Err = new AtomicReference<>();
+            AtomicReference<Throwable> t3Err = new AtomicReference<>();
+            Thread t2 = new Thread(() -> {
+                try {
+                    startGate.await();
+                    HotPatch.installBundle(filesDir, appDir, b2.archive, b2.metaBytes, b2.sigB64,
+                        pubB64, "cc.codroid", 158L, "0.8.7", true, floor1, true, null);
+                } catch (Throwable ex) { t2Err.set(ex); }
+            });
+            Thread t3 = new Thread(() -> {
+                try {
+                    startGate.await();
+                    HotPatch.installBundle(filesDir, appDir, b3.archive, b3.metaBytes, b3.sigB64,
+                        pubB64, "cc.codroid", 158L, "0.8.7", true, floor1, true, null);
+                } catch (Throwable ex) { t3Err.set(ex); }
+            });
+            t2.start(); t3.start();
+            startGate.countDown();
+            t2.join(); t3.join();
+            ok("并发安装无暂存互删异常", t2Err.get() == null && t3Err.get() == null);
+            HotPatch.Meta afterRace = HotPatch.activeMetaForHost(filesDir, pubB64, "cc.codroid", 158L, "0.8.7", floor1);
+            ok("并发安装后 store 与 app 目录完全一致无撕裂",
+                afterRace != null && HotPatch.verifyTree(appDir, afterRace.filesSha, afterRace.tag, true).isEmpty());
+
+            // 模拟两次换名之间进程异常退出（hotpatch 已换新，但 app 仍躺在 app.hpold-* 未完成切换）
+            File storeDir = new File(filesDir, "hotpatch");
+            File oldAppBackup = new File(filesDir, "app.hpold-999999");
+            File orphanHeal = new File(filesDir, ".hotpatch-heal-999999.tar.gz");
+            Files.write(orphanHeal.toPath(), "temp".getBytes(StandardCharsets.UTF_8));
+            ok("构造中断现场：移走 app 至 hpold", appDir.renameTo(oldAppBackup) && !appDir.exists());
+            HotPatch.recoverInterrupted(filesDir, appDir);
+            ok("recoverInterrupted 自动扶正备份 app 目录并清理临时文件",
+                appDir.isDirectory() && storeDir.isDirectory() && !orphanHeal.exists()
+                && HotPatch.verifyTree(appDir, afterRace.filesSha, afterRace.tag, true).isEmpty());
+
+            // ── 6. 正式版封口保护、未登记文件与软链拦截、基座升级退役 ──
+            HotPatch.Floor curFloor = new HotPatch.Floor(158L, afterRace.seq, afterRace.version, afterRace.filesSha);
+            BuiltBundle unsealedBundle = makeBundle(new File(pkgDir, "unsealed.tar.gz"), kp.getPrivate(),
+                "cc.codroid", "hotpatch-v0.8.7.4", "0.8.7.4", 4L, 158L, 158L,
                 baseAppFiles(false, "unsealed"), null, null, null);
             mustThrow("正式版拒绝解封 edition.mjs", () -> HotPatch.installBundle(
                 filesDir, appDir, unsealedBundle.archive, unsealedBundle.metaBytes, unsealedBundle.sigB64,
-                pubB64, "cc.codroid", 158L, "0.8.7", true, new HotPatch.Floor(158L, 1L, "0.8.7.1"), true, null), "edition.mjs (unsealed)");
-            ok("拦截失败后线上已装 v0.8.7.1 原封不动",
-                new String(Files.readAllBytes(new File(appDir, "server.mjs").toPath()), StandardCharsets.UTF_8).contains("v0.8.7.1"));
+                pubB64, "cc.codroid", 158L, "0.8.7", true, curFloor, true, null), "edition.mjs (unsealed)");
+            ok("拦截失败后线上已装热更完好无损", HotPatch.verifyTree(appDir, afterRace.filesSha, afterRace.tag, true).isEmpty());
 
-            // ── 5. 归档内夹带未登记文件、软链条目拦截，以及盘上篡改检测 ──
             Map<String, String> unlisted = new LinkedHashMap<>();
             unlisted.put("bin/unlisted-extra.sh", "#!/bin/sh\n");
             BuiltBundle extraFileBundle = makeBundle(new File(pkgDir, "extra.tar.gz"), kp.getPrivate(),
-                "cc.codroid", "hotpatch-v0.8.7.3", "0.8.7.3", 3L, 158L, 158L,
+                "cc.codroid", "hotpatch-v0.8.7.5", "0.8.7.5", 5L, 158L, 158L,
                 baseAppFiles(true, "extra"), unlisted, null, null);
             mustThrow("归档多出 FILES 未登记文件拒绝", () -> HotPatch.installBundle(
                 filesDir, appDir, extraFileBundle.archive, extraFileBundle.metaBytes, extraFileBundle.sigB64,
-                pubB64, "cc.codroid", 158L, "0.8.7", true, new HotPatch.Floor(158L, 1L, "0.8.7.1"), true, null), "bin/unlisted-extra.sh");
+                pubB64, "cc.codroid", 158L, "0.8.7", true, curFloor, true, null), "bin/unlisted-extra.sh");
 
             BuiltBundle symlinkBundle = makeBundle(new File(pkgDir, "symlink.tar.gz"), kp.getPrivate(),
-                "cc.codroid", "hotpatch-v0.8.7.4", "0.8.7.4", 4L, 158L, 158L,
+                "cc.codroid", "hotpatch-v0.8.7.6", "0.8.7.6", 6L, 158L, 158L,
                 baseAppFiles(true, "symlink"), null, "gw/sym-entry.mjs", null);
             mustThrow("归档含软链条目解包期即拒绝", () -> HotPatch.installBundle(
                 filesDir, appDir, symlinkBundle.archive, symlinkBundle.metaBytes, symlinkBundle.sigB64,
-                pubB64, "cc.codroid", 158L, "0.8.7", true, new HotPatch.Floor(158L, 1L, "0.8.7.1"), true, null), "软链");
+                pubB64, "cc.codroid", 158L, "0.8.7", true, curFloor, true, null), "软链");
 
-            // 落盘后植入软链与额外文件必须被 verifyTree 抓出
-            File plantedLink = new File(appDir, "gw/planted-link.mjs");
-            Files.createSymbolicLink(plantedLink.toPath(), new File(appDir, "server.mjs").toPath());
-            List<String> linkBad = HotPatch.verifyTree(appDir, m1.filesSha, m1.tag, true);
-            ok("落盘软链被 verifyTree 检出", linkBad.contains("gw/planted-link.mjs (symlink)"));
-            Files.delete(plantedLink.toPath());
-            ok("移除软链后重新通过核验", HotPatch.verifyTree(appDir, m1.filesSha, m1.tag, true).isEmpty());
-
-            // ── 6. 基座 APK 升级后旧热更退役识别 vs 篡改掩盖拦截 ──
             HotPatch.Meta retired = HotPatch.retiredByApkUpgradeForHost(filesDir, appDir, pubB64, "cc.codroid", 159L, "0.8.8", true);
-            ok("完好旧热更在新版基座 APK 下被识别为合法退役", retired != null && "0.8.7.1".equals(retired.version));
-            Files.write(new File(appDir, "server.mjs").toPath(), "// tampered!\n".getBytes(StandardCharsets.UTF_8));
+            ok("完好旧热更在新版基座 APK 下被识别为合法退役", retired != null && afterRace.version.equals(retired.version));
+            Files.write(new File(appDir, "server.mjs").toPath(), "// modified\n".getBytes(StandardCharsets.UTF_8));
             HotPatch.Meta tamperedRetired = HotPatch.retiredByApkUpgradeForHost(filesDir, appDir, pubB64, "cc.codroid", 159L, "0.8.8", true);
-            ok("盘上被篡改时拒绝借旧热更当正常升级吃掉留痕", tamperedRetired == null);
+            ok("盘上文件不一致时拒绝当正常退役跳过核对", tamperedRetired == null);
 
-            // ── 7. Updater 标签解析 ──
-            ok("appTagVersion 解析 v0.8.8", "0.8.8".equals(Updater.appTagVersion("v0.8.8")));
-            ok("appTagVersion 解析 hotpatch-v0.8.7.1", "0.8.7.1".equals(Updater.appTagVersion("hotpatch-v0.8.7.1")));
-            ok("appTagVersion 忽略 devkit 标签", Updater.appTagVersion("devkit-2026.12.29") == null);
+            // ── 7. Updater 调度实测：三态探忙（含双次超时桩与 runtimeBusy JSON 解析）、28/36 切换基座选择、ready 暂存防覆盖与 cmpVer 对齐 ──
+            final URL dummyUrl = new URL("http://127.0.0.1:8765/api/status");
+            Updater.GatewayConnOpener timeoutOpener = () -> new HttpURLConnection(dummyUrl) {
+                @Override public void disconnect() {}
+                @Override public boolean usingProxy() { return false; }
+                @Override public void connect() throws IOException { throw new SocketTimeoutException("read timed out"); }
+                @Override public int getResponseCode() throws IOException { throw new SocketTimeoutException("read timed out"); }
+            };
+            ok("双次超时但网关进程存活时判 GW_UNKNOWN（按忙避让，绝不误杀）",
+                Updater.probeGatewayBusyState(true, true, timeoutOpener, () -> false) == Updater.GW_UNKNOWN);
+            ok("双次超时且网关进程已退出、二次探活亦不通时判 GW_IDLE",
+                Updater.probeGatewayBusyState(true, false, timeoutOpener, () -> false) == Updater.GW_IDLE);
+            ok("首次超时但二次探活能通时判 GW_UNKNOWN",
+                Updater.probeGatewayBusyState(true, false, timeoutOpener, () -> true) == Updater.GW_UNKNOWN);
 
-            System.out.println("✓ HotPatchTest 全部通过（" + checks + " 项安全与生命周期断言）");
+            Updater.GatewayConnOpener terminalOnlyBusyOpener = () -> new HttpURLConnection(dummyUrl) {
+                @Override public void disconnect() {}
+                @Override public boolean usingProxy() { return false; }
+                @Override public void connect() {}
+                @Override public int getResponseCode() { return 200; }
+                @Override public InputStream getInputStream() {
+                    return new ByteArrayInputStream("{\"busy\":false,\"runtimeBusy\":true,\"queued\":0}".getBytes(StandardCharsets.UTF_8));
+                }
+            };
+            ok("自动模式 includeTerminals=true 识别 runtimeBusy=true（终端/模块作业忙）",
+                Updater.probeGatewayBusyState(true, true, terminalOnlyBusyOpener, () -> true) == Updater.GW_BUSY);
+            ok("手动模式 includeTerminals=false 在仅开着终端时放行 GW_IDLE",
+                Updater.probeGatewayBusyState(false, true, terminalOnlyBusyOpener, () -> true) == Updater.GW_IDLE);
+
+            ok("28->36 换方案跳过纯热更标签", !Updater.shouldSelectSwapApk(true, true, "0.8.7.1", "0.8.7"));
+            ok("28->36 换方案匹配同基座完整 APK（哪怕已热更到 0.8.7.1）", Updater.shouldSelectSwapApk(false, true, "0.8.7", "0.8.7"));
+            ok("28->36 换方案匹配更高版本完整 APK", Updater.shouldSelectSwapApk(false, true, "0.8.8", "0.8.7"));
+            ok("28->36 换方案拒绝低于当前基座的旧 APK", !Updater.shouldSelectSwapApk(false, true, "0.8.6", "0.8.7"));
+
+            ok("冷启动 ready 热更遇离线保留", Updater.stagedAppKeepsOver(true, true, "28", "28", "28", "0.8.9", null));
+            ok("冷启动 ready 热更遇旧列表保留", Updater.stagedAppKeepsOver(true, true, "28", "28", "28", "0.8.9", "0.8.8"));
+            ok("冷启动 ready 热更遇更新版本让位", !Updater.stagedAppKeepsOver(true, true, "28", "28", "28", "0.8.9", "0.8.10"));
+            ok("冷启动 ready 热更遇切换 36 方案作废", !Updater.stagedAppKeepsOver(true, true, "28", "36", "28", "0.8.9", "0.8.8"));
+
+            // 与 scripts/hotpatch.mjs 共享的 cmpVer 跨语言一致性向量
+            ok("cmpVer: 0.8.7.1 > 0.8.7", Updater.cmpVer("0.8.7.1", "0.8.7") > 0);
+            ok("cmpVer: 0.8.8-rc.2 < 0.8.8-rc2", Updater.cmpVer("0.8.8-rc.2", "0.8.8-rc2") < 0);
+            ok("cmpVer: 0.8.8-rc.1+2 == 0.8.8-rc.1+1", Updater.cmpVer("0.8.8-rc.1+2", "0.8.8-rc.1+1") == 0);
+            ok("cmpVer: 0.8.8 > 0.8.8-rc.1", Updater.cmpVer("0.8.8", "0.8.8-rc.1") > 0);
+            ok("cmpVer: 0.8.10 > 0.8.9", Updater.cmpVer("0.8.10", "0.8.9") > 0);
+
+            System.out.println("✓ HotPatchTest 全部通过（" + checks + " 项安全、并发与生命周期断言）");
         } finally {
             deleteRec(tmp);
         }

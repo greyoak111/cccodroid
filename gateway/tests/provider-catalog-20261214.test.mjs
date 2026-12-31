@@ -189,15 +189,17 @@ test("动态路由和宿主 unknown 不借固定型号；准确型号保留官�
   assert.equal(j.kimi.effort.default_level, "high");
 });
 
-test("旧 kimi-plan / minimax-plan 历史账本自动并入主接口；旧会话继续写账不掉档且主接口新 Plan Key 可兜底查额度", async () => {
+test("旧 kimi-plan / minimax-plan 历史账本归并、执行密钥回落一致性、按量与订阅账务隔离及独立补查定时器", async () => {
   const h0 = Math.floor(Date.now() / 3600e3) * 3600e3 - 3600e3;
   const h1 = h0 + 3600e3;
   const r = scenario({
     "ccapp-providers.json": {
-      active: "kimi",
+      active: "deepseek",
       providers: {
-        kimi: { endpoint: "cn-plan", apiKeys: { "cn-plan": "synthetic-new-plan" } },
+        kimi: { endpoint: "cn", apiKeys: { "cn-payg": "synthetic-kimi-payg", "cn-plan": "synthetic-new-plan" } },
         "kimi-plan": { endpoint: "cn" },
+        minimax: { endpoint: "intl", apiKeys: { "intl-plan": "synthetic-mm-intl-plan" } },
+        "minimax-plan": { endpoint: "intl" },
       },
     },
     "ccapp-billing.json": {
@@ -205,31 +207,63 @@ test("旧 kimi-plan / minimax-plan 历史账本自动并入主接口；旧会话
       kimi: { since: 1750000000000, spends: [[1750000050000, 1.5]], spentOld: 2, currency: "CNY", tok: [[h1, 50, 10, 100]], tokOld: { in: 10, out: 5, cache: 20 } },
     },
   }, `
-    const auths = [];
+    const hits = [];
     globalThis.fetch = async (url, opts) => {
       const u = String(url);
       if (u === "https://api.kimi.com/coding/v1/usages") {
-        auths.push(opts?.headers?.Authorization || "");
+        hits.push(["plan", opts?.headers?.Authorization || ""]);
         return Response.json({ usages: { limit_5h: { used_ratio: 0.05, reset_time: "2026-12-31T10:49:00Z" }, limit_month_total: { used_ratio: 0.31 } } });
+      }
+      if (u === "https://api.moonshot.cn/v1/users/me/balance") {
+        hits.push(["payg", opts?.headers?.Authorization || ""]);
+        return Response.json({ data: { available_balance: 88.5 } });
       }
       if (u.startsWith("https://open.er-api.com/")) return Response.json({ result: "success", rates: { CNY: 7 } });
       throw new Error("unexpected fetch: " + u);
     };
+    // P2-08：钉在旧 kimi-plan / minimax-plan 上的会话实际发消息取 Key 与账单查询一致
+    const execKimiPlanKey = P.keyOf(P.providerById("kimi-plan"));
+    const execMmPlanKey = P.keyOf(P.providerById("minimax-plan"));
+
+    // P2-09：先排 kimi 按量补查、再排 kimi-plan 额度补查，互不取消对方定时器
+    const origSetTimeout = globalThis.setTimeout, origClearTimeout = globalThis.clearTimeout;
+    const activeTimers = new Set();
+    globalThis.setTimeout = (fn, ms) => {
+      if (ms >= 30000) { const tok = { fn, ms }; activeTimers.add(tok); return tok; }
+      return origSetTimeout(fn, ms);
+    };
+    globalThis.clearTimeout = (tok) => {
+      if (activeTimers.has(tok)) { activeTimers.delete(tok); return; }
+      return origClearTimeout(tok);
+    };
+    P.billAfterRun("kimi");
+    P.billAfterRun("kimi-plan");
+    const scheduledCount = activeTimers.size;
+    globalThis.setTimeout = origSetTimeout;
+    globalThis.clearTimeout = origClearTimeout;
+
     P.noteTokenDelta("kimi-plan", { i: 1300, o: 40, c: 1000 });
-    const mainInfo = await P._billForTest.billingInfo("kimi", true);
-    const legacyInfo = await P._billForTest.billingInfo("kimi-plan", true);
+    const paygInfo = await P._billForTest.billingInfo("kimi", true);
+    const legacyPlanInfo = await P._billForTest.billingInfo("kimi-plan", true);
     await new Promise((ok) => setTimeout(ok, 700));
     const disk = JSON.parse((await import("node:fs")).readFileSync(process.env.CCAPP_HOME + "/ccapp-billing.json", "utf8"));
-    console.log(JSON.stringify({ auths, mainInfo, legacyTok: legacyInfo.tok, legacyPlan: legacyInfo.plan, hasLegacyKeyOnDisk: Object.hasOwn(disk, "kimi-plan"), diskKimi: disk.kimi }));`);
+    console.log(JSON.stringify({
+      execKimiPlanKey, execMmPlanKey, scheduledCount, hits,
+      paygInfo, legacyPlanInfo,
+      hasLegacyKeyOnDisk: Object.hasOwn(disk, "kimi-plan"), diskKimi: disk.kimi,
+    }));`);
   assert.equal(r.rc, 0, r.err);
   const j = JSON.parse(r.out);
-  assert.deepEqual(j.auths, ["Bearer synthetic-new-plan", "Bearer synthetic-new-plan"]);
+  assert.equal(j.execKimiPlanKey, "synthetic-new-plan", "旧 kimi-plan 会话执行路径应拿到主接口 cn-plan 密钥");
+  assert.equal(j.execMmPlanKey, "synthetic-mm-intl-plan", "旧 minimax-plan 会话执行路径应拿到主接口 intl-plan 密钥");
+  assert.equal(j.scheduledCount, 6, "kimi 按量（3 次）与 kimi-plan 订阅（3 次）补查定时器应独立保留不互冲");
   assert.equal(j.hasLegacyKeyOnDisk, false);
-  assert.equal(j.mainInfo.since, 1700000000000);
-  assert.deepEqual(j.mainInfo.tokOld, { in: 1010, out: 205, cache: 5020 });
-  // h0: [100, 20, 500]; h1: [200+50+(1300-1000)=550, 30+10+40=80, 800+100+1000=1900]
-  assert.deepEqual(j.mainInfo.tok, [[h0, 100, 20, 500], [h1, 550, 80, 1900]]);
-  assert.deepEqual(j.legacyTok, j.mainInfo.tok);
-  assert.equal(j.legacyPlan.length, 2);
-  assert.equal(j.diskKimi.ledgerCurrency || j.diskKimi.currency, "CNY");
+  assert.equal(j.paygInfo.since, 1750000000000, "纯订阅 token 历史不得冲改按量人民币消费起算时间");
+  assert.equal(j.paygInfo.ledgerCurrency, "CNY");
+  assert.equal(j.legacyPlanInfo.ledgerCurrency, null, "订阅 Plan 额度卡不得混入按量账户的人民币消费明细");
+  assert.deepEqual(j.legacyPlanInfo.spends, []);
+  assert.deepEqual(j.paygInfo.tokOld, { in: 1010, out: 205, cache: 5020 });
+  assert.deepEqual(j.paygInfo.tok, [[h0, 100, 20, 500], [h1, 550, 80, 1900]]);
+  assert.deepEqual(j.legacyPlanInfo.tok, j.paygInfo.tok);
+  assert.equal(j.legacyPlanInfo.plan.length, 2);
 });

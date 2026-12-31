@@ -571,17 +571,19 @@ export async function discoverProviderModels(b = {}) {
   return discoverModels({ baseUrl: rawBase, modelsUrl, authStyle, apiKey, proxy });
 }
 
-// 旧独立 Plan 的全局选择会合成主接口的 Plan 线路；钉在旧 ID 上的会话若用户后来在主接口换了新 Plan Key，也回落取新作用域密钥。
-// 延迟补查每次重读，不能保留已删除的密钥。
+// 旧独立 Plan 的全局选择会合成主接口的 Plan 线路；钉在旧 ID 上的会话/项目若用户后来在主接口换了新 Plan Key，
+// 账单查询与实际对话执行共用同一套受地区与线路状态约束的作用域回落（线路失配或旧条目自带显式 Key 时绝不越权借用）。
+function withMergedPlanKey(id, v) {
+  if (!v || v.endpointLost || String(v.apiKey || "").trim()) return v;
+  const mainId = PRESETS[id]?.mergedInto;
+  if (!mainId) return v;
+  const scoped = providerAtScope(mainId, `${v.endpoint || "cn"}-plan`);
+  return scoped?.apiKey ? { ...v, apiKey: scoped.apiKey } : v;
+}
+
 function billingTarget(id) {
   if (mergedActiveProvider(id)) return PROVIDER;
-  let v = PROVIDERS_CFG.providers[id];
-  const mainId = v && !String(v.apiKey || "").trim() && PRESETS[id]?.mergedInto;
-  if (mainId) {
-    const scoped = providerAtScope(mainId, `${v.endpoint || "cn"}-plan`);
-    if (scoped?.apiKey) v = { ...v, apiKey: scoped.apiKey };
-  }
-  return v;
+  return withMergedPlanKey(id, PROVIDERS_CFG.providers[id]);
 }
 function billingInfo(id, force) {
   return queryBilling(id, billingTarget(id), force);
@@ -589,16 +591,18 @@ function billingInfo(id, force) {
 
 /** 一轮跑完补查余额（能查的平台），消费记录才连得上。
  *  平台扣费有延迟（DeepSeek 实测跑完 20 秒还没扣、几分钟后才扣），所以分几次查：30 秒、3 分钟、10 分钟。
- *  又跑了一轮就重新排，连续干活时不会越堆越多 */
+ *  按实际接口 ID 与计费形态分槽，避免旧 Plan 会话与主接口按量账户互相冲掉对方的补查定时器。 */
 const billPending = new Map();
 export function billAfterRun(id) {
   const v = billingTarget(id);
-  if (!v || billKind(v, id).kind === "none" || !String(v.apiKey || "").trim()) return;
-  const slot = canonBillId(id);
-  for (const t of billPending.get(slot) || []) clearTimeout(t);
+  const k = v ? billKind(v, id) : { kind: "none" };
+  if (!v || k.kind === "none" || !String(v.apiKey || "").trim()) return;
+  const timerSlot = `${id}\0${k.kind}`;
+  const notifyId = canonBillId(id);
+  for (const t of billPending.get(timerSlot) || []) clearTimeout(t);
   // 查完推一条 billing，顶栏和用量页跟着更新。
-  const done = () => publish({ type: "billing", id: slot });
-  billPending.set(slot, [30e3, 180e3, 600e3].map((ms) => { const t = setTimeout(() => billingInfo(id, true).then(done).catch(() => { /* 下次定时查询重试 */ }), ms); t.unref?.(); return t; }));
+  const done = () => publish({ type: "billing", id: notifyId, rawId: id });
+  billPending.set(timerSlot, [30e3, 180e3, 600e3].map((ms) => { const t = setTimeout(() => billingInfo(id, true).then(done).catch(() => { /* 下次定时查询重试 */ }), ms); t.unref?.(); return t; }));
 }
 
 export const KEY_FILE = path.join(CFG.home, ".cache", "ccapp-key");
@@ -713,7 +717,10 @@ export function applyProvider() {
 export { PERM_MODES } from "./config.mjs";
 
 // id / explicit 放最后：条目里自带的同名字段不能盖过它们（见 composeProvider）
-function pickProvider(id) { return { ...PROVIDERS_CFG.providers[id], id, explicit: !!PROVIDERS_RAW.providers[id] || id !== BUILTIN_PROVIDER.id }; }
+function pickProvider(id) {
+  const base = withMergedPlanKey(id, PROVIDERS_CFG.providers[id]);
+  return { ...base, id, explicit: !!PROVIDERS_RAW.providers[id] || id !== BUILTIN_PROVIDER.id };
+}
 // 旧全局 active / SETTINGS.provider 指向独立 Plan 时，新全局选择显示主接口的对应 Plan 线路。
 // 会话里已经钉住的旧 id 不走这里，providerById(oldId) 仍返回旧兼容条目。
 function mergedGlobalProvider(id) {

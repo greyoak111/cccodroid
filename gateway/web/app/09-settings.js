@@ -619,16 +619,23 @@
   const qbBrief = (c) => (!c ? { text: "", lvl: 0 } : c.login ? loginBrief(c.limits) : billBrief(c.bill));
   /** 拉当前接口的额度 / 余额，画到细条上；速览卡、用量页开着就一起重画 */
   const MERGED_PROV_ID = { "kimi-plan": "kimi", "minimax-plan": "minimax" };
+  const MERGED_PROV_NAME = { "kimi-plan": "Kimi", "minimax-plan": "MiniMax" };
   async function qbLoad(force) {
     const s = state.serverStatus;
     if (!s || !s.provider) return null;
     const seq = ++QB.seq;
     // 按当前会话用的那家（0.3.16 起会话可以钉在别家上），不是只看全局；
-    // 旧独立套餐会话（kimi-plan / minimax-plan）已从 provList 隐藏，借主接口显示名并按会话实际 ID 查额度。
+    // 冷启动 provList 尚未返回时，已知的旧独立套餐（kimi-plan / minimax-plan）或已识别的会话接口直接按其自身 ID 查询，避免误落到全局接口。
     const pid = curProv() || s.provider, canonPid = MERGED_PROV_ID[pid] || pid;
     const pb = pid !== s.provider ? (provOf(pid) || provOf(canonPid)) : null;
-    const cur = pb ? { id: pid, canonId: canonPid, name: provLabel(pb.id), login: pb.keyMode === "login" }
-      : { id: s.provider, canonId: MERGED_PROV_ID[s.provider] || s.provider, name: provName(s), login: s.keyMode === "login" };
+    const hasProvList = Array.isArray(state.provList) && state.provList.length > 0;
+    const cur = pb
+      ? { id: pid, canonId: canonPid, name: provLabel(pb.id), login: pb.keyMode === "login", provisional: false }
+      : (pid !== s.provider && Object.hasOwn(MERGED_PROV_ID, pid))
+        ? { id: pid, canonId: canonPid, name: provLabel(canonPid) !== canonPid ? provLabel(canonPid) : MERGED_PROV_NAME[pid], login: false, provisional: !hasProvList }
+        : (pid !== s.provider && !hasProvList)
+          ? { id: pid, canonId: canonPid, name: provLabel(canonPid), login: canonPid === "anthropic", provisional: true }
+          : { id: s.provider, canonId: MERGED_PROV_ID[s.provider] || s.provider, name: provName(s), login: s.keyMode === "login", provisional: false };
     if (cur.login) {
       let st = null, failed = false;
       try { st = await api("/api/login/status"); } catch { failed = true; }

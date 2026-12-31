@@ -240,3 +240,36 @@ test("钉在旧 kimi-plan 的会话：顶栏与用量主卡识别为 Kimi 且不
   assert.ok(els.get("us-acct-others").innerHTML.includes('data-id="deepseek"'), els.get("us-acct-others").innerHTML);
   assert.ok(!els.get("us-acct-others").innerHTML.includes('data-id="kimi"'), els.get("us-acct-others").innerHTML);
 });
+
+test("冷启动 provList 尚未返回时：钉在 kimi-plan 的当前会话直接查询 kimi-plan 额度，不误落到全局接口", async () => {
+  const src = fs.readFileSync(new URL("../web/app/09-settings.js", import.meta.url), "utf8");
+  const qbFn = slice(src, "  const QB = { cur: null, seq: 0 };", "  function qbPaint(br) {", "09-settings.js");
+  const calls = [];
+  const ctx = {
+    t: T, esc: ESC,
+    state: {
+      serverStatus: { provider: "deepseek", keyMode: "key" },
+      provList: [], // 冷启动尚未拉回 /api/models
+    },
+    curProv: () => "kimi-plan",
+    provOf: (id) => ctx.state.provList.find((p) => p.id === id) || null,
+    provLabel: (id) => (ctx.provOf(id)?.label) || id,
+    provName: () => "DeepSeek",
+    quotaWins: () => [],
+    billBrief: () => ({ text: "5 小时 10%", lvl: 0 }),
+    qbPaint: () => {},
+    qbRemind: () => {},
+    qcRender: () => {},
+    api: async (u) => {
+      calls.push(u);
+      return { kind: "kimi-plan", plan: [{ window: "5h", pct: 10 }] };
+    },
+  };
+  vm.runInNewContext(`${qbFn}\nglobalThis.__qb = { qbLoad, QB };`, ctx);
+  await ctx.__qb.qbLoad(false);
+  assert.deepEqual(calls, ["/api/billing?id=kimi-plan"]);
+  assert.equal(ctx.__qb.QB.cur.id, "kimi-plan");
+  assert.equal(ctx.__qb.QB.cur.canonId, "kimi");
+  assert.equal(ctx.__qb.QB.cur.name, "Kimi");
+  assert.equal(ctx.__qb.QB.cur.provisional, true);
+});

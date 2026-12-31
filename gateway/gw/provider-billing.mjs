@@ -52,7 +52,10 @@ function billShape(j) {
       src.tok = mergeTokBuckets(src.tok);
       j[mainId] = src;
     } else {
-      dst.since = Math.min(dst.since, src.since);
+      // 仅在源账本自身存在货币消费记录时才参与货币记账起算时间合并，避免纯订阅 Plan 的历史 token 时间戳冲改按量消费起算日
+      if (src.currency && (!dst.currency || src.since < dst.since)) {
+        dst.since = Math.min(dst.since, src.since);
+      }
       dst.tokOld = {
         in: dst.tokOld.in + src.tokOld.in,
         out: dst.tokOld.out + src.tokOld.out,
@@ -286,6 +289,7 @@ const acctOf = (v) => crypto.createHash("sha256").update(String(v.baseUrl || "")
 function noteBalance(id, cur, bal, acct) {
   if (!Number.isFinite(bal)) return;
   const b = billOf(id);
+  const hadCurrency = !!b.currency;
   // 升级前记的基准没有账户指纹：分不清是不是同一个账户，重新起算一次（宁可少记这一笔，也别把两个账户的差额记成消费）
   if (acct && b.last && b.last.acct !== acct) { b.last = null; log(`[账本] ${id} 换了账户（或基准是升级前记的），余额基准重新起算`); }
   if (b.currency && b.currency !== cur) {
@@ -303,6 +307,10 @@ function noteBalance(id, cur, bal, acct) {
   }
   b.currency = cur;
   const now = Date.now();
+  // 首次建立按量余额基准（此前仅有纯 token 桶、从未记过余额与消费）时，以首次查到余额的时刻作为货币消费起算日
+  if (!hadCurrency && !b.last && !b.spends.length && !b.spentOld) {
+    b.since = now;
+  }
   if (b.last && Number.isFinite(b.last.bal)) {
     const d = +(b.last.bal - bal).toFixed(6);
     if (d > 0) b.spends.push([now, d]);
@@ -378,7 +386,16 @@ export async function queryBilling(id, v, force) {
     }
   }
   const b = ledger()[canonBillId(id)];
-  if (b) Object.assign(out, { since: b.since, spends: b.spends, spentOld: b.spentOld, ledgerCurrency: b.currency || null, tok: b.tok, tokOld: b.tokOld, checkedAt: b.last ? b.last.at : null });
+  if (b) {
+    const isPlanQuota = k.kind === "kimi-plan" || k.kind === "minimax-plan" || k.kind === "glm-plan";
+    Object.assign(out, {
+      tok: b.tok,
+      tokOld: b.tokOld,
+      ...(isPlanQuota
+        ? { since: b.since, spends: [], spentOld: 0, ledgerCurrency: null, checkedAt: null }
+        : { since: b.since, spends: b.spends, spentOld: b.spentOld, ledgerCurrency: b.currency || null, checkedAt: b.last ? b.last.at : null }),
+    });
+  }
   out.fx = await usdCny();
   return out;
 }

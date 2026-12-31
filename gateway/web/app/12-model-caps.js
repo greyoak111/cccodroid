@@ -190,7 +190,13 @@
       const from = r.listProvider || want || r.provider;
       if (!from || (want && from !== want)) { close(); return false; }
       info = r; ML = r.models || [];
-      if (r.providers) state.provList = r.providers;
+      if (r.providers) {
+        state.provList = r.providers;
+        const wantPid = curProv();
+        if (wantPid && (!QB.cur || QB.cur.id !== wantPid || QB.cur.provisional)) {
+          qbLoad(false).catch(() => {});
+        }
+      }
       loadedProv = browse = from;
       return true;
     }
@@ -342,7 +348,13 @@
       MODELS = r.models || [];
       PJ.mLoaded = true;
       dropProvModels();
-      if (r.providers) state.provList = r.providers;
+      if (r.providers) {
+        state.provList = r.providers;
+        const wantPid = curProv();
+        if (wantPid && (!QB.cur || QB.cur.id !== wantPid || QB.cur.provisional)) {
+          qbLoad(false).catch(() => {});
+        }
+      }
       const sel = $("set-model");
       // 原生厂商（官方账户）：不挑 = 用它自己的默认模型。
       // 这时候列表框里得有个诚实的"默认"项 —— 否则列表第一条（比如 haiku）会顶在上面，
