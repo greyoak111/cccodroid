@@ -13,12 +13,13 @@ process.env.CCAPP_COMPONENTS_ALLOW_UNSIGNED = "1";
 const COMP_DIR = path.join(path.dirname(PREFIX), "components");
 fs.mkdirSync(COMP_DIR, { recursive: true });
 const CACHE = path.join(COMP_DIR, "index.cache");
-const DK = { sha256: "dk0610" };
+const DK = { sha256: "d".repeat(64) };
+const SHA_OLD = "1".repeat(64), SHA_CUR = "2".repeat(64), SHA_NEW = "3".repeat(64);
 const IDS = ["st0610-old", "st0610-new", "st0610-eq", "st0610-nover", "st0610-same", "inst0610"];
 
 // 索引里只有 inst0610，构建版本 1.0.0（比已装的 2.0.0 旧）
 const IDX = JSON.stringify({ components: { inst0610: { name: { zh: "测", en: "t" },
-  builds: [{ base: DK.sha256, sha256: "sha-old", version: "1.0.0", bytes: 1024, installed: 1024 }] } } });
+  builds: [{ base: DK.sha256, sha256: SHA_OLD, version: "1.0.0", bytes: 1024, installed: 1024 }] } } });
 const server = http.createServer((req, res) => {
   if (req.url === "/i.json") { res.writeHead(200, { "content-type": "application/json" }); return res.end(IDX); }
   res.writeHead(404); res.end();      // .sig 与社区索引都没有：靠 ALLOW_UNSIGNED 放行
@@ -54,24 +55,24 @@ test("版本比较：数字段逐段比，缺段当 0；版本缺失一律不当
 
 test("compState：索引构建比已装的旧不算「可更新」，同版本不同 sha 仍算", () => {
   const mk = (id, rec, builds) => {
-    assert.ok(compWriteRecord(id, { id, state: "ok", base: DK.sha256, sha256: "sha-cur", version: "2.0.0", bin: [], ...rec }));
+    assert.ok(compWriteRecord(id, { id, state: "ok", base: DK.sha256, sha256: SHA_CUR, version: "2.0.0", bin: [], ...rec }));
     return compState(id, { builds }, DK);
   };
-  assert.equal(mk("st0610-old", {}, [{ base: DK.sha256, sha256: "sha-old", version: "1.0.0" }]), "ok", "旧构建不能显示成可更新");
-  assert.equal(mk("st0610-new", {}, [{ base: DK.sha256, sha256: "sha-new", version: "2.1.0" }]), "update");
-  assert.equal(mk("st0610-eq", {}, [{ base: DK.sha256, sha256: "sha-new", version: "2.0.0" }]), "update", "同版本换了构建（重打包）照常可更新");
-  assert.equal(mk("st0610-nover", {}, [{ base: DK.sha256, sha256: "sha-new" }]), "update", "版本缺失不当旧");
-  assert.equal(mk("st0610-same", {}, [{ base: DK.sha256, sha256: "sha-cur", version: "2.0.0" }]), "ok");
+  assert.equal(mk("st0610-old", {}, [{ base: DK.sha256, sha256: SHA_OLD, version: "1.0.0" }]), "ok", "旧构建不能显示成可更新");
+  assert.equal(mk("st0610-new", {}, [{ base: DK.sha256, sha256: SHA_NEW, version: "2.1.0" }]), "update");
+  assert.equal(mk("st0610-eq", {}, [{ base: DK.sha256, sha256: SHA_NEW, version: "2.0.0" }]), "update", "同版本换了构建（重打包）照常可更新");
+  assert.equal(mk("st0610-nover", {}, [{ base: DK.sha256, sha256: SHA_NEW }]), "update", "版本缺失不当旧");
+  assert.equal(mk("st0610-same", {}, [{ base: DK.sha256, sha256: SHA_CUR, version: "2.0.0" }]), "ok");
 });
 
 test("compInstall：已装 2.0.0、索引只给 1.0.0 → 拒绝降级，记录不动", async () => {
   fs.writeFileSync(path.join(PREFIX, ".devkit-ok"), JSON.stringify({ sha256: DK.sha256 }));
   assert.ok(compWriteRecord("inst0610", { id: "inst0610", state: "ok", base: DK.sha256,
-    sha256: "sha-cur", version: "2.0.0", bin: [], files: [] }));
+    sha256: SHA_CUR, version: "2.0.0", bin: [], files: [] }));
   const r = await compInstall("inst0610");
   assert.equal(r.ok, false, JSON.stringify(r));
   assert.match(r.message, /拒绝降级/);
   const rec = m._compForTest.compRecordInfo("inst0610").rec;
   assert.equal(rec.version, "2.0.0");
-  assert.equal(rec.sha256, "sha-cur");
+  assert.equal(rec.sha256, SHA_CUR);
 });

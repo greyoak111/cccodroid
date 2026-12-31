@@ -13,11 +13,12 @@ process.env.CCAPP_COMPONENTS_ALLOW_UNSIGNED = "1";
 const COMP_DIR = path.join(path.dirname(PREFIX), "components");
 fs.mkdirSync(COMP_DIR, { recursive: true });
 const CACHE = path.join(COMP_DIR, "index.cache");
-const OLD = "dk-inv05-old", NEW = "dk-inv05-new";
+const OLD = "1".repeat(64), NEW = "2".repeat(64);
+const shaFor = (tag) => (Buffer.from(tag).toString("hex") + "0".repeat(64)).slice(0, 64);
 const IDS = ["inst05", "user05", "dep05", "dep06", "user06", "stat05", "cur05", "old05", "stale06"];
 const IDX = JSON.stringify({ components: {
   inst05: { name: { zh: "测", en: "t" }, builds: [
-    { base: NEW, sha256: "sha-inst", version: "1.0.0", bytes: 10, installed: 10,
+    { base: NEW, sha256: shaFor("build-inst05"), version: "1.0.0", bytes: 10, installed: 10,
       url: "http://127.0.0.1:1/never.tar.gz", asset: "never.tar.gz" }] },
 } });
 const server = http.createServer((req, res) => {
@@ -46,7 +47,7 @@ const m = await import("../gw/components.mjs");
 const { compWriteRecord, compState } = m._compForTest;
 const { compRemove, compRepair } = m;
 const { reconcileNow } = await import("../gw/reconcile.mjs");
-const rec = (id, extra) => ({ id, state: "ok", base: NEW, sha256: "sha-" + id, version: "1.0.0", bin: [], files: [], shared: [], ...extra });
+const rec = (id, extra) => ({ id, state: "ok", base: NEW, sha256: shaFor("rec-" + id), version: "1.0.0", bin: [], files: [], shared: [], ...extra });
 
 test("换过工具包：旧记录的旧版本号不再拦新工具包的构建（不算降级）", async () => {
   compWriteRecord("inst05", rec("inst05", { base: OLD, version: "9.9.9", bin: [] }));
@@ -73,7 +74,7 @@ test("换过工具包：旧记录不再拦住它依赖的组件卸载；当前�
 test("文件整批没了：没有命令的组件也显示 damaged，不再假装已安装", () => {
   compWriteRecord("stat05", rec("stat05", {
     files: ["libexec/devkit/components/stat05/MANIFEST", "share/stat05/data"], bin: [] }));
-  const entry = { builds: [{ base: NEW, sha256: "sha-stat05", version: "1.0.0" }] };
+  const entry = { builds: [{ base: NEW, sha256: shaFor("rec-stat05"), version: "1.0.0" }] };
   assert.equal(compState("stat05", entry, { sha256: NEW }), "damaged", "包内 MANIFEST 不在了，文件已被整批删掉");
   const man = path.join(PREFIX, "libexec/devkit/components/stat05/MANIFEST");
   fs.mkdirSync(path.dirname(man), { recursive: true });

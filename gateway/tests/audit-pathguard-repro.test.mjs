@@ -57,7 +57,7 @@ test("Z3-P1-4：sym/.. 按 Linux 内核顺序解析，不能采用 JS realpath �
     const probe = path.join(ws, "a", "sym") + "/../.gateway-token"; // 不用 path.join 拼 ..：它会提前做词法折叠
     const kernel = fs.realpathSync.native(probe);
     assert.equal(kernel, secret, "前提：内核先解 sym，再处理 ..");
-    assert.notEqual(fs.realpathSync(probe), kernel, "前提：本机 JS realpath 与内核结果确实分叉");
+    assert.notEqual(path.resolve(probe), kernel, "前提：词法折叠结果与内核真实路径分叉");
     const directoryProbe = path.join(ws, "a", "sym") + "/..";
     assert.equal(fs.realpathSync.native(directoryProbe), priv);
     assert.equal(isProtectedRoot(directoryProbe), true, "isProtectedRoot 必须对原始 dir 解析，不能先 path.resolve 折掉 sym/..");

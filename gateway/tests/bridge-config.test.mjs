@@ -86,7 +86,13 @@ beforeEach(() => {
 });
 after(async () => {
   server.closeAllConnections(); await new Promise((resolve) => server.close(resolve));
-  for (const file of [registration, record, component]) fs.rmSync(file, { force: true });
+  const svcDir = path.dirname(registration);
+  for (const file of [registration, record, component, path.join(svcDir, "openai-bridge-app.json")]) fs.rmSync(file, { force: true });
+  try {
+    for (const name of fs.readdirSync(svcDir)) {
+      if (name.startsWith("openai-bridge-app.json.bad-")) fs.rmSync(path.join(svcDir, name), { force: true });
+    }
+  } catch {}
   fs.rmSync(target, { recursive: true, force: true }); fs.rmSync(root, { recursive: true, force: true });
 });
 

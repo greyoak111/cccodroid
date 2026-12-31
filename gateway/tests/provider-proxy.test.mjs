@@ -401,11 +401,11 @@ test("providers：回环地址及受管桥映射不可保存代理，修改地�
   assert.equal(upsertProvider(saved.id, { baseUrl, clearProxy: true }).ok, true);
   const file = path.join(CFG.home, ".cccodroid", "services", "openai-bridge-app.json");
   fs.mkdirSync(path.dirname(file), { recursive: true });
-  fs.writeFileSync(file, JSON.stringify({ schema: 1, id: "openai-bridge", providerId: saved.id }), { flag: "wx" });
   try {
+    fs.writeFileSync(file, JSON.stringify({ schema: 1, id: "openai-bridge", providerId: saved.id }), { flag: "wx" });
     assert.equal(upsertProvider(saved.id, { baseUrl: "https://" + TARGET, proxy }).error, "bad_proxy");
     assert.equal(PROVIDERS_CFG.providers[saved.id].baseUrl, baseUrl);
-  } finally { fs.unlinkSync(file); }
+  } finally { fs.rmSync(file, { force: true }); }
 });
 
 test("claudeEnv：先合并环境代理，双写直连名单，显式远端代理没有可用通道时拒绝启动", async () => {

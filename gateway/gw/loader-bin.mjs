@@ -44,6 +44,20 @@ function stamp(st) {
   return st ? [st.dev, st.ino, st.ctimeNs, st.mtimeNs].join(":") : "-";
 }
 
+function linksMatch(dir, names, target) {
+  let entries;
+  try { entries = fs.readdirSync(dir, { withFileTypes: true }); }
+  catch { return false; }
+  if (entries.length !== names.size) return false;
+  for (const entry of entries) {
+    if (!names.has(entry.name) || !entry.isSymbolicLink()) return false;
+    try {
+      if (fs.readlinkSync(path.join(dir, entry.name)) !== target) return false;
+    } catch { return false; }
+  }
+  return true;
+}
+
 // 旧链一直可见到换名成功。换名失败不删除旧链，也不记成功缓存。
 function replaceLink(dir, name, target) {
   const tmp = path.join(dir, ".ccrun-" + randomUUID());
@@ -73,7 +87,7 @@ export function refreshLoaderBin(env, options = {}) {
     const names = wanted(sources);
     const key = JSON.stringify([target, sources.map(p => [p, stamp(fs.statSync(p, { bigint: true, throwIfNoEntry: false }))]), [...names].sort()]);
     const hit = cache.get(dir);
-    if (hit?.key === key && hit.dest === stamp(st)) return dir;
+    if (hit?.key === key && hit.dest === stamp(st) && linksMatch(dir, names, target)) return dir;
     cache.delete(dir);
     let unexpected = false;
     for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {

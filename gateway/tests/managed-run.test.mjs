@@ -76,7 +76,7 @@ after(() => {
   off();
   globalThis.fetch = originalFetch;
   Object.assign(PATHS, previousPaths);
-  for (const p of [reg, record, component, providerFile]) fs.rmSync(p, { force: true });
+  for (const p of [reg, record, component, providerFile, path.join(path.dirname(reg), "openai-bridge-app.json")]) fs.rmSync(p, { force: true });
   fs.rmSync(root, { recursive: true, force: true });
 });
 

@@ -240,6 +240,19 @@ test("APK 更新全量逐链原子换名，非 bash 污染、换名失败均能�
   assert.deepEqual(seen.sort(), initial.sort());
   for (const name of initial) assert.equal(fs.readlinkSync(path.join(dir, name)), b.CCAPP_LOADER_RUN);
   const git = dir + "/git";
+  const dirSnap = fs.lstatSync(dir, { bigint: true });
+  const rawLstat = fs.lstatSync;
+  // 模拟 Android 文件系统粗时钟粒度：删链重建与增删子项不推进 loader-bin 目录的 ctimeNs/mtimeNs。
+  const freezeStamp = t.mock.method(fs, "lstatSync", (targetPath, opts) => {
+    const cur = rawLstat(targetPath, opts);
+    if (cur && path.resolve(String(targetPath)) === path.resolve(dir) && opts?.bigint) {
+      return Object.assign(Object.create(Object.getPrototypeOf(cur)), cur, {
+        ctimeNs: dirSnap.ctimeNs,
+        mtimeNs: dirSnap.mtimeNs,
+      });
+    }
+    return cur;
+  });
   fs.unlinkSync(git);
   fs.symlinkSync(a.CCAPP_LOADER_RUN, git);
   assert.equal(loaderBinHealth(b).healthy, false);
@@ -250,6 +263,18 @@ test("APK 更新全量逐链原子换名，非 bash 污染、换名失败均能�
   assert.doesNotMatch(JSON.stringify(env), /sensitive|wrong/);
   assert.equal(fs.readlinkSync(git), b.CCAPP_LOADER_RUN);
   assert.equal(loaderBinHealth(b).healthy, true);
+  // 目录时间戳不变时出现未知多余软链或缺失软链，同样失效缓存并修复。
+  fs.symlinkSync(b.CCAPP_LOADER_RUN, dir + "/orphan-link");
+  assert.equal(loaderBinHealth(b).healthy, false);
+  assert.equal(refreshLoaderBin(b), dir);
+  assert.equal(fs.existsSync(dir + "/orphan-link"), false);
+  assert.equal(loaderBinHealth(b).healthy, true);
+  fs.unlinkSync(git);
+  assert.equal(loaderBinHealth(b).healthy, false);
+  assert.equal(refreshLoaderBin(b), dir);
+  assert.equal(fs.readlinkSync(git), b.CCAPP_LOADER_RUN);
+  assert.equal(loaderBinHealth(b).healthy, true);
+  freezeStamp.mock.restore();
   assert.equal(componentEnv(b.CCAPP_HOME, b.CCAPP_PREFIX, b, "/system/bin/flock").TERMUX_EXEC__PROC_SELF_EXE, "/system/bin/flock");
   fs.unlinkSync(root + "/usr/bin/git");
   assert.equal(ensureLoaderBin(b), dir);
