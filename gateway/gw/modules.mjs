@@ -14,6 +14,7 @@ import {
 import { blockOf, dirOf, filesOf, modInstalled, modulesInfo, readLines } from "./devkit-manifest.mjs";
 export { modInstalled, modulesInfo, modulesMissingFor } from "./devkit-manifest.mjs";
 import { archiveProblem, parseTarListing } from "./archive-check.mjs";
+import { ghProxy, hostOfUrl, isSha256, pgetMulti } from "./pget.mjs";
 
 // ── 模块化工具包（0.3.9 起）──────────────────────────────────────────
 // 工具包按 devkit.json 的 modules 拆成基础块 + 若干模块（+ 自动算出的共享层），同一份 Termux 快照一起发布。
@@ -122,7 +123,7 @@ async function modStart(id, repair) {
   // 先校验所有块的下载信息，再加占位锁清理暂存树，避免 await 间隙并发 modStart 双装踩踏 $PREFIX
   for (const c of chain) {
     const b = blockOf(mj, c);
-    if (!b.gz || !Number.isFinite(b.gz.bytes) || typeof b.gz.sha256 !== "string" || !b.gz.sha256) return { ok: false, message: tz("这个模块的下载信息不完整，先更新一次工具包") };
+    if (!b.gz || !isSha256(b.gz.sha256) || !Number.isInteger(b.gz.bytes) || b.gz.bytes <= 0) return { ok: false, message: tz("这个模块的下载信息不完整，先更新一次工具包") };
   }
   modStarting = true;
   try {
@@ -138,7 +139,11 @@ async function modStart(id, repair) {
     for (const c of chain) MOD_JOBS.set(c, job);
     job.promise = (async () => {
       try {
-        for (const c of chain) { job.current = c; await modRunInstall(mj, blockOf(mj, c), dk.base, job); }
+        for (const c of chain) {
+          const block = blockOf(mj, c);
+          job.current = c; job.phase = "downloading"; job.done = 0; job.total = block.gz.bytes; job.via = "";
+          await modRunInstall(mj, block, dk.base, job);
+        }
         log(`[mod] 已装：${chain.join(" → ")}`);
       } catch (e) {
       job.error = e.message === "cancelled" ? "" : e.message;
@@ -266,38 +271,57 @@ export function modManifest(tree, dir) {
   });
 }
 
-let modMirrorFirst = false;
+function modMirrorUrl(base, file) {
+  const tag = String(base || "").replace(/\/+$/, "").split("/").pop();
+  if (!tag || !/^[\w.+-]+$/.test(tag) || !/^[\w.+-]+$/.test(file || "")) return "";
+  const custom = process.env.CCAPP_DEVKIT_MIRROR;
+  if (!custom && !/^https:\/\/github\.com\//.test(base || "")) return "";
+  const root = String(custom || DEVKIT_MIRROR).replace(/\/+$/, "");
+  const mirror = `${root}/${tag}/${file}`;
+  return mirror === base + file ? "" : mirror;
+}
+function modSourcesFor(base, file) {
+  const gh = base + file;
+  const out = [{ url: gh, via: /^https:\/\/github\.com\//.test(gh) ? "GitHub" : hostOfUrl(gh) }];
+  const mirror = modMirrorUrl(base, file);
+  if (mirror) out.push({ url: mirror, via: /^https:\/\/dl\.cccodroid\.net\//.test(mirror) ? "dl.cccodroid.net" : hostOfUrl(mirror) });
+  return out;
+}
+
 async function modRunInstall(mj, m, base, job) {
   fs.mkdirSync(STAGE, { recursive: true });
   const gz = path.join(STAGE, `${m.id}-${m.gz.sha256.slice(0, 12)}.tar.gz`), tree = path.join(STAGE, m.id);
   job.stageTree = tree;      // 失败时由 modInstall 的 catch 清掉（196-供应链.2）
   if (fs.existsSync(gz)) {
     job.phase = "verifying"; job.done = 0; job.total = m.gz.bytes;
-    if ((await sha256File(gz, job)) !== m.gz.sha256) fs.rmSync(gz, { force: true });
+    if ((await sha256File(gz, job)) !== m.gz.sha256.toLowerCase()) fs.rmSync(gz, { force: true });
   }
   if (!fs.existsSync(gz)) {
-    const part = gz + ".part";
-    job.phase = "downloading"; job.done = 0; job.total = m.gz.bytes;
-    const tick = setInterval(() => { try { job.done = fs.statSync(part).size; } catch {} }, 500);
-    try {
-      // GitHub Release 与 dl.cccodroid.net 镜像逐字节同一份，内容按 modules.json 里的 sha256 把关
-      const gh = base + m.gz.file, mirror = DEVKIT_MIRROR + base.replace(/\/$/, "").split("/").pop() + "/" + m.gz.file;
-      const srcs = modMirrorFirst ? [mirror, gh] : [gh, mirror];
-      let lastErr;
-      for (let i = 0; i < 4 && !job.cancelled; i++) {
-        const url = srcs[i % 2];
-        job.via = url === gh ? "GitHub" : "dl.cccodroid.net";
-        try {
-          await compRun(job, path.join(PREFIX, "bin", "curl"), ["-fL", "-sS", "-C", "-", "--retry", "2", "--connect-timeout", "15", "--speed-limit", "10000", "--speed-time", "45", "-o", part, url]);
-          lastErr = null; modMirrorFirst = url !== gh; break;
-        } catch (e) { lastErr = e; if (job.cancelled) break; log(`[mod] ${m.id} 从 ${job.via} 下载中断：${e.message}`); }
-      }
-      if (job.cancelled) throw new Error("cancelled");
-      let have = 0; try { have = fs.statSync(part).size; } catch {}
-      if (lastErr && have !== m.gz.bytes) throw lastErr;
-    } finally { clearInterval(tick); }
-    job.phase = "verifying"; job.done = 0; job.total = m.gz.bytes;
-    if ((await sha256File(part, job)) !== m.gz.sha256) { fs.rmSync(part, { force: true }); throw new Error(tz("下载的文件校验不符（已删除，重试会重新下载）")); }
+    // GitHub Release 与 dl.cccodroid.net 镜像逐字节同一份：下载前并发测速择优、4 段并行续传、校验不符拉黑换源、gh-proxy 可选兜底
+    const part = gz + ".part", gh = base + m.gz.file;
+    const probeGrace = Number(process.env.CCAPP_PGET_PROBE_GRACE_MS) || 0;
+    const res = await pgetMulti({
+      curl: path.join(PREFIX, "bin", "curl"),
+      sources: modSourcesFor(base, m.gz.file),
+      proxyUrl: ghProxy(gh),
+      file: part,
+      total: m.gz.bytes,
+      sha256: m.gz.sha256,
+      verifySha: (f) => { job.done = 0; job.total = m.gz.bytes; return sha256File(f, job); },
+      onPhase: (ph) => { job.phase = ph; if (ph === "downloading") job.total = m.gz.bytes; },
+      onVia: (via) => { job.via = via; },
+      onProgress: (d) => { job.done = d; },
+      onLog: (via, err) => log(`[mod] ${m.id} 从 ${via} 下载中断：${err}`),
+      onProbeLog: (msg) => log(`[mod] ${m.id} 来源测速：${msg}`),
+      onCorruptSwitch: (badVia, nextVia) => log(`[mod] ${m.id} 从 ${badVia} 下载的文件校验不符，改从 ${nextVia} 重新下载`),
+      cancelled: () => !!job.cancelled,
+      probeOpts: probeGrace > 0 ? { graceMs: probeGrace } : {},
+    });
+    if (res.cancelled || job.cancelled) throw new Error("cancelled");
+    if (!res.ok) {
+      if (res.corrupt) throw new Error(tz("下载的文件校验不符（已删除，重试会重新下载）"));
+      throw new Error(res.error);
+    }
     fs.renameSync(part, gz);
   }
   if (job.cancelled) throw new Error("cancelled");
@@ -486,4 +510,4 @@ export async function routeModules(req, res, u, p) {
 }
 
 // 只给测试用（和 components.mjs 的 _compForTest 一个口径）
-export const _modForTest = { modInstall, modRemove, modCancel, MOD_JOBS };
+export const _modForTest = { modInstall, modRemove, modCancel, modMirrorUrl, modSourcesFor, MOD_JOBS };

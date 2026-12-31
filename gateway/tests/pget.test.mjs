@@ -100,9 +100,9 @@ test("上回已经下全、没来得及改名：直接算完成，不再请求",
 test("取消：返回非空错误，.part 和 .seg 留着好续传", async () => {
   reset("range");
   const f = fresh("h.part");
-  let n = 0;
-  const err = await pget({ curl: CURL, url: URL_, file: f, total: DATA.length, cancelled: () => ++n > 1 });
-  assert.notEqual(err, "");
+  // 取消时机取决于断点落盘，不能依赖探测阶段轮询 cancelled 的次数。
+  const err = await pget({ curl: CURL, url: URL_, file: f, total: DATA.length, cancelled: () => fs.existsSync(f + ".seg") });
+  assert.equal(err, "cancelled");
   assert.equal(fs.existsSync(f + ".seg"), true);
 });
 

@@ -14,11 +14,11 @@ cccodroid 要从网上取的东西有八类，大多有不止一个来源。这�
 
 | # | 下载什么 | 来源（按尝试顺序） | 信任锚 | 代码 |
 |---|---|---|---|---|
-| 1 | 开发工具包（0.3.9 起按模块：默认约 330 MB，全部约 700 MB；旧版 App 用整包约 650 MB） | GitHub Release → dl.cccodroid.net/devkit/ | APK 自带的 `devkit-pin.json`（整包 gz / tar 与 `modules.json` 的 sha256，`modules.json` 里再有每块的 sha256） | `Installer.java`、`Updater.java`、`gateway/gw/modules.mjs`（扩展页加装） |
+| 1 | 开发工具包（0.3.9 起按模块：默认约 330 MB，全部约 700 MB；旧版 App 用整包约 650 MB） | GitHub Release ⇄ dl.cccodroid.net/devkit/（并发测速择优）→ gh-proxy | APK 自带的 `devkit-pin.json`（整包 gz / tar 与 `modules.json` 的 sha256，`modules.json` 里再有每块的 sha256） | `Installer.java`、`Updater.java`、`gateway/gw/modules.mjs`（扩展页加装） |
 | 2 | APK 更新 | 发布列表：GitHub API → cccodroid.net/dl/releases.json → dl.cccodroid.net/dl/releases.json；APK：GitHub Release → cccodroid.net/dl/ → dl.cccodroid.net/dl/ → gh-proxy | Android 的 APK 签名（同一把发布钥匙才能覆盖安装）+ 发布列表里的 sha256 | `Updater.java` |
 | 3 | Claude Code | 官方直链 → npmmirror → 腾讯云 npm → npmjs（上次成功的排最前） | Anthropic 官方清单的 sha256（清单本身验 Anthropic 的 PGP 签名）；都拿不到时验 npm 的 ECDSA 签名 | `assets/scripts/install-claude.mjs` |
-| 4 | 组件索引 | GitHub Release → cccodroid.net/components/ | 钉在网关里的 ed25519 公钥 | `gateway/gw/components.mjs` `compFetchIndex` |
-| 5 | 组件包 | GitHub Release ⇄ dl.cccodroid.net/components/（轮流试，记住上次成功的） | 签名索引里的 sha256，解包后再按包内 MANIFEST 逐个核对 | `gateway/gw/components.mjs` `compRunInstall` |
+| 4 | 组件索引 | GitHub Release ⇄ cccodroid.net/components/（对冲并发竞速）→ gh-proxy | 钉在网关里的 ed25519 公钥 | `gateway/gw/components.mjs` `compFetchIndex` |
+| 5 | 组件包 | GitHub Release ⇄ dl.cccodroid.net/components/（并发测速择优，校验不符自动拉黑换源）→ gh-proxy | 签名索引里的 sha256，解包后再按包内 MANIFEST 逐个核对 | `gateway/gw/components.mjs` `compRunInstall`、`gateway/gw/pget.mjs` `pgetMulti` |
 | 6 | pkg 装软件 | Termux 官方 → packages.termux.dev → grimler.se → 清华/中科大/北外/南大（main、x11） | 钉在 pkg 里的 Termux 自动构建钥，验 `Release.gpg` | `assets/bin/pkg.mjs` |
 | 7 | 自定义组件补 glibc 库 | Termux 官方 glibc 仓库（只此一个） | HTTPS + `Packages` 里的 sha256 | `gateway/gw/custom.mjs` `customFetchLibs` |
 | 8 | 端侧模型 | 魔搭（仅 Qwen 官方）→ HuggingFace → hf-mirror.com | 目录里钉的 sha256（取自 HF LFS） | `gateway/gw/local.mjs` `LOCAL_CATALOG` |
@@ -119,8 +119,8 @@ node install-claude.mjs --recheck    # 补核
 
 ### 4、5. 组件索引与组件包
 
-- 索引：主地址是 GitHub，备用是 `COMP_INDEX_MIRROR`（cccodroid.net）。ed25519 公钥钉在网关里，服务器镜像前也用同一把公钥验一次。
-- 组件包：`compMirrorUrl(b)` 把 GitHub 地址映射到 `dl.cccodroid.net/components/<official|community>/<文件名>`，其中 `preset` 来源映射到 `official`。最多试 4 次，在两个来源之间轮流；成功的那个记在 `compMirrorFirst`，进程重启后清零。界面的进度条会显示当前来源（`progress.via`）。
+- 索引：主地址是 GitHub，备用是 `COMP_INDEX_MIRROR`（cccodroid.net）。首选若在 1.5 秒内未完成或报错，网关立即并发发起备选对冲竞速，谁先拿到正文与 `.sig` 并通过钉在网关里的 ed25519 公钥验签就用谁，并当场终止慢侧请求；两处均失败且用户开启了 `gh-proxy.com` 兜底时最后试一次代理线（同样强制验签）。服务器镜像前也用同一把公钥验一次。
+- 组件包与扩展页工具包模块：`compMirrorUrl(b)` 把组件包 GitHub 地址映射到 `dl.cccodroid.net/components/<official|community>/<文件名>`（`preset` 映射到 `official`），`modMirrorUrl` 把模块包映射到 `dl.cccodroid.net/devkit/<版本>/<文件名>`。两者共用 `pgetMulti`：下载前先对主源与镜像并发拉取头 256 KB 测速择优（大小与清单不符的源直接剔除，结果短期缓存 10 分钟供连续安装复用），再走最多 4 段并行断点续传；若某个源下完后 `sha256` 校验不符，自动删除污染的 `.part`/`.seg`、拉黑该主机并切到剩余来源重下；`gh-proxy.com` 仅在用户显式开启时垫底，不参与测速。界面的进度条会显示当前来源（`progress.via`）。
 - **新发布组件时不需要做任何额外的事**：生成器下一轮会自动把新包同步过去。可以用下面的检查脚本（「定期检查」一节）确认。
 
 ### 6. pkg

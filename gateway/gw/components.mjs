@@ -19,7 +19,7 @@ import {
   compRemovalRecord, compRemoveFiles, compSweepDanglingDocs, compSwitch, docLinkDangling, recoveryInFlight, skillDst,
 } from "./component-fs.mjs";
 import { ghHealGitCred, handleGh } from "./gh-login.mjs";
-import { ghProxy, pget } from "./pget.mjs";
+import { ghProxy, hostOfUrl, isSha256, pgetMulti } from "./pget.mjs";
 import { clearComponentRemovedRecoveryLock, hasManagedBridgeRegistration, retireManagedBridge, warmManagedBridge } from "./managed-bridge.mjs";
 import { clearBridgeConfigMapping, handleBridgeConfig, handleBridgeModels, handleBridgeRepair } from "./bridge-config.mjs";
 import { archiveProblem, parseTarListing } from "./archive-check.mjs";
@@ -57,48 +57,120 @@ export let compIndexCache = { at: 0, data: null, error: "" };
 
 export const _compForTest = { compWriteRecord, compRecordInfo, compRecFile, compDropDanglingDocs, compSweepDanglingDocs,
   compState, compVerCmp, compOlder, compInstall, compRunInstall, compSwitch, compRecover, compClearStage, compMcpSpec,
+  compMirrorUrl, compSourcesFor,
   compRecovering: recoveryInFlight };   // 只给测试用：恢复单飞当前登记（复核第三轮 §1）
 
-function compFetch(src, quick) {
-  // quick：拉索引用——连不上 8 秒就放弃、只重试一次，好尽快换镜像（GitHub 被墙时以前要干等一分多钟）
+function compFetch(src, quick, signal = undefined) {
+  // quick：拉索引用——连不上 8 秒就放弃、只重试一次，配合对冲并发竞速尽快切镜像（GitHub 被墙时不再干等超时）
   const t = quick ? ["--connect-timeout", "8", "--max-time", "20", "--retry", "1"] : ["--max-time", "30", "--retry", "2"];
   return new Promise((resolve, reject) => {
     execFile(path.join(PREFIX, "bin", "curl"), ["-fsSL", ...t, src],
-      { env: claudeEnv(), maxBuffer: 4 << 20, encoding: "buffer" },
+      { env: claudeEnv(), maxBuffer: 4 << 20, encoding: "buffer", ...(signal ? { signal } : {}) },
       (e, so, se) => (e ? reject(new Error(String(se || e.message).trim().slice(0, 200))) : resolve(so)));
   });
 }
-// 备用源：cccodroid.net 镜像了两份索引（连同 .sig，逐字节同 GitHub）。主地址拉不到才用；照样验签，镜像不需要被信任
+// 备用源：cccodroid.net 镜像了两份索引（连同 .sig，逐字节同 GitHub）。主地址慢或拉不到时自动并发对冲 / 接手；照样验签，镜像不需要被信任
 const COMP_INDEX_MIRROR = { preset: process.env.CCAPP_COMPONENTS_INDEX_MIRROR || "https://cccodroid.net/components/official/components.json",
   community: process.env.CCAPP_COMPONENTS_COMMUNITY_INDEX_MIRROR || "https://cccodroid.net/components/community/components.json" };   // 环境变量只给测试用
 /** 取一份索引并验签。没签名、签名不对一律拒绝；只有网关启动时带了 CCAPP_COMPONENTS_ALLOW_UNSIGNED=1（测试用）才放行。
  *  以前看私有目录里有没有 allow-unsigned 文件，应用身份跑的任何程序（包括模型自己）touch 一下就把签名关了（审查 v0.5.9 D2） */
 const allowUnsigned = () => process.env.CCAPP_COMPONENTS_ALLOW_UNSIGNED === "1";
-// 上回主地址拉不到、靠镜像拉到的：这回先试镜像（记在磁盘缓存里，重开 App 也记得）
+// 上回主地址拉不到或太慢、靠镜像拉到的：这回先试镜像（记在磁盘缓存里，重开 App 也记得）
 // 镜像地址 → 改用镜像的时刻（两份索引各记各的）；一天后重新先试主地址——镜像是定时同步的，可能比 GitHub 晚一拍
 let compIndexViaMirror = {};
-async function compFetchIndex(src, mirror) {
-  let body;
-  const preferMirror = mirror && Date.now() - (compIndexViaMirror[mirror] || 0) < 24 * 3600e3;
-  const order = preferMirror ? [mirror, src] : [src, mirror].filter(Boolean);
-  let first;
-  for (const u of order) {
-    try { body = await compFetch(u, true); src = u; break; }
-    catch (e) { first = first || e; }
-  }
-  if (body === undefined) throw first;
-  if (mirror) {
-    if ((src === mirror) !== !!compIndexViaMirror[mirror]) log(src === mirror ? `组件索引改用镜像：${mirror}` : `组件索引回到主地址：${order.find((u) => u !== mirror)}`);
-    if (src !== mirror) delete compIndexViaMirror[mirror];
-    else if (!preferMirror) compIndexViaMirror[mirror] = Date.now();     // 刚换过来才记时刻，一直走镜像不续期
-  }
+
+async function compFetchSignedOne(u, signal) {
+  const body = await compFetch(u, true, signal);
   let sig = null;
-  try { sig = Buffer.from(String(await compFetch(src + ".sig", true)).trim(), "base64"); } catch {}
-  const ok = sig && sig.length === 64 && crypto.verify(null, body, COMP_INDEX_PUBKEY, sig);
-  if (!ok && !allowUnsigned()) throw new Error(sig ? tz("索引签名不对，已拒绝") : tz("索引没有签名，已拒绝"));
+  try { sig = Buffer.from(String(await compFetch(u + ".sig", true, signal)).trim(), "base64"); }
+  catch { /* 取不到 .sig 留 null，由下方验签门禁统一拦截 */ }
+  const ok = !!(sig && sig.length === 64 && crypto.verify(null, body, COMP_INDEX_PUBKEY, sig));
+  if (!ok && !allowUnsigned()) {
+    const err = new Error(sig ? tz("索引签名不对，已拒绝") : tz("索引没有签名，已拒绝"));
+    err.sigError = true;
+    throw err;
+  }
   const parsed = JSON.parse(String(body));
   // 原始正文与签名一起带回去：磁盘缓存要按它们复核（195-V.3），不能再存一份合并后的对象当可信数据
-  return { ...parsed, signed: !!ok, _raw: String(body), _sig: sig && sig.length === 64 ? sig.toString("base64") : "" };
+  return { url: u, data: { ...parsed, signed: !!ok, _raw: String(body), _sig: sig && sig.length === 64 ? sig.toString("base64") : "" } };
+}
+
+/** 对冲并发拉取签名索引：首选在 hedgeMs 内完成就不碰备选；首选报错或挂起超 hedgeMs 立刻并发拉备选，谁先验签通过用谁并中止慢侧 */
+function compRaceIndex(order) {
+  if (order.length <= 1) return compFetchSignedOne(order[0]);
+  const hedgeMs = Number(process.env.CCAPP_COMPONENTS_INDEX_HEDGE_MS) > 0
+    ? Number(process.env.CCAPP_COMPONENTS_INDEX_HEDGE_MS) : 1500;
+  return new Promise((resolve, reject) => {
+    const ctls = order.map(() => new AbortController());
+    let settled = false, inFlight = 0, nextIdx = 0;
+    let firstErr = null, sigErr = null, hedgeTimer = null;
+    const clearHedge = () => { if (hedgeTimer) { clearTimeout(hedgeTimer); hedgeTimer = null; } };
+    const launchNext = () => {
+      if (settled || nextIdx >= order.length) return;
+      const idx = nextIdx++;
+      const u = order[idx], ctl = ctls[idx];
+      inFlight++;
+      if (nextIdx < order.length) {
+        clearHedge();
+        hedgeTimer = setTimeout(launchNext, hedgeMs);
+        hedgeTimer.unref?.();
+      }
+      compFetchSignedOne(u, ctl.signal).then(
+        (res) => {
+          if (settled) return;
+          settled = true;
+          clearHedge();
+          for (let i = 0; i < ctls.length; i++) if (i !== idx) ctls[i].abort();
+          resolve(res);
+        },
+        (e) => {
+          if (settled) return;
+          if (!ctl.signal.aborted) {
+            if (e && e.sigError && !sigErr) sigErr = e;
+            if (!firstErr) firstErr = e;
+          }
+          inFlight--;
+          if (nextIdx < order.length) {
+            clearHedge();
+            launchNext();
+            return;
+          }
+          if (inFlight === 0) {
+            settled = true;
+            clearHedge();
+            reject(sigErr || firstErr || e);
+          }
+        },
+      );
+    };
+    launchNext();
+  });
+}
+
+async function compFetchIndex(src, mirror) {
+  const preferMirror = mirror && Date.now() - (compIndexViaMirror[mirror] || 0) < 24 * 3600e3;
+  const order = (preferMirror ? [mirror, src] : [src, mirror]).filter(Boolean);
+  let won;
+  try {
+    won = await compRaceIndex(order);
+  } catch (err) {
+    const proxyIdx = !src.startsWith("file://") ? ghProxy(src) : "";
+    if (proxyIdx && !order.includes(proxyIdx)) {
+      try { won = await compFetchSignedOne(proxyIdx); }
+      catch (pe) { throw (pe && pe.sigError) ? pe : err; }
+    } else {
+      throw err;
+    }
+  }
+  if (mirror) {
+    const usedMirror = won.url === mirror;
+    if (usedMirror !== !!compIndexViaMirror[mirror]) {
+      log(usedMirror ? `组件索引改用镜像：${mirror}` : `组件索引回到主地址：${order.find((u) => u !== mirror)}`);
+    }
+    if (!usedMirror) delete compIndexViaMirror[mirror];
+    else if (!preferMirror) compIndexViaMirror[mirror] = Date.now();     // 刚换过来才记时刻，一直走镜像不续期
+  }
+  return won.data;
 }
 
 /** 两个来源合并：预置（cccodroid 仓库）在前，社区（cccodroid-components）在后；id 撞了以预置为准。
@@ -212,7 +284,7 @@ async function compIndexFetch() {
 /** 给当前工具包挑一个构建：base 等于已装工具包 gz 的 sha256 */
 function compBuildFor(entry, dk) {
   const sha = dk && dk.sha256;
-  return (entry.builds || []).find((b) => sha && b.base === sha) || null;
+  return Array.isArray(entry.builds) ? entry.builds.find((b) => sha && b?.base === sha) || null : null;
 }
 
 // 版本号比较：数字段逐段比，缺的当 0（和 custom.mjs 的 verCmp 同一个口径）
@@ -343,6 +415,7 @@ async function compStart(id) {
   if (miss.length) return { ok: false, message: tz("要先装：{names}", { names: miss.map((rid) => compName(rid, ix.data.components).zh || rid).join("、") }) };
   const b0 = compBuildFor(entry, dk), b = b0 && { ...b0, source: entry.source, requires: entry.requires || [], mcp: compMcpSpec(entry) };
   if (!b) return { ok: false, message: tz("这个组件还没有对应当前工具包的版本，先更新工具包或稍后再试") };
+  if (!isSha256(b.sha256) || !Number.isInteger(b.bytes) || b.bytes <= 0) return { ok: false, message: tz("{pkg} 的索引条目不对", { pkg: id }) };
   // 防回滚：已装好且索引里的构建版本更旧，不装。过期索引（镜像晚一拍、缓存十分钟）里常有上一版，
   // 用户点一下「更新」反而把新版换掉；损坏/装到一半的记录不拦，那是修复（0.6.9 审计 195-V.1）。
   // 只比同一个工具包上的记录：换过工具包后旧记录（outdated）不能拿旧版本号拦住新工具包的构建 ——
@@ -447,11 +520,24 @@ export function runComponentMaintenance() {
 }
 
 // 组件包的镜像地址：官网生成器把两份签名索引里的包同步到 dl.cccodroid.net/components/<official|community>/<文件名>
-let compMirrorFirst = false;
 function compMirrorUrl(b) {
   const asset = b.asset || String(b.url || "").split("/").pop();
-  if (!/^https:\/\/github\.com\//.test(b.url || "") || !/^[\w.+-]+$/.test(asset)) return "";
-  return `https://dl.cccodroid.net/components/${b.source === "community" ? "community" : "official"}/${asset}`;
+  if (!/^[\w.+-]+$/.test(asset)) return "";
+  const custom = process.env.CCAPP_COMPONENTS_PKG_MIRROR;
+  if (!custom && !/^https:\/\/github\.com\//.test(b.url || "")) return "";
+  const base = String(custom || "https://dl.cccodroid.net/components").replace(/\/+$/, "");
+  const mirror = `${base}/${b.source === "community" ? "community" : "official"}/${asset}`;
+  return mirror === b.url ? "" : mirror;
+}
+function compSourcesFor(b) {
+  const out = [];
+  if (b.url) out.push({ url: b.url, via: /^https:\/\/github\.com\//.test(b.url) ? "GitHub" : hostOfUrl(b.url) });
+  const mirror = compMirrorUrl(b);
+  if (mirror) out.push({ url: mirror, via: /^https:\/\/dl\.cccodroid\.net\//.test(mirror) ? "dl.cccodroid.net" : hostOfUrl(mirror) });
+  for (const extra of Array.isArray(b.mirrors) ? b.mirrors : []) {
+    if (typeof extra === "string" && /^https:\/\/[^\s]+$/i.test(extra)) out.push({ url: extra, via: hostOfUrl(extra) });
+  }
+  return out;
 }
 
 async function compRunInstall(id, b, job) {
@@ -464,34 +550,34 @@ async function compRunInstall(id, b, job) {
   // 上回留下的压缩包也要先核对：以前只看存不存在，一份写坏的（被并发清理打断过）会被反复拿去解包，怎么重试都失败
   if (fs.existsSync(gz)) {
     job.phase = "verifying"; job.done = 0; job.total = b.bytes;
-    if ((await sha256File(gz, job)) !== b.sha256) { log(`[comp] ${id} 暂存的压缩包校验不符，删掉重下`); fs.rmSync(gz, { force: true }); }
+    if ((await sha256File(gz, job)) !== b.sha256.toLowerCase()) { log(`[comp] ${id} 暂存的压缩包校验不符，删掉重下`); fs.rmSync(gz, { force: true }); }
   }
-  // 1) 下载（断点续传：.part 的名字带着 sha，换了版本不会接错）
+  // 1) 下载（断点续传 + 下载前 256 KB 并发测速择优 + 校验不符拉黑自动换源，对齐软件本体与工具包 Installer.java）
   if (!fs.existsSync(gz)) {
     const part = gz + ".part";
-    {
-      // 几个来源轮流试：GitHub 与 dl.cccodroid.net 镜像（逐字节同一份，内容一律按签名索引里的 sha256 把关，镜像不需要被信任）。
-      // 同一个 .part 接着续传；哪边成功了下回先试哪边。gh-proxy 只排最后兜底。分段并行下载见 pget.mjs
-      const urls = (compMirrorFirst ? [compMirrorUrl(b), b.url] : [b.url, compMirrorUrl(b)]).concat(ghProxy(b.url));
-      const srcs = urls.filter(Boolean);
-      let lastErr;
-      for (let i = 0; i < 4 && !job.cancelled; i++) {
-        const url = srcs[i % srcs.length];
-        job.via = url === b.url ? "GitHub" : url.startsWith("https://gh-proxy.com/") ? "gh-proxy.com" : "dl.cccodroid.net";
-        const err = await pget({ curl: path.join(PREFIX, "bin", "curl"), url, file: part, total: b.bytes,
-          onProgress: (d) => { job.done = d; }, cancelled: () => !!job.cancelled });
-        if (!err) { lastErr = null; if (url === b.url || url === compMirrorUrl(b)) compMirrorFirst = url !== b.url; break; }
-        lastErr = new Error(err); if (job.cancelled) break; log(`[comp] ${id} 从 ${job.via} 下载中断：${err}`);
-      }
-      if (job.cancelled) throw new Error("cancelled");
-      // 上回已经下全、没来得及改名就被打断：续传会得到 416，直接去校验
-      let have = 0; try { have = fs.statSync(part).size; } catch {}
-      // 分段下载的 .part 一开始就占满总大小，还有 .seg 就说明没下完
-      if (lastErr && (have !== b.bytes || fs.existsSync(part + ".seg"))) throw lastErr;
+    const probeGrace = Number(process.env.CCAPP_PGET_PROBE_GRACE_MS) || 0;
+    const res = await pgetMulti({
+      curl: path.join(PREFIX, "bin", "curl"),
+      sources: compSourcesFor(b),
+      proxyUrl: ghProxy(b.url),
+      file: part,
+      total: b.bytes,
+      sha256: b.sha256,
+      verifySha: (f) => { job.done = 0; job.total = b.bytes; return sha256File(f, job); },
+      onPhase: (ph) => { job.phase = ph; if (ph === "downloading") job.total = b.bytes; },
+      onVia: (via) => { job.via = via; },
+      onProgress: (d) => { job.done = d; },
+      onLog: (via, err) => log(`[comp] ${id} 从 ${via} 下载中断：${err}`),
+      onProbeLog: (msg) => log(`[comp] ${id} 来源测速：${msg}`),
+      onCorruptSwitch: (badVia, nextVia) => log(`[comp] ${id} 从 ${badVia} 下载的文件校验不符，改从 ${nextVia} 重新下载`),
+      cancelled: () => !!job.cancelled,
+      probeOpts: probeGrace > 0 ? { graceMs: probeGrace } : {},
+    });
+    if (res.cancelled || job.cancelled) throw new Error("cancelled");
+    if (!res.ok) {
+      if (res.corrupt) throw new Error(tz("下载的文件校验不符（已删除，重试会重新下载）"));
+      throw new Error(res.error);
     }
-    job.phase = "verifying"; job.done = 0; job.total = b.bytes;
-    const got = await sha256File(part, job);
-    if (got !== b.sha256) { fs.rmSync(part, { force: true }); fs.rmSync(part + ".seg", { force: true }); throw new Error(tz("下载的文件校验不符（已删除，重试会重新下载）")); }
     fs.renameSync(part, gz);
   }
   if (job.cancelled) throw new Error("cancelled");

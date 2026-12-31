@@ -14,11 +14,11 @@ Last verified: 2026-10-20 (v0.2.19).
 
 | # | What | Sources (in order) | Trust anchor | Code |
 |---|---|---|---|---|
-| 1 | Devkit (by module from 0.3.9: ~330 MB by default, ~700 MB for all; older apps use the ~650 MB single package) | GitHub Release → dl.cccodroid.net/devkit/ | `devkit-pin.json` shipped in the APK (sha256 of the single-package gz / tar and of `modules.json`, which in turn holds each block's sha256) | `Installer.java`, `Updater.java`, `gateway/gw/modules.mjs` (adding modules later) |
+| 1 | Devkit (by module from 0.3.9: ~330 MB by default, ~700 MB for all; older apps use the ~650 MB single package) | GitHub Release ⇄ dl.cccodroid.net/devkit/ (speed-ranked) → gh-proxy | `devkit-pin.json` shipped in the APK (sha256 of the single-package gz / tar and of `modules.json`, which in turn holds each block's sha256) | `Installer.java`, `Updater.java`, `gateway/gw/modules.mjs` (adding modules later) |
 | 2 | APK updates | Release list: GitHub API → cccodroid.net/dl/releases.json → dl.cccodroid.net/dl/releases.json; APK: GitHub Release → cccodroid.net/dl/ → dl.cccodroid.net/dl/ → gh-proxy | Android APK signature (only the same release key can update) + sha256 in the release list | `Updater.java` |
 | 3 | Claude Code | Official → npmmirror → Tencent npm → npmjs (last success first) | sha256 from Anthropic's official manifest (manifest checked against Anthropic's PGP signature); npm ECDSA signature when no manifest is reachable | `assets/scripts/install-claude.mjs` |
-| 4 | Component index | GitHub Release → cccodroid.net/components/ | ed25519 key pinned in the gateway | `gateway/gw/components.mjs` `compFetchIndex` |
-| 5 | Component packages | GitHub Release ⇄ dl.cccodroid.net/components/ (alternating, last success remembered) | sha256 from the signed index, then the in-package MANIFEST after unpacking | `gateway/gw/components.mjs` `compRunInstall` |
+| 4 | Component index | GitHub Release ⇄ cccodroid.net/components/ (hedged race) → gh-proxy | ed25519 key pinned in the gateway | `gateway/gw/components.mjs` `compFetchIndex` |
+| 5 | Component packages | GitHub Release ⇄ dl.cccodroid.net/components/ (speed-ranked, bad-hash host failover) → gh-proxy | sha256 from the signed index, then the in-package MANIFEST after unpacking | `gateway/gw/components.mjs` `compRunInstall`, `gateway/gw/pget.mjs` `pgetMulti` |
 | 6 | pkg | Termux official → packages.termux.dev → grimler.se → TUNA/USTC/BFSU/NJU (main, x11) | Termux autobuilds key pinned in pkg, checks `Release.gpg` | `assets/bin/pkg.mjs` |
 | 7 | glibc libs for custom components | Termux official glibc repo only | HTTPS + sha256 from `Packages` | `gateway/gw/custom.mjs` `customFetchLibs` |
 | 8 | On-device models | ModelScope (official Qwen only) → HuggingFace → hf-mirror.com | sha256 pinned in the catalog (from HF LFS) | `gateway/gw/local.mjs` `LOCAL_CATALOG` |
@@ -119,8 +119,8 @@ Cover at least: npm only; official reachable but downloading from a mirror; offi
 
 ### 4 & 5. Component index and packages
 
-- Index: GitHub first, `COMP_INDEX_MIRROR` (cccodroid.net) as backup. The ed25519 key is pinned in the gateway, and the server checks the same key before mirroring.
-- Packages: `compMirrorUrl(b)` maps a GitHub URL to `dl.cccodroid.net/components/<official|community>/<file>` (`preset` maps to `official`). Up to 4 attempts alternate between the two; the winner is remembered in `compMirrorFirst` until the process restarts. The progress bar shows the current source (`progress.via`).
+- Index: GitHub first, `COMP_INDEX_MIRROR` (cccodroid.net) as backup. If the preferred source fails or hasn't finished within 1.5 seconds, the gateway concurrently hedges against the backup source, takes whichever finishes and verifies against the pinned ed25519 key first, and aborts the slower request; if both fail and `gh-proxy.com` fallback is enabled, the proxy route is tried last (still strictly signature-verified). The server checks the same key before mirroring.
+- Component packages and on-demand devkit modules: `compMirrorUrl(b)` maps a component GitHub URL to `dl.cccodroid.net/components/<official|community>/<file>` (`preset` maps to `official`), and `modMirrorUrl` maps a module archive to `dl.cccodroid.net/devkit/<tag>/<file>`. Both share `pgetMulti`: before downloading, candidates are probed concurrently over their first 256 KB to pick the fastest source (evicting any source whose declared size mismatches the manifest and caching the host ranking for 10 minutes across consecutive installs), then downloaded with up to 4 parallel segments; if a source delivers bytes whose `sha256` fails verification, the corrupt `.part`/`.seg` is deleted, that host is shunned, and the remaining source is tried automatically; `gh-proxy.com` is appended strictly last when enabled and never participates in speed probing. The progress bar shows the current source (`progress.via`).
 - **Publishing a new component needs no extra step**: the generator mirrors it on its next run. Confirm with the check script below.
 
 ### 6. pkg
