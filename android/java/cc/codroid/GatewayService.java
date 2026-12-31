@@ -68,6 +68,21 @@ public class GatewayService extends Service {
         s.killGateway();
     }
 
+    /** 当前宿主是否持有存活的网关子进程（供更新器在 HTTP 超时时区分“网关未启动”与“网关高负载未响应”） */
+    static boolean hasLiveGatewayProcess() {
+        GatewayService s = self;
+        if (s == null) return false;
+        Process p = s.proc;
+        if (p == null) return false;
+        if (Build.VERSION.SDK_INT >= 26) return p.isAlive();
+        try {
+            p.exitValue();
+            return false;
+        } catch (IllegalThreadStateException e) {
+            return true;
+        }
+    }
+
     private Env env;
     // 守护线程里赋值、界面线程（划掉 / 停止 / 更新工具包）里读：不 volatile 时那边可能拿到 null，
     // 该杀的网关没杀，留下一个占着端口的孤儿（0.6.9 审计 13-06）

@@ -314,6 +314,7 @@ function checkSpace(dir, need) {
 
 // ── 后台任务：解压、压缩 ────────────────────────────────────────────────
 const JOBS = new Map();
+export const hasActiveArchiveJobs = () => ACTIVE_PROCS.size > 0 || [...JOBS.values()].some((j) => j && j.state === "running");
 let jobSeq = 0;
 function newJob(kind, extra) {
   const id = (++jobSeq).toString(36) + crypto.randomBytes(3).toString("hex");

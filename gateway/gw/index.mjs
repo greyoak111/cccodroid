@@ -75,8 +75,8 @@ import { routePreview } from "./preview.mjs";
 import { startStreamFix } from "./streamfix.mjs";
 import { TERMS, routeTerminal } from "./terminal.mjs";
 import { routeGit } from "./git.mjs";
-import { compRecover, routeComponents } from "./components.mjs";
-import { routeModules } from "./modules.mjs";
+import { compRecover, hasActiveComponentJobs, routeComponents } from "./components.mjs";
+import { hasActiveModuleJobs, routeModules } from "./modules.mjs";
 import { cleanOrphans, routeOrphans } from "./orphans.mjs";
 import { customRefresh, routeCustom } from "./custom.mjs";
 import { routeBus } from "./bus.mjs";
@@ -109,7 +109,7 @@ import { routeArchive } from "./archive.mjs";
 import { guarded, installCrashGuard, runShutdown } from "./crashguard.mjs";
 import { RUNS, isGatewayReady, markGatewayReady } from "./runs.mjs";
 import { syncGitSafe } from "./gitsafe.mjs";
-import { routeArc } from "./archiver.mjs";
+import { hasActiveArchiveJobs, routeArc } from "./archiver.mjs";
 import { routeStorage, startAutoClean } from "./storage.mjs";
 import { routeDocsRoots } from "./docs-roots.mjs";
 import { COOKIE, SESSION, UI_HOST, cookieHostOk, denyLog, denyReason, localAddr, proofFor, tokenOk } from "./access.mjs";
@@ -119,7 +119,15 @@ import { startWorkIsland, stopWorkIslandSync } from "./work-island.mjs";
 const ROUTES = [routeClaude, routeFeedback, routeUsage, routeCaps, routeProviders, routeSettings, routeProjects, routeBookmarks, routeFonts, commandRoutes(builtinCommands), routeUi, routeSched, routeSessModel, routeBackfill, routeMerge, routeProfile, routeLineage, routeArchive, routeSessions, routeExtensions, routeModels, routeTerminal, routeComponents, routeModules, routeOrphans, routeStorage, routeDocsRoots, routeCustom, routeGit, routeLocal, routeOffice, routePdfTools, routeArc, routeFiles, routePreview, routeBus, routeQueue, routeDevside, routeLogin, routeRun, routeNotices, routeReconcile];
 
 // ── 路由 ──────────────────────────────────────────────────────────────
-bindRuntimePorts({ isRuntimeBusy: () => defaultRegistry.activeCount > 0 || RUNS.size > 0 || [...TERMS.values()].some(t => t.alive) });
+bindRuntimePorts({
+  isRuntimeBusy: () =>
+    defaultRegistry.activeCount > 0 ||
+    RUNS.size > 0 ||
+    [...TERMS.values()].some((t) => t.alive) ||
+    hasActiveModuleJobs() ||
+    hasActiveComponentJobs() ||
+    hasActiveArchiveJobs(),
+});
 
 export function startGateway(server) {
   sealRuntimePorts();

@@ -53,6 +53,7 @@ const COMP_COMMUNITY_INDEX = process.env.CCAPP_COMPONENTS_COMMUNITY_INDEX ||
 const COMP_INDEX_PUBKEY = crypto.createPublicKey(
   "-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEA4u1V3UuRVZgXwqXXQaQIBaefPf2PCGqKqvsna9Pgzzs=\n-----END PUBLIC KEY-----\n");
 const COMP_JOBS = new Map();      // id → { phase, done, total, error, child, cancelled }
+export const hasActiveComponentJobs = () => [...COMP_JOBS.values()].some((j) => j && !j.finished);
 export let compIndexCache = { at: 0, data: null, error: "" };
 
 export const _compForTest = { compWriteRecord, compRecordInfo, compRecFile, compDropDanglingDocs, compSweepDanglingDocs,

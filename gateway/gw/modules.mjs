@@ -27,6 +27,7 @@ import { ghProxy, hostOfUrl, isSha256, pgetMulti } from "./pget.mjs";
 const STAGE = PREFIX ? path.join(path.dirname(PREFIX), "devkit-stage") : "";
 const MOD_JOBS = new Map();          // id → { phase, done, total, via, error, child, cancelled, finished, queue }
 let modStarting = false;             // 覆盖 await rmTreeBatched 窗口，防止并发 modStart/modRemove 绕过 MOD_JOBS 忙检查
+export const hasActiveModuleJobs = () => modStarting || [...MOD_JOBS.values()].some((j) => j && !j.finished);
 const DEVKIT_MIRROR = "https://dl.cccodroid.net/devkit/";
 
 /** 依赖闭包里还没装的块（按依赖顺序，最后是 id 自己） */
