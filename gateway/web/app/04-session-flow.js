@@ -1211,7 +1211,8 @@
     if (catchup) beginReplay({ mask: false, smooth: !document.hidden && Number(ev.catchup) <= CATCHUP_SMOOTH_MAX });
     // 认领没建会话的草稿（#171/#172）：只在首次连接（重载、重开 App）或点了侧栏「没建会话的新对话」时做；
     // 平常点「新对话」是一张白纸，不把别的草稿拽进来
-    const adoptDrafts = helloCount === 1 || view.adoptDrafts;
+    const manualDrafts = !!view.adoptDrafts;
+    const adoptDrafts = helloCount === 1 || manualDrafts;
     view.adoptDrafts = false;
     applyState(ev);
     // 断线重连、又续不上（网关重启 / 断得太久）：错过的事件补不回来，会话列表按磁盘重读一次，
@@ -1276,9 +1277,14 @@
     if (!sid) view.pendingMerge = keepMerge || null;
     view.runIds = keepRuns; view.cids = keepCids; view.cidRuns = keepCidRuns;
     // 没建会话的轮次（停在启动前确认卡上、或刚起还没拿到会话号）：发它的草稿页切走后 cid 对不上，哪页都认不出来。
-    // 认领时全部接回新对话页（不只 latestRun 那一条，#172-1），卡片和过程随整轮重放画出来
+    // 主动恢复时接回全部。冷启动已选待发项目时只接同项目或本页发出的轮次，避免异项目 init 覆盖选择。
     let adopted = false;
-    if (!sid && adoptDrafts) for (const r of ev.runs || (ev.run ? [ev.run] : [])) if (!r.sessionId) { view.runIds.add(r.id); adopted = true; }
+    if (!sid && adoptDrafts) for (const r of ev.runs || (ev.run ? [ev.run] : [])) {
+      if (r.sessionId) continue;
+      if (!manualDrafts && keepProj && r.req?.projectId !== keepProj && !(r.cid && keepCids.has(r.cid))) continue;
+      view.runIds.add(r.id);
+      adopted = true;
+    }
     pickViewRun();
     renderSessions();
     if (sid) loadOlder(true);

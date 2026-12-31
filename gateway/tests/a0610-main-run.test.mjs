@@ -53,6 +53,19 @@ async function until(f, ms = 15000) { const t = Date.now(); while (!f()) { if (D
 const init = (s) => ({ type: "system", subtype: "init", session_id: s, model: "fixture-model", tools: [], permissionMode: "default" });
 const result = { type: "result", subtype: "success", is_error: false, num_turns: 1, result: "done", usage: { input_tokens: 1, output_tokens: 1 }, total_cost_usd: 0 };
 
+test("hello 仅为无 SID 轮次提供待发项目 ID，不披露其他重发参数", async () => {
+  const { snapshot } = await import("../gw/queue.mjs");
+  const run = { id: "project-draft", startedAt: Date.now(), text: "", req: { projectId: "A", pin: "unused", addDirs: ["/tmp/private"] } };
+  RUNS.set(run.id, run);
+  try {
+    const state = snapshot();
+    assert.deepEqual(state.run.req, { projectId: "A" });
+    assert.deepEqual(state.runs.find(r => r.id === run.id).req, { projectId: "A" });
+    run.sessionId = "bound";
+    assert.equal(snapshot().run.req, undefined);
+  } finally { RUNS.delete(run.id); }
+});
+
 test("P1-6：一条事件处理时抛错（null 事件）→ 只跳过这条，这一轮照常答完", async () => {
   script([init(crypto.randomUUID()), { raw: "printf 'null\\n'" }, result], 0);
   await startRun({ id: "a0610-null", message: "fixture", cwd: root });

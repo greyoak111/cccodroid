@@ -101,20 +101,38 @@
   function paintModel(name) {
     state.chipModel = name;
     const eff = curEffort();
-    // 照设计稿拆成两片：型号（claude-opus-5-5 显示成 Opus 5.5）、思考强度；接口名不占底栏（在选择器里看），免得长名字撑多行
+    // #model-chip 本身是 display:contents 无布局盒：交互与焦点承载在内部持久化的真实 <button> 上，
+    // 重绘时原位更新子节点，既保证键盘 Tab 可聚焦，又让弹层关闭后 OV 能将焦点归还原按钮。
     const pretty = prettyModel(name);
-    modelEl.innerHTML = `<span class="chip">${esc(pretty)}</span>${eff ? `<span class="chip">${esc(eff)}</span>` : ""}`;
+    const inner = `<span class="mc-name">${esc(pretty)}</span>${eff ? `<span class="mc-eff">${esc(eff)}</span>` : ""}`;
+    let btn = modelEl.querySelector && modelEl.querySelector("button.chip");
+    if (!btn) {
+      modelEl.innerHTML = `<button type="button" class="chip"></button>`;
+      btn = modelEl.querySelector && modelEl.querySelector("button.chip");
+    }
     modelEl.title = name;
-    // #model-chip 是 display:contents，本身没有盒子，title 落不到实际上屏的 chip 上
-    modelEl.querySelectorAll(".chip").forEach((c) => { c.title = modelEl.title; });
+    if (btn) {
+      btn.innerHTML = inner;
+      btn.title = name;
+    } else {
+      modelEl.innerHTML = `<button type="button" class="chip" title="${esc(name)}">${inner}</button>`;
+    }
   }
-  modelEl.setAttribute("role", "button");
-  modelEl.tabIndex = 0;
-  modelEl.addEventListener("click", (e) => { e.stopPropagation(); openModelPicker(); });
-  modelEl.addEventListener("keydown", (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); e.stopPropagation(); openModelPicker(); } });   // 审查 #52 P2-11
+  modelEl.removeAttribute?.("role");
+  modelEl.removeAttribute?.("tabindex");
+  if (!(modelEl.querySelector && modelEl.querySelector("button.chip"))) {
+    modelEl.innerHTML = `<button type="button" class="chip">${esc(modelEl.textContent || "—")}</button>`;
+  }
+  modelEl.addEventListener("click", (e) => {
+    if (e.target && e.target.closest && !e.target.closest("button.chip")) return;
+    e.stopPropagation();
+    openModelPicker();
+  });
 
   async function openModelPicker() {
     if ($("model-pick")) return;
+    const { sessionId, sessionProject, projectId, gen } = view;
+    const anchorBtn = (modelEl.querySelector && modelEl.querySelector("button.chip")) || modelEl;
     const m = document.createElement("div");
     m.id = "model-pick";
     m.innerHTML = `<div class="sheet-panel mp-panel">
@@ -126,16 +144,22 @@
       <label class="searchbox mp-sb"><svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg><input class="mp-q" type="search" autocomplete="off" placeholder="${t("搜索模型")}"></label>
       <div class="mp-list"><div class="tiny">${t("读取中…")}</div></div>
       <div class="tiny mp-note">${t("只改这个会话，从下一条消息起生效；没单独选过的会话跟着设置里的默认走。")}</div></div>`;
-    OV.open(m, { kind: "modal", anchor: modelEl });   // 宽度真变了由 OV 关；布局补发的假 resize 不算
+    OV.open(m, { kind: "modal", anchor: anchorBtn });   // 宽度真变了由 OV 关；布局补发的假 resize 不算
     const close = () => OV.close(m);
+    const sameView = () => view.sessionId === sessionId && view.sessionProject === sessionProject && view.projectId === projectId && view.gen === gen;
+    const inView = () => {
+      if (!m.isConnected) return false;
+      if (sameView()) return true;
+      close();
+      return false;
+    };
     m.addEventListener("click", (e) => { if (e.target === m || e.target.closest(".mp-x")) close(); });
     // 宽屏：卡片宽 420、最高 宽×φ，对齐输入栏下的型号按钮，底边落在按钮上方 8px；都只在对话这一栏里摆
     const col = colRect();
     if (col.width < 560) { m.style.left = col.left + "px"; m.style.right = (innerWidth - col.right) + "px"; }
     if (col.width >= 560) {
       m.classList.add("pop");
-      // 首屏里 #model-chip 是 display:contents，自己没有盒子，量里面第一片
-      const p = m.querySelector(".mp-panel"), ar = (modelEl.getBoundingClientRect().height ? modelEl : modelEl.firstElementChild || modelEl).getBoundingClientRect();
+      const p = m.querySelector(".mp-panel"), ar = anchorBtn.getBoundingClientRect();
       const w = Math.min(420, col.width - 32);
       p.style.width = w + "px";
       const x0 = ar.left + ar.width / 2 > col.left + col.width / 2 ? ar.right - w : ar.left;   // 按钮在右半边就右对齐
@@ -143,26 +167,37 @@
       p.style.bottom = (fixedH() - ar.top + 8) + "px";
       p.style.maxHeight = Math.min(Math.round(w * 1.618), ar.top - 8 - 16) + "px";
     }
-    // browse：模型清单正在看哪家（点上面的接口切换，只是看；点了模型才真换）
-    let info, browse = curProv(), ML = [], loadSeq = 0;
+    // browse：模型清单正在看哪家（点上面的接口切换，只是看；点了模型才真换）。
+    // 切换接口请求在途时必须同步清空 ML 与 loadedProv，防止输入搜索词搜出上一家的型号并错配提交。
+    // 首次打开由网关按项目 / 会话决定接口，此时 curProv() 可能还停在全局默认。
+    let info, browse = "", loadedProv = "", ML = [], loadSeq = 0, loading = false, loadErr = "";
     const list = m.querySelector(".mp-list"), q = m.querySelector(".mp-q");
     async function load() {
       const want = browse, my = ++loadSeq;
+      loading = true; loadErr = ""; ML = []; loadedProv = "";
       let r;
-      try { r = await api("/api/models" + sidQ(browse && browse !== curProv() ? "browse=" + encodeURIComponent(browse) : "")); }
+      try { r = await api("/api/models" + sidQ(want ? "browse=" + encodeURIComponent(want) : "")); }
       catch (e) {
-        if (!m.isConnected || my !== loadSeq || want !== browse) return false;
-        list.textContent = t("拉取模型清单失败：{msg}", { msg: e.message });
+        if (!inView() || my !== loadSeq || want !== browse) return false;
+        loading = false;
+        loadErr = t("拉取模型清单失败：{msg}", { msg: e.message });
+        list.textContent = loadErr;
         return false;
       }
-      if (!m.isConnected || my !== loadSeq || want !== browse) return false;
+      if (!inView() || my !== loadSeq || want !== browse) return false;
+      loading = false;
+      // 已删除的接口可能被网关回退到当前接口，禁止把回退清单挂在原标签上。
+      const from = r.listProvider || want || r.provider;
+      if (!from || (want && from !== want)) { close(); return false; }
       info = r; ML = r.models || [];
       if (r.providers) state.provList = r.providers;
-      if (!browse) browse = r.provider;
+      loadedProv = browse = from;
       return true;
     }
-    if (!(await load())) return;
-    const cur = () => (browse === curProv() ? info.current || "" : null);   // 看别家时没有「当前」
+    if (!(await load()) || !inView()) return;
+    const active = info.provider || browse, current = info.current || "";
+    const initial = { prov: active, model: current || info.defaultModel || "", effort: info.effort || "" };
+    const cur = () => (browse === active ? current : null);   // 看别家时没有「当前」
 
     const effBox = m.querySelector(".mp-eff");
     const paintEff = (levels, now, known) => {
@@ -172,13 +207,14 @@
         : `<span class="tiny">${known ? t("官方明确说明这个模型不支持调节思考强度") : t("官方未公布这个模型的思考档位；不会猜测或发送档位")}</span>`;
       effBox.querySelector("button.on")?.scrollIntoView({ block: "nearest", inline: "nearest" });
     };
-    let effLevels = info.effortLevels || [];
-    paintEff(effLevels, info.effort || "", info.effortKnown);
+    const effLevels = info.effortLevels || [], effKnown = !!info.effortKnown;
+    paintEff(effLevels, info.effort || "", effKnown);
     // 跟随全局默认：没单独选过时只是说明一句；选过了给个按钮改回去
     const followBox = m.querySelector(".mp-follow");
     // 跟随的是「这个会话的默认」：项目可以有自己的默认接口 / 型号（#79），只看全局会把项目默认说错（195-E.5）
     const followEff = () => {
       const d = state.settings || {};
+      if (!own() && state.sessEff?.provider !== active) return initial;
       const e = state.sessEff && (state.sessEff.inherited || (!state.sessEff.own && state.sessEff.provider ? state.sessEff : null));
       return {
         prov: e ? e.provider : globalProv(),
@@ -196,9 +232,9 @@
     };
     paintFollow();
     followBox.addEventListener("click", async (e) => {
-      if (!e.target.closest(".mp-reset")) return;
+      if (!inView() || !e.target.closest(".mp-reset")) return;
       const to = followEff().prov;
-      if (curProv() !== to && view.sessionId && !confirm(switchWarn(to))) return;
+      if (active !== to && view.sessionId && !confirm(switchWarn(to))) return;
       close();
       try { await pickSessModel(null); } catch (er) { return er.stale || toast(er.message, true); }
       paintModel(chipName());
@@ -206,44 +242,47 @@
     });
     effBox.addEventListener("click", async (e) => {
       const b = e.target.closest("button[data-eff]");
-      if (!b) return;
+      if (!inView() || !b) return;
       try { await pickSessModel({ effort: b.dataset.eff }); } catch (er) { return er.stale || toast(er.message, true); }
-      info.effort = b.dataset.eff;
-      paintEff(effLevels, b.dataset.eff, info.effortKnown);
+      if (sameView()) paintModel(state.chipModel || chipName());
+      if (!inView()) return;
+      paintEff(effLevels, b.dataset.eff, effKnown);
       paintFollow();
-      paintModel(state.chipModel || chipName());
     });
 
     // 接口：能用的（有 Key、走登录、本机）才列；只有一家就不显示这一行
     const provWrap = m.querySelector(".mp-provwrap"), provBox = m.querySelector(".mp-prov");
     const paintProv = () => {
       // 正在用的、全局默认的、正在看的那家总要列出来：不然藏了自己在用的那家，用户看不到现在是谁
-      const ps = (state.provList || []).filter((p) => (p.usable && !p.hidden) || [curProv(), globalProv(), browse].includes(p.id));
+      const ps = (state.provList || []).filter((p) => (p.usable && !p.hidden) || [active, globalProv(), browse].includes(p.id));
       provWrap.classList.toggle("hidden", ps.length < 2);
       provBox.innerHTML = `<div class="seg-scroll mp-scroll"><div class="seg mp-seg mp-provseg">${ps.map((p) =>
-        `<button type="button" class="${p.id === browse ? "on" : ""}${p.id === curProv() ? " cur" : ""}${p.usable ? "" : " off"}" data-prov="${esc(p.id)}">${esc(provLabel(p.id))}</button>`).join("")}</div></div>` +
+        `<button type="button" class="${p.id === browse ? "on" : ""}${p.id === active ? " cur" : ""}${p.usable ? "" : " off"}" data-prov="${esc(p.id)}">${esc(provLabel(p.id))}</button>`).join("")}</div></div>` +
         // 总要列出的那几家可能用不了（没登录的官方账户、没下模型的端侧）：灰掉，看它时说一句
         (ps.some((p) => p.id === browse && !p.usable) ? `<div class="tiny mp-provhint">${esc(t("这一家还没就绪（没登录或没下模型），先到设置里配好"))}</div>` : "") +
-        (browse !== curProv() ? `<div class="tiny mp-provhint">${esc(t("点一个模型，这个会话就换到「{name}」", { name: provLabel(browse) }))}</div>` : "");
+        (browse !== active ? `<div class="tiny mp-provhint">${esc(t("点一个模型，这个会话就换到「{name}」", { name: provLabel(browse) }))}</div>` : "");
       provBox.querySelector("button.on")?.scrollIntoView({ block: "nearest", inline: "nearest" });   // 横滚里选中的那家露出来
     };
     paintProv();
     provBox.addEventListener("click", async (e) => {
       const b = e.target.closest("button[data-prov]");
-      if (!b || b.dataset.prov === browse) return;
+      if (!inView() || !b || b.dataset.prov === browse) return;
       browse = b.dataset.prov;
       paintProv();
       list.innerHTML = `<div class="tiny">${t("读取中…")}</div>`;
-      if (await load()) paintList();
+      if (await load() && inView()) paintList();
     });
 
-    const row = (id, sub) => (sub = typeof sub === "string" ? { text: sub } : sub, `<button type="button" class="mp-item${id === cur() ? " cur" : ""}" data-id="${esc(id)}"><span>${esc(id || t("默认"))}</span>${sub && (sub.text || sub.img) ? `<small>${esc(sub.text || "")}${sub.img ? MM_IMG() : ""}</small>` : ""}</button>`);
+    const row = (id, sub) => (sub = typeof sub === "string" ? { text: sub } : sub, `<button type="button" class="mp-item${id === cur() ? " cur" : ""}" data-prov="${esc(loadedProv)}" data-id="${esc(id)}"><span>${esc(id || t("默认"))}</span>${sub && (sub.text || sub.img) ? `<small>${esc(sub.text || "")}${sub.img ? MM_IMG() : ""}</small>` : ""}</button>`);
     const meta = (md) => {
       if (!md) return null;
       const ctx = md.context_window ? Math.round(md.context_window / 1024) + "k" : "";
       return { text: [md.name && md.name !== md.id ? md.name : "", md.configured ? t("接口设置里填的") : "", ctx].filter(Boolean).join(" · "), img: (md.input_modalities || []).includes("image") };
     };
     function paintList() {
+      if (loading) { list.innerHTML = `<div class="tiny">${t("读取中…")}</div>`; return; }
+      if (loadErr) { list.textContent = loadErr; return; }
+      if (!info || loadedProv !== browse) return;
       const kw = q.value.trim().toLowerCase();
       const all = ML.filter((md) => !kw || md.id.toLowerCase().includes(kw) || String(md.name || "").toLowerCase().includes(kw));
       let html = "";
@@ -261,15 +300,15 @@
     q.addEventListener("input", paintList);
     list.addEventListener("click", async (e) => {
       const b = e.target.closest(".mp-item");
-      if (!b) return;
-      const id = b.dataset.id, to = browse, switching = to !== curProv();
+      if (!inView() || !b || loading || loadErr || loadedProv !== browse || b.dataset.prov !== browse) return;
+      const id = b.dataset.id, to = browse, switching = to !== active;
       // 会话聊到一半换家：之前的对话要整段交给新模型重读，先说清楚
       if (switching && view.sessionId && !confirm(switchWarn(to))) return;
       if (id) localStorage.setItem(RECENT_KEY, JSON.stringify([id, ...recentIds().filter((x) => x !== id)].slice(0, 6)));
       close();
       if (!switching && id === cur() && own() && own().model != null) return;   // 跟随默认时点同一个也算「单独选」：钉住，默认再改它也不变
       // 新会话：型号是给这家的，连同厂商一起钉住 —— 不然之后再挑个默认别家的项目，界面和真跑各认一家（审查 B18）
-      try { await pickSessModel(switching || !view.sessionId ? { provider: to, model: id } : { model: id }); } catch (er) { return er.stale || toast(er.message, true); }
+      try { await pickSessModel(switching || !view.sessionId || to !== curProv() ? { provider: to, model: id } : { model: id }); } catch (er) { return er.stale || toast(er.message, true); }
       paintModel(chipName());
       loadCtxModel();
       if (switching) toast(t("这个会话改用「{name}」，下一条消息起生效", { name: provLabel(to) }));

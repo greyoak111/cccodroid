@@ -83,6 +83,8 @@ export function permView(p) {
 
 const runInfo = (r) => r && {
   id: r.id, cid: r.cid, text: r.text.slice(0, 2000), sessionId: r.sessionId, sessionProject: r.sessionProject || "", follow: r.follow, startedAt: r.startedAt,
+  // 未建会话时按项目认领草稿。只投影项目 ID，不传重发参数、附加目录等字段。
+  ...(!r.sessionId && typeof r.req?.projectId === "string" && r.req.projectId ? { req: { projectId: r.req.projectId } } : {}),
   perms: r.perms ? [...r.perms.values()].map(permView) : [],
   // sealed：答完了、后台任务还在，但 stdin 已关——插话、停单个任务都送不进去，只能等它结束或整个停掉
   idle: !!r.idle, sealed: !!r.idle && !r.inputOpen && !r.ended, bg: r.bgTasks || 0, bgList: r.bgList || [], auto: r.auto || null, permMode: r.permMode || null,
