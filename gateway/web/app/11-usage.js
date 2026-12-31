@@ -367,6 +367,7 @@
         if (/^✗/.test($("us-result").textContent)) $("us-result").textContent = "";
         if (!us.month) { const n = new Date(); us.month = [n.getFullYear(), n.getMonth()]; }
         refresh();
+        if (poll && typeof loadAcctCard === "function") loadAcctCard(false).catch(() => {});
         if (!poll && !r.imported && !r.importing && !us.busy) usImport(true);
       } catch (e) {
         if (!live()) return;

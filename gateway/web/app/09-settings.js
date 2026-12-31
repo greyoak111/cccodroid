@@ -551,10 +551,11 @@
     const sum = (arr) => arr.reduce((a, x) => [a[0] + x[1], a[1] + x[2], a[2] + x[3]], [0, 0, 0]);
     const td = sum(tk.filter((x) => x[0] + 3600e3 > midnight.getTime()));
     const all = sum(tk), old = b.tokOld || { in: 0, out: 0, cache: 0 };
+    const hasTok = tk.length > 0 || (old.in || 0) > 0 || (old.out || 0) > 0 || (old.cache || 0) > 0;
     const tl = (a) => t("输入 {i} · 输出 {o} · 缓存 {c}", { i: compact(a[0]), o: compact(a[1]), c: compact(a[2]) });
-    rows.push(`<div class="bill-grid"><span>${t("今日 token")}</span><span>${tk.length ? tl(td) : "—"}</span>
-      <span>${t("累计 token")}</span><span>${tk.length || old.in ? tl([all[0] + old.in, all[1] + old.out, all[2] + old.cache]) : "—"}</span></div>
-      ${tk.length ? "" : `<div class="tiny">${t("用这个接口跑完一轮后开始记录")}</div>`}`);
+    rows.push(`<div class="bill-grid"><span>${t("今日 token")}</span><span>${hasTok ? tl(td) : "—"}</span>
+      <span>${t("累计 token")}</span><span>${hasTok ? tl([all[0] + (old.in || 0), all[1] + (old.out || 0), all[2] + (old.cache || 0)]) : "—"}</span></div>
+      ${hasTok ? "" : `<div class="tiny">${t("用这个接口跑完一轮后开始记录")}</div>`}`);
     if (!brief && fx && fx.rate && [b.currency, b.ledgerCurrency].some((c) => c && c !== billCur()))
       rows.push(`<div class="tiny">${esc(t("按 1 美元 ≈ {r} 人民币换算（{src}，{time}）", { r: fx.rate.toFixed(3), src: fx.src, time: new Date(fx.at).toLocaleString() }))}</div>`);
     if (b.balanceAt && b.ledgerCurrency) rows.push(`<div class="tiny">${esc(t("{time} 查询；平台扣费有几分钟延迟，跑完会自动补查", { time: new Date(b.balanceAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) }))}</div>`);
@@ -617,13 +618,17 @@
   }
   const qbBrief = (c) => (!c ? { text: "", lvl: 0 } : c.login ? loginBrief(c.limits) : billBrief(c.bill));
   /** 拉当前接口的额度 / 余额，画到细条上；速览卡、用量页开着就一起重画 */
+  const MERGED_PROV_ID = { "kimi-plan": "kimi", "minimax-plan": "minimax" };
   async function qbLoad(force) {
     const s = state.serverStatus;
     if (!s || !s.provider) return null;
     const seq = ++QB.seq;
-    // 按当前会话用的那家（0.3.16 起会话可以钉在别家上），不是只看全局
-    const pid = curProv() || s.provider, pb = pid !== s.provider ? provOf(pid) : null;
-    const cur = pb ? { id: pid, name: provLabel(pid), login: pb.keyMode === "login" } : { id: s.provider, name: provName(s), login: s.keyMode === "login" };
+    // 按当前会话用的那家（0.3.16 起会话可以钉在别家上），不是只看全局；
+    // 旧独立套餐会话（kimi-plan / minimax-plan）已从 provList 隐藏，借主接口显示名并按会话实际 ID 查额度。
+    const pid = curProv() || s.provider, canonPid = MERGED_PROV_ID[pid] || pid;
+    const pb = pid !== s.provider ? (provOf(pid) || provOf(canonPid)) : null;
+    const cur = pb ? { id: pid, canonId: canonPid, name: provLabel(pb.id), login: pb.keyMode === "login" }
+      : { id: s.provider, canonId: MERGED_PROV_ID[s.provider] || s.provider, name: provName(s), login: s.keyMode === "login" };
     if (cur.login) {
       let st = null, failed = false;
       try { st = await api("/api/login/status"); } catch { failed = true; }
@@ -756,11 +761,12 @@
     let list = [];
     try { list = (await sameGet("/api/providers")).providers || []; } catch {}
     if (!live()) return;
+    const mainId = cur ? (cur.canonId || cur.id) : (MERGED_PROV_ID[state.serverStatus?.provider] || state.serverStatus?.provider);
     // 官方账户先问清登没登录再决定列不列：先列「读取中…」再删掉，行数一变下面的卡片就往上跳（#38）
-    const lst = list.some((p) => p.login && p.id !== (cur ? cur.id : state.serverStatus?.provider)) ? await sameGet("/api/login/status").catch(() => null) : null;
+    const lst = list.some((p) => p.login && p.id !== mainId) ? await sameGet("/api/login/status").catch(() => null) : null;
     if (!live()) return;
     // 「其他」= 主卡那家以外的：主卡按会话那家算（可能不是全局），这里也按它排，别把会话那家列两遍、全局那家漏掉（#144-1）
-    const others = list.filter((p) => p.id !== (cur ? cur.id : state.serverStatus?.provider) && !p.local && (p.login ? !!(lst && lst.loggedIn) : p.hasKey));
+    const others = list.filter((p) => p.id !== mainId && !p.local && (p.login ? !!(lst && lst.loggedIn) : p.hasKey));
     const box = $("us-acct-others");
     const keep = new Set([...box.querySelectorAll("details[open]")].map((d) => d.dataset.id));
     box.innerHTML = others.length ? `<div class="sub">${t("其他接口")}</div>` + others.map((p) =>

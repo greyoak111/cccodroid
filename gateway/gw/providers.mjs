@@ -8,7 +8,7 @@ import { MODEL_ID_RE, extraModelsOf } from "./model-codec.mjs";
 import { dropModelCache } from "./model-cache.mjs";
 import { BUILTIN_PROVIDER, PROVIDER_CATALOG } from "./provider-catalog.mjs";
 import { plainRemote, probeProvider, discoverModels } from "./provider-probe.mjs";
-import { billKind, billingForTest, queryBilling } from "./provider-billing.mjs";
+import { billKind, billingForTest, canonBillId, queryBilling } from "./provider-billing.mjs";
 import { publish } from "./bus.mjs";
 import { RUNS } from "./runs.mjs";
 import { NEXT, readJsonObj, sendJson } from "./http.mjs";
@@ -571,9 +571,20 @@ export async function discoverProviderModels(b = {}) {
   return discoverModels({ baseUrl: rawBase, modelsUrl, authStyle, apiKey, proxy });
 }
 
-// 旧独立 Plan 的全局选择会合成主接口的 Plan 线路。延迟补查每次重读，不能保留已删除的密钥。
+// 旧独立 Plan 的全局选择会合成主接口的 Plan 线路；钉在旧 ID 上的会话若用户后来在主接口换了新 Plan Key，也回落取新作用域密钥。
+// 延迟补查每次重读，不能保留已删除的密钥。
+function billingTarget(id) {
+  if (mergedActiveProvider(id)) return PROVIDER;
+  let v = PROVIDERS_CFG.providers[id];
+  const mainId = v && !String(v.apiKey || "").trim() && PRESETS[id]?.mergedInto;
+  if (mainId) {
+    const scoped = providerAtScope(mainId, `${v.endpoint || "cn"}-plan`);
+    if (scoped?.apiKey) v = { ...v, apiKey: scoped.apiKey };
+  }
+  return v;
+}
 function billingInfo(id, force) {
-  return queryBilling(id, mergedActiveProvider(id) ? PROVIDER : PROVIDERS_CFG.providers[id], force);
+  return queryBilling(id, billingTarget(id), force);
 }
 
 /** 一轮跑完补查余额（能查的平台），消费记录才连得上。
@@ -581,12 +592,13 @@ function billingInfo(id, force) {
  *  又跑了一轮就重新排，连续干活时不会越堆越多 */
 const billPending = new Map();
 export function billAfterRun(id) {
-  const v = mergedActiveProvider(id) ? PROVIDER : PROVIDERS_CFG.providers[id];
+  const v = billingTarget(id);
   if (!v || billKind(v, id).kind === "none" || !String(v.apiKey || "").trim()) return;
-  for (const t of billPending.get(id) || []) clearTimeout(t);
+  const slot = canonBillId(id);
+  for (const t of billPending.get(slot) || []) clearTimeout(t);
   // 查完推一条 billing，顶栏和用量页跟着更新。
-  const done = () => publish({ type: "billing", id });
-  billPending.set(id, [30e3, 180e3, 600e3].map((ms) => { const t = setTimeout(() => billingInfo(id, true).then(done).catch(() => { /* 下次定时查询重试 */ }), ms); t.unref?.(); return t; }));
+  const done = () => publish({ type: "billing", id: slot });
+  billPending.set(slot, [30e3, 180e3, 600e3].map((ms) => { const t = setTimeout(() => billingInfo(id, true).then(done).catch(() => { /* 下次定时查询重试 */ }), ms); t.unref?.(); return t; }));
 }
 
 export const KEY_FILE = path.join(CFG.home, ".cache", "ccapp-key");

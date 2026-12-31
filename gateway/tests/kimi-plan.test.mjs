@@ -174,3 +174,69 @@ test("套餐界面复用现有五小时/周/月与摘要；Kimi 不再显示智�
   assert.ok(!empty.includes("智谱"), empty);
   assert.ok(ui.billRows({ kind: "glm", plan }, { id: "glm" }, false).includes("智谱"), "智谱原有说明保持不动");
 });
+
+test("归档桶 tokOld 有历史记录时仍显示今日与累计 token，不误报未开始记录", () => {
+  const ui = loadBillUi();
+  const archived = ui.billRows({ kind: "kimi-plan", plan: [], tok: [], tokOld: { in: 0, out: 1200, cache: 500 } }, { id: "kimi" }, false);
+  assert.ok(!archived.includes("用这个接口跑完一轮后开始记录"), archived);
+  assert.ok(archived.includes("输入 0 · 输出 0 · 缓存 0"), archived);
+  assert.ok(!archived.includes("累计 token</span><span>—"), archived);
+});
+
+test("钉在旧 kimi-plan 的会话：顶栏与用量主卡识别为 Kimi 且不把主接口重复列进其他接口", async () => {
+  const src = fs.readFileSync(new URL("../web/app/09-settings.js", import.meta.url), "utf8");
+  const qbFn = slice(src, "  const QB = { cur: null, seq: 0 };", "  function qbPaint(br) {", "09-settings.js");
+  const acctFn = slice(src, "  const usOther = new Map();", "  // 提醒设置", "09-settings.js");
+  const billCalls = [];
+  const els = new Map([
+    ["us-acct", {}],
+    ["us-acct-name", { textContent: "" }],
+    ["us-acct-cur", { innerHTML: "" }],
+    ["us-acct-others", {
+      innerHTML: "",
+      querySelectorAll: () => [],
+      querySelector(sel) {
+        return sel === "details"
+          ? (this.innerHTML.includes("<details") ? {} : null)
+          : { querySelector: () => ({ textContent: "", classList: { toggle: () => {} } }), open: false };
+      },
+    }],
+  ]);
+  const ctx = {
+    I18N: { lang: "zh" }, t: T, esc: ESC, CSS: { escape: (s) => s },
+    $: (id) => els.get(id) || null,
+    pageVisit: 1, pageVisible: (name, v) => name === "usage" && v === 1,
+    latest: () => () => true,
+    state: {
+      serverStatus: { provider: "deepseek", keyMode: "key" },
+      provList: [
+        { id: "deepseek", label: "DeepSeek", keyMode: "key" },
+        { id: "kimi", label: "Kimi", keyMode: "key" },
+      ],
+    },
+    curProv: () => "kimi-plan",
+    provOf: (id) => ctx.state.provList.find((p) => p.id === id) || null,
+    provLabel: (id) => (ctx.provOf(id)?.label) || id,
+    provName: () => "DeepSeek",
+    pLabel: (p) => p.label,
+    quotaWins: () => [],
+    quotaHtml: () => "",
+    billRows: (b) => `TOK:${(b.tok || []).length}`,
+    billBrief: () => ({ text: "ok", lvl: 0 }),
+    qbPaint: () => {},
+    qbRemind: () => {},
+    qcRender: () => {},
+    api: async (u) => { billCalls.push(u); return { kind: "kimi-plan", plan: [], tok: [[Date.now(), 10, 5, 20]] }; },
+    sameGet: async (u) => u === "/api/providers" ? { providers: [
+      { id: "deepseek", label: "DeepSeek", hasKey: true },
+      { id: "kimi", label: "Kimi", hasKey: true },
+    ] } : {},
+  };
+  vm.runInNewContext(`${qbFn}\n${acctFn}\nglobalThis.__acct = { loadAcctCard, QB };`, ctx);
+  await ctx.__acct.loadAcctCard(false);
+  assert.equal(els.get("us-acct-name").textContent, "Kimi");
+  assert.equal(els.get("us-acct-cur").innerHTML, "TOK:1");
+  assert.equal(billCalls[0], "/api/billing?id=kimi-plan");
+  assert.ok(els.get("us-acct-others").innerHTML.includes('data-id="deepseek"'), els.get("us-acct-others").innerHTML);
+  assert.ok(!els.get("us-acct-others").innerHTML.includes('data-id="kimi"'), els.get("us-acct-others").innerHTML);
+});

@@ -13,6 +13,21 @@ import { proxyFetch, redactProxySecret } from "./proxy-agent.mjs";
 //       多了是充值（不算消费）。算的是整个账号的真实花费，同一把 Key 在别处用掉的也算。
 // token：每轮结束按 claude 报的用量记一笔，所有厂商都有（查不了余额的平台就看这个）。
 const BILL_FILE = path.join(CFG.home, "ccapp-billing.json");
+// 旧独立套餐条目（kimi-plan / minimax-plan）已并入主接口（kimi / minimax）且在界面隐藏；
+// 历史账本与旧会话/项目钉选继续产生的 token 统一归并到主接口账本，避免主卡今日/累计 token 断档。
+const MERGED_BILL_ID = { __proto__: null, "kimi-plan": "kimi", "minimax-plan": "minimax" };
+export const canonBillId = (id) => (typeof id === "string" && Object.hasOwn(MERGED_BILL_ID, id) ? MERGED_BILL_ID[id] : id);
+
+function mergeTokBuckets(a = [], b = []) {
+  const byHour = new Map();
+  for (const [h, i, o, c] of [...a, ...b]) {
+    const cur = byHour.get(h);
+    if (cur) { cur[1] += i; cur[2] += o; cur[3] += c; }
+    else byHour.set(h, [h, i, o, c]);
+  }
+  return [...byHour.values()].sort((x, y) => x[0] - y[0]);
+}
+
 // 账本缺字段时 noteTokens 会抛异常，而 server.mjs 不接 uncaughtException（整条 result 会带崩网关）。
 // 读进来先补成完整形状；整体不是对象就按空账本处理。
 function billShape(j) {
@@ -29,6 +44,30 @@ function billShape(j) {
     if (typeof b.spentOld !== "number") b.spentOld = 0;
     if (typeof b.since !== "number") b.since = Date.now();
   }
+  for (const [legacyId, mainId] of Object.entries(MERGED_BILL_ID)) {
+    const src = Object.hasOwn(j, legacyId) ? j[legacyId] : null;
+    if (!src) continue;
+    const dst = Object.hasOwn(j, mainId) ? j[mainId] : null;
+    if (!dst) {
+      src.tok = mergeTokBuckets(src.tok);
+      j[mainId] = src;
+    } else {
+      dst.since = Math.min(dst.since, src.since);
+      dst.tokOld = {
+        in: dst.tokOld.in + src.tokOld.in,
+        out: dst.tokOld.out + src.tokOld.out,
+        cache: dst.tokOld.cache + src.tokOld.cache,
+      };
+      dst.tok = mergeTokBuckets(dst.tok, src.tok);
+      if (!dst.currency && src.currency) {
+        dst.currency = src.currency;
+        dst.spends = src.spends;
+        dst.spentOld = src.spentOld;
+        if (src.last) dst.last = src.last;
+      }
+    }
+    delete j[legacyId];
+  }
   return j;
 }
 // 账本用无原型对象：provider id 为 __proto__ 时不能把 since/spends/tok 写到 Object.prototype
@@ -36,9 +75,15 @@ function billShape(j) {
 let BILL;
 function ledger() {
   if (!BILL) {
-    const { data } = loadState(BILL_FILE, { shape: (j) => isObj(j) ? billShape(j) : undefined });
+    let migrated = false;
+    const { data } = loadState(BILL_FILE, { shape: (j) => {
+      if (!isObj(j)) return undefined;
+      for (const legacyId of Object.keys(MERGED_BILL_ID)) if (Object.hasOwn(j, legacyId) && isObj(j[legacyId])) migrated = true;
+      return billShape(j);
+    } });
     BILL = Object.assign(Object.create(null), data);
     onShutdown("账本", flushBill);   // SIGTERM 时把还在防抖的变更写下去
+    if (migrated) saveBill();
   }
   return BILL;
 }
@@ -47,7 +92,8 @@ let billSaveT = null;
 const flushBill = () => { if (!billSaveT) return; clearTimeout(billSaveT); billSaveT = null; saveState(BILL_FILE, BILL, { pretty: false }); };
 const saveBill = () => { clearTimeout(billSaveT); billSaveT = setTimeout(flushBill, 500); };
 const billOf = (id) => {
-  const b = (ledger()[id] ||= {});
+  const cid = canonBillId(id);
+  const b = (ledger()[cid] ||= {});
   b.since ||= Date.now(); b.spends ||= []; b.spentOld ||= 0; b.tok ||= []; b.tokOld ||= { in: 0, out: 0, cache: 0 };
   return b;
 };
@@ -331,10 +377,10 @@ export async function queryBilling(id, v, force) {
       } catch (e) { out.balanceError = redactProxySecret(redactKey(e.message, String(v.apiKey || "").trim()), v.proxy); }   // 上游报错回显的 Key 与代理凭据不进设置页（UIFS-009 扩到余额）
     }
   }
-  const b = ledger()[id];
+  const b = ledger()[canonBillId(id)];
   if (b) Object.assign(out, { since: b.since, spends: b.spends, spentOld: b.spentOld, ledgerCurrency: b.currency || null, tok: b.tok, tokOld: b.tokOld, checkedAt: b.last ? b.last.at : null });
   out.fx = await usdCny();
   return out;
 }
 
-export const billingForTest = { noteBalance, billOf, billShape, noteTokens, queryBalance, minimaxPlan };
+export const billingForTest = { noteBalance, billOf, billShape, canonBillId, noteTokens, queryBalance, minimaxPlan };

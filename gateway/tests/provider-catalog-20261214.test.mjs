@@ -188,3 +188,48 @@ test("动态路由和宿主 unknown 不借固定型号；准确型号保留官�
   for (const m of j.jd) assert.deepEqual([m.context_window, m.max_output_tokens, m.effort], [0, 0, undefined]);
   assert.equal(j.kimi.effort.default_level, "high");
 });
+
+test("旧 kimi-plan / minimax-plan 历史账本自动并入主接口；旧会话继续写账不掉档且主接口新 Plan Key 可兜底查额度", async () => {
+  const h0 = Math.floor(Date.now() / 3600e3) * 3600e3 - 3600e3;
+  const h1 = h0 + 3600e3;
+  const r = scenario({
+    "ccapp-providers.json": {
+      active: "kimi",
+      providers: {
+        kimi: { endpoint: "cn-plan", apiKeys: { "cn-plan": "synthetic-new-plan" } },
+        "kimi-plan": { endpoint: "cn" },
+      },
+    },
+    "ccapp-billing.json": {
+      "kimi-plan": { since: 1700000000000, spends: [], spentOld: 0, tok: [[h0, 100, 20, 500], [h1, 200, 30, 800]], tokOld: { in: 1000, out: 200, cache: 5000 } },
+      kimi: { since: 1750000000000, spends: [[1750000050000, 1.5]], spentOld: 2, currency: "CNY", tok: [[h1, 50, 10, 100]], tokOld: { in: 10, out: 5, cache: 20 } },
+    },
+  }, `
+    const auths = [];
+    globalThis.fetch = async (url, opts) => {
+      const u = String(url);
+      if (u === "https://api.kimi.com/coding/v1/usages") {
+        auths.push(opts?.headers?.Authorization || "");
+        return Response.json({ usages: { limit_5h: { used_ratio: 0.05, reset_time: "2026-12-31T10:49:00Z" }, limit_month_total: { used_ratio: 0.31 } } });
+      }
+      if (u.startsWith("https://open.er-api.com/")) return Response.json({ result: "success", rates: { CNY: 7 } });
+      throw new Error("unexpected fetch: " + u);
+    };
+    P.noteTokenDelta("kimi-plan", { i: 1300, o: 40, c: 1000 });
+    const mainInfo = await P._billForTest.billingInfo("kimi", true);
+    const legacyInfo = await P._billForTest.billingInfo("kimi-plan", true);
+    await new Promise((ok) => setTimeout(ok, 700));
+    const disk = JSON.parse((await import("node:fs")).readFileSync(process.env.CCAPP_HOME + "/ccapp-billing.json", "utf8"));
+    console.log(JSON.stringify({ auths, mainInfo, legacyTok: legacyInfo.tok, legacyPlan: legacyInfo.plan, hasLegacyKeyOnDisk: Object.hasOwn(disk, "kimi-plan"), diskKimi: disk.kimi }));`);
+  assert.equal(r.rc, 0, r.err);
+  const j = JSON.parse(r.out);
+  assert.deepEqual(j.auths, ["Bearer synthetic-new-plan", "Bearer synthetic-new-plan"]);
+  assert.equal(j.hasLegacyKeyOnDisk, false);
+  assert.equal(j.mainInfo.since, 1700000000000);
+  assert.deepEqual(j.mainInfo.tokOld, { in: 1010, out: 205, cache: 5020 });
+  // h0: [100, 20, 500]; h1: [200+50+(1300-1000)=550, 30+10+40=80, 800+100+1000=1900]
+  assert.deepEqual(j.mainInfo.tok, [[h0, 100, 20, 500], [h1, 550, 80, 1900]]);
+  assert.deepEqual(j.legacyTok, j.mainInfo.tok);
+  assert.equal(j.legacyPlan.length, 2);
+  assert.equal(j.diskKimi.ledgerCurrency || j.diskKimi.currency, "CNY");
+});
