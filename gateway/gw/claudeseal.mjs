@@ -35,9 +35,36 @@ export const onSealUnknown = (fn) => { askRecheck = fn; };
 export function formatProcMapsDev(dev) {
   const d = typeof dev === "bigint" ? dev : BigInt(dev);
   const major = ((d >> 8n) & 0xfffn) | ((d >> 32n) & ~0xfffn);
-  const minor = (d & 0xffn) | ((d >> 12n) & ~0xffn);
+  const minor = (d & 0xffn) | ((d >> 12n) & 0xffffff00n);
   const hex = (v) => v.toString(16).padStart(2, "0");
   return `${hex(major)}:${hex(minor)}`;
+}
+
+let lastInvalidWhy = "";
+/** 最近一次 sealStillValid 判为不通过的内部原因标签（仅供网关后台日志排障，不含隐私路径） */
+export const lastSealInvalidWhy = () => lastInvalidWhy;
+const failSeal = (why) => { lastInvalidWhy = why; return false; };
+
+/** OverlayFS 等分层挂载文件系统下 stat(realBin).st_dev 为虚拟层设备号（如 00:xx），而 /proc/<pid>/maps
+ *  穿透到底层块设备号（如 fe:xx）。仅当映射项未标 (deleted)，且对其路径做 lstat（不跟软链）得到的普通文件
+ *  dev / ino / size / 纳秒级 ctimeNs 与验签快照完全一致时，才确认为同一存活内核对象。 */
+function matchesVerifiedTargetPath(enPath, ref, wantDev, wantIno) {
+  if (!enPath || !enPath.startsWith("/") || enPath.endsWith(" (deleted)")) return false;
+  try {
+    const st = fs.lstatSync(enPath, { bigint: true });
+    if (!st.isFile()) return false;
+    if (st.dev !== BigInt(wantDev) || st.ino !== BigInt(wantIno)) return false;
+    if (ref.size != null && st.size !== BigInt(ref.size)) return false;
+    if (ref.ctimeNs != null && st.ctimeNs !== BigInt(ref.ctimeNs)) return false;
+    return true;
+  } catch { /* 映射路径不可访问或已消失，按不匹配拒绝 */ return false; }
+}
+
+function isSameAsSelfExe(exeSt, procRoot) {
+  try {
+    const selfSt = fs.statSync(`${procRoot}/self/exe`, { bigint: true });
+    return exeSt.dev === selfSt.dev && exeSt.ino === selfSt.ino;
+  } catch { /* 宿主无 /proc/self/exe 时不豁免 */ return false; }
 }
 
 /** 解析 /proc/<pid>/maps，判断目标 (dev, ino) 是否已被进程映射（可选限定路径或可执行段） */
@@ -71,7 +98,8 @@ const LOADER_EXE_RE = /(?:^|\/)(?:ld-linux-aarch64\.so\.1|libldlinux\.so|linker6
  *    dev / ino / 纳秒级 ctimeNs（非 root 进程无法回拨 Linux 内核 ctimeNs，任何移走再移回、改软链再改回或覆写都会推进 ctimeNs）；
  *  防线 2（当 /proc/<pid> 可见时）：直跑核对 /proc/<pid>/exe 的 dev:ino，加载器模式核对 /proc/<pid>/maps 的 dev:ino 映射
  *    （strictMaps=true 如收到 init 事件时要求必命中目标 dev:ino，拦截异名文件映射）。 */
-export const sealStillValid = (bin0 = PATHS.claude, seal = null, pid = 0, { strictMaps = false } = {}) => {
+export const sealStillValid = (bin0 = PATHS.claude, seal = null, pid = 0, { strictMaps = false, procRoot = "/proc" } = {}) => {
+  lastInvalidWhy = "";
   const ref = (seal && seal.ok === true && seal.ino != null) ? seal : cache.res;
   if (!ref) return !DEPLOYED;
   if (ref.ok === false) return false;
@@ -80,41 +108,45 @@ export const sealStillValid = (bin0 = PATHS.claude, seal = null, pid = 0, { stri
   try {
     const linkSt = fs.lstatSync(bin0, { bigint: true });
     if (ref.linkCtimeNs != null && (linkSt.dev !== BigInt(ref.linkDev) || linkSt.ino !== BigInt(ref.linkIno) || linkSt.ctimeNs !== BigInt(ref.linkCtimeNs))) {
-      return false;
+      return failSeal("link-ctime-drift");
     }
     realBin = fs.realpathSync(bin0);
-    if (cache.res && cache.res.ok === true && cache.fp && fpFor(realBin) !== cache.fp) return false;
+    if (cache.res && cache.res.ok === true && cache.fp && fpFor(realBin) !== cache.fp) return failSeal("fp-drift");
     const binSt = fs.statSync(realBin, { bigint: true });
-    if (ref.dev != null && (binSt.dev !== BigInt(ref.dev) || binSt.ino !== BigInt(ref.ino))) return false;
-    if (ref.size != null && binSt.size !== BigInt(ref.size)) return false;
-    if (ref.ctimeNs != null && binSt.ctimeNs !== BigInt(ref.ctimeNs)) return false;
+    if (ref.dev != null && (binSt.dev !== BigInt(ref.dev) || binSt.ino !== BigInt(ref.ino))) return failSeal("bin-dev-ino-drift");
+    if (ref.size != null && binSt.size !== BigInt(ref.size)) return failSeal("bin-size-drift");
+    if (ref.ctimeNs != null && binSt.ctimeNs !== BigInt(ref.ctimeNs)) return failSeal("bin-ctime-drift");
     if (ref.dirCtimeNs != null) {
       const dirSt = fs.statSync(path.dirname(realBin), { bigint: true });
-      if (dirSt.dev !== BigInt(ref.dirDev) || dirSt.ino !== BigInt(ref.dirIno) || dirSt.ctimeNs !== BigInt(ref.dirCtimeNs)) return false;
+      if (dirSt.dev !== BigInt(ref.dirDev) || dirSt.ino !== BigInt(ref.dirIno) || dirSt.ctimeNs !== BigInt(ref.dirCtimeNs)) return failSeal("dir-ctime-drift");
     }
-  } catch { return false; }
+  } catch { return failSeal("fs-stat-error"); }
 
   const wantDev = ref.dev ?? cache.dev;
   const wantIno = ref.ino ?? cache.ino;
   if (!(Number.isInteger(pid) && pid > 0) || wantDev == null || wantIno == null) return true;
 
-  const procDir = `/proc/${pid}`;
+  const procDir = `${procRoot}/${pid}`;
   if (!fs.existsSync(procDir)) return true;
 
   let exeLink = "";
   try { exeLink = fs.readlinkSync(`${procDir}/exe`); } catch (e) {
     if (["EACCES", "EPERM", "ENOENT", "ESRCH"].includes(e.code)) return true;
-    return false;
+    return failSeal("proc-exe-readlink-error");
   }
 
   const isLoader = LOADER_EXE_RE.test(exeLink);
   if (!isLoader) {
     try {
       const exeSt = fs.statSync(`${procDir}/exe`, { bigint: true });
-      return exeSt.dev === BigInt(wantDev) && exeSt.ino === BigInt(wantIno);
+      if (exeSt.dev === BigInt(wantDev) && exeSt.ino === BigInt(wantIno)) return true;
+      // spawn 紧后（!strictMaps）子进程可能刚 fork 完尚未完成 execve，/proc/<pid>/exe 仍指向网关自身（如 files/gw/node）；
+      // 放行并留到 init 事件的 strictMaps=true 再严核（strictMaps=true 时绝不放行父进程映像）。
+      if (!strictMaps && isSameAsSelfExe(exeSt, procRoot)) return true;
+      return failSeal("proc-exe-mismatch");
     } catch (e) {
       if (["EACCES", "EPERM", "ENOENT", "ESRCH"].includes(e.code)) return true;
-      return false;
+      return failSeal("proc-exe-stat-error");
     }
   }
 
@@ -122,17 +154,26 @@ export const sealStillValid = (bin0 = PATHS.claude, seal = null, pid = 0, { stri
   let maps = "";
   try { maps = fs.readFileSync(`${procDir}/maps`, "utf8"); } catch (e) {
     if (["EACCES", "EPERM", "ENOENT", "ESRCH"].includes(e.code)) return true;
-    return false;
+    return failSeal("proc-maps-read-error");
   }
   const parsed = procMapsHasInode(maps, wantDev, wantIno);
   if (parsed.matched) return true;
-  if (strictMaps) return false;
-  // spawn 紧后可能尚未完成 exec/mmap；若已经映射了目标路径（或同名可执行段）却不是核过的 dev:ino，当场拦截
+
+  // OverlayFS 等分层挂载兼容校验：stat(realBin).st_dev 为虚拟层设备号而 maps 为底层物理设备号时，
+  // 任何疑似目标的可执行段一旦带 (deleted) 或对路径 lstat 反查 dev/ino/size/ctimeNs 不符，立即拦截；
+  // 若全部疑似目标段均通过存活反查且至少命中一条，确认与验签快照同源放行。
   const targetBase = path.basename(realBin || bin0);
-  const mappedSameTarget = parsed.pathEntries.some((en) =>
-    en.perms.includes("x") && (en.path === realBin || en.path === `${realBin} (deleted)` || path.basename(en.path.replace(/ \(deleted\)$/, "")) === targetBase)
-  );
-  if (mappedSameTarget) return false;
+  const execEntries = parsed.pathEntries.filter((en) => en.perms.includes("x"));
+  let verifiedOverlayHit = false;
+  for (const en of execEntries) {
+    const looksLikeTarget = en.path === realBin || en.path === `${realBin} (deleted)` ||
+      path.basename(en.path.replace(/ \(deleted\)$/, "")) === targetBase;
+    const verified = matchesVerifiedTargetPath(en.path, ref, wantDev, wantIno);
+    if (looksLikeTarget && !verified) return failSeal(en.path.endsWith(" (deleted)") ? "proc-maps-target-deleted" : "proc-maps-target-mismatch");
+    if (verified) verifiedOverlayHit = true;
+  }
+  if (verifiedOverlayHit) return true;
+  if (strictMaps) return failSeal("proc-maps-missing-strict");
   return true;
 };
 

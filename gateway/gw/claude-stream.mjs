@@ -19,7 +19,7 @@ import { setSessModel } from "./sessmodel.mjs";
 import { noteManaged } from "./sessmanaged.mjs";
 import { inlineImagesSync } from "./inlineimg.mjs";
 import { pathWatch, putPathNote, settlePathNote, takePathNote } from "./pathnote.mjs";
-import { sealStillValid } from "./claudeseal.mjs";
+import { lastSealInvalidWhy, sealStillValid } from "./claudeseal.mjs";
 import { tamperNote, tamperRecord, tamperRetell } from "./tamper.mjs";
 import { SPOOF_NOTE, neutralizeMarkers, sealSessionAsync } from "./integrity.mjs";
 import { recordExtra } from "./lineage-store.mjs";
@@ -66,8 +66,9 @@ export function attachClaudeStream({ item, run, emit, route, P, model, cwd, mess
   const checkSpawnedSeal = (pid, opts = undefined) => {
     if (P.local || run.aborted || run.ended) return;
     if (!sealStillValid(PATHS.claude, sealRef, pid, opts)) {
-      log(`${runTag(run)} ⚠️ [Claude Code 核验] 核过之后程序文件或进程映像不符，停掉这一轮`);
-      tamperRecord("claude", ["claude: changed right after it was verified"]);
+      const why = lastSealInvalidWhy() || "unknown";
+      log(`${runTag(run)} ⚠️ [Claude Code 核验] 核过之后程序文件或进程映像不符（${why}），停掉这一轮`);
+      tamperRecord("claude", [`claude: changed right after it was verified (${why})`]);
       emit({ type: "error", message: tr(LAST_LANG, "Claude Code 程序和官方签名清单对不上，可能被改过，这一轮没有启动。到 设置 → 更新 里重新安装后再试。") });
       abortRun(run);
     }
