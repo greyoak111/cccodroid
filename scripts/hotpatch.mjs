@@ -3,18 +3,18 @@
 //  hotpatch.mjs —— 构建、Ed25519 签名并（可选）发布网关与界面层热更新包
 //
 //  产物（默认输出到 dist/）：
-//    · cccodroid-hotpatch.tar.gz       包含完整的 app/（含 TAG、FILES）与可选的 whatsnew/v<版本>.{zh,en}.md
+//    · cccodroid-hotpatch.tar.gz       包含完整的 app/（含 TAG、FILES）与近期 whatsnew/v*.{zh,en}.md
 //    · cccodroid-hotpatch.json         绑定包名、发布标签、兼容 APK versionCode 区间、递增序号 seq 与哈希
 //    · cccodroid-hotpatch.json.sig     用 index-signing-ed25519.pem 签出的 Base64 Ed25519 签名（现场按内置公钥自检）
 //
 //  用法：
-//    node scripts/hotpatch.mjs <版本，如 0.8.7.1> [--min-apk 158] [--max-apk 158] [--seq 1] [--since v0.8.7]
-//    node scripts/hotpatch.mjs <版本> --min-apk 158 --publish
+//    node scripts/hotpatch.mjs <版本，如 0.8.7.1> [--min-apk 157] [--max-apk 157] [--seq 1] [--since v0.8.7]
+//    node scripts/hotpatch.mjs <版本> --min-apk 157 --publish
 //
 //  防误发门禁：
-//    若相对基座标签（--since，或自动按 --min-apk 匹配到的最新 v* 标签）改动了 Java 宿主、原生 C/.so、
-//    AndroidManifest.xml、android/res 或仅供 Java AssetManager 读取的只读资源（如 java-*.json、devkit-pin.json），
-//    热更新无法覆盖这些层，脚本默认直接中止并提示改走整包 ship.mjs（确属与热更无关的宿主提交可显式传 --allow-native-diff）。
+//    若相对基座标签（--since，强校验 versionCode == minApk 且为 HEAD 祖先）改动了 Java 宿主、原生 C/.so、
+//    AndroidManifest.xml、android/res、宿主从 APK 只读直取的引导/注入资产（gateway/boot.mjs、vendor/cc-pick.js、
+//    vendor/eruda/*、java-*.json）或根级工具包绑定清单（devkit-pin.json 等），默认直接中止并提示改走整包 ship.mjs。
 // ─────────────────────────────────────────────────────────────────────
 import fs from "node:fs";
 import os from "node:os";
@@ -44,7 +44,18 @@ function spkiFromRawEd25519(pubB64) {
   });
 }
 
-/** 判断相对基座是否存在热更无法送达的宿主 / 原生 / APK 只读资产改动 */
+const ALLOWED_7ZIP_LICENSES = new Set([
+  "third_party/7zip/License.txt",
+  "third_party/7zip/copying.txt",
+  "third_party/7zip/unRarLicense.txt",
+  "third_party/7zip/README.md",
+]);
+const ALLOWED_GLIBC_LICENSES = new Set([
+  "third_party/glibc/COPYING.LIB",
+  "third_party/glibc/README.md",
+]);
+
+/** 判断相对基座是否存在热更无法送达的宿主 / 原生 / APK 构建输入及 AssetManager 直读资源改动 */
 export function classifyUnpatchablePaths(paths) {
   const blocked = [];
   for (const raw of paths) {
@@ -61,7 +72,20 @@ export function classifyUnpatchablePaths(paths) {
       p === "android/assets/devkit-sources.txt" ||
       p === "android/assets/devkit-modules.json" ||
       p === "android/assets/gwpin.json" ||
-      p.startsWith("third_party/shizuku/") && !p.endsWith("LICENSE")
+      // 仓库根级真实追踪的 APK 构建输入（build.sh 打包进只读 APK assets 与 libldlinux.so / gwpin.json）
+      p === "devkit-pin.json" ||
+      p === "devkit-sources.txt" ||
+      p === "devkit-modules.json" ||
+      p === "devkit/devkit.mjs" ||
+      /^gwpin(?:-[^/]+)?\.json$/.test(p) ||
+      // GatewayService.spawnGateway 永远从只读 APK assets/app/boot.mjs 直读经 node -e 注入
+      p === "gateway/boot.mjs" ||
+      // BrowserPane.readWeb 永远从只读 APK assets/app/web/... 直读注入外部站点，不读可写 files/app
+      p === "gateway/web/vendor/cc-pick.js" ||
+      p.startsWith("gateway/web/vendor/eruda/") ||
+      (p.startsWith("third_party/shizuku/") && p !== "third_party/shizuku/LICENSE") ||
+      (p.startsWith("third_party/7zip/") && !ALLOWED_7ZIP_LICENSES.has(p)) ||
+      (p.startsWith("third_party/glibc/") && !ALLOWED_GLIBC_LICENSES.has(p))
     ) {
       blocked.push(p);
     }
@@ -69,31 +93,92 @@ export function classifyUnpatchablePaths(paths) {
   return blocked;
 }
 
-export function cmpVer(a, b) {
-  const [ab, ...ap] = String(a).split("-");
-  const [bb, ...bp] = String(b).split("-");
-  const x = ab.split(".").map(Number);
-  const y = bb.split(".").map(Number);
-  for (let i = 0; i < Math.max(x.length, y.length); i++) {
-    const d = (x[i] || 0) - (y[i] || 0);
-    if (d) return d;
-  }
-  const pa = ap.join("-");
-  const pb = bp.join("-");
-  if (!pa || !pb) return pa ? -1 : pb ? 1 : 0;
-  const seg = (s) => s.match(/\d+|\D+/g) || [];
-  const sa = seg(pa);
-  const sb = seg(pb);
-  for (let i = 0; i < Math.max(sa.length, sb.length); i++) {
-    const u = sa[i];
-    const v = sb[i];
-    if (u === undefined || v === undefined) return u === undefined ? -1 : 1;
-    const nu = /^\d/.test(u);
-    const nv = /^\d/.test(v);
-    const d = nu && nv ? +u - +v : u < v ? -1 : u > v ? 1 : 0;
-    if (d) return d;
+// ── 与 Updater.java (cmpVer / cmpNums / cmpPre / cmpPrePart) 100% 逐分支对齐的版本比较函数 ──
+function cmpDigits(a, b) {
+  const p = a.replace(/^0+/, "");
+  const q = b.replace(/^0+/, "");
+  if (p.length !== q.length) return p.length < q.length ? -1 : 1;
+  return p === q ? 0 : p < q ? -1 : 1;
+}
+
+function cmpNums(a, b) {
+  const x = String(a).split(/[^0-9]+/);
+  const y = String(b).split(/[^0-9]+/);
+  const n = Math.max(x.length, y.length);
+  for (let i = 0; i < n; i++) {
+    const c = cmpDigits(i < x.length ? x[i] : "", i < y.length ? y[i] : "");
+    if (c !== 0) return c;
   }
   return 0;
+}
+
+function isAsciiDigit(ch) {
+  const code = ch.charCodeAt(0);
+  return code >= 48 && code <= 57;
+}
+
+function cmpPrePart(a, b) {
+  let ia = 0;
+  let ib = 0;
+  const la = a.length;
+  const lb = b.length;
+  while (ia < la && ib < lb) {
+    const da = isAsciiDigit(a[ia]);
+    const db = isAsciiDigit(b[ib]);
+    if (da && db) {
+      let ja = ia;
+      let jb = ib;
+      while (ja < la && isAsciiDigit(a[ja])) ja++;
+      while (jb < lb && isAsciiDigit(b[jb])) jb++;
+      const c = cmpDigits(a.slice(ia, ja), b.slice(ib, jb));
+      if (c !== 0) return c;
+      ia = ja;
+      ib = jb;
+    } else if (da !== db) {
+      return da ? -1 : 1;
+    } else {
+      let ja = ia;
+      let jb = ib;
+      while (ja < la && !isAsciiDigit(a[ja])) ja++;
+      while (jb < lb && !isAsciiDigit(b[jb])) jb++;
+      const sa = a.slice(ia, ja).toLowerCase();
+      const sb = b.slice(ib, jb).toLowerCase();
+      if (sa !== sb) return sa < sb ? -1 : 1;
+      ia = ja;
+      ib = jb;
+    }
+  }
+  const ra = la - ia;
+  const rb = lb - ib;
+  return ra === rb ? 0 : ra < rb ? -1 : 1;
+}
+
+function cmpPre(a, b) {
+  const sa = a.split("+", 1)[0];
+  const sb = b.split("+", 1)[0];
+  const x = sa.split(".");
+  const y = sb.split(".");
+  const n = Math.min(x.length, y.length);
+  for (let i = 0; i < n; i++) {
+    const c = cmpPrePart(x[i], y[i]);
+    if (c !== 0) return c;
+  }
+  return x.length === y.length ? 0 : x.length < y.length ? -1 : 1;
+}
+
+export function cmpVer(a, b) {
+  const sa = String(a);
+  const sb = String(b);
+  const da = sa.indexOf("-");
+  const db = sb.indexOf("-");
+  const mainA = da < 0 ? sa : sa.slice(0, da);
+  const mainB = db < 0 ? sb : sb.slice(0, db);
+  const c = cmpNums(mainA, mainB);
+  if (c !== 0) return c;
+  const hasPreA = da >= 0;
+  const hasPreB = db >= 0;
+  if (hasPreA !== hasPreB) return hasPreA ? -1 : 1;
+  return hasPreA ? cmpPre(sa.slice(da + 1), sb.slice(db + 1)) : 0;
 }
 
 function copyFlatRegular(srcDir, dstDir, filter = () => true) {
@@ -120,8 +205,15 @@ function copyTreeRegular(srcDir, dstDir, filter = () => true) {
   }
 }
 
-/** 按 scripts/build.sh 完全一致的规则组装 app/ 目录并生成 TAG 与 FILES */
-export function stageHotpatchTree({ root = ROOT, stageDir, version, target = "cc.codroid", skipAppjsBuild = false }) {
+/** 按 scripts/build.sh 对齐的规则组装 app/ 目录并生成 TAG、FILES 与近期 whatsnew */
+export function stageHotpatchTree({
+  root = ROOT,
+  stageDir,
+  version,
+  baseVersion = "",
+  target = "cc.codroid",
+  skipAppjsBuild = false,
+}) {
   if (!skipAppjsBuild) {
     const r = spawnSync(process.execPath, [path.join(root, "scripts/appjs.mjs")], { cwd: root, stdio: "inherit" });
     if (r.status !== 0) throw new Error(`appjs.mjs 拼接/语法检查失败（退出码 ${r.status}）`);
@@ -157,11 +249,11 @@ export function stageHotpatchTree({ root = ROOT, stageDir, version, target = "cc
     fs.copyFileSync(path.join(root, "third_party/7zip", f), path.join(licDir, "7zip-" + f));
   }
 
-  // 发行版封口硬检查：cc.codroid 目标绝不允许把 SEALED=false 打进热更新包
+  // 正式版版本配置开关硬检查：cc.codroid 目标禁止将 SEALED=false 打进热更新包
   const edPath = path.join(appDir, "gw/edition.mjs");
   const edSrc = fs.readFileSync(edPath, "utf8");
   if (target === "cc.codroid" && /^let SEALED = false;/m.test(edSrc)) {
-    throw new Error("正式版（cc.codroid）热更新包严禁包含未封口的 gw/edition.mjs（SEALED = false）");
+    throw new Error("正式版（cc.codroid）热更新包不允许包含 SEALED = false 的 gw/edition.mjs");
   }
 
   // 收集全部常规文件计算确定性 TAG 与 FILES
@@ -173,7 +265,7 @@ export function stageHotpatchTree({ root = ROOT, stageDir, version, target = "cc
       const rel = relDir ? `${relDir}/${e.name}` : e.name;
       const full = path.join(appDir, rel);
       const st = fs.lstatSync(full);
-      if (st.isSymbolicLink()) throw new Error(`暂存目录出现非法软链：${rel}`);
+      if (st.isSymbolicLink()) throw new Error(`暂存目录出现软链接：${rel}`);
       if (st.isDirectory()) walk(rel);
       else if (st.isFile() && rel !== "FILES" && rel !== "TAG") {
         entries.push({ rel, sha: sha256(fs.readFileSync(full)) });
@@ -194,18 +286,29 @@ export function stageHotpatchTree({ root = ROOT, stageDir, version, target = "cc
   fs.writeFileSync(path.join(appDir, "FILES"), filesBuf);
   const filesSha256 = sha256(filesBuf);
 
-  // 可选附带本版及近期 whatsnew 说明（供热更后首次打开弹出更新说明）
+  // 附带基座之后到当前热更版本之间的近期 whatsnew（最多最近 5 个版本），跨多版热更升级也能完整弹出中间说明
   const wnSrc = path.join(srcAnd, "assets/whatsnew");
   const wnDst = path.join(stageDir, "whatsnew");
   const wnFiles = [];
   if (fs.existsSync(wnSrc)) {
-    for (const lang of ["zh", "en"]) {
-      const name = `v${version}.${lang}.md`;
-      const fp = path.join(wnSrc, name);
-      if (fs.existsSync(fp) && fs.lstatSync(fp).isFile() && fs.statSync(fp).size > 0) {
+    const wnByVer = new Map();
+    for (const f of fs.readdirSync(wnSrc)) {
+      const m = /^v(\d+\.\d+\.\d+(?:\.\d+)?(?:-[0-9A-Za-z.+-]+)?)\.(zh|en)\.md$/.exec(f);
+      if (!m) continue;
+      const v = m[1];
+      if (cmpVer(v, version) > 0) continue;
+      if (baseVersion ? cmpVer(v, baseVersion) <= 0 : v !== version) continue;
+      const fp = path.join(wnSrc, f);
+      if (!fs.lstatSync(fp).isFile() || fs.statSync(fp).size <= 0) continue;
+      if (!wnByVer.has(v)) wnByVer.set(v, []);
+      wnByVer.get(v).push(f);
+    }
+    const pickedVers = [...wnByVer.keys()].sort((a, b) => cmpVer(b, a)).slice(0, 5);
+    for (const v of pickedVers) {
+      for (const f of wnByVer.get(v).sort()) {
         fs.mkdirSync(wnDst, { recursive: true });
-        fs.copyFileSync(fp, path.join(wnDst, name));
-        wnFiles.push(name);
+        fs.copyFileSync(path.join(wnSrc, f), path.join(wnDst, f));
+        wnFiles.push(f);
       }
     }
   }
@@ -226,7 +329,6 @@ function makeTarHeader(relPath, size, mode, typeflag, mtime = 1700000000) {
   let shortName = relPath;
   let prefix = "";
   if (pathBytes.length > 100) {
-    // 尝试 USTAR prefix/name 切分；仍放不下或含多字节边界则发 GNU 'L' 长文件名记录（Installer.untar 原生支持）
     let splitDone = false;
     if (/^[\x20-\x7e]+$/.test(relPath) && relPath.length <= 255) {
       const slash = relPath.lastIndexOf("/", 155);
@@ -253,7 +355,7 @@ function makeTarHeader(relPath, size, mode, typeflag, mtime = 1700000000) {
   writeOctal(h, 116, 8, 0);
   writeOctal(h, 124, 12, size);
   writeOctal(h, 136, 12, mtime);
-  h.fill(0x20, 148, 156); // chksum 占位空格
+  h.fill(0x20, 148, 156);
   h[156] = typeflag.charCodeAt(0);
   h.write("ustar\0", 257, 6, "ascii");
   h.write("00", 263, 2, "ascii");
@@ -303,7 +405,7 @@ export function packDeterministicTarGz(stageDir, outGzFile) {
       if (rem) chunks.push(Buffer.alloc(512 - rem));
     }
   }
-  chunks.push(Buffer.alloc(1024)); // 标准双零块结尾
+  chunks.push(Buffer.alloc(1024));
   const tarBuf = Buffer.concat(chunks);
   const gzBuf = zlib.gzipSync(tarBuf, { level: 9 });
   fs.mkdirSync(path.dirname(outGzFile), { recursive: true });
@@ -314,6 +416,7 @@ export function packDeterministicTarGz(stageDir, outGzFile) {
 export function buildAndSignHotpatch({
   root = ROOT,
   version,
+  baseVersion = "",
   minApkCode,
   maxApkCode = minApkCode,
   seq,
@@ -336,7 +439,7 @@ export function buildAndSignHotpatch({
   const tmpBase = fs.mkdtempSync(path.join(os.tmpdir(), "cccodroid-hotpatch-"));
   try {
     const stageDir = path.join(tmpBase, "stage");
-    const staged = stageHotpatchTree({ root, stageDir, version, target, skipAppjsBuild });
+    const staged = stageHotpatchTree({ root, stageDir, version, baseVersion, target, skipAppjsBuild });
     fs.mkdirSync(outDir, { recursive: true });
     const archivePath = path.join(outDir, "cccodroid-hotpatch.tar.gz");
     const metaPath = path.join(outDir, "cccodroid-hotpatch.json");
@@ -376,8 +479,8 @@ export function buildAndSignHotpatch({
   }
 }
 
-// ── CLI 入口 ──
-function readManifestInfo(root, gitRef = null) {
+// ── 基座定位与严格兼容校验 ──
+export function readManifestInfo(root, gitRef = null) {
   const xml = gitRef
     ? execFileSync("git", ["-c", "safe.directory=*", "-C", root, "show", `${gitRef}:android/AndroidManifest.xml`], { encoding: "utf8" })
     : fs.readFileSync(path.join(root, "android/AndroidManifest.xml"), "utf8");
@@ -396,35 +499,89 @@ function gitRefExists(root, ref) {
   }
 }
 
-function findTagByVersionCode(root, code) {
+function isGitAncestor(root, ancestorRef, headRef = "HEAD") {
   try {
-    const tags = execFileSync("git", ["-c", "safe.directory=*", "-C", root, "tag", "-l", "v*"], { encoding: "utf8" })
-      .split("\n").map((s) => s.trim()).filter((t) => /^v\d+\.\d+\.\d+/.test(t));
-    let best = null;
-    for (const t of tags) {
-      try {
-        const info = readManifestInfo(root, t);
-        if (info.code === code && (!best || cmpVer(t.slice(1), best.slice(1)) > 0)) best = t;
-      } catch {}
-    }
-    if (best) return best;
-    // release.sh 通过 GitHub API 建 Release 标签时本机可能尚未 fetch --tags：回退检索对应的发版提交
-    const revs = execFileSync("git", ["-c", "safe.directory=*", "-C", root, "log", "-n", "60", "--format=%H"], { encoding: "utf8" })
-      .split("\n").map((s) => s.trim()).filter(Boolean);
-    let oldestMatch = null;
-    for (const sha of revs) {
-      try {
-        const info = readManifestInfo(root, sha);
-        if (info.code === code) oldestMatch = sha;
-        else if (oldestMatch) break;
-      } catch {
-        if (oldestMatch) break;
-      }
-    }
-    return oldestMatch;
+    execFileSync("git", ["-c", "safe.directory=*", "-C", root, "merge-base", "--is-ancestor", ancestorRef, headRef], { stdio: "ignore" });
+    return true;
   } catch {
-    return null;
+    return false;
   }
+}
+
+function findBaseRefByVersionCode(root, code, headRef = "HEAD") {
+  const tags = execFileSync("git", ["-c", "safe.directory=*", "-C", root, "tag", "-l", "v*"], { encoding: "utf8" })
+    .split("\n").map((s) => s.trim()).filter((t) => /^v\d+\.\d+\.\d+/.test(t));
+  const matchingTags = [];
+  for (const t of tags) {
+    try {
+      const info = readManifestInfo(root, t);
+      if (info.code === code && isGitAncestor(root, t, headRef)) matchingTags.push(t);
+    } catch {}
+  }
+  if (matchingTags.length === 1) return matchingTags[0];
+  if (matchingTags.length > 1) {
+    // 排除预发布标签后若唯一则选正式标签，否则要求显式 --since 消除歧义
+    const stable = matchingTags.filter((t) => !t.includes("-"));
+    if (stable.length === 1) return stable[0];
+    throw new Error(`发现多个 versionCode=${code} 的标签（${matchingTags.join(", ")}），请显式指定 --since <tag>`);
+  }
+  // 本机尚未 fetch 远端 GitHub Release 标签时，沿 AndroidManifest.xml 全量变更历史定位首次引入该 versionCode 的发版提交
+  const revs = execFileSync("git", ["-c", "safe.directory=*", "-C", root, "log", headRef, "--format=%H", "--", "android/AndroidManifest.xml"], { encoding: "utf8" })
+    .split("\n").map((s) => s.trim()).filter(Boolean);
+  const introCommits = [];
+  for (let i = 0; i < revs.length; i++) {
+    const sha = revs[i];
+    try {
+      const info = readManifestInfo(root, sha);
+      if (info.code !== code) continue;
+      const nextOlder = revs[i + 1];
+      const olderCode = nextOlder ? readManifestInfo(root, nextOlder).code : -1;
+      if (olderCode !== code) introCommits.push(sha);
+    } catch {}
+  }
+  if (introCommits.length === 1) return introCommits[0];
+  if (introCommits.length > 1) {
+    throw new Error(`历史中存在多处引入 versionCode=${code} 的提交，请显式指定 --since <ref>`);
+  }
+  return null;
+}
+
+/** 校验并解析基座引用：强制 since 属于 HEAD 祖先且 Manifest versionCode === minApkCode，maxApkCode 不超过当前工作区 */
+export function resolveAndVerifyBaseRef({ root = ROOT, minApkCode, maxApkCode = minApkCode, sinceOpt = null, headRef = "HEAD" }) {
+  if (!Number.isInteger(minApkCode) || minApkCode <= 0) throw new Error(`minApkCode 无效：${minApkCode}`);
+  if (!Number.isInteger(maxApkCode) || maxApkCode < minApkCode) throw new Error(`maxApkCode 无效：${maxApkCode}`);
+  const curMani = readManifestInfo(root, headRef === "HEAD" ? null : headRef);
+  if (maxApkCode > curMani.code) {
+    throw new Error(`maxApkCode（${maxApkCode}）不能高于当前 AndroidManifest.xml 的 versionCode（${curMani.code}）`);
+  }
+  let sinceRef = sinceOpt;
+  if (sinceRef) {
+    if (!gitRefExists(root, sinceRef)) {
+      throw new Error(`找不到基座引用 ${sinceRef}（若刚在远端发版，请先运行 git fetch --tags origin）`);
+    }
+    if (!isGitAncestor(root, sinceRef, headRef)) {
+      throw new Error(`基座引用 ${sinceRef} 不是当前 ${headRef} 的祖先提交`);
+    }
+    const sinceInfo = readManifestInfo(root, sinceRef);
+    if (sinceInfo.code !== minApkCode) {
+      throw new Error(`--since ${sinceRef} 的 AndroidManifest versionCode 为 ${sinceInfo.code}，与 --min-apk ${minApkCode} 不一致`);
+    }
+    return { sinceRef, baseInfo: sinceInfo, curMani };
+  }
+  sinceRef = findBaseRefByVersionCode(root, minApkCode, headRef);
+  if (!sinceRef) {
+    throw new Error(`找不到 versionCode=${minApkCode} 对应的基座标签或发版提交（请核对 --min-apk 或显式指定 --since <git-ref>）`);
+  }
+  const baseInfo = readManifestInfo(root, sinceRef);
+  return { sinceRef, baseInfo, curMani };
+}
+
+export function collectDiffPathsSince(root, sinceRef) {
+  const splitZ = (buf) => buf.toString("utf8").split("\0").filter(Boolean);
+  const committed = splitZ(execFileSync("git", ["-c", "safe.directory=*", "-C", root, "diff", "--name-only", "--no-renames", "-z", `${sinceRef}..HEAD`]));
+  const working = splitZ(execFileSync("git", ["-c", "safe.directory=*", "-C", root, "diff", "--name-only", "--no-renames", "-z", "HEAD"]));
+  const untracked = splitZ(execFileSync("git", ["-c", "safe.directory=*", "-C", root, "ls-files", "--others", "--exclude-standard", "-z"]));
+  return [...new Set([...committed, ...working, ...untracked])];
 }
 
 function resolveSigningPem() {
@@ -456,6 +613,20 @@ async function publishHotpatchRelease({ root, res, sinceTag, baseVerName }) {
   const br = git("rev-parse", "--abbrev-ref", "HEAD");
   if (br !== "main") throw new Error(`当前分支为 ${br}，正式发布须在 main 分支`);
 
+  const { meta } = res;
+  const wnDir = path.join(root, "android/assets/whatsnew");
+  const hasZhNote = fs.existsSync(path.join(wnDir, `v${meta.version}.zh.md`));
+  const hasEnNote = fs.existsSync(path.join(wnDir, `v${meta.version}.en.md`));
+  if (!meta.version.includes("-") && (hasZhNote || hasEnNote)) {
+    for (const lang of ["zh", "en"]) {
+      const clFile = path.join(root, `gateway/web/changelog/${lang}.json`);
+      const list = JSON.parse(fs.readFileSync(clFile, "utf8"));
+      if (!Array.isArray(list) || !list.some((x) => x && x.v === meta.version)) {
+        throw new Error(`gateway/web/changelog/${lang}.json 尚未收录 v${meta.version}：请先运行 node scripts/changelog.mjs 提交并重新打包`);
+      }
+    }
+  }
+
   // 全套质量门禁
   run(process.execPath, [path.join(root, "scripts/gw-lint.mjs")], { cwd: root });
   run(process.execPath, [path.join(root, "scripts/contrast.mjs")], { cwd: root });
@@ -467,15 +638,10 @@ async function publishHotpatchRelease({ root, res, sinceTag, baseVerName }) {
 
   run("git", ["-c", "safe.directory=*", "-C", root, "push", "origin", "main"]);
   const commit = git("rev-parse", "HEAD");
-  const { meta } = res;
   const tag = meta.release;
-  const wnDir = path.join(root, "android/assets/whatsnew");
-  const zhNote = fs.existsSync(path.join(wnDir, `v${meta.version}.zh.md`))
-    ? fs.readFileSync(path.join(wnDir, `v${meta.version}.zh.md`), "utf8").trim() + "\n\n"
-    : "";
-  const enNote = fs.existsSync(path.join(wnDir, `v${meta.version}.en.md`))
-    ? fs.readFileSync(path.join(wnDir, `v${meta.version}.en.md`), "utf8").trim() + "\n\n"
-    : "";
+  const isNormalVerTag = tag.startsWith("v");
+  const zhNote = hasZhNote ? fs.readFileSync(path.join(wnDir, `v${meta.version}.zh.md`), "utf8").trim() + "\n\n" : "";
+  const enNote = hasEnNote ? fs.readFileSync(path.join(wnDir, `v${meta.version}.en.md`), "utf8").trim() + "\n\n" : "";
 
   const body = "**简体中文** · [English](#english)\n\n" + zhNote + [
     "### 应用方式",
@@ -509,6 +675,7 @@ async function publishHotpatchRelease({ root, res, sinceTag, baseVerName }) {
 
   let rel = null;
   try { rel = await api("GET", `https://api.github.com/repos/${REPO}/releases/tags/${tag}`); } catch {}
+  let createdDraft = false;
   if (rel) {
     const ref = await api("GET", `https://api.github.com/repos/${REPO}/git/ref/tags/${tag}`);
     let tagCommit = ref.object.sha;
@@ -516,15 +683,37 @@ async function publishHotpatchRelease({ root, res, sinceTag, baseVerName }) {
     if (tagCommit !== commit) {
       throw new Error(`${tag} 已指向 ${tagCommit.slice(0, 12)}，与当前提交 ${commit.slice(0, 12)} 不同，请提升热更版本号`);
     }
-    rel.patchBody = true;
+    if (isNormalVerTag) {
+      const apkAsset = (rel.assets || []).find((a) => a && a.name === "cccodroid.apk" && a.size > 0);
+      if (!apkAsset) {
+        throw new Error(`普通版本标签 ${tag} 上缺少完整 cccodroid.apk，拒绝追加热更资产（纯热更请使用默认 hotpatch-v${meta.version} 标签）`);
+      }
+    }
+    // 若该 Release 已公开且已挂有热更清单，仅允许内容哈希一致的幂等补传，禁止原地覆写不同 seq/归档
+    const existingMetaAsset = (rel.assets || []).find((a) => a && a.name === "cccodroid-hotpatch.json");
+    if (!rel.draft && existingMetaAsset) {
+      const prevResp = await fetch(existingMetaAsset.browser_download_url, { headers: auth, signal: AbortSignal.timeout(30000) });
+      if (prevResp.ok) {
+        const prevMeta = JSON.parse(await prevResp.text());
+        if (prevMeta?.archive?.sha256 && prevMeta.archive.sha256 !== meta.archive.sha256) {
+          throw new Error(`${tag} 已公开发布且归档 sha256 不同（线上 ${prevMeta.archive.sha256.slice(0, 12)} ≠ 本地 ${meta.archive.sha256.slice(0, 12)}），请提升新版本号发布`);
+        }
+      }
+    }
   } else {
+    if (isNormalVerTag) {
+      throw new Error(`禁止使用普通版本标签 ${tag} 直接创建不含 APK 的纯热更 Release（旧客户端与换方案路径会报缺包）；纯热更请使用默认 hotpatch-v${meta.version}`);
+    }
+    // 新建纯热更 Release：先以 draft=true 草稿态上传并逐件回下对账，全部无误后再一次性公开
     rel = await api("POST", `https://api.github.com/repos/${REPO}/releases`, JSON.stringify({
       tag_name: tag,
       target_commitish: commit,
       name: `cccodroid ${tag}`,
       body,
+      draft: true,
       prerelease: meta.version.includes("-"),
     }));
+    createdDraft = true;
   }
 
   const uploads = [
@@ -533,20 +722,30 @@ async function publishHotpatchRelease({ root, res, sinceTag, baseVerName }) {
     ["cccodroid-hotpatch.json.sig", res.sigPath, "text/plain; charset=utf-8"],
   ];
   for (const [name, filePath, ctype] of uploads) {
-    for (const a of rel.assets || []) if (a.name === name) await api("DELETE", a.url);
+    const wantSha = sha256File(filePath);
+    const existing = (rel.assets || []).find((a) => a && a.name === name);
+    if (existing && existing.digest === `sha256:${wantSha}` && existing.size === fs.statSync(filePath).size) {
+      console.log(`  · ${name} 已存在且摘要一致，跳过重传`);
+      continue;
+    }
+    if (existing) await api("DELETE", existing.url);
     const upUrl = rel.upload_url.replace(/\{.*\}$/, "") + "?name=" + encodeURIComponent(name);
     const asset = await api("POST", upUrl, fs.readFileSync(filePath), { "content-type": ctype });
-    // 回下对账，确保远端落盘字节与本地签名产物 100% 一致
-    const checkResp = await fetch(asset.browser_download_url, { signal: AbortSignal.timeout(60000) });
+    const dlHeaders = rel.draft || createdDraft ? { ...auth, accept: "application/octet-stream" } : {};
+    const dlUrl = rel.draft || createdDraft ? asset.url : asset.browser_download_url;
+    const checkResp = await fetch(dlUrl, { headers: dlHeaders, signal: AbortSignal.timeout(60000) });
     if (!checkResp.ok) throw new Error(`回下校验失败 ${name} → HTTP ${checkResp.status}`);
     const gotSha = sha256(Buffer.from(await checkResp.arrayBuffer()));
-    const wantSha = sha256File(filePath);
     if (gotSha !== wantSha) throw new Error(`远端 ${name} sha256 不匹配：${gotSha} ≠ ${wantSha}`);
     console.log(`  ✓ ${name} (${asset.size} B, sha256 对账通过)`);
   }
-  if (rel.patchBody) await api("PATCH", rel.url, JSON.stringify({ body }));
 
-  // 触发官网镜像同步与 Cloudflare 缓存刷新（若当前环境配有 VPS 密钥与 cf 工具）
+  if (createdDraft) {
+    rel = await api("PATCH", rel.url, JSON.stringify({ draft: false, body }));
+  } else if (!isNormalVerTag) {
+    rel = await api("PATCH", rel.url, JSON.stringify({ body }));
+  }
+
   const vpsKeyDir = path.join(process.env.HOME || "", ".ssh/vps-keys/167.160.161.115-root");
   if (fs.existsSync(path.join(vpsKeyDir, "id_ed25519"))) {
     run("ssh", [
@@ -599,12 +798,17 @@ if (isMain) {
   const curMani = readManifestInfo(ROOT);
   const minApkCode = minOpt ? Number(minOpt) : curMani.code;
   const maxApkCode = maxOpt ? Number(maxOpt) : minApkCode;
-  if (sinceOpt && !gitRefExists(ROOT, sinceOpt)) {
-    console.error(`✗ 找不到基座引用 ${sinceOpt}（若刚在远端发版，请先运行 git fetch --tags origin）`);
+
+  let sinceTag = null;
+  let baseInfo = curMani;
+  try {
+    const resolved = resolveAndVerifyBaseRef({ root: ROOT, minApkCode, maxApkCode, sinceOpt });
+    sinceTag = resolved.sinceRef;
+    baseInfo = resolved.baseInfo;
+  } catch (e) {
+    console.error("✗ " + e.message);
     process.exit(1);
   }
-  const sinceTag = sinceOpt || findTagByVersionCode(ROOT, minApkCode);
-  const baseInfo = sinceTag ? readManifestInfo(ROOT, sinceTag) : curMani;
 
   if (cmpVer(version, baseInfo.name) <= 0) {
     console.error(`✗ 热更新版本（${version}）必须高于目标基座 APK 版本（${baseInfo.name}）`);
@@ -612,14 +816,7 @@ if (isMain) {
   }
 
   if (!allowNativeDiff) {
-    if (!sinceTag) {
-      console.error(`✗ 找不到 versionCode=${minApkCode} 对应的基座标签或发版提交，无法核验宿主/原生差异（请核对 --min-apk 或显式指定 --since <git-ref>）`);
-      process.exit(1);
-    }
-    const committed = execFileSync("git", ["-c", "safe.directory=*", "-C", ROOT, "diff", "--name-only", `${sinceTag}..HEAD`], { encoding: "utf8" }).split("\n");
-    const working = execFileSync("git", ["-c", "safe.directory=*", "-C", ROOT, "diff", "--name-only", "HEAD"], { encoding: "utf8" }).split("\n");
-    const untracked = execFileSync("git", ["-c", "safe.directory=*", "-C", ROOT, "ls-files", "--others", "--exclude-standard"], { encoding: "utf8" }).split("\n");
-    const blocked = classifyUnpatchablePaths([...new Set([...committed, ...working, ...untracked])]);
+    const blocked = classifyUnpatchablePaths(collectDiffPathsSince(ROOT, sinceTag));
     if (blocked.length) {
       console.error(`✗ 相对基座 ${sinceTag} 检测到热更新无法覆盖的宿主/原生/APK 只读资源改动：\n  - ${blocked.join("\n  - ")}\n  请改走整包发版（node scripts/ship.mjs），或确认无契约影响后显式加 --allow-native-diff`);
       process.exit(1);
@@ -633,6 +830,7 @@ if (isMain) {
   const res = buildAndSignHotpatch({
     root: ROOT,
     version,
+    baseVersion: baseInfo.name,
     minApkCode,
     maxApkCode,
     seq,
@@ -645,7 +843,7 @@ if (isMain) {
 
   console.log(`✓ 热更新包已生成并完成 Ed25519 自验签：`);
   console.log(`  版本 / 标签 : ${res.meta.version} (${res.meta.release})  seq=${res.meta.seq}`);
-  console.log(`  兼容基座    : ${target}  versionCode ${minApkCode}..${maxApkCode}${sinceTag ? ` (${sinceTag})` : ""}`);
+  console.log(`  兼容基座    : ${target}  versionCode ${minApkCode}..${maxApkCode} (${sinceTag})`);
   console.log(`  TAG / 清单  : ${res.meta.tag} · ${res.fileCount} 个文件 · FILES sha256 ${res.meta.filesSha256.slice(0, 16)}…`);
   console.log(`  归档产物    : ${res.archivePath} (${(res.meta.archive.bytes / 1048576).toFixed(2)} MB · sha256 ${res.meta.archive.sha256})`);
   console.log(`  签名清单    : ${res.metaPath} + .sig`);
