@@ -80,6 +80,7 @@
   const customDraftBase = (p) => ({
     label: p?.label || "", baseUrl: p?.baseUrl || "", authStyle: p?.authStyle === "x-api-key" ? "x-api-key" : "bearer",
     defaultModel: p?.defaultModel || "", fastModel: p?.fastModel || "", modelsUrl: p?.modelsUrl || "",
+    proxy: p?.proxy || "",
     contextWindow: p?.contextWindow ? String(p.contextWindow) : "",
     extraModels: (p?.extraModels || []).map((m) => m.id + (m.contextWindow ? " " + m.contextWindow : "")).join("\n"),
     apiKey: "", inlineImages: !!p?.inlineImages,
@@ -98,6 +99,7 @@
       return {
         label: label.value, baseUrl: $("cc-base").value, authStyle: $("cc-auth").value,
         defaultModel: $("cc-model").value, fastModel: $("cc-fast").value, modelsUrl: $("cc-models").value,
+        proxy: $("cc-proxy") ? $("cc-proxy").value : "",
         contextWindow: $("cc-ctx").value, extraModels: $("cc-more").value,
         apiKey: key.value, inlineImages: $("cc-inline").checked,
       };
@@ -135,6 +137,16 @@
     box._provDrafts?.delete(id);
     if (box._provCardId !== id) return;   // 迟到的删除回执只删目标卡，别作废用户正在编辑的另一张卡
     box._provKind = ""; box._provCardId = ""; box._provOriginal = "";   // 随后的刷新是提交 / 删除成功，不是又一份草稿
+  }
+  function clearProvDraftProxy(box, id, submitted) {
+    const saved = box._provDrafts?.get(id);
+    if (saved && saved.value.proxy === submitted) {
+      saved.value = { ...saved.value, proxy: "" };
+      if (JSON.stringify(saved.value) === saved.original) box._provDrafts.delete(id);
+    }
+    // 切走后又切回，输入框可能已经重建。只清同张卡、同一份已提交的值。
+    const input = state.provView === id && box._provCardId === id && $("cc-proxy");
+    if (input && box.contains(input) && input.value === submitted) input.value = "";
   }
   function clearProvDraftKey(box, id, scope = "") {
     const saved = box._provDrafts?.get(id);

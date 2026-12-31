@@ -65,7 +65,7 @@ import { SETTINGS, updateSettings } from "./settings-store.mjs";
 import { API_KEY, PROVIDER, routeProviders } from "./providers.mjs";
 import { fetchModels, normEffort } from "./models.mjs";
 import { listSessions, routeSessions } from "./sessions.mjs";
-import { bridgeProc, killTree, reapOrphans, routeClaude } from "./claude.mjs";
+import { bridgeProc, ensureLoaderBin, killTree, reapOrphans, routeClaude } from "./claude.mjs";
 import { expireTrash, recoverTrash } from "./session-trash.mjs";
 import { routeCaps, builtinCommands } from "./caps.mjs";
 import { NEXT, sendJson, serveStatic } from "./http.mjs";
@@ -229,7 +229,9 @@ export function startGateway(server) {
     });
   }
   guardSlots(server); guardSlots(uiServer);
-// 只有 HOME 独占且监听成功的实例能进入。同步完成三步后才开放请求和启动调度。
+  // 只有 HOME 独占且监听成功的实例能进入。同步完成恢复后才开放请求和启动调度。
+  // 覆盖安装会更换 nativeLibraryDir，恢复任务、接收首个请求前刷新所有命令。
+  ensureLoaderBin();
   recoverTrash({ hooks: false });
   recoverRunMark();
   recoverTrash();

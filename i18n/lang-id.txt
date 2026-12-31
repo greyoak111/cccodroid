@@ -3385,3 +3385,17 @@
 3385	Akses ditolak (403): mungkin karena pembatasan wilayah, jaringan, atau firewall, belum tentu masalah kunci
 3386	Endpoint kustom tidak mengembalikan info tingkat berpikir; memilih «Default» tidak mengirim parameter, sedangkan memilih manual akan mengirim tingkat yang dipilih.
 3387	 (pilihan manual pada endpoint kustom)
+3388	Proksi berautentikasi tersimpan ({host}); kosongkan jika tidak diubah
+3389	Proksi jaringan (opsional, mendukung http:// atau socks5://)
+3390	Hapus proksi
+3391	Hapus proksi untuk {name}?
+3392	Format alamat proksi tidak valid; isi http:// atau socks5:// diikuti host dan port
+3393	Protokol proksi hanya mendukung http://, https://, socks5://, atau socks5h://
+3394	Alamat proksi tidak boleh berisi jalur, parameter kueri, atau fragmen
+3395	Port proksi harus antara 1 hingga 65535
+3396	Alamat proksi tidak boleh mengarah ke port layanan lokal milik aplikasi ini
+3397	Pengodean nama pengguna atau kata sandi proksi tidak valid
+3398	Nama pengguna atau kata sandi proksi tidak boleh berisi karakter kontrol
+3399	Nama pengguna proksi wajib diisi saat kata sandi proksi ditetapkan
+3400	Nama pengguna proksi HTTP tidak boleh berisi titik dua
+3401	Panjang nama pengguna atau kata sandi proksi SOCKS5 tidak boleh melebihi 255 byte

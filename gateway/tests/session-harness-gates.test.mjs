@@ -269,10 +269,11 @@ test("只有显式方法可以接管旁路，调用只带本驱动身份，过�
     return { ok:true, id:binding.publicSessionId };
   };
   mock.traits.nativeHistory = {
+    supported: true,
     autoTitle: observe, backfill: observe, archiveView: observe, fileChapter: observe,
   };
-  mock.traits.historyFork = { lineageRecord: observe };
-  mock.traits.modelDiscovery = { readModel: observe, setModel: observe };
+  mock.traits.historyFork = { supported: true, lineageRecord: observe };
+  mock.traits.modelDiscovery = { supported: true, readModel: observe, setModel: observe };
   defaultRegistry.register(mock);
   const binding = defaultCatalog.bind({ publicSessionId:sid, nativeSessionRef, harnessId:mock.id });
   const { SETTINGS } = await import("../gw/settings-store.mjs");
@@ -346,9 +347,9 @@ test("同号多项目旁路精确分发，异构整段文本可渲染且成功�
     seen.push([op,b.projectKey]);
     return {ok:true, project:b.projectKey};
   };
-  mock.traits.nativeHistory = { autoTitle:call("title"), backfill:call("backfill"),
+  mock.traits.nativeHistory = { supported:true, autoTitle:call("title"), backfill:call("backfill"),
     archiveView:call("view"), fileChapter:call("file") };
-  mock.traits.historyFork = {lineageRecord:call("lineage")};
+  mock.traits.historyFork = {supported:true, lineageRecord:call("lineage")};
   defaultRegistry.register(mock);
   for (const projectKey of ["-a","-b"]) {
     defaultCatalog.bind({publicSessionId:sid,projectKey,harnessId:mock.id,generation:3,nativeSessionRef:"native/"+projectKey});

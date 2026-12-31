@@ -225,6 +225,7 @@ export async function fetchModels(force, p = PROVIDER, { guess = false, withSour
     }
 
     const key = route ? route.keyOf() : keyOf(p);
+    const proxy = p.custom && !p.login && !p.local && p.proxy ? String(p.proxy) : "";
     // 一次拉取：头按 modelsAuth 配；拉到像样的清单返回 list，否则 null（失败原因记日志）
     const pull = async (url) => {
       try {
@@ -237,9 +238,11 @@ export async function fetchModels(force, p = PROVIDER, { guess = false, withSour
             headers.Authorization = `Bearer ${key}`;
           }
         }
-        const r = await fetchKeyed(url, { headers, signal: AbortSignal.timeout(15000) });
-        if (r.ok) {
-          const list = withCatalog(withConfigured(mergeKnown(normalizeModels(await morePages(url, headers, await fetchJsonCapped(r))), p.fallbackModels), p), p);
+        const r = await fetchKeyed(url, { headers, proxy, signal: AbortSignal.timeout(15000) });
+        if (!r.ok) {
+          try { await r.body?.cancel(); } catch { /* 错误响应可能已被超时中断，仍按 HTTP 状态回退 */ }
+        } else {
+          const list = withCatalog(withConfigured(mergeKnown(normalizeModels(await morePages(url, headers, await fetchJsonCapped(r), proxy)), p.fallbackModels), p), p);
           if (list.length) {
             log(`[${p.id}] 模型清单：${list.map((m) => m.id).join(", ")}`);
             return list;
@@ -277,7 +280,7 @@ export async function fetchModels(force, p = PROVIDER, { guess = false, withSour
 }
 /** 分页的清单（Anthropic 官方 /v1/models 默认一页 20 个，带 has_more / last_id）：顺着 after_id 接着拉，最多 10 页。
  *  不分页的厂商第一页里没有 has_more，原样返回；后面哪页出错就用已经拿到的（0.6.9 审计 195-U.7） */
-async function morePages(url, headers, j) {
+async function morePages(url, headers, j, proxy = "") {
   if (!j || !Array.isArray(j.data)) return j;
   const data = [...j.data];
   let cur = j;
@@ -286,7 +289,7 @@ async function morePages(url, headers, j) {
       const u = new URL(url);
       u.searchParams.set("after_id", cur.last_id);
       if (!u.searchParams.has("limit")) u.searchParams.set("limit", "1000");
-      const r = await fetchKeyed(u.href, { headers, signal: AbortSignal.timeout(15000) });
+      const r = await fetchKeyed(u.href, { headers, proxy, signal: AbortSignal.timeout(15000) });
       if (!r.ok) { try { await r.body?.cancel(); } catch {} break; }
       cur = await fetchJsonCapped(r);
       if (!cur || !Array.isArray(cur.data) || !cur.data.length) break;
@@ -325,7 +328,7 @@ function mergeKnown(list, known, configured = false) {
       return { ...m, name: m.name && m.name !== m.id ? m.name : (k.name || m.id),
         context_window: m.context_window || k.context_window || 0,
         max_output_tokens: m.max_output_tokens || k.max_output_tokens || 0,
-        input_modalities: m.input_modalities?.length > 1 ? m.input_modalities : (k.input_modalities || m.input_modalities),
+        input_modalities: m.inputModalitiesDeclared ? m.input_modalities : (k.input_modalities || m.input_modalities),
         effort: m.effort || k.effort || null };
     });
 }
@@ -336,7 +339,8 @@ export function normEffort(model, want, p = PROVIDER) {
   if (!want) return null;
   const ok = effortLevelsOf(model, p);
   if (ok.includes(want)) return want;
-  return (model && model.effort && model.effort.default_level) || null;
+  const def = model?.effort?.default_level;
+  return ok.includes(def) ? def : null;
 }
 
 /** 压缩线 = min(设置的自动压缩窗口, 已证实的模型窗口)；未知窗口不套用 200k。 */

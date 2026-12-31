@@ -9,32 +9,32 @@ export function normalizeModels(j) {
     // 官方形状：effort 档位散在 capabilities.effort 底下，键名就是档位名
     // 只收形状对的：档位进命令行，supported_levels 不是数组的话 includes 直接抛错（v0514 复核）
     const LV = ["low", "medium", "high", "xhigh", "max"];
-    let effort = m.effort && typeof m.effort === "object" && Array.isArray(m.effort.supported_levels)
-      ? { supported_levels: m.effort.supported_levels.filter((x) => LV.includes(x)), default_level: LV.includes(m.effort.default_level) ? m.effort.default_level : null }
-      : null;
-    if (!effort && caps.effort && typeof caps.effort === "object") {
-      const lv = ["low", "medium", "high", "xhigh", "max"]
-        .filter((k) => caps.effort[k] && caps.effort[k].supported);
+    let effort = null;
+    if (Object.hasOwn(m, "effort")) {
+      // 未声明和畸形声明必须分开；后者不允许再从目录或自定义接口默认档位补全。
+      const levels = m.effort?.supported_levels, def = m.effort?.default_level;
+      const lv = Array.isArray(levels) ? levels.filter((x) => LV.includes(x)) : [];
+      effort = { supported_levels: lv, default_level: lv.includes(def) ? def : null };
+    } else if (caps.effort && typeof caps.effort === "object") {
+      const lv = LV.filter((k) => caps.effort[k]?.supported === true);
       if (lv.length || caps.effort.supported === false || LV.some((k) => typeof caps.effort[k]?.supported === "boolean"))
         effort = { supported_levels: lv, default_level: null };
     }
     // 只认已知的输入类型：这串会显示在界面上，厂商 / 第三方接口返回什么都不能原样透传（审查 v0.5.5 Web-M1）
-    const rawMods = Array.isArray(m.input_modalities) ? m.input_modalities
-      : m.modalities && Array.isArray(m.modalities.input) ? m.modalities.input : null;
-    let mods = rawMods ? rawMods.filter((x) => ["text", "image", "audio", "video", "pdf", "document", "file"].includes(x)) : null;
-    if (!mods || !mods.length) {
-      const img = caps.image_input && caps.image_input.supported;
-      mods = img ? ["text", "image"] : ["text"];
-    }
+    const rawMods = [m.input_modalities, m.modalities?.input].find((a) => Array.isArray(a) && a.length);
+    const img = caps.image_input?.supported;
+    const mods = rawMods?.filter((x) => ["text", "image", "audio", "video", "pdf", "document", "file"].includes(x));
     // id / 名字限长：清单可以是导入配置里的内嵌 data:，选中的 id 会进 claude 的命令行（v0514 复核）
-    return {
+    const model = {
       id: String(m.id).slice(0, 200),
       name: String(m.name || m.display_name || m.id).slice(0, 200),
       context_window: Number(m.context_window || m.contextWindow || m.max_input_tokens || m.limit?.context || m.context_length) || 0,
       max_output_tokens: Number(m.max_output_tokens || m.maxOutputTokens || m.max_tokens || m.limit?.output) || 0,
-      input_modalities: mods,
+      input_modalities: mods?.length ? mods : img === true ? ["text", "image"] : ["text"],
       effort,
     };
+    // 仅供紧随其后的目录合并使用；保持 /api/models 对外 JSON 形状不变。
+    return Object.defineProperty(model, "inputModalitiesDeclared", { value: !!rawMods || typeof img === "boolean" });
   });
 }
 

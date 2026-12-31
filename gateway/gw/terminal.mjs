@@ -73,6 +73,7 @@ function ptyCommand() {
 // ── 应用内终端：新开 / 读写 / 关闭 ──────────────────────────────────
 export function termEnv() {
   const env = claudeEnv();
+  delete env.CCAPP_SELF_EXE;   // ptyhost 和本地模型由 Bionic 启动，不继承 Claude 的自路径
   delete env.CCAPP_NODUMP;     // 终端里的东西是机主自己的，不设不可转储（见 claude.mjs claudeEnv）
   for (const k of ["CI", "NO_COLOR", "CLAUDE_CODE_SHELL", "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC", "CLAUDECODE", "CLAUDE_CODE_ENTRYPOINT", "CCAPP_RUN"]) delete env[k];   // 终端里用户自己起的东西不算 claude 运行，网关重启时别当孤儿清
   env.TERM = "xterm-256color";

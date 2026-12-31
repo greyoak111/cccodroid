@@ -176,9 +176,12 @@ export async function ask(prompt, o = {}) {
   return new Promise((resolve) => {
     fs.mkdirSync(WORK, { recursive: true });
     const P = o.provider || PROVIDER, own = !o.provider;
+    let env;
+    try { env = claudeEnv({ model: o.model || "", provider: P, route: o.route }); }
+    catch (e) { return resolve({ error: e.message }); }
     const [cmd, args] = claudeCmd([...settingsArgs(P, o.route), "-p", "--no-session-persistence", "--tools", "", "--strict-mcp-config",
       "--system-prompt", systemPrompt(), "--output-format", "json", ...(o.model ? ["--model", o.model] : [])]);
-    const child = spawn(cmd, args, { cwd: WORK, env: own ? claudeEnv() : claudeEnv({ model: o.model || "", provider: P, route: o.route }), stdio: ["pipe", "pipe", "pipe"], detached: true });
+    const child = spawn(cmd, args, { cwd: WORK, env, stdio: ["pipe", "pipe", "pipe"], detached: true });
     if (own) JOB.child = child;
     let out = "", err = "", done = false;
     const fin = (r) => { if (done) return; done = true; clearTimeout(timer); if (own) JOB.child = null; resolve(r); };

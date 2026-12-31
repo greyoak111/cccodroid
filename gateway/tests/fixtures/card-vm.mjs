@@ -75,7 +75,7 @@ globalThis.__k = {
 }
 
 // ── 11-usage.js 的自定义接口卡：renderCustomCard ───────────────────────
-export function loadCustomCard() {
+export function loadCustomCard({ translate = T, escapeHtml = ESC } = {}) {
   const settings = read("../../web/app/09-settings.js");
   const drafts = slice(settings, "  // 未保存的接口草稿", "  function renderProvCard() {", "09-settings.js drafts");
   const src = read("../../web/app/11-usage.js");
@@ -119,7 +119,7 @@ globalThis.__k = {
   reset() { toastLog = []; reloadLog = []; testLog = []; postCalls = []; },
 };
 `;
-  const ctx = { T, ESC };
+  const ctx = { T: translate, ESC: escapeHtml };
   vm.runInNewContext(code, ctx);
   return ctx.__k;
 }

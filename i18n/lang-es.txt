@@ -3385,3 +3385,17 @@
 3385	Acceso denegado (403): puede deberse a restricciones de región, red o cortafuegos y no necesariamente a la clave
 3386	Este punto de acceso personalizado no informó los niveles de reflexión; «Predeterminado» no envía ningún parámetro y al elegir uno manualmente se envía ese nivel.
 3387	 (selección manual en punto de acceso personalizado)
+3388	Proxy autenticado guardado ({host}); déjalo vacío para no cambiarlo
+3389	Proxy de red (opcional, admite http:// o socks5://)
+3390	Borrar proxy
+3391	¿Borrar el proxy de {name}?
+3392	URL de proxy no válida; escribe http:// o socks5:// seguido de host y puerto
+3393	El protocolo del proxy solo admite http://, https://, socks5:// o socks5h://
+3394	La URL del proxy no puede incluir ruta, parámetros de consulta ni fragmento
+3395	El puerto del proxy debe estar entre 1 y 65535
+3396	La URL del proxy no puede apuntar a los puertos locales de esta aplicación
+3397	Codificación no válida en el usuario o la contraseña del proxy
+3398	El usuario o la contraseña del proxy no pueden contener caracteres de control
+3399	Se requiere un nombre de usuario al especificar contraseña del proxy
+3400	El nombre de usuario del proxy HTTP no puede contener dos puntos
+3401	El usuario o la contraseña del proxy SOCKS5 no pueden superar los 255 bytes

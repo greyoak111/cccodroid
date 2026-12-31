@@ -16,8 +16,13 @@ export class HarnessRegistry {
     assertHarnessDriver(driver);
     const { id, traits } = driver;
     if (this.#drivers.has(id)) throw new Error("duplicate harness " + id);
+    const enabled = CAPABILITY_TRAITS.filter((k) => {
+      if (!Object.hasOwn(traits, k)) return false;
+      const value = traits[k];
+      return value === true || (typeof value === "object" && Object.hasOwn(value, "supported") && value.supported === true);
+    });
     this.#drivers.set(id, driver);
-    this.#traits.set(id, new Set(CAPABILITY_TRAITS.filter((k) => Object.hasOwn(traits, k) && traits[k])));
+    this.#traits.set(id, new Set(enabled));
     return driver;
   }
   ids() { return [...this.#drivers.keys()]; }

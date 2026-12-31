@@ -28,9 +28,15 @@ export function assertHarnessDriver(driver) {
   }
   const traits = driver.traits;
   if (!traits || typeof traits !== "object" || Array.isArray(traits)) throw new TypeError("missing traits");
-  for (const [name, value] of Object.entries(traits)) {
-    if (!CAPABILITY_TRAITS.includes(name) || !(typeof value === "boolean" ||
-      (value && typeof value === "object" && !Array.isArray(value)))) throw new TypeError("invalid trait " + name);
+  // 结构声明可附元数据和驱动方法，只有自有的布尔 supported 才是能力标志。
+  // 读取数据描述符，注册时不执行访问器。未声明 supported 的对象视作未开启。
+  for (const [name, field] of Object.entries(Object.getOwnPropertyDescriptors(traits))) {
+    const value = field.value;
+    if (!CAPABILITY_TRAITS.includes(name) || !field.enumerable) throw new TypeError("invalid trait " + name);
+    if (typeof value === "boolean") continue;
+    if (!value || typeof value !== "object" || Array.isArray(value)) throw new TypeError("invalid trait " + name);
+    const flag = Object.getOwnPropertyDescriptor(value, "supported");
+    if (flag && typeof flag.value !== "boolean") throw new TypeError("invalid trait " + name);
   }
   return driver;
 }

@@ -58,8 +58,18 @@ PATH=/system/bin:/usr/bin:/bin:$PATH
 t="$0"
 mode=$(sed -n 's/.*"mode":"\\([a-z-]*\\)".*/\\1/p' "$t.fixture.json")
 [ -n "$mode" ] || exit 66
-lock=$(readlink /proc/$$/fd/3 2>/dev/null)
-if [ -f /proc/$$/fd/3 ]; then reg=true; else reg=false; fi
+if [ "${process.platform}" = darwin ]; then
+  # macOS stat 不给文件名时对标准输入执行 fstat，核对继承的 fd 3 与预期锁文件。
+  file="$HOME/.cccodroid/services/openai-bridge.lock"
+  lock=""; reg=false
+  actual=$(/usr/bin/stat -f '%d:%i' <&3) || exit 65
+  if [ -f "$file" ] && [ ! -L "$file" ] && [ "$actual" = "$(/usr/bin/stat -f '%d:%i' "$file")" ]; then
+    lock="$file"; reg=true
+  fi
+else
+  lock=$(readlink /proc/$$/fd/3 2>/dev/null)
+  if [ -f /proc/$$/fd/3 ]; then reg=true; else reg=false; fi
+fi
 a=""; for x in "$@"; do a="$a\${a:+,}\\"$x\\""; done
 printf '{"args":[%s],"mode":"%s","lock":"%s","regular":%s}\\n' "$a" "$mode" "$lock" "$reg" >> "$t.fixture.calls"
 # 照 toybox 的可移植写法：只认 -n 3，故意拒 util-linux 才有的 -w

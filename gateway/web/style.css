@@ -2581,8 +2581,9 @@ textarea.pj-field{min-height:89px;resize:vertical;line-height:1.618}
 #hint-row > *:not(.hidden):not(:empty) ~ *:not(.hidden):not(:empty)::before{content:"·";color:var(--fg3);margin:0 7px;display:inline-block;text-decoration:none}
 #hint-row .chip,#hint-row #perm-chip,#hint-row #draft-chip,#hint-row #proj-chip{border:0;border-radius:0;padding:0;background:none;font-size:inherit;line-height:inherit}
 #hint-row #model-chip{color:var(--accent);cursor:pointer}
-#hint-row #model-chip .chip{color:inherit}
-#hint-row #model-chip .chip + .chip::before{content:"·";margin:0 .45em;color:var(--fg3)}
+#hint-row #model-chip .chip{color:inherit;margin:0;cursor:pointer;display:inline-flex;align-items:center}
+#hint-row #model-chip .chip:focus-visible{outline:1.5px solid var(--accent);outline-offset:2px;border-radius:4px}
+#hint-row #model-chip .chip + .chip::before,#hint-row #model-chip .mc-eff::before{content:"·";margin:0 .45em;color:var(--fg3)}
 #hint-row #perm-chip{color:var(--fg3);cursor:pointer}
 #hint-row #perm-chip,#hint-row #perm-chip *{text-decoration:none}
 #hint-row #perm-chip.danger{color:var(--err);font-weight:600;background:none}
@@ -3767,8 +3768,10 @@ html[dir="rtl"] #ctxbar:is(.warn,.danger) #ctxtxt{background:linear-gradient(270
 #popup-head > span:first-child{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .pgroup{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 
-/* 输入栏 chip：长型号 / 长项目名省略；项目名单独包了一层 */
-#hint-row #model-chip .chip{min-width:0;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+/* 输入栏 chip：长型号 / 长项目名省略；溢出裁切放在内部文字节点，避免裁掉 .chip::after 的 48px 触控热区 */
+#hint-row #model-chip .chip{min-width:0;max-width:100%}
+#hint-row #model-chip .mc-name{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#hint-row #model-chip .mc-eff{flex:0 0 auto;white-space:nowrap}
 #hint-row #proj-chip .pj-name{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 
 /* 文件工具条：窄窗格里搜索框先保底，其余控件折行 */

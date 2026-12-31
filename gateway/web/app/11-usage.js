@@ -537,6 +537,8 @@
       <div id="cc-model-picks" class="row-actions hidden"></div>
       <input id="cc-fast" placeholder="${t("快模型名（选填，子代理用；留空同上）")}" value="${esc(v.fastModel || "")}">
       <input id="cc-models" placeholder="${t("模型清单地址（选填；不填会按接口地址自动查找 /models）")}" value="${esc(v.modelsUrl || "")}">
+      <input id="cc-proxy" autocomplete="off" value="${esc(v.proxy || "")}"
+        placeholder="${esc(p && p.proxyAuth ? t("已保存认证代理（{host}），留空则不改", { host: p.proxyHint }) : t("网络代理（选填，支持 http:// 或 socks5://）"))}">
       <input id="cc-ctx" inputmode="numeric" placeholder="${t("上下文窗口（选填，token 数，1k=1024；不填按 200k 算）")}" value="${esc(v.contextWindow)}">
       <textarea id="cc-more" rows="3" placeholder="${t("更多模型（选填，每行一个；名字后面可空一格写窗口，如 gpt-6.1-sol 1m）")}">${esc(v.extraModels)}</textarea>
       <input id="pc-key" type="password" autocomplete="off" value="${esc(v.apiKey)}"
@@ -547,6 +549,7 @@
         <button class="btn sm" data-act="save">${p ? t("保存") : t("添加")}</button>
         ${p ? `<button class="btn sm ghost" data-act="test">${t("测试")}</button>
                ${p.hasKey ? `<button class="btn sm ghost danger" data-act="clear">${t("清除 Key")}</button>` : ""}
+               ${p.proxyAuth ? `<button class="btn sm ghost danger" data-act="clear-proxy">${t("清除代理")}</button>` : ""}
                <button class="btn sm ghost danger" data-act="del">${t("删除")}</button>${useBtn(p)}` : ""}
       </div>
 ${p && p.plainHttp ? `<div class="tiny warn">${esc(t("这个地址是明文 http，密钥和对话内容会不加密地发到对方机器上；能用 https 就换成 https。"))}</div>` : ""}
@@ -589,7 +592,8 @@ Context window: 200k (optional; only if the provider doesn't report one)</pre>
       if (act === "models") {
         const mBody = {
           id: p ? p.id : "", baseUrl: $("cc-base").value.trim(),
-          authStyle: $("cc-auth").value, modelsUrl: $("cc-models").value.trim(), apiKey: $("pc-key").value.trim(),
+          authStyle: $("cc-auth").value, modelsUrl: $("cc-models").value.trim(),
+          proxy: $("cc-proxy") ? $("cc-proxy").value.trim() : "", apiKey: $("pc-key").value.trim(),
         };
         if (!mBody.baseUrl) return toast(t("端点地址要以 http:// 或 https:// 开头"), true);
         const resEl = $("pc-result"), picksEl = $("cc-model-picks"), modelSnap = $("cc-model").value;
@@ -628,6 +632,18 @@ Context window: 200k (optional; only if the provider doesn't report one)</pre>
           return reloadProv(t("已清除"));
         });
       }
+      if (act === "clear-proxy") {
+        if (!confirm(t("清除 {name} 的代理？", { name: p.label }))) return;
+        const previous = $("cc-proxy")?.value || "";
+        return runLocked(async () => {
+          let r;
+          try { r = await post("/api/providers/save", { id: p.id, clearProxy: true }); } catch (e2) { return toast(e2.message, true); }
+          if (r && r.ok === false) return toast(t("清除失败：{msg}", { msg: r.message || "?" }), true);
+          clearProvDraftProxy(box, cardId, previous);
+          if (!live()) return toast(t("已清除"));
+          return reloadProv(t("已清除"));
+        });
+      }
       if (act === "del") {
         if (!confirm(t("删除接口「{name}」？", { name: p.label }))) return;
         return runLocked(async () => {
@@ -644,10 +660,12 @@ Context window: 200k (optional; only if the provider doesn't report one)</pre>
         });
       }
       let submitted = provDraftCurrent(box);
+      const submittedProxy = $("cc-proxy")?.value || "";
       const body = {
-        id: p ? p.id : "", label: $("cc-label").value.trim(), baseUrl: $("cc-base").value.trim(),
+        id: p ? cardId : "", label: $("cc-label").value.trim(), baseUrl: $("cc-base").value.trim(),
         authStyle: $("cc-auth").value, defaultModel: $("cc-model").value.trim(), fastModel: $("cc-fast").value.trim(),
-        modelsUrl: $("cc-models").value.trim(), apiKey: $("pc-key").value.trim(), inlineImages: $("cc-inline").checked,
+        modelsUrl: $("cc-models").value.trim(), proxy: submittedProxy.trim(),
+        apiKey: $("pc-key").value.trim(), inlineImages: $("cc-inline").checked,
       };
       const canAutoDiscover = !body.defaultModel && !!body.baseUrl && !!(body.apiKey || (p && p.hasKey) || /^data:/i.test(body.modelsUrl));
       if (!body.defaultModel && !canAutoDiscover) return toast(t("默认模型名必填"), true);
@@ -672,7 +690,7 @@ Context window: 200k (optional; only if the provider doesn't report one)</pre>
           let dm;
           try {
             dm = await post("/api/providers/models", {
-              id: body.id, baseUrl: body.baseUrl, authStyle: body.authStyle, modelsUrl: body.modelsUrl, apiKey: body.apiKey,
+              id: body.id, baseUrl: body.baseUrl, authStyle: body.authStyle, modelsUrl: body.modelsUrl, proxy: body.proxy, apiKey: body.apiKey,
             });
           } catch (e2) { dm = { ok: false, message: e2.message }; }
           if (!dm || !dm.ok || !Array.isArray(dm.models) || !dm.models.length) {
@@ -686,13 +704,15 @@ Context window: 200k (optional; only if the provider doesn't report one)</pre>
         }
         let r;
         try { r = await post("/api/providers/save", body); } catch (e2) { return toast(e2.message, true); }
+        if (!r || r.ok === false) return toast(r?.message || t("失败"), true);
+        const unchanged = live() && JSON.stringify(provDraftCurrent(box)) === JSON.stringify(submitted);
+        clearProvDraftProxy(box, cardId, submittedProxy);
         // 换了主机又没给新 Key：网关把旧 Key 清掉了，得说清楚、让用户重新填（0.6.9 审计 P1-2）
         const done = p ? t("已保存") : t("已添加");
         // 远程明文 http：只警告不拦，保存回执带 warning 就跟在「已保存」后面说（199-9-02）
         const msg = r.keyCleared ? t("换了主机，旧 Key 已清掉，请重新填") : r.warning ? done + " · " + r.warning : done;
         // 卡已切走：迟到的回执只报保存结果，别把视图切回来重画当前卡（BUG-UIFS-004）
-        if (!live()) return toast(msg);
-        if (JSON.stringify(provDraftCurrent(box)) !== JSON.stringify(submitted)) return toast(msg);   // 提交后任何字段又改过：留着，别重画掉
+        if (!unchanged) return toast(msg);   // 切卡或提交后又改过字段：留着，别重画掉
         commitProvDraft(box, cardId);
         state.provView = r.id;
         await reloadProv(msg, true);

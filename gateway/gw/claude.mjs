@@ -14,6 +14,8 @@ import { APP } from "./appfiles.mjs";
 import { sealArgv, sealEnv, sealed } from "./edition.mjs";
 import { claudeSeal } from "./claudeseal.mjs";
 import { gwRuntimeBlocked } from "./gwpin.mjs";
+import { refreshLoaderBin } from "./loader-bin.mjs";
+import { glibcArgs } from "./launch-profile.mjs";
 import { sessionRetention } from "./retention.mjs";
 
 // 敏感操作再确认：PreToolUse 钩子（guard/cc-guard.mjs），碰密钥 / 读屏点按 / 往外分享时让 claude 停下来问，全部放行也一样。
@@ -321,74 +323,12 @@ export function currentModelInfo(id = SETTINGS.model, p = PROVIDER) {
 // gh / go / rclone / hugo 等 Go 二进制直发裸 SYS_execve，完全绕过 LD_PRELOAD（libccexecshimb.so / termux-exec）；
 // 在 targetSdk 36（W^X）下直接 exec 数据目录里的 bash/git/xdg-open 等会报 EACCES。
 // 把 loader-bin/<命令> 软链到 APK 原生库目录的 libccrun.so（SELinux 允许 exec），挂到 loader 模式的 PATH 最前。
-const LOADER_BIN_CORE = ["bash", "sh", "xdg-open", "termux-open-url"];
-const loaderBinCache = new Map();
-
 export function ensureLoaderBin(envLike = process.env, { extraDirs = [] } = {}) {
-  const execMode = envLike.CCAPP_EXEC || "";
-  const loaderRun = envLike.CCAPP_LOADER_RUN || "";
-  const loaderBin = envLike.CCAPP_LOADER_BIN || (CFG.runtime ? path.join(CFG.runtime, "loader-bin") : "");
-  if (execMode !== "loader" || !loaderRun || !loaderBin || !fs.existsSync(loaderRun)) return "";
-
-  const scanDirs = [
-    envLike.CCAPP_BIN && path.join(envLike.CCAPP_BIN, "..", "pre"),
-    PREFIX && path.join(PREFIX, "bin"),
-    path.join(CFG.home, ".cccodroid", "bin"),
-    envLike.CCAPP_BIN,
-    ...extraDirs,
-  ].filter(Boolean);
-
-  const curMtimes = new Map();
-  for (const d of scanDirs) {
-    try { curMtimes.set(d, fs.statSync(d).mtimeMs); } catch { curMtimes.set(d, -1); }
-  }
-  const hit = loaderBinCache.get(loaderBin);
-  if (hit && hit.target === loaderRun && fs.existsSync(path.join(loaderBin, "bash")) && hit.mtimes.size === curMtimes.size) {
-    let same = true;
-    for (const [d, mt] of curMtimes) {
-      if (hit.mtimes.get(d) !== mt) { same = false; break; }
-    }
-    if (same) return loaderBin;
-  }
-
-  try {
-    fs.mkdirSync(loaderBin, { recursive: true, mode: 0o700 });
-    const want = new Set(LOADER_BIN_CORE);
-    for (const d of scanDirs) {
-      let ents;
-      try { ents = fs.readdirSync(d); } catch { continue; }
-      for (const name of ents) {
-        if (!name || name === "." || name === ".." || name.includes("/") || name.startsWith(".")) continue;
-        try {
-          const st = fs.statSync(path.join(d, name));
-          if (!st.isFile() || (st.mode & 0o111) === 0) continue;
-        } catch { continue; }
-        want.add(name);
-      }
-    }
-    const existing = new Set();
-    try { for (const name of fs.readdirSync(loaderBin)) existing.add(name); } catch {}
-    for (const name of want) {
-      const link = path.join(loaderBin, name);
-      let ok = false;
-      if (existing.has(name)) {
-        try { ok = fs.readlinkSync(link) === loaderRun; } catch {}
-      }
-      if (!ok) {
-        try { fs.unlinkSync(link); } catch {}
-        try { fs.symlinkSync(loaderRun, link); } catch {}
-      }
-    }
-    for (const name of existing) {
-      if (want.has(name) || name.startsWith(".")) continue;
-      try { fs.unlinkSync(path.join(loaderBin, name)); } catch {}
-    }
-    loaderBinCache.set(loaderBin, { target: loaderRun, mtimes: curMtimes });
-    return loaderBin;
-  } catch (e) {
-    log(`[loader-bin] 准备跳板目录失败: ${e.message}`);
-    return "";
-  }
+  return refreshLoaderBin(envLike, {
+    prefix: envLike.CCAPP_PREFIX || PREFIX, runtime: envLike.CCAPP_RUNTIME || CFG.runtime,
+    home: envLike.CCAPP_HOME || CFG.home, extraDirs,
+    onError: e => log(`[loader-bin] 准备跳板目录失败: ${e.message}`),
+  });
 }
 
 export function claudeEnv(o = {}) {
@@ -434,11 +374,10 @@ export function claudeEnv(o = {}) {
     CCAPP_PROVIDER: p.id,
     // 标记：这棵进程树是网关拉起的 claude 运行（子孙都继承）。网关重启时据此认出上一任留下的孤儿，见 reapOrphans
     CCAPP_RUN: "1",
-    LD_LIBRARY_PATH: PREFIX ? "" : PATHS.nodeLib,   // 只给 node 用；glibc 走 --library-path
     // 前缀布局下 glibc 的 resolv.conf 是齐的，不需要本地桥：直连厂商
     // 别家（会话钉的不是全局那家）也直连：桥只有一个上游，跟着全局走；claude（Bun）自己解析 DNS，用不着桥
     // 有执行租约的请求只走固定上游。旧桥只为未绑定租约的管理命令和终端保留。
-    ANTHROPIC_BASE_URL: route || NO_BRIDGE || p.id !== PROVIDER.id ? (p.baseUrl || "") : `http://127.0.0.1:${CFG.bridgePort}`,
+    ANTHROPIC_BASE_URL: route || p.proxy || NO_BRIDGE || p.id !== PROVIDER.id ? (p.baseUrl || "") : `http://127.0.0.1:${CFG.bridgePort}`,
     CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1",
     // 自带的 ripgrep 按 /proc/self/exe 找，经加载器起的 claude 那是加载器本身：Grep / Glob 不报错、一律「没找到」（2.1.311 实测）。
     // 改用 PATH 里的 rg：工具包装了「命令行增强」用它的，没装落到 app/bin/rg（经加载器以 argv0=rg 调 claude 自带的那份）
@@ -454,7 +393,7 @@ export function claudeEnv(o = {}) {
     NO_COLOR: "1",
   };
 
-  for (const k of ["LD_LIBRARY_PATH", "ANTHROPIC_BASE_URL"]) if (!env[k]) delete env[k];
+  if (!env.ANTHROPIC_BASE_URL) delete env.ANTHROPIC_BASE_URL;
   // 网关启动时已装 gh、运行中又卸载了组件：清掉从网关进程继承来的旧 GH_PATH，别指着不存在的二进制
   if (!hasPrefixGh && prefixGh && env.GH_PATH === prefixGh) delete env.GH_PATH;
   // 发行版：claude 起来就设不可转储（预加载的 libccnodump.so 认这个变量，见 android/native/nodump.c），
@@ -463,11 +402,6 @@ export function claudeEnv(o = {}) {
   sealEnv(env);   // 发行版：能让 claude 另找配置 / 记忆目录的变量清掉（见 edition.mjs）
   // 网关令牌文件的位置不交给 claude：Bash 里 cat "$CCAPP_TOKEN_FILE" 不带 .gateway-token 字样，再确认钩子认不出（11-03 审查 L-6）
   delete env.CCAPP_TOKEN_FILE;
-  // 第三方接口（自定义的和预置的第三方厂商）垫一层流式补尾：回答说完了上游却没收尾，claude 会整段撤回重答、厂商记两次（见 streamfix.mjs）。
-  // 以前只垫自定义接口，预置的 DeepSeek / GLM… 断流照样整段重来（0.6.9 审计 195-U.6）。官方（nativeModels）、登录态、端侧不垫。
-  // 用户给 claude 配了代理就不垫：本地转发是 node 发的请求，不走那个代理
-  const viaProxy = ["HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy", "ALL_PROXY", "all_proxy"].some((k) => env[k]);
-  if ((p.custom || p.group === "third") && !p.nativeModels && !p.login && !p.local && !viaProxy && env.ANTHROPIC_BASE_URL) env.ANTHROPIC_BASE_URL = fixedBaseUrl(env.ANTHROPIC_BASE_URL);
 
   // 认证：按厂商声明的风格选变量，别把 key 塞进对方不认的 header。
   //   bearer    → ANTHROPIC_AUTH_TOKEN（Authorization: Bearer …）
@@ -559,12 +493,28 @@ export function claudeEnv(o = {}) {
   for (const [k, v] of Object.entries(p.extraEnv || {})) {
     if (/^[A-Z_][A-Z0-9_]*$/.test(k) && !EXTRA_ENV_DENY.test(k)) env[k] = String(v);
   }
+  // 宿主和厂商变量都已合并。保留大小写两份直连名单，确保本地通道、桥和端侧服务不走环境代理。
+  const viaProxy = ["HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy", "ALL_PROXY", "all_proxy"].some((k) => env[k]);
+  if (viaProxy || p.proxy) {
+    const hosts = [process.env.NO_PROXY, env.NO_PROXY, env.no_proxy, "127.0.0.1,127.0.0.2,localhost,::1"]
+      .join(",").split(",").map((h) => h.trim()).filter(Boolean);
+    env.NO_PROXY = env.no_proxy = [...new Set(hosts)].join(",");
+  }
+  // 仅第三方接口使用流式补尾。已有环境代理时保留它；接口显式指定 proxy 时必须建立独立通道。
+  if ((p.custom || p.group === "third") && !p.login && !p.local && (p.proxy || (!p.nativeModels && !viaProxy && env.ANTHROPIC_BASE_URL))) {
+    try {
+      env.ANTHROPIC_BASE_URL = fixedBaseUrl(env.ANTHROPIC_BASE_URL, p.proxy || "");
+    } catch (e) {
+      if (o.route || o.provider) throw e;
+      env.ANTHROPIC_BASE_URL = "http://127.0.0.1:0/ccapp-proxy-unavailable";
+    }
+  }
   // extraEnv 是厂商配置里的不可信字段，最后再清一次封口变量：上面的 sealEnv() 在它之前跑，
   // 不这样这里能把 managed settings / 插件 seed 目录重新打开（审查 11-05）
   sealEnv(env);
   // apiKeyEnv 指定的变量也可能被 process.env 继承，不能随 Bash / MCP 子进程扩散。
   if (route?.credentialEnv) delete env[route.credentialEnv];
-  return glibcEnv(env);
+  return glibcEnv(env, PATHS.claude);
 }
 
 const EXTRA_ENV_DENY = /^(ANTHROPIC_(BASE_URL|API_KEY|AUTH_TOKEN|MODEL|SMALL_FAST_MODEL|DEFAULT_\w+_MODEL\w*)|CLAUDE_CODE_(SUBAGENT_MODEL|MAX_CONTEXT_TOKENS|AUTO_COMPACT_WINDOW|DISABLE_UNKNOWN_MODEL_WINDOW_ENFORCEMENT)|LD_\w*|DYLD_\w*|NODE_\w*|BUN_\w*|PYTHON\w*|PERL5?\w*|RUBY\w*|GIT_\w*|GH_(PATH|CONFIG_DIR|BROWSER|EDITOR|PAGER)|SSL_\w*|REQUESTS_CA_BUNDLE|CURL_CA_BUNDLE|CLAUDE_CODE_OAUTH_TOKEN|CLAUDE_CODE_SHELL\w*|CLAUDE_CODE_ENTRYPOINT|CLAUDE_CODE_MANAGED_SETTINGS_PATH|CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE_MD|CLAUDE_COWORK_MEMORY_PATH_OVERRIDE|CLAUDE_CODE_USE_COWORK_PLUGINS|CLAUDE_CODE_PLUGIN_SEED_DIR|CLAUDE_CODE_DISABLE_AUTO_MEMORY|CLAUDE_CODE_GIT_BASH_PATH|CLAUDE_CONFIG_DIR|PATH|HOME|SHELL|BASH_ENV|ENV|PREFIX|TMPDIR|GCONV_PATH|LOCPATH|XDG_\w*|RUST\w*|CARGO_\w*|GO(FLAGS|PROXY|PATH|ROOT|TOOLCHAIN|ENV|BIN|CACHE|MODCACHE|EXPERIMENT|DEBUG|NOSUMDB|PRIVATE|INSECURE)|MAKE\w*|CC|CXX|CPP|AR|LD|EDITOR|VISUAL|PAGER|MANPAGER|LESS\w*|SUDO_ASKPASS|SSH_\w*|GNUPG\w*|NPM_CONFIG_\w*|JAVA_TOOL_OPTIONS|_JAVA_OPTIONS|JDK_JAVA_OPTIONS|LUA_\w*|TERMUX_\w*|CCAPP_\w*|ENOSYS_\w*|PROMPT_COMMAND|PS4|IFS|CDPATH|SHELLOPTS|BASHOPTS|GCC_\w*|COMPILER_PATH|LIBRARY_PATH|CPATH|C_INCLUDE_PATH|CPLUS_INCLUDE_PATH|OBJC_INCLUDE_PATH|PKG_CONFIG\w*|MAVEN_\w*|GRADLE_\w*|ANT_\w*|SBT_\w*|DENO_\w*|ELECTRON_\w*|NPM_\w*|YARN_\w*|PNPM_\w*|PIP_\w*|UV_\w*|CONDA_\w*|MAMBA_\w*|R_LIBS\w*|RSTUDIO_\w*|JULIA_\w*|DOTNET_\w*|COREHOST_\w*|TCL\w*|TK_LIBRARY|GEM_\w*|BUNDLE_\w*|HOSTALIASES|GLIBC_TUNABLES|RES_OPTIONS|LOCALDOMAIN|MALLOC_\w*|CLASSPATH|JDK_JAVA_OPTIONS|_JAVA_OPTIONS|TEXINPUTS|TEXMF\w*|BIBINPUTS|BSTINPUTS|LUAINPUTS|KPATHSEA\w*|GUILE_\w*|EMACS\w*|PHP_INI_\w*|PHPRC|OCAML\w*|CAML_LD_LIBRARY_PATH|ERL_\w*|VIMINIT|EXINIT|MYVIMRC|VIMRUNTIME|TERMINFO|TERMINFO_DIRS|FONTCONFIG_\w*|GTK_\w*|GIO_\w*|GDK_\w*|QT_\w*|MAGICK_\w*|SQLITE_\w*|WGETRC|CURL_HOME|NETRC|INPUTRC|ZDOTDIR|HISTFILE|TAR_OPTIONS|GZIP|BZIP2?|XZ_\w*|ZSTD_\w*)$/;
@@ -577,8 +527,8 @@ const EXTRA_ENV_DENY = /^(ANTHROPIC_(BASE_URL|API_KEY|AUTH_TOKEN|MODEL|SMALL_FAS
 
 /** claude 是 glibc 程序，必须经 loader 启动 */
 export function claudeArgv(extra) {
-  const pre = GLIBC_PRELOAD ? ["--preload", GLIBC_PRELOAD] : [];
-  return ["--library-path", PATHS.claudeLib, ...pre, PATHS.claude, ...extra];
+  // 仍用网关独立核验的库，不切换到组件或用户工具链的 glibc。
+  return glibcArgs(PATHS.claude, extra, PATHS.claudeLib, GLIBC_PRELOAD);
 }
 
 /** seccomp 监督器：cccodroid 在 APK 原生库目录（libccenosysrun.so，Env.java 经 CCAPP_ENOSYS_RUN 交来），开发端在 files/devbin */

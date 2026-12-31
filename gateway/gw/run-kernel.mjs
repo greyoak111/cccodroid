@@ -1,6 +1,6 @@
 import { createExecutionPlan } from "./harness-contract.mjs";
 import { defaultRegistry } from "./harness-registry.mjs";
-import { PrivateEventSink } from "./private-events.mjs";
+import { PrivateEventSink, openingCheckFor } from "./private-events.mjs";
 
 const asyncResult = (value) => typeof value?.then === "function";
 const cancelled = Symbol("cancelled");
@@ -73,7 +73,7 @@ export class RunKernel {
     let markStarted;
     // 公共队列需要区分“已经接管”与“子进程真正退出”。启动收据自身永不产生无人接收的 rejection。
     const ready = new Promise(resolve => { markStarted = resolve; });
-    let wake, lease = null, iterator = null, active = false, finishing = false;
+    let wake, lease = null, iterator = null, turnActive = false, finishing = false;
     const interrupted = new Promise((resolve) => { wake = resolve; });
     const cancel = (reason = "cancelled") => {
       if (finishing || stop.aborted || !grant.current()) return false;
@@ -84,26 +84,31 @@ export class RunKernel {
     const externalAbort = () => cancel(signal.reason);
     if (signal?.aborted) externalAbort();
     else signal?.addEventListener("abort", externalAbort, { once: true });
-    const canControl = () => active && !finishing && !stop.aborted && grant.current()
+    const canControl = () => turnActive && !finishing && !stop.aborted && grant.current()
       && !sink && this.#registry.supports(harnessId, "toolPermissions");
 
     // stream-json 的同步推送必须在下一条权限请求前生效。与异步迭代共用归属校验。
     function forward(value) {
-      if (!active || stop.aborted || !grant.current()) return;
+      if (finishing || stop.aborted || !grant.current()) return;
       const event = ownedEvent(plan, value);
       if (event.type === "run_end") throw new Error("terminal frame requires iterator");
       if (sink && event.type === "perm_request") throw new Error("private permission request");
       return send?.(event);
     }
-    async function listen() {
-      while (active && !stop.aborted) {
-        const packet = await iterator.next();
-        if (!active || stop.aborted || !grant.current()) return cancelled;
+    async function listen(firstRead) {
+      let read = firstRead;
+      while (!finishing && !stop.aborted) {
+        const packet = await read;
+        if (finishing || stop.aborted || !grant.current()) return cancelled;
         if (packet.done) throw new Error("driver stream closed before run_end");
         const event = ownedEvent(plan, packet.value);
-        if (event.type === "run_end") return event;
+        if (event.type === "run_end") {
+          if (!turnActive) throw new Error("driver stream ended before startTurn");
+          return event;
+        }
         if (sink && event.type === "perm_request") throw new Error("private permission request");
         if (send) await send(event);
+        if (!finishing && !stop.aborted) read = iterator.next();
       }
       return cancelled;
     }
@@ -136,15 +141,28 @@ export class RunKernel {
         grant.claim(candidate);
         lease = candidate;
         stop.throwIfAborted();
-        const opened = driver.openSession(lease, plan.binding, stop);
-        if (asyncResult(opened)) await Promise.race([opened, interrupted]);
-        stop.throwIfAborted();
+        // openSession 发出首帧前须已调用 next()。收帧先于开放回合控制权限。
         iterator = driver.events(lease, forward)[Symbol.asyncIterator]();
-        active = true;
-        const stream = listen();
+        const firstRead = iterator.next();
+        const checkOpen = openingCheckFor(firstRead);
+        const stream = listen(firstRead);
         let started;
-        try { started = driver.startTurn(lease, plan.turn, stop); }
-        catch (e) { started = Promise.reject(e); }
+        try {
+          stop.throwIfAborted();
+          const opened = driver.openSession(lease, plan.binding, stop);
+          // 握手时流先失败也须清理，不能只等可能永远不返回的 openSession。
+          if (asyncResult(opened)) await Promise.race([opened, interrupted, stream]);
+          // 同步打开与已兑现的打开回执都可能先于 listen 消费终止帧。标准队列直接检查
+          // 生产侧状态；第三方异步迭代器没有同步状态，须让已就绪的读回执先交付。
+          if (checkOpen) checkOpen();
+          else await Promise.race([stream, interrupted, new Promise(resolve => setImmediate(resolve))]);
+          stop.throwIfAborted();
+          turnActive = true;
+          started = driver.startTurn(lease, plan.turn, stop);
+        } catch (e) {
+          // 同步打开或启动失败也让下方 Promise.all 接管已在途的收帧异常。
+          started = Promise.reject(e);
+        }
         const startup = Promise.resolve(started).then(() => markStarted({ ok:true }));
         const result = await Promise.race([Promise.all([stream, startup]), interrupted]);
         if (result !== cancelled && result[0] !== cancelled) end = result[0];
@@ -153,7 +171,6 @@ export class RunKernel {
       }
       markStarted({ ok:false, error:sink ? "private turn failed" : error || "cancelled" });
       finishing = true;
-      active = false;
       signal?.removeEventListener("abort", externalAbort);
       const aborted = stop.aborted || !!end?.aborted;
       if (end?.failed || end?.isError) error = message(end.error);
@@ -181,6 +198,7 @@ export class RunKernel {
     return Object.freeze({
       runId, harnessId, cancel, ready, done: sink?.done ?? done,
       answerPermission: (answer) => canControl() && driver.answerPermission(lease, answer),
+      // 保持同步返回值、异步回执与异常原样透传，不能将 { ok:false } 转成真值。
       setPermissionMode: (mode) => canControl() && driver.setPermissionMode(lease, mode),
     });
   }

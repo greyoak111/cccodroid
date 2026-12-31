@@ -14,27 +14,33 @@ import https from "node:https";
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
-import { CFG, log } from "./config.mjs";
+import { CFG, log, tz } from "./config.mjs";
 import { writePaced } from "./http.mjs";
+import { isLoopbackHost, noteLocalServicePort, proxyAgentFor, redactProxySecret, tryNormalizeProxyUrl } from "./proxy-agent.mjs";
 
 // key：每次启动随机。地址里只放「通道号」= HMAC(key, 上游)，上游本身记在网关这张表里，不从地址里解。
 // 通道号会跟着 ANTHROPIC_BASE_URL 进 claude 的环境（模型跑一句 env 就看得到，还会进记录和导出包），
 // 所以它只能通到用户自己配的那一家，不能当开放代理用（审查 H6、v0513b 中-1）。也不替人加钥匙：认证头全由来请求的一方带。
 // 不拦回环目标：本地跑的 LiteLLM / llama-server 就是合法的自定义接口
 export const STREAMFIX = { port: 0, key: crypto.randomBytes(16).toString("hex") };
-const ROUTES = new Map();                              // 通道号 → 上游 URL（只会是配置过的自定义接口，量很小）
+const ROUTES = new Map();                              // 通道号 → { base, proxy }（只会是配置过的自定义接口，量很小）
 const ROUTES_MAX = 256;                                // 满了挤掉最久没用过的（取用时挪到队尾），在跑的通道每个请求都会续上
 
 /** claude 的 ANTHROPIC_BASE_URL：换成本地通道，claude 往后补 /v1/messages */
-export function fixedBaseUrl(baseUrl) {
-  if (!STREAMFIX.port || !/^https?:\/\//.test(baseUrl || "")) return baseUrl;
+export function fixedBaseUrl(baseUrl, proxyUrl = "") {
   let base;
-  try { base = new URL(baseUrl); } catch { return baseUrl; }
-  if (base.username || base.password) return baseUrl;  // 地址里带账号密码的不经我们（免得进环境、进记录）
-  const id = crypto.createHmac("sha256", STREAMFIX.key).update(base.href).digest("hex").slice(0, 32);
+  try { base = new URL(baseUrl); } catch { /* 非法端点在下方按是否要求代理处理 */ }
+  const requireProxy = proxyUrl && !isLoopbackHost(base?.hostname);
+  const proxy = requireProxy ? tryNormalizeProxyUrl(proxyUrl) : "";
+  // 指定代理后禁止降级为直连。地址里带账号密码的仍不建通道，错误也不回显原始地址。
+  if (!STREAMFIX.port || !base || !/^https?:\/\//.test(baseUrl) || base.username || base.password || (requireProxy && !proxy)) {
+    if (requireProxy) throw Object.assign(new Error(`streamfix proxy: ${tz("不可用")}`), { code: "bad_proxy" });
+    return baseUrl;
+  }
+  const id = crypto.createHmac("sha256", STREAMFIX.key).update(base.href + (proxy ? "\0" + proxy : "")).digest("hex").slice(0, 32);
   if (ROUTES.has(id)) ROUTES.delete(id);
   else if (ROUTES.size >= ROUTES_MAX) ROUTES.delete(ROUTES.keys().next().value);
-  ROUTES.set(id, base);
+  ROUTES.set(id, { base, proxy });
   return `http://127.0.0.1:${STREAMFIX.port}/u/${id}`;
 }
 
@@ -179,8 +185,9 @@ export function sseRepairer({ onSwallow, maxBuf = 8 << 20 } = {}) {
 
 function handle(req, res) {
   const m = /^\/u\/([0-9a-f]{32})(\/.*)?$/.exec(req.url || "");
-  const base = m && ROUTES.get(m[1]);
-  if (base) { ROUTES.delete(m[1]); ROUTES.set(m[1], base); }
+  const route = m && ROUTES.get(m[1]);
+  if (route) { ROUTES.delete(m[1]); ROUTES.set(m[1], route); }
+  const base = route && route.base;
   if (!base) { res.writeHead(404); res.end(); return; }
   let target;
   // 路径接在 baseUrl 的路径后面，查询串两边合起来：以前整串 href 拼接，baseUrl 带 ?key=… 时 /v1/messages 落进了查询串（0.6.9 审计 200-9-08）
@@ -199,8 +206,14 @@ function handle(req, res) {
   delete headers.connection; delete headers.cookie;   // 只有 claude 会来，用不着 Cookie；别把浏览器的带出去
   if (isMsg) headers["accept-encoding"] = "identity";   // 要读 SSE，别让上游压缩
   const mod = target.protocol === "https:" ? https : http;
+  let agent;
+  if (route.proxy && !isLoopbackHost(target.hostname)) {
+    // 创建通道后本地服务还可能占用代理端口。重新校验失败时只结束本次请求。
+    try { agent = proxyAgentFor(route.proxy, target.protocol === "https:"); }
+    catch { res.writeHead(502); res.end("bad_proxy"); return; }
+  }
   let sseRes = false;      // 上游回的是不是 SSE：error 分支据此决定能不能直接销毁下游
-  const up = mod.request(target, { method: req.method, headers }, (ur) => {
+  const up = mod.request(target, { method: req.method, headers, ...(agent ? { agent } : {}) }, (ur) => {
     // 只修 2xx、没压缩的 SSE：4xx/5xx 的错误流、上游不顾 identity 硬压缩的，原样转给 claude 自己认（0.6.9 审计 200-9-06）
     const enc = String(ur.headers["content-encoding"] || "identity").toLowerCase();
     const sse = isMsg && (ur.statusCode || 0) >= 200 && ur.statusCode < 300 && (enc === "identity" || enc === "") && /text\/event-stream/i.test(String(ur.headers["content-type"] || ""));
@@ -255,7 +268,8 @@ function handle(req, res) {
   });
   up.on("error", (e) => {
     probeNote(p, "request_error", { code: e?.code || e?.name, headersSent: res.headersSent });
-    if (!res.headersSent) { res.writeHead(502, { "content-type": "application/json" }); res.end(JSON.stringify({ type: "error", error: { type: "api_error", message: `upstream: ${e.message}` } })); }
+    const msg = redactProxySecret(e.message, route.proxy);
+    if (!res.headersSent) { res.writeHead(502, { "content-type": "application/json" }); res.end(JSON.stringify({ type: "error", error: { type: "api_error", message: `upstream: ${msg}` } })); }
     // SSE 的补尾要靠 ur 的 aborted/error/close：这里先 destroy 会把补出来的 message_delta/message_stop 丢掉
     else if (!sseRes) res.destroy();
   });
@@ -269,6 +283,14 @@ function handle(req, res) {
 export function startStreamFix() {
   if (STREAMFIX.server) return;
   const srv = http.createServer(handle);
+  const bind = () => {
+    const addr = srv.address();
+    if (!addr || typeof addr !== "object" || !addr.port) return;
+    STREAMFIX.server = srv;
+    STREAMFIX.port = addr.port;
+    noteLocalServicePort(addr.port);
+  };
   srv.on("error", (e) => log(`streamfix: ${e.message}`));
-  srv.listen(0, "127.0.0.1", () => { STREAMFIX.server = srv; STREAMFIX.port = srv.address().port; });
+  srv.listen(0, "127.0.0.1", bind);
+  bind();
 }

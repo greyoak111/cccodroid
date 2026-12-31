@@ -14,6 +14,7 @@ import { RUNS } from "./runs.mjs";
 import { NEXT, readJsonObj, sendJson } from "./http.mjs";
 import { readSmallFile } from "./saferead.mjs";
 import { writeAtomic, isObj, readStateStrict, stateUnread } from "./statefile.mjs";
+import { isLoopbackHost, maskProxyOrigin, normalizeProxyUrl, proxyHasAuth, tryNormalizeProxyUrl } from "./proxy-agent.mjs";
 export { BUILTIN_PROVIDER, billKind, plainRemote };
 export { modelsUrlOk, fetchKeyed } from "./provider-probe.mjs";
 export { noteTokens, noteTokenDelta, usdCny } from "./provider-billing.mjs";
@@ -73,7 +74,7 @@ const cleanModels = (a) => Array.isArray(a) ? a.slice(0, 500).map(cleanModel).fi
 /** 合成一条生效配置：目录 + 用户字段 + 所选线路 */
 // 配置文件能手改、能分享导入：这几个字段该是字符串的不是（数字、对象、数组），拼进 --model / 环境变量 / 地址时
 // 每一轮起跑就失败。先从 raw 里拿掉，内置条目就用目录 / 线路里的值，自定义条目当没填（0.6.9 审计 199-5-03）
-const STR_FIELDS = ["defaultModel", "fastModel", "endpoint", "apiKey", "apiKeyEnv", "baseUrl", "modelsUrl"];
+const STR_FIELDS = ["defaultModel", "fastModel", "endpoint", "apiKey", "apiKeyEnv", "baseUrl", "modelsUrl", "proxy"];
 function cleanRaw(id, raw) {
   if (!raw || !STR_FIELDS.some((k) => raw[k] != null && typeof raw[k] !== "string")) return raw;
   const out = { ...raw };
@@ -127,6 +128,11 @@ function composeProvider(id, raw) {
     // 这几个是内置条目才有的身份标志，自定义条目（能分享导入）自己写了也不认：
     // explicit:false 会让密钥回落到 DeepSeek 那把、送去它的地址；local/login 会关掉地址修正和防护提示（11-04 报告）
     for (const k of ["id", "explicit", "login", "local", "nativeModels", "harnessId", "providerId", "endpointId", "model"]) delete v[k];
+    if (v.proxy != null) {
+      const cp = tryNormalizeProxyUrl(v.proxy);
+      if (cp) v.proxy = cp;
+      else { log(`⚠️ 接口 ${id} 的 proxy 格式无效，已忽略`); delete v.proxy; }
+    }
   }
   if (v.extraEnv && typeof v.extraEnv === "object" && !Array.isArray(v.extraEnv)) v.extraEnv = { ...v.extraEnv };
   // 线路表只认数组里像样的条目：自定义条目整条来自配置文件，endpoints 写成对象 / 字符串时 .find 抛错，
@@ -240,10 +246,12 @@ function providerView(id, v) {
       billingMode: e.billingMode || null, hasKey: !!scopedKey, keyTail: scopedKey ? scopedKey.slice(-4) : "",
     };
   });
+  const pAuth = !!(v.custom && v.proxy && proxyHasAuth(v.proxy));
   return {
     id, label: v.label || id, labelEn: v.labelEn || "", group: v.group || "custom", custom: !!v.custom,
     login: !!v.login, nativeModels: !!v.nativeModels, local: !!v.local,
     baseUrl: v.baseUrl || "", modelsUrl: v.modelsUrl || "", authStyle: v.authStyle || "bearer",
+    proxy: v.custom && v.proxy && !pAuth ? v.proxy : "", proxyAuth: pAuth, proxyHint: pAuth ? maskProxyOrigin(v.proxy) : "",
     endpoints: (v.endpoints || []).map((e) => ({ id: e.id, label: e.label, labelEn: e.labelEn || "", keyScope: e.keyScope || null, billingMode: e.billingMode || null })), endpoint: v.endpoint || null,
     defaultModel: v.defaultModel || null, fastModel: v.fastModel || null, inlineImages: !!v.inlineImages, contextWindow: Number(v.contextWindow) || 0,
     billingMode: v.billingMode || null, keyScopes,
@@ -264,6 +272,16 @@ function maxCustomReferenced() {
     if (raw) for (const m of raw.matchAll(/"custom-(\d{1,9})"/g)) n = Math.max(n, Number(m[1]));
   }
   return n;
+}
+
+// 受管桥按接口号认领。同一次保存若同时改远端地址和代理，也不能把代理写入该映射。
+function isManagedBridgeProvider(id) {
+  const raw = readSmallFile(path.join(CFG.home, ".cccodroid", "services", "openai-bridge-app.json"), 4096);
+  if (!raw) return false;
+  try {
+    const mapping = JSON.parse(raw);
+    return mapping?.schema === 1 && mapping.id === "openai-bridge" && mapping.providerId === id;
+  } catch { /* 映射损坏时由 bridge-config 处理，回环目标仍一律禁止代理 */ return false; }
 }
 
 export function upsertProvider(id, b, prepare) {
@@ -423,6 +441,24 @@ export function upsertProvider(id, b, prepare) {
     if (!cur.label) cur.label = id;
     if (!/^https?:\/\//.test(cur.baseUrl || "")) return { error: "bad_baseUrl", message: tz("端点地址要以 http:// 或 https:// 开头") };
     cur.baseUrl = cur.baseUrl.replace(/\/+$/, "").replace(/\/v1$/, "");   // claude 自己会补 /v1/messages
+    if (b.clearProxy) delete cur.proxy;
+    else if ("proxy" in b) {
+      const rawProxy = str(b.proxy);
+      if (rawProxy) {
+        try { cur.proxy = normalizeProxyUrl(rawProxy); }
+        catch (e) { return { error: "bad_proxy", message: e.message }; }
+      } else if (!proxyHasAuth(cur.proxy)) {
+        delete cur.proxy;
+      }
+    }
+    if (cur.proxy) {
+      let target;
+      try { target = new URL(cur.baseUrl); }
+      catch { return { error: "bad_baseUrl", message: tz("端点地址要以 http:// 或 https:// 开头") }; }
+      if (isLoopbackHost(target.hostname) || isManagedBridgeProvider(id)) {
+        return { error: "bad_proxy", message: `${tz("本地服务")} · proxy · ${tz("不支持")}` };
+      }
+    }
     // 改了端点（或模型清单）的来源、这次又没给新 Key：旧 Key 不能跟着送去新来源，清掉，要用户重新填（0.6.9 审计 P1-2）。
     // 对话与模型清单端点各自按 origin（协议+主机+端口）绑定比较：同源改路径不动 Key；
     // 两端点互换主机这种「集合整体没变、但各自接收方都变了」的情况也照样清
@@ -436,7 +472,7 @@ export function upsertProvider(id, b, prepare) {
     }
   }
   // 保留使用中的连接修改保护（审查 B01），也覆盖终端和受管服务。默认型号、窗口、名字等照常放行。
-  const conn = (v) => [v.apiKey, JSON.stringify(Object.entries(keyBag(v)).sort()), v.baseUrl, v.authStyle, v.endpoint].map((x) => String(x || "")).join("\0");
+  const conn = (v) => [v.apiKey, JSON.stringify(Object.entries(keyBag(v)).sort()), v.baseUrl, v.authStyle, v.endpoint, v.proxy].map((x) => String(x || "")).join("\0");
   const legacyIds = new Set([...clearLegacyScopes].map((scope) => {
     const m = MERGED_PLAN_SOURCES[id];
     return m && Object.keys(m.endpoints).some((epId) => PRESETS[id]?.endpoints?.find((e) => e.id === epId)?.keyScope === scope) ? m.legacy : null;
@@ -512,6 +548,15 @@ export async function discoverProviderModels(b = {}) {
   const id = b && b.id ? String(b.id) : "";
   const rawBase = str(b?.baseUrl), cleanBase = rawBase.replace(/\/+$/, "").replace(/\/v1$/, "");
   const modelsUrl = str(b?.modelsUrl), authStyle = b?.authStyle === "x-api-key" ? "x-api-key" : "bearer";
+  let proxy = "";
+  const rawProxy = str(b?.proxy);
+  if (rawProxy) {
+    try { proxy = normalizeProxyUrl(rawProxy); }
+    catch (e) { return { ok: false, error: "bad_proxy", message: e.message }; }
+  } else if (!b?.clearProxy && id && !PRESETS[id]) {
+    const prev = PROVIDERS_RAW.providers[id] || {};
+    if (prev.proxy && proxyHasAuth(prev.proxy)) proxy = tryNormalizeProxyUrl(prev.proxy);
+  }
   let apiKey = str(b?.apiKey);
   if (!apiKey && id && !PRESETS[id]) {
     const prev = PROVIDERS_RAW.providers[id] || {};
@@ -523,7 +568,7 @@ export async function discoverProviderModels(b = {}) {
       apiKey = str(prev.apiKey);
     }
   }
-  return discoverModels({ baseUrl: rawBase, modelsUrl, authStyle, apiKey });
+  return discoverModels({ baseUrl: rawBase, modelsUrl, authStyle, apiKey, proxy });
 }
 
 // 旧独立 Plan 的全局选择会合成主接口的 Plan 线路。延迟补查每次重读，不能保留已删除的密钥。

@@ -72,7 +72,7 @@ test("同进程异构并发，先订阅、当场启动、逐轮权限与终态�
   const seen = [];
   const h1 = kernel.start(input("left", "one"), { onEvent: (e) => seen.push(e) });
   const h2 = kernel.start(input("right", "two"), { onEvent: (e) => seen.push(e) });
-  assert.deepEqual(left.calls, ["prepare", "acquire", "open", "subscribe", "start"]);
+  assert.deepEqual(left.calls, ["prepare", "acquire", "subscribe", "open", "start"]);
   assert.deepEqual(right.calls, left.calls);
   assert.equal(registry.activeCount, 2);
   assert.throws(() => kernel.start(input("left", "three")), /busy/);
@@ -157,7 +157,7 @@ test("准备与会话打开期间取消，无需等待驱动返回，已授予�
     const turn = createRunKernel({ registry }).startPrivate(input());
     assert.equal(turn.cancel(), true);
     assert.equal((await turn.done).status, "cancelled");
-    assert.deepEqual(d.calls, stage === "prepare" ? [] : ["prepare", "acquire", "cancel", "drain", "discard"]);
+    assert.deepEqual(d.calls, stage === "prepare" ? [] : ["prepare", "acquire", "subscribe", "cancel", "drain", "discard"]);
     assert.equal(registry.activeCount, 0);
   }
 });

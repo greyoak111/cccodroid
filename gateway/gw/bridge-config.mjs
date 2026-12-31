@@ -107,7 +107,7 @@ function componentEntry() {
 // 只认绝对路径，记录里写相对路径的照旧当不匹配。文件还不存在时退回字符串相等（06-路径别名卸载走不通）
 const samePlace = (recorded, want) => typeof recorded === "string" && path.isAbsolute(recorded) && (recorded === want || sameFile(recorded, want));
 const HOME_ROOT = () => { try { return fs.realpathSync(CFG.home); } catch { return CFG.home; } };
-const componentEnv = () => sharedComponentEnv(HOME_ROOT(), PREFIX);
+const componentEnv = () => sharedComponentEnv(HOME_ROOT(), PREFIX, process.env, process.execPath);
 
 function stopLauncher(child, signal) {
   if (!child?.pid) return;
@@ -483,7 +483,7 @@ function quarantineBadMapping(file = providerStateFile()) {
 function findManagedProviderByConnection(connection) {
   if (!connection?.baseUrl || !connection?.apiKey) return null;
   const matches = Object.entries(PROVIDERS_CFG.providers || {}).filter(([, provider]) =>
-    provider?.custom && !provider.login && !provider.local && !provider.nativeModels &&
+    provider?.custom && !provider.login && !provider.local && !provider.nativeModels && !provider.proxy &&
     !provider.endpoints?.length && !provider.endpoint && !provider.apiKeyEnv &&
     !Object.keys(provider.extraEnv || {}).length && ["bearer", "x-api-key"].includes(provider.authStyle) &&
     provider.baseUrl === connection.baseUrl && provider.apiKey === connection.apiKey
@@ -518,7 +518,7 @@ function mappedProvider(connection, { allowCorrupt = false } = {}) {
   }
   const provider = PROVIDERS_CFG.providers[state.providerId];
   if (!provider) return { id: "", stale: false, corrupt: false };
-  if (!provider.custom || provider.login || provider.local || provider.authStyle !== "bearer" ||
+  if (!provider.custom || provider.login || provider.local || provider.proxy || provider.authStyle !== "bearer" ||
       provider.endpoints?.length || provider.apiKeyEnv || Object.keys(provider.extraEnv || {}).length) throw conflict("APP_PROVIDER");
   providerModels(provider);
   // 只有写前记录的精确旧/新组合可恢复；删掉清单或换成第三种清单仍是冲突。
@@ -547,7 +547,7 @@ function saveProvider(connection, contextWindow = 0, models = [{ id: connection.
   const previous = id && PROVIDERS_CFG.providers[id];
   let previousState = null;
   if (id && !corrupt) { try { previousState = regularJson(providerStateFile(), 4096); } catch {} }
-  const response = upsertProvider(id || null, { ...(!repair ? { label: "OpenAI API 本地协议桥" } : {}), baseUrl: connection.baseUrl,
+  const response = upsertProvider(id || null, { ...(!repair ? { label: "OpenAI API 本地协议桥" } : {}), baseUrl: connection.baseUrl, clearProxy: true,
     apiKey: connection.apiKey, defaultModel: connection.model, fastModel: connection.model, authStyle: "bearer", contextWindow, modelsUrl }, (providerId) => {
     repair?.recheck();
     if (corrupt) quarantineBadMapping();
@@ -717,7 +717,7 @@ async function repairCandidate() {
     providerId = state.providerId;
     provider = PROVIDERS_CFG.providers[providerId];
   }
-  if (!provider?.custom || provider.login || provider.local || provider.nativeModels || provider.endpoints?.length || provider.endpoint ||
+  if (!provider?.custom || provider.login || provider.local || provider.nativeModels || provider.proxy || provider.endpoints?.length || provider.endpoint ||
       provider.apiKeyEnv || Object.keys(provider.extraEnv || {}).length || !["bearer", "x-api-key"].includes(provider.authStyle) ||
       provider.baseUrl !== connection.baseUrl || provider.apiKey !== connection.apiKey) throw repairFailure();
   const fingerprint = localFingerprint(connection);

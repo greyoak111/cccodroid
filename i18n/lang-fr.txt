@@ -3385,3 +3385,17 @@
 3385	Accès refusé (403) : peut provenir d’une restriction de région, de réseau ou de pare-feu plutôt que de la clé
 3386	Ce point de terminaison personnalisé n’a pas indiqué les niveaux de réflexion ; « Par défaut » n’envoie aucun paramètre, et un choix manuel envoie le niveau sélectionné.
 3387	 (sélection manuelle sur point de terminaison personnalisé)
+3388	Proxy authentifié enregistré ({host}) ; laisser vide pour conserver
+3389	Proxy réseau (facultatif, http:// ou socks5://)
+3390	Effacer le proxy
+3391	Effacer le proxy de {name} ?
+3392	URL de proxy invalide ; indiquez http:// ou socks5:// suivi de l'hôte et du port
+3393	Le protocole du proxy doit être http://, https://, socks5:// ou socks5h://
+3394	L'URL du proxy ne doit contenir ni chemin, ni paramètres de requête, ni fragment
+3395	Le port du proxy doit être compris entre 1 et 65535
+3396	L'URL du proxy ne peut pas pointer vers les ports locaux de l'application
+3397	Encodage invalide du nom d'utilisateur ou du mot de passe du proxy
+3398	Le nom d'utilisateur ou le mot de passe du proxy ne doit pas contenir de caractères de contrôle
+3399	Un nom d'utilisateur est requis lorsqu'un mot de passe de proxy est renseigné
+3400	Le nom d'utilisateur d'un proxy HTTP ne peut pas contenir de deux-points
+3401	Le nom d'utilisateur ou le mot de passe du proxy SOCKS5 ne doit pas dépasser 255 octets

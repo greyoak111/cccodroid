@@ -49,13 +49,24 @@ function jsonSnapshot(file, max = 4096) {
   return { value: JSON.parse(s.data.toString("utf8")), identity: s.identity };
 }
 
+// Darwin 的 /dev/fd 不能解析目录下的文件。通过仍打开的目录取得卷与文件编号，
+// 复核身份后再访问子项；与 Android 一样，不回退到可被并发替换的原目录名。
+function directoryPath(fd) {
+  if (process.platform !== "darwin") return `/proc/self/fd/${fd}`;
+  const dir = fs.fstatSync(fd, { bigint: true });
+  const file = `/.vol/${dir.dev}/${dir.ino}`;
+  const current = fs.lstatSync(file, { bigint: true, throwIfNoEntry: false });
+  if (!current?.isDirectory() || current.dev !== dir.dev || current.ino !== dir.ino) throw fail("retire-lock");
+  return file;
+}
+
 function registryDirectory() {
   // HOME 是宿主指定的信任根。逐级固定目录 fd，既不跟 .cccodroid/services 的链接，
   // 也不让并发改名把 unlink 引到别处；最后的注册链接只会被 unlink，绝不跟随。
   let fd = fs.openSync(CFG.home, fs.constants.O_RDONLY | fs.constants.O_DIRECTORY);
   try {
     for (const name of [".cccodroid", "services"]) {
-      const next = fs.openSync(`/proc/self/fd/${fd}/${name}`,
+      const next = fs.openSync(`${directoryPath(fd)}/${name}`,
         fs.constants.O_RDONLY | fs.constants.O_DIRECTORY | fs.constants.O_NOFOLLOW);
       fs.closeSync(fd);
       fd = next;
@@ -66,7 +77,7 @@ function registryDirectory() {
 
 function withRegistryFile(fn) {
   const fd = registryDirectory();
-  try { return fn(`/proc/self/fd/${fd}/${ID}.json`); }
+  try { return fn(`${directoryPath(fd)}/${ID}.json`); }
   finally { fs.closeSync(fd); }
 }
 
@@ -104,7 +115,7 @@ function tryRegistryLock(tool, fd, timeout) {
     };
     try {
       // util-linux 和 Android toybox 都支持 -n；不能用后者不支持的 -w，也不用 shell。
-      child = spawn(tool, ["-n", "3"], { env: componentEnv(), stdio: ["ignore", "ignore", "ignore", fd] });
+      child = spawn(tool, ["-n", "3"], { env: componentEnv(tool), stdio: ["ignore", "ignore", "ignore", fd] });
     } catch (error) { finish(error.code === "ENOENT" ? "missing" : "unsupported"); return; }
     child.once("error", (error) => finish(error.code === "ENOENT" ? "missing" : "unsupported"));
     child.once("close", (code) => finish(code === 0 ? "locked" : code === 1 ? "busy" : "unsupported"));
@@ -119,7 +130,8 @@ async function withRegistryLock(fn) {
   let dir, fd, acquired = false;
   try {
     dir = registryDirectory();
-    const file = `/proc/self/fd/${dir}/${ID}.json`, lock = `/proc/self/fd/${dir}/${ID}.lock`;
+    const base = directoryPath(dir);
+    const file = `${base}/${ID}.json`, lock = `${base}/${ID}.lock`;
     // 和组件共用同一 open-file-description；目录/锁 fd 跨异步重试保持打开。
     fd = fs.openSync(lock, fs.constants.O_RDWR | fs.constants.O_CREAT | fs.constants.O_NOFOLLOW | fs.constants.O_NONBLOCK, 0o600);
     const st = fs.fstatSync(fd, { bigint: true });
@@ -236,7 +248,11 @@ function binding(endpoint) {
 }
 
 // HOME 在信任根这一层规范成真实路径，和 bridge-config 的归属检查一致（#66 第 4 项）
-const componentEnv = () => { let home = CFG.home; try { home = fs.realpathSync(home); } catch {} return sharedComponentEnv(home, PREFIX); };
+const componentEnv = (target) => {
+  let home = CFG.home;
+  try { home = fs.realpathSync(home); } catch { /* HOME 未创建时沿用宿主路径 */ }
+  return sharedComponentEnv(home, PREFIX, process.env, target);
+};
 
 function signalLauncher(child, signal) {
   if (!child?.pid) return;
@@ -294,7 +310,7 @@ function launch(r, command) {
     try {
       // 注册数据不能指定可执行文件或 shell 片段；不继承凭据、模型环境或子进程输出。
       child = spawn(process.execPath, args, {
-        env: componentEnv(), detached: true, stdio: ["ignore", removal ? "ignore" : "pipe", "ignore"],
+        env: componentEnv(process.execPath), detached: true, stdio: ["ignore", removal ? "ignore" : "pipe", "ignore"],
       });
     } catch { finish(fail(stage + "-spawn")); return; }
     child.on("error", () => { if (!stopping) finish(fail(stage + "-spawn")); });
@@ -421,13 +437,13 @@ function clearStaleRecoveryLock(runtimeDir) {
   try {
     fd = fs.openSync(runtimeDir, fs.constants.O_RDONLY | fs.constants.O_DIRECTORY);
     for (const name of ["runtime-home", ".claude-code-router"]) {
-      const next = fs.openSync(`/proc/self/fd/${fd}/${name}`,
+      const next = fs.openSync(`${directoryPath(fd)}/${name}`,
         fs.constants.O_RDONLY | fs.constants.O_DIRECTORY | fs.constants.O_NOFOLLOW);
       fs.closeSync(fd);
       fd = next;
       if (fs.fstatSync(fd).uid !== process.getuid()) return false;
     }
-    const state = `/proc/self/fd/${fd}`, lock = state + "/recovery.failed", attempts = state + "/recovery.attempts";
+    const state = directoryPath(fd), lock = state + "/recovery.failed", attempts = state + "/recovery.attempts";
     const oldFile = (file) => {
       try {
         const st = fs.lstatSync(file);
@@ -499,13 +515,13 @@ export function clearComponentRemovedRecoveryLock() {
   try {
     fd = fs.openSync(r.runtimeDir, fs.constants.O_RDONLY | fs.constants.O_DIRECTORY);
     for (const name of ["runtime-home", ".claude-code-router"]) {
-      const next = fs.openSync(`/proc/self/fd/${fd}/${name}`,
+      const next = fs.openSync(`${directoryPath(fd)}/${name}`,
         fs.constants.O_RDONLY | fs.constants.O_DIRECTORY | fs.constants.O_NOFOLLOW);
       fs.closeSync(fd);
       fd = next;
       if (fs.fstatSync(fd).uid !== process.getuid()) return false;
     }
-    const state = `/proc/self/fd/${fd}`, lock = state + "/recovery.failed", attempts = state + "/recovery.attempts";
+    const state = directoryPath(fd), lock = state + "/recovery.failed", attempts = state + "/recovery.attempts";
     const s = snapshot(lock, 128);
     const st = fs.lstatSync(lock);
     if (!st.isFile() || st.isSymbolicLink() || st.uid !== process.getuid()) return false;

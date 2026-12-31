@@ -91,6 +91,63 @@ test("动态 capabilities 不猜默认 high、显式 supported:false 保留空�
   assert.equal(compactLineOf(528000, 256000, { nativeModels: false }), 256000);
 });
 
+test("normalizeModels：畸形 effort 不能开放自定义五档，默认档必须在实际列表中", () => {
+  const p = { custom: true };
+  for (const effort of [null, false, "high", {}, { supported_levels: "high" }, { supported_levels: {} }]) {
+    const [m] = normalizeModels({ data: [{ id: "bad", effort, capabilities: { effort: { high: { supported: true } } } }] });
+    assert.deepEqual(m.effort, { supported_levels: [], default_level: null });
+    assert.deepEqual(effortLevelsOf(m, p), []);
+  }
+  const [off, on, absent] = normalizeModels({ data: [
+    { id: "off", effort: { supported_levels: ["low", "unknown"], default_level: "high" } },
+    { id: "on", effort: { supported_levels: ["low", "high"], default_level: "low" } },
+    { id: "absent" },
+  ] });
+  assert.deepEqual(off.effort, { supported_levels: ["low"], default_level: null });
+  assert.equal(normEffort({ effort: { supported_levels: ["low"], default_level: "high" } }, "max", p), null);
+  assert.equal(normEffort(on, "max", p), "low");
+  assert.equal(effortLevelsOf(absent, p).length, 5);
+});
+
+test("fetchModels：同名目录只能补未声明的模态；显式纯文本、禁用图片与畸形档位均保持", async () => {
+  const data = [
+    { id: "text", input_modalities: ["text"], effort: {} },
+    { id: "nested", input_modalities: [], modalities: { input: ["text"] } },
+    { id: "off", capabilities: { image_input: { supported: false } } },
+    { id: "on", capabilities: { image_input: { supported: true } } },
+    { id: "empty", input_modalities: [] },
+    { id: "absent" },
+  ];
+  const p = {
+    id: "custom-modalities", custom: true,
+    modelsUrl: "data:application/json," + encodeURIComponent(JSON.stringify({ data })),
+    fallbackModels: data.map(({ id }) => ({
+      id, context_window: 65536, input_modalities: ["text", "image", "audio"],
+      effort: { supported_levels: ["high"], default_level: "high" },
+    })),
+  };
+  const list = await fetchModels(true, p);
+  assert.deepEqual(list.map((m) => m.input_modalities), [
+    ["text"], ["text"], ["text"], ["text", "image"], ["text", "image", "audio"], ["text", "image", "audio"],
+  ]);
+  assert.deepEqual(effortLevelsOf(list[0], p), []);
+  assert.deepEqual(effortLevelsOf(list[1], p), ["high"]);
+});
+
+test("fetchModels：第一页非 2xx 时主动取消响应体再回退", async (t) => {
+  let cancels = 0;
+  t.mock.method(globalThis, "fetch", async () => new Response(new ReadableStream({
+    cancel() { cancels++; },
+  }), { status: 503 }));
+  const p = {
+    id: "custom-cancel", custom: true, modelsAuth: "none",
+    baseUrl: "https://upstream.example.test", modelsUrl: "https://upstream.example.test/v1/models",
+  };
+  const result = await fetchModels(true, p, { withSource: true });
+  assert.equal(result.source, "fallback");
+  assert.equal(cancels, 1);
+});
+
 test("Claude 登录清单：动态别名保持未知，完整 ID 使用逐型号官方窗口与 effort", async () => {
   const { list, source } = await fetchModels(true, { id: "login-fixture", login: true }, { withSource: true });
   assert.equal(source, "login");

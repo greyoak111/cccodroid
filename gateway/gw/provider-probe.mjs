@@ -1,6 +1,7 @@
 import { tz } from "./config.mjs";
 import { fetchText } from "./http.mjs";
 import { MODEL_ID_RE, normalizeModels } from "./model-codec.mjs";
+import { proxyFetch, redactProxySecret } from "./proxy-agent.mjs";
 
 /** 模型清单地址能不能带密钥去问：要 https、和接口地址同一个主机（审查 10-30 第九份 存疑4、v0.5.12 中1、v0.5.13 低1）。
  *  厂商配置能分享导入，别人塞个外站的 modelsUrl，一点「测试」或刷新型号就把密钥交出去了。
@@ -26,9 +27,12 @@ export function plainRemote(u) {
 /** 带密钥的请求：不跟着跳到别的主机（x-api-key 这类自定义头 fetch 跨站跳转时不会替你剥掉）。
  *  同源的跳转最多跟 3 次；非 GET 只跟 307 / 308（方法和请求体原样保留，301/302/303 会被改成 GET）。跳到别处就当失败 */
 export async function fetchKeyed(url, opts = {}) {
+  const { proxy, ...rest } = opts;
   let u = new URL(url);
   for (let i = 0; ; i++) {
-    const r = await fetch(u, { ...opts, redirect: "manual" });
+    const r = proxy
+      ? await proxyFetch(u, { ...rest, proxy, redirect: "manual" })
+      : await fetch(u, { ...rest, redirect: "manual" });
     if (r.status < 300 || r.status >= 400 || r.status === 304) return r;
     const loc = r.headers.get("location");
     let n = null;
@@ -61,15 +65,16 @@ export async function probeProvider(v) {
   // modelsAuth:"none" 的清单不带密钥，拉到了也说明不了密钥对不对，改成试发（0.6.9 审计 195-U.5）
   const mAuth = v.modelsAuth === "x-api-key" ? { "x-api-key": key, "anthropic-version": "2023-06-01" }
     : v.modelsAuth === "none" ? null : { Authorization: `Bearer ${key}` };
+  const proxy = v.custom && !v.login && !v.local && v.proxy ? String(v.proxy) : "";
   try {
     let r, how, viaModels = false;
     if (v.modelsUrl && mAuth && modelsUrlOk(v)) {
       how = "模型清单"; viaModels = true;
-      r = await fetchKeyed(v.modelsUrl, { headers: mAuth, signal: AbortSignal.timeout(15000) });
+      r = await fetchKeyed(v.modelsUrl, { headers: mAuth, proxy, signal: AbortSignal.timeout(15000) });
     } else {
       how = "试发一条消息";
       r = await fetchKeyed(v.baseUrl.replace(/\/+$/, "") + "/v1/messages", {
-        method: "POST", headers: { ...auth, "content-type": "application/json" }, signal: AbortSignal.timeout(30000),
+        method: "POST", headers: { ...auth, "content-type": "application/json" }, proxy, signal: AbortSignal.timeout(30000),
         body: JSON.stringify({ model: v.defaultModel || "x", max_tokens: 1, messages: [{ role: "user", content: "hi" }] }),
       });
     }
@@ -107,7 +112,7 @@ export async function probeProvider(v) {
     const hint = /support(s|ed)? (this|the) protocol|unsupported protocol/i.test(msg) ? tz("（这个型号在这个地址上不支持 Anthropic 协议：换一个支持的型号，或换成平台给 Claude Code 用的那个地址）") : "";
     return { ok: false, status: r.status, message: `${why}：${msg}${hint}` };
   } catch (e) {
-    return { ok: false, message: tz("连不上：{err}", { err: redactKey(e.message, key) }) };
+    return { ok: false, message: tz("连不上：{err}", { err: redactProxySecret(redactKey(e.message, key), proxy) }) };
   }
 }
 
@@ -145,7 +150,7 @@ export function inlineModels(url) {
 const NON_CHAT_MODEL_RE = /embed|rerank|tts|asr|whisper|speech|audio|wanx|cogview|cogvideo|image-|moderation/i;
 
 /** 自定义接口保存前或保存时按所填端点拉取可选模型清单（同源 https / 本机回环限制与运行时一致） */
-export async function discoverModels({ baseUrl, modelsUrl, authStyle, apiKey } = {}) {
+export async function discoverModels({ baseUrl, modelsUrl, authStyle, apiKey, proxy = "" } = {}) {
   const rawBase = String(baseUrl || "").trim();
   if (!/^https?:\/\//.test(rawBase)) return { ok: false, error: "bad_baseUrl", message: tz("端点地址要以 http:// 或 https:// 开头") };
   const cleanBase = rawBase.replace(/\/+$/, "").replace(/\/v1$/, "");
@@ -176,7 +181,7 @@ export async function discoverModels({ baseUrl, modelsUrl, authStyle, apiKey } =
   let lastMsg = "";
   for (const url of urls) {
     try {
-      const r = await fetchKeyed(url, { headers, signal: AbortSignal.timeout(15000) });
+      const r = await fetchKeyed(url, { headers, proxy, signal: AbortSignal.timeout(15000) });
       let text;
       try { text = await fetchText(r); }
       catch (e) {
@@ -200,7 +205,7 @@ export async function discoverModels({ baseUrl, modelsUrl, authStyle, apiKey } =
                 const pu = new URL(url);
                 pu.searchParams.set("after_id", cur.last_id);
                 if (!pu.searchParams.has("limit")) pu.searchParams.set("limit", "1000");
-                const pr = await fetchKeyed(pu.href, { headers, signal: AbortSignal.timeout(15000) });
+                const pr = await fetchKeyed(pu.href, { headers, proxy, signal: AbortSignal.timeout(15000) });
                 if (!pr.ok) { try { await pr.body?.cancel(); } catch { /* 分页后续失败即止，保留已拉到的前页 */ } break; }
                 const pj = JSON.parse(await fetchText(pr));
                 if (!pj || !Array.isArray(pj.data) || !pj.data.length) break;
@@ -230,7 +235,7 @@ export async function discoverModels({ baseUrl, modelsUrl, authStyle, apiKey } =
       if (r.status === 403) lastMsg = `${tz("服务器拒绝访问（403）：可能是地区、网络或防火墙限制，不一定是密钥问题")}${msg ? "：" + msg : ""}`;
       else if (r.status !== 404 && !lastMsg) lastMsg = `HTTP ${r.status}${msg ? "：" + msg : ""}`;
     } catch (e) {
-      if (!lastMsg) lastMsg = tz("连不上：{err}", { err: redactKey(e.message, key) });
+      if (!lastMsg) lastMsg = tz("连不上：{err}", { err: redactProxySecret(redactKey(e.message, key), proxy) });
     }
   }
   return { ok: false, message: lastMsg || tz("服务不支持读取模型清单，请手填模型名称。") };

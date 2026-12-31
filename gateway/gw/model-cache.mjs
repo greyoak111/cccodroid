@@ -41,7 +41,7 @@ const lists = new Map(), inflight = new Map(), guessed = new Map();
 let generation = 0, requestSeq = 0;
 function directoryKey(p) {
   return digest(JSON.stringify([modelScopeKey(p, ""), p.baseUrl, p.modelsUrl, p.modelsAuth,
-    p.defaultModel, p.fastModel, p.contextWindow, p.fallbackModels, p.extraModels, p.catalog]));
+    p.defaultModel, p.fastModel, p.contextWindow, p.fallbackModels, p.extraModels, p.catalog, p.proxy || ""]));
 }
 export function cacheOf(p) {
   const entry = lists.get(directoryKey(p));

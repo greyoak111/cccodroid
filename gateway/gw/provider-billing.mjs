@@ -5,6 +5,7 @@ import { isObj, loadState, saveState } from "./statefile.mjs";
 import { fetchText } from "./http.mjs";
 import { onShutdown } from "./crashguard.mjs";
 import { redactKey } from "./provider-probe.mjs";
+import { proxyFetch, redactProxySecret } from "./proxy-agent.mjs";
 
 // ── 余额与消费（设置页的厂商卡片）────────────────────────────────────
 // 余额：问平台（各家接口不一样，没开放的就没有）。
@@ -80,8 +81,10 @@ export function billKind(v, id) {
   return { ...rest };
 }
 
-async function fetchJson(url, headers) {
-  const r = await fetch(url, { headers, signal: AbortSignal.timeout(15000) });
+async function fetchJson(url, headers, proxy = "") {
+  const r = proxy
+    ? await proxyFetch(url, { headers, proxy, signal: AbortSignal.timeout(15000) })
+    : await fetch(url, { headers, signal: AbortSignal.timeout(15000) });
   const text = await fetchText(r);
   let j = null; try { j = JSON.parse(text); } catch { /* 下方按非 JSON 错误处理 */ }
   if (!r.ok) throw new Error(`HTTP ${r.status}：${(j && (j.error?.message || j.message || j.msg)) || text.slice(0, 120)}`);
@@ -179,8 +182,9 @@ function minimaxPlan(j) {
 /** 问平台要余额 → { currency, balance, parts:[{k,v}] } 或套餐额度 { plan:[...] } */
 async function queryBalance(v, k) {
   const key = String(v.apiKey || "").trim();
+  const proxy = v.custom && !v.login && !v.local && v.proxy ? String(v.proxy) : "";
   if (k.kind === "deepseek") {
-    const j = await fetchJson("https://api.deepseek.com/user/balance", { Authorization: `Bearer ${key}` });
+    const j = await fetchJson("https://api.deepseek.com/user/balance", { Authorization: `Bearer ${key}` }, proxy);
     // 按币种各一条（人民币、美元）：别只拿第一条 —— 钱在美元那条时第一条是 0，界面就一直显示 ¥0.00，顺序一变还会跳。
     // 取有钱的那条（都有就取多的；都没有优先人民币），另一种币有钱的话列在明细里
     const infos = (j.balance_infos || []).filter((x) => x && x.currency);
@@ -191,16 +195,16 @@ async function queryBalance(v, k) {
     return { currency: b.currency, balance: +b.total_balance, parts, available: j.is_available !== false };
   }
   if (k.kind === "kimi") {
-    const j = await fetchJson(k.host + "/v1/users/me/balance", { Authorization: `Bearer ${key}` });
+    const j = await fetchJson(k.host + "/v1/users/me/balance", { Authorization: `Bearer ${key}` }, proxy);
     if (j.code !== 0 || !j.data) throw new Error(j.error?.message || j.message || "code " + j.code);
     return { currency: k.currency, balance: +j.data.available_balance, parts: [{ k: "voucher", v: +j.data.voucher_balance }, { k: "cash", v: +j.data.cash_balance }] };
   }
   if (k.kind === "kimi-plan") {
-    const j = await fetchJson(k.host + "/coding/v1/usages", { Authorization: `Bearer ${key}`, Accept: "application/json" });
+    const j = await fetchJson(k.host + "/coding/v1/usages", { Authorization: `Bearer ${key}`, Accept: "application/json" }, proxy);
     return kimiPlan(j);
   }
   if (k.kind === "openrouter") {
-    const j = await fetchJson("https://openrouter.ai/api/v1/key", { Authorization: `Bearer ${key}` });
+    const j = await fetchJson("https://openrouter.ai/api/v1/key", { Authorization: `Bearer ${key}` }, proxy);
     const d = j.data || {};
     if (d.limit_remaining == null) return { currency: "USD", balance: null, usage: +d.usage || 0 };
     return { currency: "USD", balance: +d.limit_remaining, usage: +d.usage || 0 };
@@ -209,7 +213,7 @@ async function queryBalance(v, k) {
     // 智谱没有公开的余额接口；这是官方用量插件用的 Coding Plan 额度接口（非公开，可能变）。按量计费的 Key 查不到
     let j, err;
     for (const auth of [key, `Bearer ${key}`]) {
-      try { j = await fetchJson(k.host + "/api/monitor/usage/quota/limit", { Authorization: auth, "Accept-Language": "zh-CN,zh" }); break; } catch (e) { err = e; }
+      try { j = await fetchJson(k.host + "/api/monitor/usage/quota/limit", { Authorization: auth, "Accept-Language": "zh-CN,zh" }, proxy); break; } catch (e) { err = e; }
     }
     if (!j) throw err;
     const lim = (j.data && j.data.limits) || [];
@@ -224,7 +228,7 @@ async function queryBalance(v, k) {
     };
   }
   if (k.kind === "minimax-plan") {
-    const j = await fetchJson(k.host + "/backend/account/token_plan/remains_percent", { Authorization: `Bearer ${key}`, Accept: "application/json" });
+    const j = await fetchJson(k.host + "/backend/account/token_plan/remains_percent", { Authorization: `Bearer ${key}`, Accept: "application/json" }, proxy);
     return minimaxPlan(j);
   }
   return null;
@@ -324,7 +328,7 @@ export async function queryBilling(id, v, force) {
         if (d && d.currency && Number.isFinite(d.balance)) noteBalance(id, d.currency, d.balance, acct);
         BAL_CACHE.set(id, { at: Date.now(), acct, kind: k.kind, data: { ...(d || {}), balanceAt: Date.now() } });
         Object.assign(out, d || {}, { balanceAt: Date.now() });
-      } catch (e) { out.balanceError = redactKey(e.message, String(v.apiKey || "").trim()); }   // 上游报错回显的 Key 不进设置页（UIFS-009 扩到余额）
+      } catch (e) { out.balanceError = redactProxySecret(redactKey(e.message, String(v.apiKey || "").trim()), v.proxy); }   // 上游报错回显的 Key 与代理凭据不进设置页（UIFS-009 扩到余额）
     }
   }
   const b = ledger()[id];

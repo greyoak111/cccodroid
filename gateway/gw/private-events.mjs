@@ -1,10 +1,21 @@
+// next 的 Promise 只能异步通知消费者。首读额外提供同步握手检查，允许驱动包装迭代器、
+// 原样转交 next() 结果，不要求租约暴露内部队列。后续逐帧读取不登记。
+const openingChecks = new WeakMap();
+export const openingCheckFor = firstRead => openingChecks.get(firstRead);
+
 // 仅在一次借用内传递数据。这里没有公共事件总线、运行索引或会话存储引用。
 // 先订阅再 startTurn，让同步失败和第一帧也能送达。积压超过上限直接失败，不静默丢帧。
 export function createDriverEvents({ maxPending = 2048 } = {}) {
   if (!Number.isSafeInteger(maxPending) || maxPending < 1) throw new RangeError("invalid maxPending");
   const pending = [];
   let reader = null, subscribed = false, closed = false, failure = null;
+  let terminal = false;
   const end = { done: true, value: undefined };
+  function checkOpen() {
+    if (failure) throw failure;
+    if (terminal) throw new Error("driver stream ended before startTurn");
+    if (closed) throw new Error("driver stream closed before run_end");
+  }
   function close(error) {
     if (closed) return false;
     closed = true;
@@ -19,6 +30,7 @@ export function createDriverEvents({ maxPending = 2048 } = {}) {
   return {
     push(value) {
       if (closed) return false;
+      if (value?.type === "run_end") terminal = true;
       if (reader) {
         reader.resolve({ value, done: false });
         reader = null;
@@ -36,13 +48,22 @@ export function createDriverEvents({ maxPending = 2048 } = {}) {
     [Symbol.asyncIterator]() {
       if (subscribed) throw new Error("driver events already subscribed");
       subscribed = true;
+      let first = true;
+      function read() {
+        if (reader) throw new Error("concurrent driver events read");
+        if (pending.length) return Promise.resolve({ value: pending.shift(), done: false });
+        if (failure) return Promise.reject(failure);
+        if (closed) return Promise.resolve(end);
+        return new Promise((resolve, reject) => { reader = { resolve, reject }; });
+      }
       return {
         next() {
-          if (reader) throw new Error("concurrent driver events read");
-          if (pending.length) return Promise.resolve({ value: pending.shift(), done: false });
-          if (failure) return Promise.reject(failure);
-          if (closed) return Promise.resolve(end);
-          return new Promise((resolve, reject) => { reader = { resolve, reject }; });
+          const result = read();
+          if (first) {
+            first = false;
+            openingChecks.set(result, checkOpen);
+          }
+          return result;
         },
         async return() { pending.length = 0; close(null); return end; },
       };

@@ -4,6 +4,7 @@ import { execFile } from "node:child_process";
 import crypto from "node:crypto";
 import { CFG, GLIBC_PRELOAD, PATHS, PREFIX, glibcEnv, loadPgp, log, tz } from "./config.mjs";
 import { verifiedInfo } from "./ccverified.mjs";
+import { glibcArgs } from "./launch-profile.mjs";
 import { ledger } from "./claude.mjs";
 import { onSealUnknown } from "./claudeseal.mjs";
 import { NEXT, fetchText, readJsonObj, sendJson } from "./http.mjs";
@@ -53,8 +54,8 @@ const cmpVer = (a, b) => {
 /** 跑某个 claude 二进制的 --version（新下载的那个在换上去之前先这样试跑一次） */
 function claudeVersionOf(bin) {
   return new Promise((ok) => {
-    const pre = GLIBC_PRELOAD ? ["--preload", GLIBC_PRELOAD] : [];
-    execFile(PATHS.claudeLoader, ["--library-path", PATHS.claudeLib, ...pre, bin, "--version"], { timeout: 30000, env: glibcEnv() }, (e, out) => {
+    const args = glibcArgs(bin, ["--version"], PATHS.claudeLib, GLIBC_PRELOAD);
+    execFile(PATHS.claudeLoader, args, { timeout: 30000, env: glibcEnv(process.env, bin) }, (e, out) => {
       const m = String(out || "").match(/\d+\.\d+\.\d+/);
       ok(m ? m[0] : "");
     });
