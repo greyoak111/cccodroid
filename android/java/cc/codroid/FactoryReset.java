@@ -69,8 +69,8 @@ final class FactoryReset {
             for (String rel : new String[]{ ".gh-proxy" }) { File f = new File(env.files, rel); if (f.exists() || isLink(f)) { if (f.delete()) moved.add("files/" + rel); else failed.add("files/" + rel); } }
             try { if (stripClaudeJson(new File(env.home, ".claude.json"), new File(bak, ".claude.json"))) moved.add(".claude.json (MCP)"); }
             catch (Exception e) { Log.w(TAG, ".claude.json 没处理成", e); failed.add(".claude.json"); }
-            // 应用自带的文件（网关、界面、守卫、bin/claude…）按安装包重铺
-            try { AppFiles.deploy(c, env.app); AppFiles.markSeen(c); }
+            // 应用自带的文件（网关、界面、守卫、bin/claude…）按当前生效的签名热更或安装包重铺
+            try { AppFiles.redeployActive(c, env); }
             catch (Exception e) { Log.w(TAG, "重铺应用文件失败", e); failed.add("files/app"); }
         } finally {
             // 停住之前正在起的那个网关（比如正在取运行库）可能在挪的时候起来了，内存里还是旧设置：再停一次再放行。

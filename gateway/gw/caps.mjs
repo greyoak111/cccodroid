@@ -7,7 +7,7 @@ import { bridgeAlive, runClaude, safeMode } from "./claude.mjs";
 import { AUTH_CACHE } from "./login.mjs";
 import { LAST_SESSION, RUNS } from "./runs.mjs";
 import { NEXT, sendJson, uiTag } from "./http.mjs";
-import { readPublicFrame } from "./runtime-ports.mjs";
+import { isRuntimeBusy, readPublicFrame } from "./runtime-ports.mjs";
 import { lastInit, modelScope, rememberInit } from "./model-cache.mjs";
 import { localModels } from "./local-models.mjs";
 import { cmdDescs } from "./commands.mjs";
@@ -129,6 +129,7 @@ export async function routeCaps(req, res, u, p) {
       version: "3.0.0",
       appVersion: process.env.CCAPP_APP_VERSION || "",
       busy: RUNS.size > 0,
+      runtimeBusy: (() => { try { return !!isRuntimeBusy(); } catch { return RUNS.size > 0; } })(),
       running: RUNS.size,
       // 挂起的（点了停止、被系统中断的）不会自己发出去，不算「有活要干」：外壳据 queued 判断能不能换工具包
       ...readPublicFrame({ counts:true }),

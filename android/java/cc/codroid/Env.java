@@ -364,8 +364,10 @@ final class Env {
         files = c.getFilesDir();
         nativeLib = c.getApplicationInfo().nativeLibraryDir;
         pkg = c.getPackageName();
-        String ver = "";
-        try { ver = c.getPackageManager().getPackageInfo(pkg, 0).versionName; } catch (Exception ignored) {}
+        String ver = HotPatch.activeVersion(c, files);
+        if (ver == null || ver.isEmpty()) {
+            try { ver = c.getPackageManager().getPackageInfo(pkg, 0).versionName; } catch (Exception ignored) {}
+        }
         appVersion = ver == null ? "" : ver;
         targetSdk = c.getApplicationInfo().targetSdkVersion;
         usr = new File(files, "usr");

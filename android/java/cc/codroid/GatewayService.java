@@ -483,6 +483,7 @@ public class GatewayService extends Service {
         if (syncRes.kind == AppFiles.SyncResult.UPDATED) {
             Log.i(TAG, "刚升级（" + syncRes.detail + "），起网关前按新安装包重铺 files/app");
         }
+        if (syncRes.kind != AppFiles.SyncResult.OK) env = new Env(this);   // 热更回退或重铺后刷新生效版本号
         // 不让 node 按路径去读 server.mjs：核完到它读进来之间能被换掉（安全 5）。引导 boot.mjs 从安装包里取原文经 -e 交过去，
         // 它按 FILES 核 node 实际读到的每个模块的字节再执行（gateway/boot.mjs）
         String boot = AppFiles.assetText(this, "app/boot.mjs");
@@ -551,7 +552,7 @@ public class GatewayService extends Service {
         String updated = AppFiles.takeUpdated();
         if (updated != null) pb.environment().put("CCAPP_UPDATED", updated);
         // 清单的哈希：网关拿它核对盘上的 FILES，核完到起进程之间被换了、或者读不到，网关不退回「不核」（gateway/gw/appfiles.mjs）
-        String listSha = AppFiles.listSha(this);
+        String listSha = AppFiles.activeListSha(this, env);
         if (listSha != null) pb.environment().put("CCAPP_FILES_SHA", listSha);
         // 防冒名：现造一个随机数，起来后经 stdin 交过去（见 Env.spawnKey、gateway/gw/access.mjs）
         byte[] kb = new byte[32];

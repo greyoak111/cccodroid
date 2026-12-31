@@ -53,6 +53,9 @@ if [ -f "$AJAR" ]; then
   # #277 侧栏 Web 入口：严格 URL 白名单、独立进程与数据目录、逐次导航校验
   javac -encoding UTF-8 -nowarn -d "$OUT" -cp "$OUT:$AJAR" "$ROOT/android/tests/cc/codroid/WebToolUrlTest.java"
   java -cp "$OUT:$AJAR" cc.codroid.WebToolUrlTest
+  # Ed25519 签名热更新：真实验签、整树 FILES 严核、软链/多文件/解封口拦截、防回滚水位线与基座升级退役
+  javac -encoding UTF-8 -nowarn -d "$OUT" -cp "$OUT:$AJAR" "$ROOT/android/tests/cc/codroid/HotPatchTest.java"
+  java -cp "$OUT:$AJAR" cc.codroid.HotPatchTest
 else
   if [ "${ALLOW_NO_ANDROID_JAR:-0}" = "1" ] && [ "${CI:-}" != "true" ] && [ "${GITHUB_ACTIONS:-}" != "true" ]; then
     echo "⚠ 跳过依赖 android.jar 的 Java 测试（ALLOW_NO_ANDROID_JAR=1，仅限本机）" >&2

@@ -123,8 +123,56 @@ final class AppFiles {
         String[] left = app.list();
         boolean deployed = tag.exists() || (left != null && left.length > 0);
         String upd = updatedFrom(c, app);
+        File hpStore = new File(env.files, HotPatch.STORE_DIR);
+        HotPatch.Meta hp = HotPatch.activeMeta(c, env.files);
+        boolean retiredInvalidHotpatch = false;
+        // 盘上有 hotpatch 目录但当前未激活：先区分「新版 APK 正常超越已验签旧热更」与「伪造/损坏记录」
+        if (hp == null && hpStore.exists()) {
+            String nowStamp = pkgStamp(c);
+            String seenStamp = c.getSharedPreferences("appfiles", Context.MODE_PRIVATE).getString("seen", "");
+            long nowVc = stampVc(nowStamp), seenVc = stampVc(seenStamp);
+            boolean apkAdvanced = !nowStamp.isEmpty() && !nowStamp.equals(seenStamp) && (seenVc < 0 || nowVc > seenVc);
+            HotPatch.Meta retired = apkAdvanced ? HotPatch.retiredByApkUpgrade(c, env.files, app) : null;
+            HotPatch.clear(env.files);
+            if (retired != null && upd == null) {
+                upd = retired.version + "->" + versionName(nowStamp);
+            } else if (retired == null) {
+                retiredInvalidHotpatch = true;
+            }
+        }
+        if (hp != null) {
+            if (skipTamper) {
+                File ff = new File(app, "FILES");
+                if (tag.isFile() && ff.isFile() && hp.filesSha.equals(sha256(ff))) {
+                    markSeen(c);
+                    return new SyncResult(SyncResult.OK, null, null);
+                }
+                if (runRestoreHotpatch(c, env, beforeDeploy, afterDeploy)) {
+                    markSeen(c);
+                    return new SyncResult(SyncResult.UPDATED, hp.version, null);
+                }
+                HotPatch.clear(env.files);
+            } else {
+                List<String> hpBad = HotPatch.verifyTree(app, hp.filesSha, hp.tag, GwRuntime.sealed(c));
+                if (hpBad.isEmpty()) {
+                    markSeen(c);
+                    return new SyncResult(SyncResult.OK, null, null);
+                }
+                String joined = android.text.TextUtils.join(", ", hpBad);
+                Log.w("cccodroid", "热更新状态下的 files/app 被改动，按签名热更包还原：" + hpBad);
+                Ledger.add(env, "repair", true, Tr.t("界面与网关的文件被改动过，已按安装包还原：") + joined, null);
+                noteRestored(hpBad);
+                if (!runRestoreHotpatch(c, env, beforeDeploy, afterDeploy)) {
+                    Log.w("cccodroid", "热更新留底包也已损坏，回退按基础 APK 安装包还原");
+                    HotPatch.clear(env.files);
+                    runDeploy(c, app, beforeDeploy, afterDeploy);
+                }
+                markSeen(c);
+                return new SyncResult(SyncResult.RESTORED, joined, hpBad);
+            }
+        }
         if (skipTamper) {
-            if (tag.isFile() && upd == null) {
+            if (!retiredInvalidHotpatch && tag.isFile() && upd == null) {
                 markSeen(c);
                 return new SyncResult(SyncResult.OK, null, null);
             }
@@ -156,6 +204,26 @@ final class AppFiles {
         runDeploy(c, app, beforeDeploy, afterDeploy);
         markSeen(c);
         return new SyncResult(SyncResult.RESTORED, joined, bad);
+    }
+
+    private static boolean runRestoreHotpatch(Context c, Env env, Runnable beforeDeploy, Runnable afterDeploy) {
+        if (beforeDeploy != null) beforeDeploy.run();
+        try {
+            return HotPatch.restoreStored(c, env);
+        } finally {
+            if (afterDeploy != null) afterDeploy.run();
+        }
+    }
+
+    /** 恢复出厂设置等重铺入口：若有合法激活热更则还原到该签名热更，否则还原到基础 APK */
+    static synchronized void redeployActive(Context c, Env env) throws Exception {
+        if (HotPatch.activeMeta(c, env.files) != null && HotPatch.restoreStored(c, env)) {
+            markSeen(c);
+            return;
+        }
+        HotPatch.clear(env.files);
+        deploy(c, env.app);
+        markSeen(c);
     }
 
     private static void runDeploy(Context c, File app, Runnable beforeDeploy, Runnable afterDeploy) throws Exception {
@@ -246,6 +314,12 @@ final class AppFiles {
             for (int n; (n = in.read(buf)) > 0; ) bo.write(buf, 0, n);
             return new String(bo.toByteArray(), "UTF-8");
         } catch (Exception e) { return null; }
+    }
+
+    /** 当前生效清单（签名热更或基础 APK assets/app/FILES）的 sha256，交给 boot.mjs 与 appfiles.mjs 做运行期严核 */
+    static synchronized String activeListSha(Context c, Env env) {
+        HotPatch.Meta hp = env == null ? null : HotPatch.activeMeta(c, env.files);
+        return hp != null ? hp.filesSha : listSha(c);
     }
 
     static String listSha(Context c) {

@@ -67,6 +67,7 @@ final class Updater {
     private volatile boolean devkitLaunching; // apply("devkit", true) 已切线程发起替换，待 MainActivity 接手进入 installing
     private long devkitVerifyGen;          // 每次工具包安装 / 修复 / 下载 / 清理递增，防过期 upd-verify 线程覆盖新状态（Wave 3 5.3）
     private static final String APP_TAG_RE = "v\\d+(\\.\\d+)*(?:-[0-9A-Za-z.+-]+)?";
+    private static final String HOTPATCH_TAG_RE = "hotpatch-v\\d+(\\.\\d+)*(?:-[0-9A-Za-z.+-]+)?";
 
     static final class Item {
         final String id, name;
@@ -77,6 +78,9 @@ final class Updater {
         volatile boolean silentFail;   // 上次静默安装失败过：下次用户点安装改走系统确认
         volatile long size, need;
         volatile File file;
+        // 热更新（仅 app 项使用）：非空表示本次待装的是签名热更包而非整包 APK
+        volatile byte[] patchMeta;
+        volatile String patchSig;
         // 模块化工具包（0.3.9 起）：modules.json 原文、它的 sha256、要装的模块。file 指向落盘的 modules.json（全部块下完才写，等于「已下好」的记号）
         volatile byte[] modules;
         volatile String modSha;
@@ -129,38 +133,58 @@ final class Updater {
                 prefs().edit().remove("devkitStaged").apply();
             }
         } catch (Exception ignored) { prefs().edit().remove("devkitStaged").apply(); }
-        // 上次下好、还没装的 APK：通知能活过进程，用户点通知冷启动时不能因为内存状态没了就拒绝安装（#123-2）
+        // 上次下好、还没装的 APK 或签名热更包：通知能活过进程，用户点通知冷启动时不能因为内存状态没了就拒绝安装（#123-2）
         try {
             JSONObject st = new JSONObject(prefs().getString("appStaged", "{}"));
             File f = new File(st.optString("file", "/nonexistent"));
             String latest = st.optString("latest", ""), url = st.optString("url", "");
             long size = st.optLong("size");
             int vc = latest.isEmpty() || app.current.isEmpty() ? -1 : cmpVer(latest, app.current);
-            boolean swap = vc == 0 && !st.optString("flavor", "").equals(flavor());
-            if (f.isFile() && size > 0 && f.length() == size && hasZipHeader(f) && !url.isEmpty() && isSha(st.optString("sha256", "")) && st.optString("flavor", "").equals(wantFlavor()) && (vc > 0 || swap)) {
-                app.file = f; app.size = size; app.url = url; app.sha = st.optString("sha256", "");
-                app.latest = latest;
-                app.set("ready", "");
+            if ("hotpatch".equals(st.optString("kind"))) {
+                byte[] mb = java.util.Base64.getMimeDecoder().decode(st.optString("patchMetaB64", "").getBytes(StandardCharsets.US_ASCII));
+                String sig = st.optString("patchSig", "");
+                PackageInfo me = ctx.getPackageManager().getPackageInfo(ctx.getPackageName(), 0);
+                long myCode = versionCode(me);
+                HotPatch.Meta meta = HotPatch.verifyMeta(mb, sig, Ed25519.INDEX_PUBKEY_B64, ctx.getPackageName(),
+                    myCode, me.versionName, null, HotPatch.readFloor(ctx, myCode), true);
+                if (vc > 0 && wantFlavor().equals(flavor()) && meta.version.equals(latest)
+                        && isReadyHotpatch(f, size, meta.archiveSha) && !url.isEmpty()) {
+                    app.file = f; app.size = size; app.url = url; app.sha = meta.archiveSha;
+                    app.latest = latest; app.patchMeta = mb; app.patchSig = sig;
+                    app.set("ready", Tr.t("热更新已就绪，空闲时自动生效"));
+                } else {
+                    f.delete();
+                    prefs().edit().remove("appStaged").apply();
+                }
             } else {
-                // 文件没了 / 已经装上 / 方案或版本对不上了：这份待装记录留着也没用
-                f.delete();
-                prefs().edit().remove("appStaged").apply();
+                boolean swap = vc == 0 && !st.optString("flavor", "").equals(flavor());
+                if (f.isFile() && size > 0 && f.length() == size && hasZipHeader(f) && !url.isEmpty() && isSha(st.optString("sha256", "")) && st.optString("flavor", "").equals(wantFlavor()) && (vc > 0 || swap)) {
+                    app.file = f; app.size = size; app.url = url; app.sha = st.optString("sha256", "");
+                    app.latest = latest; app.patchMeta = null; app.patchSig = null;
+                    app.set("ready", "");
+                } else {
+                    // 文件没了 / 已经装上 / 方案或版本对不上了：这份待装记录留着也没用
+                    f.delete();
+                    prefs().edit().remove("appStaged").apply();
+                }
             }
-        } catch (Exception ignored) {}
+        } catch (Exception ignored) { prefs().edit().remove("appStaged").apply(); }
         sweepOldApks();
         syncAutoMarker();
     }
 
-    /** 以前下的安装包：除了眼下待装的那份，一律删掉。装完靠 MY_PACKAGE_REPLACED 清，可国产 ROM 常拦这条广播，
-     *  群友 11-08：updates/ 里攒了 0.3.16 到 0.6.7 五个旧包 74 MB。只认 .apk（和下载中途的 .apk.part），工具包的别碰 */
+    /** 以前下的安装包与热更归档：除了眼下待装的那份，一律删掉。装完靠 MY_PACKAGE_REPLACED 清，可国产 ROM 常拦这条广播，
+     *  群友 11-08：updates/ 里攒了 0.3.16 到 0.6.7 五个旧包 74 MB。只认 .apk 与热更归档（含 .part），工具包的别碰 */
     private void sweepOldApks() {
         File[] fs = new File(env.files, "updates").listFiles();
         if (fs == null) return;
         for (File f : fs) {
             String n = f.getName();
-            if (!f.isFile() || !(n.endsWith(".apk") || n.endsWith(".apk.part"))) continue;   // 老版本的命名不一定带 cccodroid- 前缀
+            boolean isAppPkg = n.endsWith(".apk") || n.endsWith(".apk.part")
+                || (n.startsWith("cccodroid-hotpatch-") && (n.endsWith(".tar.gz") || n.endsWith(".tar.gz.part")));
+            if (!f.isFile() || !isAppPkg) continue;
             if (app.file != null && (f.equals(app.file) || n.equals(app.file.getName() + ".part"))) continue;
-            if (f.delete()) Log.i(TAG, "删掉旧安装包 " + n);
+            if (f.delete()) Log.i(TAG, "删掉旧更新包 " + n);
         }
     }
 
@@ -310,10 +334,12 @@ final class Updater {
         // 在途的那份不删不清（05-008）：下完 checkApkSigner 会按方案拒掉，之后的检查再按新方案找
         boolean moving = "downloading".equals(app.state) || "installing".equals(app.state);
         if (!moving) {
-            if (app.file != null && !app.file.getName().endsWith("-" + wantFlavor() + ".apk")) {
+            if (app.file != null && (app.patchMeta != null || !app.file.getName().endsWith("-" + wantFlavor() + ".apk"))) {
                 app.file.delete();
                 app.file = null;
                 app.url = null;
+                app.patchMeta = null;
+                app.patchSig = null;
             }
             appWaiting = false;
             appWaitingUser = false;
@@ -405,7 +431,9 @@ final class Updater {
     }
 
     private void refreshCurrent() {
-        try { app.current = ctx.getPackageManager().getPackageInfo(ctx.getPackageName(), 0).versionName; } catch (Exception ignored) {}
+        String eff = HotPatch.activeVersion(ctx, env.files);
+        if (eff != null && !eff.isEmpty()) app.current = eff;
+        else { try { app.current = ctx.getPackageManager().getPackageInfo(ctx.getPackageName(), 0).versionName; } catch (Exception ignored) {} }
         String b = installedDevkitBase();
         devkit.current = !b.isEmpty() ? tagOf(b) : !installedDevkitSha().isEmpty() ? Tr.t("本地安装") : env.devkitReady() ? Tr.t("未知") : "";
         try {
@@ -735,58 +763,203 @@ final class Updater {
         }
     }
 
-    /** 列表里最新的 App 版本号（不带 v），没有返回 "0" */
+    /** 列表里最新的 App / 热更版本号（不带 v / hotpatch-v），没有返回 "0" */
     static String latestApp(JSONArray rels) {
+        String best = "0";
         for (int i = 0; i < rels.length(); i++) {
             JSONObject r = rels.optJSONObject(i);
-            if (r == null) continue;
-            String tag = r.optString("tag_name");
-            if (!r.optBoolean("draft") && tag.matches(APP_TAG_RE)) return tag.substring(1);
+            if (r == null || r.optBoolean("draft")) continue;
+            String ver = appTagVersion(r.optString("tag_name"));
+            if (ver != null && cmpVer(ver, best) > 0) best = ver;
         }
-        return "0";
+        return best;
     }
 
-    // 和 apply 同一把锁：apply 占槽与这里改目标不会交错（05-008）
-    private synchronized void checkApp(JSONArray rels) throws Exception {
-        // 正在下 / 正在装 / 下好了在等工具包换完再装：url、文件、哈希都是在途任务的，别换成新查到的，
-        // 状态也别动（审查 #105 05-008，同工具包 checkDevkit；等工具包那段与在途时打成 uptodate 见 DeepSeek 复核 b7 中-5、低-10）。
-        // 新版等这一份走完再查
-        // 刚下完（ready）而工具包在动：下载线程马上就要 deferApp，置 appWaiting 前这一下也不能换（DeepSeek 复核 b7r2 低-1）
-        if ("downloading".equals(app.state) || "installing".equals(app.state) || appWaiting
-            || "ready".equals(app.state) && devkitMoving()) return;
+    static String appTagVersion(String tag) {
+        if (tag == null) return null;
+        if (tag.matches(APP_TAG_RE)) return tag.substring(1);
+        if (tag.matches(HOTPATCH_TAG_RE)) return tag.substring("hotpatch-v".length());
+        return null;
+    }
+
+    private static JSONObject findAsset(JSONArray assets, String name) {
+        if (assets == null || name == null) return null;
+        for (int i = 0; i < assets.length(); i++) {
+            JSONObject a = assets.optJSONObject(i);
+            if (a != null && name.equals(a.optString("name"))) return a;
+        }
+        return null;
+    }
+
+    private static byte[] fetchReleaseSmall(String tag, JSONObject asset) throws IOException {
+        String primary = asset != null ? asset.optString("browser_download_url", "") : "";
+        String name = asset != null ? asset.optString("name", "") : "";
+        String gh = "https://github.com/" + REPO + "/releases/download/" + tag + "/" + name;
+        String[] urls = primary.isEmpty() || primary.equals(gh)
+            ? new String[] { gh, MIRROR + "/dl/" + tag + "/" + name, DL + "/dl/" + tag + "/" + name }
+            : new String[] { primary, gh, MIRROR + "/dl/" + tag + "/" + name, DL + "/dl/" + tag + "/" + name };
+        IOException last = null;
+        for (String u : urls) {
+            try { return Installer.httpGetSmall(u, 12000); }
+            catch (IOException e) { last = e; }
+        }
+        throw last != null ? last : new IOException("fetch failed: " + name);
+    }
+
+    // 先在锁外拉取并验签可能存在的热更小清单，再持锁原子提交到 app，避免阻塞 status() 轮询（05-008）
+    private void checkApp(JSONArray rels) throws Exception {
+        final String curVer, want, curFlavor, name;
+        synchronized (this) {
+            if (!canOverwriteAppOnCheck(app.state, appWaiting, devkitMoving())) return;
+            curVer = app.current;
+            want = wantFlavor();
+            curFlavor = flavor();
+            name = apkName(want);
+        }
+        PackageInfo me = ctx.getPackageManager().getPackageInfo(ctx.getPackageName(), 0);
+        long myCode = versionCode(me);
+        String myApkVer = me.versionName == null ? "" : me.versionName;
+        boolean wantSwap = !want.equals(curFlavor);
+
+        java.util.List<JSONObject> cands = new java.util.ArrayList<>();
         for (int i = 0; i < rels.length(); i++) {
-            JSONObject r = rels.getJSONObject(i);
+            JSONObject r = rels.optJSONObject(i);
+            if (r == null || r.optBoolean("draft")) continue;
+            if (appTagVersion(r.optString("tag_name")) != null) cands.add(r);
+        }
+        java.util.Collections.sort(cands, new java.util.Comparator<JSONObject>() {
+            @Override public int compare(JSONObject a, JSONObject b) {
+                String va = appTagVersion(a.optString("tag_name")), vb = appTagVersion(b.optString("tag_name"));
+                int c = cmpVer(vb, va);
+                if (c != 0) return c;
+                // 同版本号并存时，非换方案优先看带热更的，换方案优先看完整 APK
+                boolean ha = a.optString("tag_name").startsWith("hotpatch-v");
+                boolean hb = b.optString("tag_name").startsWith("hotpatch-v");
+                return ha == hb ? 0 : (wantSwap ? (ha ? 1 : -1) : (ha ? -1 : 1));
+            }
+        });
+
+        for (int i = 0; i < cands.size(); i++) {
+            JSONObject r = cands.get(i);
             String tag = r.optString("tag_name");
-            if (r.optBoolean("draft") || !tag.matches(APP_TAG_RE)) continue;
-            app.latest = tag.substring(1);
-            String want = wantFlavor(), name = apkName(want);
-            // 版本相同但要换一套（28 ↔ 36）：也算有更新，同版本号覆盖安装系统是认的
-            int c = cmpVer(app.latest, app.current);
-            boolean swap = c == 0 && !want.equals(flavor());
-            if (c < 0 || c == 0 && !swap) { app.set("uptodate", ""); return; }
-            JSONArray as = r.getJSONArray("assets");
-            for (int k = 0; k < as.length(); k++) {
-                JSONObject a = as.getJSONObject(k);
-                if (!a.optString("name").equals(name)) continue;
-                app.url = a.getString("browser_download_url");
-                // 三处都是同一份文件，谁先谁后由下载前测速定（Installer.rank），这里只管都列上
-                String gh = "https://github.com/" + REPO + "/releases/download/" + tag + "/" + name;
-                app.alt = app.url.equals(gh) ? MIRROR + "/dl/" + tag + "/" + name : gh;
-                app.alt2 = DL + "/dl/" + tag + "/" + name;
-                app.size = a.optLong("size");
-                String d = a.optString("digest", "");
-                app.sha = d.startsWith("sha256:") ? d.substring(7).toLowerCase(java.util.Locale.ROOT) : null;
-                // 没有哈希就只剩签名一道：同签名的别的产物（测试包、旧分支包）也能被换进来。三处更新源都给 digest，缺了就是不对（更新链复盘 U-02）
-                if (!isSha(app.sha)) { app.sha = null; app.set("error", Tr.f("v{0} 的 {1} 没有 sha256 校验值，不下载", app.latest, name)); return; }
-                app.file = new File(env.files, "updates/cccodroid-" + app.latest + "-" + want + ".apk");
-                String note = swap ? Tr.f("换成 targetSdk {0} 的安装包", want) : r.optBoolean("prerelease") ? Tr.t("预览版") : "";
-                app.set(isReadyApk(app.file, app.size, app.sha) ? "ready" : "available", note);
+            String ver = appTagVersion(tag);
+            boolean isHotTag = tag.startsWith("hotpatch-v");
+            int c = cmpVer(ver, curVer);
+            boolean swap = !isHotTag && c == 0 && wantSwap;
+            if (c < 0 || (c == 0 && !swap)) {
+                commitAppUptodate(ver);
                 return;
             }
-            app.set("error", Tr.f("v{0} 里没有 {1}", app.latest, name));
+            JSONArray as = r.optJSONArray("assets");
+            // 1) 不需要切换 28/36 方案时，优先尝试经 Ed25519 签名且兼容本机 APK versionCode 的轻量热更包
+            if (!wantSwap && c > 0) {
+                JSONObject metaAsset = findAsset(as, HotPatch.META_ASSET);
+                JSONObject sigAsset = findAsset(as, HotPatch.SIG_ASSET);
+                JSONObject archAsset = findAsset(as, HotPatch.ARCHIVE_ASSET);
+                if (metaAsset != null && sigAsset != null && archAsset != null) {
+                    try {
+                        byte[] metaBytes = fetchReleaseSmall(tag, metaAsset);
+                        String sigText = new String(fetchReleaseSmall(tag, sigAsset), StandardCharsets.UTF_8);
+                        HotPatch.Meta meta = HotPatch.verifyMeta(metaBytes, sigText, Ed25519.INDEX_PUBKEY_B64,
+                            ctx.getPackageName(), myCode, myApkVer, tag, HotPatch.readFloor(ctx, myCode), true);
+                        long assetSize = archAsset.optLong("size", meta.archiveBytes);
+                        if (assetSize > 0 && assetSize != meta.archiveBytes) {
+                            throw new IOException("热更归档大小与签名清单不一致");
+                        }
+                        String d = archAsset.optString("digest", "");
+                        if (d.startsWith("sha256:") && !meta.archiveSha.equals(d.substring(7).toLowerCase(java.util.Locale.ROOT))) {
+                            throw new IOException("热更归档 digest 与签名清单不一致");
+                        }
+                        String primary = archAsset.getString("browser_download_url");
+                        String gh = "https://github.com/" + REPO + "/releases/download/" + tag + "/" + HotPatch.ARCHIVE_ASSET;
+                        String alt = primary.equals(gh) ? MIRROR + "/dl/" + tag + "/" + HotPatch.ARCHIVE_ASSET : gh;
+                        String alt2 = DL + "/dl/" + tag + "/" + HotPatch.ARCHIVE_ASSET;
+                        File f = new File(env.files, "updates/cccodroid-hotpatch-" + meta.version + ".tar.gz");
+                        String mb = String.format(java.util.Locale.ROOT, "%.1f MB", meta.archiveBytes / 1048576.0);
+                        String note = Tr.f("热更新 · {0}", mb) + (r.optBoolean("prerelease") ? " · " + Tr.t("预览版") : "");
+                        boolean ready = isReadyHotpatch(f, meta.archiveBytes, meta.archiveSha);
+                        synchronized (this) {
+                            if (!canOverwriteAppOnCheck(app.state, appWaiting, devkitMoving())) return;
+                            app.latest = meta.version;
+                            app.url = primary; app.alt = alt; app.alt2 = alt2;
+                            app.size = meta.archiveBytes; app.sha = meta.archiveSha;
+                            app.file = f; app.patchMeta = metaBytes; app.patchSig = sigText;
+                            app.set(ready ? "ready" : "available", note);
+                        }
+                        return;
+                    } catch (Exception ex) {
+                        Log.i(TAG, "跳过热更新 " + tag + "：" + ex.getMessage());
+                        if (isHotTag) continue;   // 纯热更 tag 与当前旧基座不兼容：继续往下找最新的兼容完整 APK
+                    }
+                } else if (isHotTag) {
+                    continue;
+                }
+            } else if (isHotTag) {
+                continue;
+            }
+
+            // 2) 完整 APK 路径
+            JSONObject a = findAsset(as, name);
+            if (a != null) {
+                String primary = a.getString("browser_download_url");
+                String gh = "https://github.com/" + REPO + "/releases/download/" + tag + "/" + name;
+                String alt = primary.equals(gh) ? MIRROR + "/dl/" + tag + "/" + name : gh;
+                String alt2 = DL + "/dl/" + tag + "/" + name;
+                long sz = a.optLong("size");
+                String d = a.optString("digest", "");
+                String sha = d.startsWith("sha256:") ? d.substring(7).toLowerCase(java.util.Locale.ROOT) : null;
+                if (!isSha(sha)) {
+                    synchronized (this) {
+                        if (canOverwriteAppOnCheck(app.state, appWaiting, devkitMoving())) {
+                            app.latest = ver; app.sha = null; app.patchMeta = null; app.patchSig = null;
+                            app.set("error", Tr.f("v{0} 的 {1} 没有 sha256 校验值，不下载", ver, name));
+                        }
+                    }
+                    return;
+                }
+                File f = new File(env.files, "updates/cccodroid-" + ver + "-" + want + ".apk");
+                String note = swap ? Tr.f("换成 targetSdk {0} 的安装包", want) : r.optBoolean("prerelease") ? Tr.t("预览版") : "";
+                boolean ready = isReadyApk(f, sz, sha);
+                synchronized (this) {
+                    if (!canOverwriteAppOnCheck(app.state, appWaiting, devkitMoving())) return;
+                    app.latest = ver;
+                    app.url = primary; app.alt = alt; app.alt2 = alt2;
+                    app.size = sz; app.sha = sha; app.file = f;
+                    app.patchMeta = null; app.patchSig = null;
+                    app.set(ready ? "ready" : "available", note);
+                }
+                return;
+            }
+            synchronized (this) {
+                if (canOverwriteAppOnCheck(app.state, appWaiting, devkitMoving())) {
+                    app.latest = ver; app.patchMeta = null; app.patchSig = null;
+                    app.set("error", Tr.f("v{0} 里没有 {1}", ver, name));
+                }
+            }
             return;
         }
+        commitAppUptodate(curVer);
+    }
+
+    private synchronized void commitAppUptodate(String latest) {
+        if (!canOverwriteAppOnCheck(app.state, appWaiting, devkitMoving())) return;
+        if (latest != null && !latest.isEmpty()) app.latest = latest;
+        app.patchMeta = null; app.patchSig = null;
         app.set("uptodate", "");
+    }
+
+    static boolean hasGzipHeader(File f) {
+        if (f == null || !f.isFile() || f.length() < 10) return false;
+        try (java.io.InputStream in = new java.io.FileInputStream(f)) {
+            int b0 = in.read(), b1 = in.read();
+            return b0 == 0x1f && b1 == 0x8b;
+        } catch (Exception e) { return false; }
+    }
+
+    static boolean isReadyHotpatch(File f, long expectedSize, String expectedSha) {
+        if (f == null || !f.isFile() || expectedSize <= 0 || f.length() != expectedSize) return false;
+        if (!hasGzipHeader(f)) return false;
+        return isSha(expectedSha) && expectedSha.equals(HotPatch.sha256(f));
     }
 
     static boolean hasZipHeader(File f) {
@@ -1159,9 +1332,15 @@ final class Updater {
                 long autoAge = System.currentTimeMillis() - prefs().getLong("lastAutoCheck", 0);
                 if (loopOn && auto() && autoAge > AUTO_EVERY) checkAsync(false);
                 else if (loopOn && auto() && env.devkitReady() && !checkedOnce) checkAsync(true);
-                long wait = (loopOn && auto() && autoAge >= 0 && autoAge < AUTO_EVERY)
-                    ? Math.max(60_000L, Math.min(30 * 60_000L, AUTO_EVERY - autoAge))
-                    : 30 * 60_000L;
+                else if (loopOn && auto() && "ready".equals(app.state) && app.patchMeta != null
+                        && !appWaiting && !devkitMoving() && !gatewayRuntimeBusy()) {
+                    apply("app", false);
+                }
+                boolean patchPendingIdle = loopOn && auto() && "ready".equals(app.state) && app.patchMeta != null;
+                long wait = patchPendingIdle ? 60_000L
+                    : (loopOn && auto() && autoAge >= 0 && autoAge < AUTO_EVERY)
+                        ? Math.max(60_000L, Math.min(30 * 60_000L, AUTO_EVERY - autoAge))
+                        : 30 * 60_000L;
                 sleep(wait);
             }
         }, "upd-loop");
@@ -1213,7 +1392,12 @@ final class Updater {
                 return r.put("ok", false).put("message", Tr.t("没有可用的更新，先检查"));
             }
             if ("ready".equals(it.state)) {
-                if (it == app) { app.set("installing", ""); new Thread(this::installApp, "upd-install").start(); return r.put("ok", true).put("message", Tr.t("正在安装")); }
+                if (it == app) {
+                    app.set("installing", "");
+                    final boolean byUser = user;
+                    new Thread(() -> installApp(byUser), "upd-install").start();
+                    return r.put("ok", true).put("message", app.patchMeta != null ? Tr.t("正在应用热更新…") : Tr.t("正在安装"));
+                }
                 if (user) {
                     if (devkitLaunching) return r.put("ok", true).put("message", Tr.t("进行中"));
                     devkitLaunching = true;
@@ -1256,11 +1440,26 @@ final class Updater {
                 Installer ins = installer(it); ins.download(it.url, new String[]{ it.alt, it.alt2 }, it.file, it.size, it.sha); via = ins.lastHost;
             }
             if (it == app) {
-                checkApkSigner(it.file);
-                // 待装记录：进程被杀 / 冷启动后，点之前那条「已下载」通知还能接着装（#123-2）
-                prefs().edit().putString("appStaged", new JSONObject().put("file", it.file.getPath())
-                    .put("size", it.file.length()).put("sha256", it.sha == null ? "" : it.sha).put("url", it.url)
-                    .put("latest", it.latest).put("flavor", wantFlavor()).toString()).apply();
+                if (it.patchMeta != null) {
+                    PackageInfo me = ctx.getPackageManager().getPackageInfo(ctx.getPackageName(), 0);
+                    long myCode = versionCode(me);
+                    HotPatch.Meta meta = HotPatch.verifyMeta(it.patchMeta, it.patchSig, Ed25519.INDEX_PUBKEY_B64,
+                        ctx.getPackageName(), myCode, me.versionName, null, HotPatch.readFloor(ctx, myCode), true);
+                    if (!isReadyHotpatch(it.file, meta.archiveBytes, meta.archiveSha)) {
+                        throw new IOException(Tr.t("热更新包校验不通过"));
+                    }
+                    String metaB64 = java.util.Base64.getEncoder().encodeToString(it.patchMeta);
+                    prefs().edit().putString("appStaged", new JSONObject().put("kind", "hotpatch")
+                        .put("file", it.file.getPath()).put("size", it.file.length()).put("sha256", meta.archiveSha)
+                        .put("url", it.url).put("latest", meta.version)
+                        .put("patchMetaB64", metaB64).put("patchSig", it.patchSig).toString()).apply();
+                } else {
+                    checkApkSigner(it.file);
+                    // 待装记录：进程被杀 / 冷启动后，点之前那条「已下载」通知还能接着装（#123-2）
+                    prefs().edit().putString("appStaged", new JSONObject().put("file", it.file.getPath())
+                        .put("size", it.file.length()).put("sha256", it.sha == null ? "" : it.sha).put("url", it.url)
+                        .put("latest", it.latest).put("flavor", wantFlavor()).toString()).apply();
+                }
             }
             if (it == devkit) {
                 JSONObject st = new JSONObject().put("file", it.file.getPath())
@@ -1272,7 +1471,7 @@ final class Updater {
                 it.set("ready", via != null ? Tr.f("从 {0} 下载", via) : "");
                 if (it == app && user) app.set("installing", "");
             }
-            if (it == app) { if (user) installApp(); else maybeSilentInstallApp(); }
+            if (it == app) { if (user) installApp(true); else maybeSilentInstallApp(); }
             else if (user) startDevkitApply();
             else { notifyReady(it); releaseApp(); }
         } catch (Exception e) {
@@ -1374,10 +1573,16 @@ final class Updater {
             if (!"ready".equals(app.state)) return;
             app.set(user ? "installing" : "ready", "");
         }
-        if (user) installApp(); else maybeSilentInstallApp();
+        if (user) installApp(true); else maybeSilentInstallApp();
     }
 
-    void installApp() {
+    void installApp() { installApp(true); }
+
+    void installApp(boolean user) {
+        if (app.patchMeta != null) {
+            installHotpatch(user);
+            return;
+        }
         if (app.file == null || !app.file.isFile()) { app.set("error", Tr.t("安装包不见了，重新检查更新")); return; }
         if (deferApp(true)) return;
         // 冷启动从磁盘恢复的待装包可能已被换掉 / 已经装上了：安装前按包名、签名、targetSdk 方案和版本重核一遍（#123-2）
@@ -1419,12 +1624,53 @@ final class Updater {
         catch (Exception e) { app.set("error", Tr.t("安装失败：") + e.getMessage()); }
     }
 
-    /** 自动模式：Shizuku 可用、没有任务在跑、界面不在前台 —— 静默装；否则通知用户 */
+    /** 自动模式：热更新无需 Shizuku，等会话与终端都空闲时无感切换；整包 APK 在 Shizuku 可用、无任务且不在前台时静默装，否则通知用户 */
     private void maybeSilentInstallApp() {
         if (!loopOn) return;
         if (deferApp(false)) return;
-        if (Priv.verified() && !gatewayBusy() && !MainActivity.appForeground()) installApp();
+        if (app.patchMeta != null) {
+            installHotpatch(false);
+            return;
+        }
+        if (Priv.verified() && !gatewayBusy() && !MainActivity.appForeground()) installApp(false);
         else notifyReady(app);
+    }
+
+    private void installHotpatch(boolean user) {
+        if (app.file == null || !app.file.isFile() || app.patchMeta == null || app.patchSig == null) {
+            prefs().edit().remove("appStaged").apply();
+            app.patchMeta = null; app.patchSig = null;
+            app.set("error", Tr.t("安装包不见了，重新检查更新"));
+            return;
+        }
+        if (deferApp(user)) return;
+        if (user ? gatewayBusy() : gatewayRuntimeBusy()) {
+            app.set("ready", user ? Tr.t("有任务正在跑，等它结束再装") : Tr.t("热更新已就绪，空闲时自动生效"));
+            return;
+        }
+        app.set("installing", Tr.t("正在应用热更新…"));
+        GatewayService.pause(true, Tr.t("正在应用热更新…"));
+        try {
+            for (int i = 0; i < 20 && pingGateway(); i++) sleep(150);
+            HotPatch.Meta m = HotPatch.install(ctx, env, app.file, app.patchMeta, app.patchSig);
+            app.file.delete();
+            app.file = null; app.url = null; app.patchMeta = null; app.patchSig = null;
+            prefs().edit().remove("appStaged").apply();
+            try { ctx.getSystemService(NotificationManager.class).cancel(21); } catch (Exception ignored) {}
+            refreshCurrent();
+            app.set("uptodate", Tr.t("热更新已生效"));
+            Ledger.add(env, "install", true, Tr.f("已应用热更新 v{0}", m.version),
+                new JSONObject().put("sha256", m.archiveSha).put("seq", m.seq));
+        } catch (Exception e) {
+            if (app.file != null) app.file.delete();
+            app.file = null; app.url = null; app.patchMeta = null; app.patchSig = null;
+            prefs().edit().remove("appStaged").apply();
+            app.set("error", Tr.t("安装失败：") + e.getMessage());
+            try { Ledger.add(env, "install", false, Tr.t("安装失败：") + e.getMessage(), null); } catch (Exception ignored) {}
+        } finally {
+            GatewayService.pauseKick();
+            GatewayService.pause(false, null);
+        }
     }
 
     void onInstallResult(String what, boolean ok, String msg) {
@@ -1777,14 +2023,20 @@ final class Updater {
     }
 
     /** 网关在跑任务（或排着队）吗。问不到就当忙，宁可不打断 */
-    static boolean gatewayBusy() {
+    static boolean gatewayBusy() { return queryGatewayBusy(false); }
+
+    /** 网关在跑任务、排队或开着活跃终端吗（自动热更新在完全空闲时才切，不打断终端会话） */
+    static boolean gatewayRuntimeBusy() { return queryGatewayBusy(true); }
+
+    private static boolean queryGatewayBusy(boolean includeTerminals) {
         HttpURLConnection c = null;
         try {
             c = Env.gateway("/api/status");
             c.setConnectTimeout(800); c.setReadTimeout(3000);
             if (c.getResponseCode() != 200) return true;
             JSONObject o = new JSONObject(new String(readAll(c.getInputStream()), StandardCharsets.UTF_8));
-            return o.optBoolean("busy") || o.optInt("queued") > 0;
+            boolean busy = includeTerminals ? o.optBoolean("runtimeBusy", o.optBoolean("busy")) : o.optBoolean("busy");
+            return busy || o.optInt("queued") > 0;
         } catch (Exception e) { return pingGateway(); }      // 网关没起来 = 不忙；起着却问不清 = 当忙
         finally { if (c != null) c.disconnect(); }
     }

@@ -4,6 +4,7 @@ import android.content.Context;
 import android.content.SharedPreferences;
 import android.content.pm.PackageInfo;
 import java.io.ByteArrayOutputStream;
+import java.io.File;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
@@ -34,14 +35,24 @@ final class WhatsNew {
     static String pending(Context c, String lang) {
         try {
             PackageInfo p = c.getPackageManager().getPackageInfo(c.getPackageName(), 0);
-            List<String> vs = pick(c.getAssets().list(DIR), p.versionName, prefs(c).getString(KEY, null), p.firstInstallTime == p.lastUpdateTime);
+            File filesDir = c.getFilesDir();
+            String curVer = HotPatch.activeVersion(c, filesDir);
+            if (curVer == null || curVer.isEmpty()) curVer = p.versionName;
+            File hpWn = HotPatch.activeWhatsNewDir(c, filesDir);
+            String[] assetNames = c.getAssets().list(DIR);
+            String[] hpNames = hpWn == null ? null : hpWn.list();
+            List<String> merged = new ArrayList<>();
+            if (assetNames != null) Collections.addAll(merged, assetNames);
+            if (hpNames != null) for (String n : hpNames) if (!merged.contains(n)) merged.add(n);
+            boolean fresh = p.firstInstallTime == p.lastUpdateTime && curVer.equals(p.versionName);
+            List<String> vs = pick(merged.toArray(new String[0]), curVer, prefs(c).getString(KEY, null), fresh);
             if (vs == null) return "[]";
             boolean zh = lang != null && lang.toLowerCase(java.util.Locale.ROOT).startsWith("zh");
             JSONArray out = new JSONArray();
             for (String v : vs) {
                 if (out.length() >= MAX) break;
-                String md = read(c, "v" + v + (zh ? ".zh.md" : ".en.md"));
-                if (md == null) md = read(c, "v" + v + (zh ? ".en.md" : ".zh.md"));
+                String md = read(c, hpWn, "v" + v + (zh ? ".zh.md" : ".en.md"));
+                if (md == null) md = read(c, hpWn, "v" + v + (zh ? ".en.md" : ".zh.md"));
                 if (md != null && !md.trim().isEmpty()) out.put(new JSONObject().put("v", v).put("md", md));
             }
             return out.toString();
@@ -50,7 +61,11 @@ final class WhatsNew {
 
     /** 界面显示出来了：记成当前版本，下次不再弹 */
     static void seen(Context c) {
-        try { mark(c, c.getPackageManager().getPackageInfo(c.getPackageName(), 0).versionName); } catch (Exception ignored) {}
+        try {
+            String curVer = HotPatch.activeVersion(c, c.getFilesDir());
+            if (curVer == null || curVer.isEmpty()) curVer = c.getPackageManager().getPackageInfo(c.getPackageName(), 0).versionName;
+            mark(c, curVer);
+        } catch (Exception ignored) {}
     }
 
     /** 该显示哪几版的说明（新的在前）；全新安装返回 null。
@@ -91,7 +106,14 @@ final class WhatsNew {
     private static SharedPreferences prefs(Context c) { return c.getSharedPreferences("ui", Context.MODE_PRIVATE); }
     private static void mark(Context c, String v) { prefs(c).edit().putString(KEY, v).apply(); }
 
-    private static String read(Context c, String name) {
+    private static String read(Context c, File hpWn, String name) {
+        if (hpWn != null) {
+            File f = new File(hpWn, name);
+            if (java.nio.file.Files.isRegularFile(f.toPath(), java.nio.file.LinkOption.NOFOLLOW_LINKS) && f.length() <= (256 << 10)) {
+                try { return new String(java.nio.file.Files.readAllBytes(f.toPath()), StandardCharsets.UTF_8); }
+                catch (Exception ignored) {}
+            }
+        }
         try (InputStream in = c.getAssets().open(DIR + "/" + name)) {
             ByteArrayOutputStream b = new ByteArrayOutputStream();
             byte[] buf = new byte[8192];

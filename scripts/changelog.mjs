@@ -33,7 +33,7 @@ const tidy = (md) => md.replace(/\r/g, "").replace(/\n{3,}/g, "\n\n").trim();
 function split(body) {
   const b = body.replace(/\r/g, "").replace(/^\*\*简体中文\*\*[^\n]*\n+/, "");
   const [zh, en = ""] = b.split(/\n-{3,}\s*\n+## English[^\n]*\n/);
-  return { zh: tidy(dropSec(zh, ["安装"])), en: tidy(dropSec(en || zh, ["Install"])) };
+  return { zh: tidy(dropSec(zh, ["安装", "应用方式"])), en: tidy(dropSec(en || zh, ["Install", "How it applies"])) };
 }
 
 // 日期按本机时区：GitHub 给的是 UTC，北京时间早上发的版会差一天，和包里自带的那版对不上
@@ -76,9 +76,13 @@ try {
     list = await fetchGithubReleases();
   }
   released = { zh: [], en: [] };
+  const seenVer = new Set();
   for (const r of list) {
-    if (!/^v\d+\.\d+\.\d+$/.test(r.tag_name) || r.prerelease || r.draft) continue;
-    const v = r.tag_name.slice(1), date = ymd(new Date(r.published_at || r.created_at)), s = split(r.body || "");
+    if (!/^(?:hotpatch-)?v\d+\.\d+\.\d+(?:\.\d+)?$/.test(r.tag_name) || r.prerelease || r.draft) continue;
+    const v = r.tag_name.replace(/^(?:hotpatch-)?v/, "");
+    if (seenVer.has(v)) continue;
+    seenVer.add(v);
+    const date = ymd(new Date(r.published_at || r.created_at)), s = split(r.body || "");
     released.zh.push({ v, date, md: s.zh });
     released.en.push({ v, date, md: s.en });
   }
@@ -96,7 +100,7 @@ for (const lang of ["zh", "en"]) {
   const top = rel.reduce((m, x) => (cmpVer(x.v, m) > 0 ? x.v : m), "0");
   const fresh = [];
   for (const f of fs.existsSync(WN) ? fs.readdirSync(WN) : []) {
-    const m = f.match(/^v(\d+\.\d+\.\d+)\.(zh|en)\.md$/);
+    const m = f.match(/^v(\d+\.\d+\.\d+(?:\.\d+)?)\.(zh|en)\.md$/);
     if (!m || m[2] !== lang || cmpVer(m[1], top) <= 0) continue;
     fresh.push({ v: m[1], date: today, pre: 1, md: tidy(fs.readFileSync(path.join(WN, f), "utf8")) });
   }

@@ -377,7 +377,11 @@ public final class Share extends ContentProvider {
     private static String diagnostics(Context c, Env env) {
         StringBuilder sb = new StringBuilder();
         try {
-            sb.append("cccodroid ").append(c.getPackageManager().getPackageInfo(c.getPackageName(), 0).versionName).append('\n');
+            String apkVer = c.getPackageManager().getPackageInfo(c.getPackageName(), 0).versionName;
+            String effVer = HotPatch.activeVersion(c, env.files);
+            sb.append("cccodroid ").append(effVer != null && !effVer.isEmpty() ? effVer : apkVer);
+            if (effVer != null && !effVer.isEmpty() && !effVer.equals(apkVer)) sb.append(" (base APK ").append(apkVer).append(')');
+            sb.append('\n');
             sb.append("Android ").append(Build.VERSION.RELEASE).append(" (SDK ").append(Build.VERSION.SDK_INT).append(")  ")
               .append(Build.MANUFACTURER).append(' ').append(Build.MODEL).append("  ").append(Build.SUPPORTED_ABIS[0]).append('\n');
             sb.append("user=").append(android.os.Process.myUid() / 100000).append("  files=").append(c.getFilesDir().getAbsolutePath())
