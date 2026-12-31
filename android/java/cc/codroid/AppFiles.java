@@ -117,6 +117,7 @@ final class AppFiles {
 
     static synchronized SyncResult ensureSynced(Context c, Env env, boolean skipTamper, Runnable beforeDeploy, Runnable afterDeploy) throws Exception {
         File app = env.app;
+        HotPatch.recoverInterrupted(env.files, app);
         File tag = new File(app, "TAG");
         String want = assetText(c, "app/TAG");
         want = want == null ? "" : want.trim();
@@ -126,7 +127,7 @@ final class AppFiles {
         File hpStore = new File(env.files, HotPatch.STORE_DIR);
         HotPatch.Meta hp = HotPatch.activeMeta(c, env.files);
         boolean retiredInvalidHotpatch = false;
-        // 盘上有 hotpatch 目录但当前未激活：先区分「新版 APK 正常超越已验签旧热更」与「伪造/损坏记录」
+        // 盘上有 hotpatch 目录但当前未激活：先区分「新版 APK 正常超越已验签旧热更」与「损坏/异常记录」
         if (hp == null && hpStore.exists()) {
             String nowStamp = pkgStamp(c);
             String seenStamp = c.getSharedPreferences("appfiles", Context.MODE_PRIVATE).getString("seen", "");
@@ -134,9 +135,9 @@ final class AppFiles {
             boolean apkAdvanced = !nowStamp.isEmpty() && !nowStamp.equals(seenStamp) && (seenVc < 0 || nowVc > seenVc);
             HotPatch.Meta retired = apkAdvanced ? HotPatch.retiredByApkUpgrade(c, env.files, app) : null;
             HotPatch.clear(env.files);
-            if (retired != null && upd == null) {
+            if (retired != null) {
                 upd = retired.version + "->" + versionName(nowStamp);
-            } else if (retired == null) {
+            } else {
                 retiredInvalidHotpatch = true;
             }
         }
@@ -144,10 +145,12 @@ final class AppFiles {
             if (skipTamper) {
                 File ff = new File(app, "FILES");
                 if (tag.isFile() && ff.isFile() && hp.filesSha.equals(sha256(ff))) {
+                    HotPatch.syncFloorIfActive(c, hp);
                     markSeen(c);
                     return new SyncResult(SyncResult.OK, null, null);
                 }
                 if (runRestoreHotpatch(c, env, beforeDeploy, afterDeploy)) {
+                    HotPatch.syncFloorIfActive(c, hp);
                     markSeen(c);
                     return new SyncResult(SyncResult.UPDATED, hp.version, null);
                 }
@@ -155,6 +158,7 @@ final class AppFiles {
             } else {
                 List<String> hpBad = HotPatch.verifyTree(app, hp.filesSha, hp.tag, GwRuntime.sealed(c));
                 if (hpBad.isEmpty()) {
+                    HotPatch.syncFloorIfActive(c, hp);
                     markSeen(c);
                     return new SyncResult(SyncResult.OK, null, null);
                 }
