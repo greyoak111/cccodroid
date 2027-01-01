@@ -721,28 +721,63 @@ function readBatch(uploads, tag, pubkey, expectedMeta) {
   return { meta, batch };
 }
 
-// 发布批次和单独构建的 dist/*.tar.gz 分开。中断后重用同一提交的原始签名三件套及序号。
-export function prepareReleaseBatch({ outDir, commit, releaseTag, seq, expectedPubB64 = INDEX_PUBKEY_B64, ...build }) {
+// 发布批次和单独构建的 dist/*.tar.gz 分开。中断后重用同一提交的原始签名三件套及序号；换名入库前与复用前均复核当前源码树摘要。
+export function prepareReleaseBatch({
+  outDir, commit, releaseTag, seq, expectedPubB64 = INDEX_PUBKEY_B64, enforceCleanGit = false, ...build
+}) {
   if (!/^[a-f0-9]{40}$/.test(commit) || !VER_RE.test(build.version) ||
       ![`hotpatch-v${build.version}`, `v${build.version}`].includes(releaseTag)) throw new Error("发布标签或提交无效");
+  const root = build.root || ROOT;
+  const checkGitClean = () => {
+    if (!enforceCleanGit) return;
+    if (gitRevParseCommit(root, "HEAD") !== commit ||
+        execFileSync("git", ["-c", "safe.directory=*", "-C", root, "status", "--porcelain"], { encoding: "utf8" }).trim()) {
+      throw new Error("构建期间源码变化或工作区不干净，已丢弃暂存批次，请清理后重新发布");
+    }
+  };
+  const currentTreeDigest = () => {
+    const verifyTmp = fs.mkdtempSync(path.join(os.tmpdir(), "cccodroid-hotpatch-verify-"));
+    try {
+      return stageHotpatchTree({
+        root, stageDir: path.join(verifyTmp, "stage"),
+        version: build.version, baseVersion: build.baseVersion,
+        target: build.target ?? "cc.codroid", skipAppjsBuild: !!build.skipAppjsBuild,
+      });
+    } finally {
+      fs.rmSync(verifyTmp, { recursive: true, force: true });
+    }
+  };
+  checkGitClean();
   const parent = path.join(outDir, "hotpatch", releaseTag);
   const dir = path.join(parent, commit);
   fs.mkdirSync(parent, { recursive: true });
   if (!fs.existsSync(dir)) {
     const staging = fs.mkdtempSync(path.join(parent, ".build-"));
     try {
-      buildAndSignHotpatch({ ...build, expectedPubB64, releaseTag, seq: seq ?? Math.floor(Date.now() / 1000), outDir: staging });
+      const built = buildAndSignHotpatch({
+        ...build, root, expectedPubB64, releaseTag, seq: seq ?? Math.floor(Date.now() / 1000), outDir: staging,
+      });
       readBatch(uploadList(releaseFiles(staging)), releaseTag, expectedPubB64);
+      checkGitClean();
+      const recheck = currentTreeDigest();
+      if (recheck.filesSha256 !== built.meta.filesSha256 || recheck.tag !== built.meta.tag) {
+        throw new Error("构建期间源码发生变化，已丢弃暂存批次，请重新发布");
+      }
       fs.renameSync(staging, dir);
     } finally {
       fs.rmSync(staging, { recursive: true, force: true });
     }
   }
+  checkGitClean();
   const files = releaseFiles(dir);
   const { meta } = readBatch(uploadList(files), releaseTag, expectedPubB64);
   if (meta.target !== (build.target ?? "cc.codroid") || meta.minApkCode !== build.minApkCode ||
       meta.maxApkCode !== (build.maxApkCode ?? build.minApkCode) || (seq != null && meta.seq !== seq)) {
     throw new Error(`已保存批次与本次参数不一致（${dir}，seq=${meta.seq}），请核对发布参数`);
+  }
+  const expectedTree = currentTreeDigest();
+  if (meta.filesSha256 !== expectedTree.filesSha256 || meta.tag !== expectedTree.tag) {
+    throw new Error(`已保存批次内容摘要与当前源码不一致（${dir}），拒绝复用异常批次`);
   }
   return { ...files, meta };
 }
@@ -1147,7 +1182,7 @@ if (isMain) {
     }
     build.signingPem = keyFile ? fs.readFileSync(keyFile, "utf8") : resolveSigningPem();
     const res = publish
-      ? prepareReleaseBatch({ ...build, commit })
+      ? prepareReleaseBatch({ ...build, commit, enforceCleanGit: true })
       : buildAndSignHotpatch({ ...build, seq: build.seq ?? Math.floor(Date.now() / 1000) });
     console.log(`✓ 热更新包已核验 ${res.meta.release}，seq=${res.meta.seq}`);
     console.log(`  基座 ${sinceTag}，versionCode ${minApkCode}..${maxApkCode}`);

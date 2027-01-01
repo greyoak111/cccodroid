@@ -228,6 +228,7 @@ function saveProvidersRaw() {
     if (created) { try { fs.unlinkSync(temp); } catch {} }
   }
   PROVIDERS_CFG = loadProviders();
+  PROVIDERS_REV++;
 }
 /** 网关跑着时厂商配置以内存为准：盘上被别人改了（换接口地址就能把密钥送出去），按内存写回，返回 true（调用方记留痕）。
  *  网关没跑时改的，启动时照常读进来 */
@@ -238,6 +239,7 @@ export function providersDiskCheck() {
   try { saveProvidersRaw(); return true; } catch (e) { log(`[厂商配置] 写回失败：${e.message}`); return false; }
 }
 export let PROVIDERS_CFG = loadProviders();
+export let PROVIDERS_REV = 1;
 // 受控修复会重写整表，必须核对整份原始配置，包括删除的字段、无关接口和 active。
 export const providersDiskMatches = (disk) => isDeepStrictEqual(disk, { ...PROVIDERS_RAW, providers: { ...PROVIDERS_RAW.providers } });
 

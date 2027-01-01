@@ -674,6 +674,58 @@ test("发布批次独占目录并重用原序号，活锁互斥、异常退出�
       await withPublicationLock(${JSON.stringify(releaseTag)}, () => process.exit(0), ${JSON.stringify(tmp)});`;
     execFileSync(process.execPath, ["--input-type=module", "-e", src], { cwd: ROOT });
     assert.equal(await withPublicationLock(releaseTag, () => 42, tmp), 42);
+
+    // P2-04：隔离合成 Git 仓库中，工作区变脏时不得将非预期批次换名入库；即使磁盘残留脏摘要批次，恢复干净源码后也必须拒绝复用。
+    const repo = path.join(tmp, "mini-repo");
+    const out = path.join(tmp, "mini-out");
+    for (const d of [
+      "android/assets/bin", "android/assets/scripts", "android/assets/pre", "android/assets/whatsnew",
+      "gateway/gw", "gateway/archive", "gateway/guard", "gateway/web",
+      "devkit", "android/native", "third_party/shizuku", "third_party/glibc", "third_party/7zip",
+    ]) fs.mkdirSync(path.join(repo, d), { recursive: true });
+    fs.writeFileSync(path.join(repo, "android/AndroidManifest.xml"), '<manifest package="cc.codroid" android:versionCode="157" android:versionName="0.8.7"/>\n');
+    fs.writeFileSync(path.join(repo, "gateway/server.mjs"), "// clean-v1\n");
+    fs.writeFileSync(path.join(repo, "gateway/boot.mjs"), "// boot\n");
+    fs.writeFileSync(path.join(repo, "gateway/gw/edition.mjs"), "let SEALED = true;\nexport { SEALED };\n");
+    fs.writeFileSync(path.join(repo, "gateway/web/app.js"), "// clean-app\n");
+    fs.writeFileSync(path.join(repo, "gateway/web/index.html"), "<!doctype html><title>cc</title>\n");
+    fs.writeFileSync(path.join(repo, "android/assets/TOOLS.md"), "# tools\n");
+    fs.writeFileSync(path.join(repo, "android/assets/whatsnew/v0.8.8.1.zh.md"), "# 0.8.8.1\n- 修复\n");
+    fs.writeFileSync(path.join(repo, "android/assets/whatsnew/v0.8.8.1.en.md"), "# 0.8.8.1\n- Fix\n");
+    for (const rel of [
+      "NOTICE", "LICENSE", "devkit/pgp.mjs", "android/native/execpath.cjs",
+      "third_party/shizuku/LICENSE", "third_party/glibc/COPYING.LIB", "third_party/glibc/README.md",
+      "third_party/7zip/License.txt", "third_party/7zip/copying.txt", "third_party/7zip/unRarLicense.txt", "third_party/7zip/README.md",
+    ]) fs.copyFileSync(path.join(ROOT, rel), path.join(repo, rel));
+    const g = (...a) => execFileSync("git", ["-C", repo, ...a], { encoding: "utf8" }).trim();
+    g("init", "-q");
+    g("config", "user.name", "t");
+    g("config", "user.email", "t@t");
+    g("add", "-A");
+    g("commit", "-qm", "v0.8.7");
+    const cleanHead = g("rev-parse", "HEAD");
+    const batchDir = path.join(out, "hotpatch", releaseTag, cleanHead);
+
+    // 1) 工作区存在未提交改动时，enforceCleanGit 立即拒绝且不落盘持久批次目录
+    fs.writeFileSync(path.join(repo, "gateway/server.mjs"), "// dirty-during-build\n");
+    assert.throws(() => prepareReleaseBatch({
+      root: repo, version: "0.8.8.1", baseVersion: "0.8.7", outDir: out, releaseTag, minApkCode: 157,
+      commit: cleanHead, seq: 77, signingPem: pem, expectedPubB64: rawPubB64, skipAppjsBuild: true, enforceCleanGit: true,
+    }), /工作区不干净|源码变化/);
+    assert.equal(fs.existsSync(batchDir), false, "工作区变脏时不得写入持久批次目录");
+
+    // 2) 假设非受检调用曾在脏源码下写入过同 commit 目录，恢复干净源码后重跑必须因 FILES 摘要不符拒绝复用脏批次
+    prepareReleaseBatch({
+      root: repo, version: "0.8.8.1", baseVersion: "0.8.7", outDir: out, releaseTag, minApkCode: 157,
+      commit: cleanHead, seq: 77, signingPem: pem, expectedPubB64: rawPubB64, skipAppjsBuild: true, enforceCleanGit: false,
+    });
+    assert.equal(fs.existsSync(batchDir), true);
+    fs.writeFileSync(path.join(repo, "gateway/server.mjs"), "// clean-v1\n");
+    assert.equal(g("status", "--porcelain"), "");
+    assert.throws(() => prepareReleaseBatch({
+      root: repo, version: "0.8.8.1", baseVersion: "0.8.7", outDir: out, releaseTag, minApkCode: 157,
+      commit: cleanHead, signingPem: pem, expectedPubB64: rawPubB64, skipAppjsBuild: true, enforceCleanGit: true,
+    }), /内容摘要与当前源码不一致/);
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });
   }

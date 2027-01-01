@@ -488,4 +488,40 @@ test("另一窗口切换同 ID 上游：轮询作废旧线路回执，顶栏、�
   pending[6](null);
   await reopen;
   assert.equal(main.innerHTML, "8");
+
+  // P2-03：GLM 与 MiniMax 国内按量（cn）和套餐（cn-plan）共用同一 upstream URL，另一窗口切换线路后通过 providerEndpoint / providersRev 立即作废旧 91% 回执。
+  for (const [pid, label, sameUrl, planKind] of [
+    ["glm", "GLM", "https://open.bigmodel.cn/api/anthropic", "glm"],
+    ["minimax", "MiniMax", "https://api.minimaxi.com/anthropic", "minimax-plan"],
+  ]) {
+    pending.length = 0;
+    ctx.curProv = () => pid;
+    ctx.provName = () => label;
+    ctx.state.providers = [{ id: pid, endpoint: "cn-plan", baseUrl: sameUrl, keyTail: "2222", hasKey: true }];
+    ctx.state.provList = [{ id: pid, keyMode: "key", label }];
+    const stPlan = { provider: pid, providerEndpoint: "cn-plan", providersRev: 10, keyMode: "key", upstream: sameUrl };
+    const stPayg = { provider: pid, providerEndpoint: "cn", providersRev: 11, keyMode: "key", upstream: sameUrl };
+    poll(stPlan);
+    pending[0]({ kind: planKind, plan: [{ window: "5h", pct: 25 }] });
+    await new Promise((r) => setImmediate(r));
+    assert.equal(main.innerHTML, "25%", `${pid} 初始显示套餐 25%`);
+
+    // 启动一笔旧套餐慢查询，随后另一窗口切到共用同一 URL 的 cn 按量线路（本窗口 state.providers 仍滞留 cn-plan）
+    const slowOldPlan = loadAcctCard(true);
+    poll(stPayg);
+    poll(stPayg);
+    assert.equal(pending.length, 3, `${pid} 同 URL 切线路应触发一次新查询且重复轮询不重发`);
+    assert.equal(QB.cur, null, `${pid} 切线路瞬间应撤下旧套餐缓存`);
+    // 旧套餐迟到返回 91%，必须被丢弃
+    pending[1]({ kind: planKind, plan: [{ window: "5h", pct: 91 }] });
+    await slowOldPlan;
+    assert.equal(QB.cur, null, `${pid} 迟到的旧套餐 91% 不得写入 QB.cur`);
+    assert.doesNotMatch(main.innerHTML, /91%/, `${pid} 用量主卡不得被旧套餐 91% 覆盖`);
+    // 新按量余额 ¥12 返回，顶栏、速览卡与用量主卡同步显示 12
+    pending[2]({ balance: 12, currency: "CNY" });
+    await new Promise((r) => setImmediate(r));
+    assert.equal(main.innerHTML, "12", `${pid} 用量主卡应显示新按量余额 12`);
+    assert.equal(ctx.top?.balance, 12, `${pid} 顶栏应显示新按量余额 12`);
+    assert.equal(ctx.quick?.balance, 12, `${pid} 速览卡应显示新按量余额 12`);
+  }
 });

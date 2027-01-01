@@ -2,7 +2,7 @@ import fs from "node:fs";
 import { CFG, PATHS, PREFIX } from "./config.mjs";
 import { SETTINGS, publicSettings } from "./settings-store.mjs";
 import { effectiveModel } from "./sessmodel.mjs";
-import { API_KEY, PROVIDER, providerBrief, providerById } from "./providers.mjs";
+import { API_KEY, PROVIDER, PROVIDERS_REV, providerBrief, providerById } from "./providers.mjs";
 import { bridgeAlive, runClaude, safeMode } from "./claude.mjs";
 import { AUTH_CACHE } from "./login.mjs";
 import { LAST_SESSION, RUNS } from "./runs.mjs";
@@ -118,6 +118,8 @@ export async function routeCaps(req, res, u, p) {
       otherKey: providerBrief().some((p) => !p.active && p.keyMode === "key" && !(SETTINGS.hiddenProviders || []).includes(p.id)),
       model: SETTINGS.model || PROVIDER.defaultModel || null,
       provider: PROVIDER.id,
+      providerEndpoint: PROVIDER.endpoint || "",
+      providersRev: PROVIDERS_REV,
       providerLabel: PROVIDER.label || PROVIDER.id,
       providerLabelEn: PROVIDER.labelEn || "",   // 界面不是中文时用（和设置里选接口那张单子同一规则）
       upstream: CFG.upstream,

@@ -600,9 +600,9 @@
     const canonPid = MERGED_PROV_ID[pid] || pid;
     const full = Array.isArray(state.providers) ? (state.providers.find((x) => x && x.id === pid) || state.providers.find((x) => x && x.id === canonPid)) : null;
     const pb = provOf(pid) || provOf(canonPid), isGlobal = !!(s && (pid === s.provider || canonPid === s.provider));
-    const upstream = isGlobal ? s.upstream || "" : "";
+    const statusEp = isGlobal ? s.providerEndpoint || "" : "", upstream = isGlobal ? s.upstream || "" : "";
     const km = pid === s?.provider ? s.keyMode : pb ? pb.keyMode : full ? (full.login ? "login" : full.hasKey ? "key" : "none") : "";
-    return [pid, full?.endpoint, full?.baseUrl, upstream, km, full?.keyTail, QB.rev].join("\0");
+    return [pid, full?.endpoint, full?.baseUrl, statusEp, upstream, s?.providersRev, km, full?.keyTail, QB.rev].join("\0");
   }
   const qbMatchesTarget = (cur) => !!cur && cur.id === qbEffectiveProv() && cur.sig === qbProvSig(cur.id);
   function qbSetCurrent(cur) {
