@@ -202,7 +202,7 @@
       state.serverStatus = s;
       // 有效接口或计费线路/上游换了（含同一 ID 在按量与 Plan 之间切换）：对齐顶栏额度 / 余额并作废过期请求
       if (!QB.cur && qbLast && qbLast.id !== qbEffectiveProv(s)) qbPaint({ text: "", lvl: 0 });
-      qbSyncTarget();
+      if (typeof qbSyncTarget === "function") qbSyncTarget();
       state.safeMode = !!s.safeMode;      // 权限下拉按它算实际生效的那档（0.6.9 审计 P1-12 前端半）
       paintAcct(s);
       paintSafeMode(s.safeMode);

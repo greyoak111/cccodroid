@@ -68,7 +68,7 @@
   function provChanged(pending = false) {
     if (pending) { syncCapsScope(); return; }
     if (!state.caps || state.capsScope !== capsQuery()) loadCaps();
-    qbSyncTarget();
+    if (typeof qbSyncTarget === "function") qbSyncTarget();
   }
   // 新会话拿到会话号：暂存的选择就是它记下的（网关在 init 时已记上），不必再问一遍
   function adoptPendingModel() {
@@ -192,7 +192,7 @@
       info = r; ML = r.models || [];
       if (r.providers) {
         state.provList = r.providers;
-        qbSyncTarget();
+        if (typeof qbSyncTarget === "function") qbSyncTarget();
       }
       loadedProv = browse = from;
       return true;
@@ -347,7 +347,7 @@
       dropProvModels();
       if (r.providers) {
         state.provList = r.providers;
-        qbSyncTarget();
+        if (typeof qbSyncTarget === "function") qbSyncTarget();
       }
       const sel = $("set-model");
       // 原生厂商（官方账户）：不挑 = 用它自己的默认模型。
