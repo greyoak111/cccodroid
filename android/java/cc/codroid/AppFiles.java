@@ -245,17 +245,27 @@ final class AppFiles {
         return bo.toByteArray();
     }
 
-    /** 整个按安装包重新铺一遍：先铺到同级暂存目录并设可执行位，再原子换名，避免中途被杀留下半残 files/app（P2-06） */
+    /** 整个按安装包重新铺一遍：先铺到同级暂存目录并设可执行位，再无损原子换名，任何一步换名失败绝不删除原有效目录 */
     static synchronized void deploy(Context c, File app) throws Exception {
         File parent = app.getParentFile();
+        String pfxStage = app.getName() + ".stage-", pfxOld = app.getName() + ".old-";
         if (parent != null) {
             parent.mkdirs();
             File[] siblings = parent.listFiles();
-            String pfxStage = app.getName() + ".stage-", pfxOld = app.getName() + ".old-";
+            if (!app.exists() && siblings != null) {
+                File latestOld = null;
+                for (File s : siblings) {
+                    if (s.getName().startsWith(pfxOld) && s.isDirectory()) {
+                        if (latestOld == null || s.getName().compareTo(latestOld.getName()) > 0) latestOld = s;
+                    }
+                }
+                if (latestOld != null) latestOld.renameTo(app);
+                siblings = parent.listFiles();
+            }
             if (siblings != null) {
                 for (File s : siblings) {
                     String n = s.getName();
-                    if (n.startsWith(pfxStage) || n.startsWith(pfxOld)) Installer.deleteTree(s);
+                    if (n.startsWith(pfxStage) || (app.exists() && n.startsWith(pfxOld))) Installer.deleteTree(s);
                 }
             }
         }
@@ -272,14 +282,14 @@ final class AppFiles {
             boolean movedOld = false;
             if (app.exists()) {
                 if (!app.renameTo(old)) {
-                    Installer.deleteTree(app);
-                } else {
-                    movedOld = true;
+                    throw new java.io.IOException("backup " + app + " -> " + old + " failed");
                 }
+                movedOld = true;
             }
             if (!stage.renameTo(app)) {
-                if (movedOld) old.renameTo(app);
-                throw new java.io.IOException("rename " + stage + " -> " + app + " failed");
+                boolean rolledBack = !movedOld || old.renameTo(app);
+                throw new java.io.IOException("rename " + stage + " -> " + app + " failed"
+                    + (rolledBack ? "" : " (backup retained at " + old.getName() + ")"));
             }
             if (movedOld) Installer.deleteTree(old);
         } catch (Exception e) {

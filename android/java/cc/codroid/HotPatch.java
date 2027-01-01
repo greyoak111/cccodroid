@@ -60,11 +60,14 @@ final class HotPatch {
     private static final int MAX_WHATSNEW_BYTES = 256 << 10;
     private static final long MAX_ARCHIVE_BYTES = 64L << 20;
 
-    private static final Pattern VER_RE = Pattern.compile("^\\d+\\.\\d+\\.\\d+(?:\\.\\d+)?(?:-[0-9A-Za-z.+-]+)?$");
+    private static final Pattern VER_RE = Pattern.compile(
+        "^\\d+\\.\\d+\\.\\d+(?:\\.\\d+)?(?:-[0-9A-Za-z-]+(?:\\.[0-9A-Za-z-]+)*)?(?:\\+[0-9A-Za-z-]+(?:\\.[0-9A-Za-z-]+)*)?$");
     private static final Pattern SHA_RE = Pattern.compile("^[0-9a-f]{64}$");
     private static final Pattern TAG_RE = Pattern.compile("^[0-9a-f]{12,64}$");
-    private static final Pattern UNSEALED_RE = Pattern.compile("(?m)^let SEALED = false;");
-    private static final Pattern WN_NAME_RE = Pattern.compile("^v\\d+\\.\\d+\\.\\d+(?:\\.\\d+)?(?:-[0-9A-Za-z.+-]+)?\\.(zh|en)\\.md$");
+    private static final Pattern SEALED_TRUE_RE = Pattern.compile("(?m)^let SEALED = true;\\s*$");
+    private static final Pattern SEALED_FALSE_RE = Pattern.compile("(?m)\\bSEALED\\s*=\\s*false\\b");
+    private static final Pattern WN_NAME_RE = Pattern.compile(
+        "^v\\d+\\.\\d+\\.\\d+(?:\\.\\d+)?(?:-[0-9A-Za-z-]+(?:\\.[0-9A-Za-z-]+)*)?(?:\\+[0-9A-Za-z-]+(?:\\.[0-9A-Za-z-]+)*)?\\.(zh|en)\\.md$");
 
     private HotPatch() {}
 
@@ -288,7 +291,9 @@ final class HotPatch {
         if (requireSealed) {
             try {
                 String ed = new String(Files.readAllBytes(new File(appDir, "gw/edition.mjs").toPath()), StandardCharsets.UTF_8);
-                if (UNSEALED_RE.matcher(ed).find()) bad.add("gw/edition.mjs (unsealed)");
+                if (!SEALED_TRUE_RE.matcher(ed).find() || SEALED_FALSE_RE.matcher(ed).find()) {
+                    bad.add("gw/edition.mjs (unsealed)");
+                }
             } catch (IOException e) {
                 bad.add("gw/edition.mjs");
             }
@@ -356,41 +361,70 @@ final class HotPatch {
 
     /**
      * 启动/安装前恢复异常中断残留（与 AppFiles 共用 AppFiles.class 锁）：
-     * 若上次在两次换名之间进程被杀导致 app 或 hotpatch 目录缺失而 .hpold-* 仍在，优先无损扶正原备份目录，再清理孤儿暂存与临时文件。
+     * 若上次在两次换名之间进程被杀导致 app 或 hotpatch 目录缺失而 .hpold-* 仍在，优先无损扶正原备份目录；
+     * 若存在未提交事务（.hotpatch-tx）或旧 store 备份且 store 与当前 app/FILES 不一致，回退至旧 store（首次安装无旧 store 则撤回未完成的新 store），
+     * 确保中断恢复后 app 与 hotpatch 始终一致，绝不删除在途自愈/安装正在读取的输入归档。
      */
     static void recoverInterrupted(File filesDir, File appDir) {
+        recoverInterrupted(filesDir, appDir, null);
+    }
+
+    private static void recoverInterrupted(File filesDir, File appDir, File preserveArchive) {
         synchronized (AppFiles.class) {
             if (filesDir == null || !filesDir.isDirectory()) return;
             File targetApp = appDir != null ? appDir : new File(filesDir, "app");
             File storeDir = new File(filesDir, STORE_DIR);
+            File txFile = new File(filesDir, TX_FILE);
+            boolean hadTx = txFile.exists();
             if (!targetApp.exists()) {
                 File oldApp = findLatestBackup(filesDir, targetApp.getName() + ".hpold-");
+                if (oldApp == null) oldApp = findLatestBackup(filesDir, targetApp.getName() + ".old-");
                 if (oldApp != null) oldApp.renameTo(targetApp);
             }
             if (!storeDir.exists()) {
                 File oldStore = findLatestBackup(filesDir, STORE_DIR + ".hpold-");
                 if (oldStore != null) oldStore.renameTo(storeDir);
             }
-            // 若 store 已换成新版但 app 仍是旧备份扶正回来的（两者 FILES 不一致），用 hotpatch.hpold-* 对齐，没旧 store 就清掉孤儿 store
             File storeMeta = new File(storeDir, LOCAL_META);
+            File storeSig = new File(storeDir, LOCAL_SIG);
+            File storeBundle = new File(storeDir, LOCAL_BUNDLE);
             File appFiles = new File(targetApp, "FILES");
-            if (isRegularFile(storeMeta) && isRegularFile(appFiles)) {
-                try {
-                    Map<String, Object> obj = StrictJson.parseObject(new String(Files.readAllBytes(storeMeta.toPath()), StandardCharsets.UTF_8));
-                    String wantSha = reqStr(obj, "filesSha256");
-                    if (wantSha != null && !wantSha.equals(sha256(appFiles))) {
-                        File oldStore = findLatestBackup(filesDir, STORE_DIR + ".hpold-");
+            if (storeDir.exists()) {
+                File oldStore = findLatestBackup(filesDir, STORE_DIR + ".hpold-");
+                if (!isRegularFile(storeMeta) || !isRegularFile(storeSig) || !isRegularFile(storeBundle)) {
+                    if (oldStore != null) {
+                        deleteTreeQuiet(storeDir);
+                        oldStore.renameTo(storeDir);
+                    } else if (hadTx) {
+                        deleteTreeQuiet(storeDir);
+                    }
+                } else if (isRegularFile(appFiles)) {
+                    try {
+                        Map<String, Object> obj = StrictJson.parseObject(new String(Files.readAllBytes(storeMeta.toPath()), StandardCharsets.UTF_8));
+                        String wantSha = reqStr(obj, "filesSha256");
+                        if (wantSha != null && !wantSha.equals(sha256(appFiles))) {
+                            if (oldStore != null) {
+                                deleteTreeQuiet(storeDir);
+                                oldStore.renameTo(storeDir);
+                            } else if (hadTx) {
+                                // 首次热更在切换完 store 后、切换 app 前中断（无旧 store 备份）：撤回未提交的 store，回到干净的基础 APK 状态
+                                deleteTreeQuiet(storeDir);
+                            }
+                        }
+                    } catch (Exception ignored) {
                         if (oldStore != null) {
                             deleteTreeQuiet(storeDir);
                             oldStore.renameTo(storeDir);
+                        } else if (hadTx) {
+                            deleteTreeQuiet(storeDir);
                         }
                     }
-                } catch (Exception ignored) {}
+                }
             }
             if (targetApp.exists()) cleanStages(filesDir, targetApp.getName());
             if (storeDir.exists() || findLatestBackup(filesDir, STORE_DIR + ".hpold-") == null) cleanStages(filesDir, STORE_DIR);
-            cleanHealTemps(filesDir);
-            deleteTreeQuiet(new File(filesDir, TX_FILE));
+            cleanHealTemps(filesDir, preserveArchive);
+            deleteTreeQuiet(txFile);
         }
     }
 
@@ -406,12 +440,20 @@ final class HotPatch {
         return best;
     }
 
-    private static void cleanHealTemps(File filesDir) {
+    private static void cleanHealTemps(File filesDir, File preserveArchive) {
         File[] fs = filesDir.listFiles();
         if (fs == null) return;
+        Path keep = null;
+        if (preserveArchive != null) {
+            try { keep = preserveArchive.toPath().toAbsolutePath().normalize(); } catch (Exception ignored) {}
+        }
         for (File f : fs) {
             String n = f.getName();
-            if (n.startsWith(".hotpatch-heal-") && n.endsWith(".tar.gz")) deleteTreeQuiet(f);
+            if (!n.startsWith(".hotpatch-heal-") || !n.endsWith(".tar.gz")) continue;
+            if (keep != null) {
+                try { if (keep.equals(f.toPath().toAbsolutePath().normalize())) continue; } catch (Exception ignored) {}
+            }
+            deleteTreeQuiet(f);
         }
     }
 
@@ -430,8 +472,48 @@ final class HotPatch {
             Floor floor,
             boolean forNewInstall,
             Installer.TarFs tarFs) throws Exception {
+        return installBundle(filesDir, appDir, archiveFile, metaBytes, sigB64, pubB64,
+            pkgName, apkCode, apkVersionName, requireSealed, true, floor, forNewInstall, tarFs);
+    }
+
+    static Meta installBundle(
+            File filesDir,
+            File appDir,
+            File archiveFile,
+            byte[] metaBytes,
+            String sigB64,
+            String pubB64,
+            String pkgName,
+            long apkCode,
+            String apkVersionName,
+            boolean requireSealed,
+            boolean requireDirectExec,
+            Floor floor,
+            boolean forNewInstall,
+            Installer.TarFs tarFs) throws Exception {
         synchronized (AppFiles.class) {
-            recoverInterrupted(filesDir, appDir);
+            recoverInterrupted(filesDir, appDir, archiveFile);
+            return installBundleAfterRecoverLocked(filesDir, appDir, archiveFile, metaBytes, sigB64, pubB64,
+                pkgName, apkCode, apkVersionName, requireSealed, requireDirectExec, floor, forNewInstall, tarFs);
+        }
+    }
+
+    private static Meta installBundleAfterRecoverLocked(
+            File filesDir,
+            File appDir,
+            File archiveFile,
+            byte[] metaBytes,
+            String sigB64,
+            String pubB64,
+            String pkgName,
+            long apkCode,
+            String apkVersionName,
+            boolean requireSealed,
+            boolean requireDirectExec,
+            Floor floor,
+            boolean forNewInstall,
+            Installer.TarFs tarFs) throws Exception {
+        synchronized (AppFiles.class) {
             boolean allowSameRepair = forNewInstall
                 && !hasActiveDeployment(filesDir, appDir, pubB64, pkgName, apkCode, apkVersionName, floor);
             Meta meta = verifyMeta(metaBytes, sigB64, pubB64, pkgName, apkCode, apkVersionName, null, floor, forNewInstall, allowSameRepair);
@@ -456,13 +538,13 @@ final class HotPatch {
             try {
                 stageApp.mkdirs();
                 stageStore.mkdirs();
-                // 1) 先把归档拷入受控暂存区并重核一次 sha256，消除外部文件解包期 TOCTOU
+                // 1) 先把归档拷入受控暂存区并重核一次 sha256（自愈模式下在换名 storeDir 前已完成读取复制，无需额外外部临时文件）
                 File stagedBundle = new File(stageStore, LOCAL_BUNDLE);
                 copyRegular(archiveFile, stagedBundle);
                 if (stagedBundle.length() != meta.archiveBytes || !meta.archiveSha.equals(sha256(stagedBundle))) {
                     throw new IOException("热更新包在复制后校验不一致");
                 }
-                // 2) 解出 app/ 到 stageApp，解包期禁止软链/硬链条目，设并校验可执行位，换名前完成整树 FILES + 封口位严核
+                // 2) 解出 app/ 到 stageApp，解包期禁止软链/硬链条目；按实际运行方式核验权限（loader 模式下数据目录受 W^X 限制不走 access(X_OK)）
                 Installer.TarFs safeFs = strictRegularTarFs(tarFs);
                 try (InputStream in = new GZIPInputStream(new BufferedInputStream(new FileInputStream(stagedBundle)))) {
                     Installer.untar(in, stageApp, "app/", safeFs);
@@ -471,7 +553,9 @@ final class HotPatch {
                     File[] fs = new File(stageApp, d).listFiles();
                     if (fs != null) {
                         for (File f : fs) {
-                            if (isRegularFile(f) && (!f.setExecutable(true, true) || !f.canExecute())) {
+                            if (!isRegularFile(f)) continue;
+                            boolean modeSet = f.setExecutable(true, true);
+                            if (!f.canRead() || (requireDirectExec && (!modeSet || !f.canExecute()))) {
                                 throw new IOException("无法设置热更新入口可执行权限：" + d + "/" + f.getName());
                             }
                         }
@@ -586,8 +670,9 @@ final class HotPatch {
             long apkCode = pkgCode(pi);
             String prevVer = activeVersion(c, env.files);
             Floor floor = readFloor(c, apkCode);
+            boolean requireDirectExec = env != null ? !env.loader : !Env.useLoader(c);
             Meta meta = installBundle(env.files, env.app, archiveFile, metaBytes, sigB64, Ed25519.INDEX_PUBKEY_B64,
-                c.getPackageName(), apkCode, pi.versionName, GwRuntime.sealed(c), floor, true, Installer.OS_FS);
+                c.getPackageName(), apkCode, pi.versionName, GwRuntime.sealed(c), requireDirectExec, floor, true, Installer.OS_FS);
             if (!writeFloor(c, apkCode, meta.seq, meta.version, meta.filesSha)) {
                 android.util.Log.w("cccodroid", "写入热更新水位线返回 false，下次启动 ensureSynced 将自动补齐");
             }
@@ -597,28 +682,43 @@ final class HotPatch {
         }
     }
 
-    /** 用已落盘的 bundle.tar.gz 自愈还原 files/app（与 AppFiles 共享 AppFiles.class 锁） */
+    /** 用已落盘的 bundle.tar.gz 自愈还原 files/app（与 AppFiles 共享 AppFiles.class 锁，直接在受控暂存区复制校验，不经易被清理的外部临时文件） */
+    static Meta restoreStoredForHost(
+            File filesDir,
+            File appDir,
+            String pubB64,
+            String pkgName,
+            long apkCode,
+            String apkVersionName,
+            boolean requireSealed,
+            boolean requireDirectExec,
+            Floor floor,
+            Installer.TarFs tarFs) throws Exception {
+        synchronized (AppFiles.class) {
+            recoverInterrupted(filesDir, appDir, null);
+            File store = new File(filesDir, STORE_DIR);
+            File mf = new File(store, LOCAL_META), sf = new File(store, LOCAL_SIG), bf = new File(store, LOCAL_BUNDLE);
+            if (!isRegularFile(mf) || !isRegularFile(sf) || !isRegularFile(bf)) {
+                throw new IOException("热更新留底仓文件不完整");
+            }
+            byte[] mb = Files.readAllBytes(mf.toPath());
+            String sig = new String(Files.readAllBytes(sf.toPath()), StandardCharsets.UTF_8);
+            return installBundleAfterRecoverLocked(filesDir, appDir, bf, mb, sig, pubB64,
+                pkgName, apkCode, apkVersionName, requireSealed, requireDirectExec, floor, false, tarFs);
+        }
+    }
+
     static boolean restoreStored(Context c, Env env) {
         synchronized (AppFiles.class) {
             try {
-                recoverInterrupted(env.files, env.app);
                 PackageInfo pi = c.getPackageManager().getPackageInfo(c.getPackageName(), 0);
                 long apkCode = pkgCode(pi);
-                File store = new File(env.files, STORE_DIR);
-                File mf = new File(store, LOCAL_META), sf = new File(store, LOCAL_SIG), bf = new File(store, LOCAL_BUNDLE);
-                if (!isRegularFile(mf) || !isRegularFile(sf) || !isRegularFile(bf)) return false;
-                byte[] mb = Files.readAllBytes(mf.toPath());
-                String sig = new String(Files.readAllBytes(sf.toPath()), StandardCharsets.UTF_8);
-                File tmp = new File(env.files, ".hotpatch-heal-" + System.nanoTime() + ".tar.gz");
-                try {
-                    copyRegular(bf, tmp);
-                    Meta m = installBundle(env.files, env.app, tmp, mb, sig, Ed25519.INDEX_PUBKEY_B64,
-                        c.getPackageName(), apkCode, pi.versionName, GwRuntime.sealed(c), readFloor(c, apkCode), false, Installer.OS_FS);
-                    writeFloor(c, apkCode, m.seq, m.version, m.filesSha);
-                    return true;
-                } finally {
-                    deleteTreeQuiet(tmp);
-                }
+                boolean requireDirectExec = env != null ? !env.loader : !Env.useLoader(c);
+                Meta m = restoreStoredForHost(env.files, env.app, Ed25519.INDEX_PUBKEY_B64,
+                    c.getPackageName(), apkCode, pi.versionName, GwRuntime.sealed(c), requireDirectExec,
+                    readFloor(c, apkCode), Installer.OS_FS);
+                writeFloor(c, apkCode, m.seq, m.version, m.filesSha);
+                return true;
             } catch (Exception e) {
                 return false;
             }
@@ -723,7 +823,7 @@ final class HotPatch {
             deleteTreeQuiet(new File(filesDir, STORE_DIR));
             cleanStages(filesDir, STORE_DIR);
             cleanStages(filesDir, "app");
-            cleanHealTemps(filesDir);
+            cleanHealTemps(filesDir, null);
             deleteTreeQuiet(new File(filesDir, TX_FILE));
         }
     }
