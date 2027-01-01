@@ -4,6 +4,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
+import { createHash } from "node:crypto";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 
@@ -373,4 +374,115 @@ test("P2-04 & P2-05 & P2-07：旧套餐全局合并继承 apiKeyEnv、双向活�
   assert.equal(j.kimiCur, "USD");
   assert.deepEqual(j.kimiSpends, [1, 2, 1, 2]);
   assert.equal(j.totalUsd, 6);
+});
+
+// 每例单独启动网关模块，避免上一例的汇率缓存、余额缓存和内存账本影响结果。
+function billingScenario(ledger, code) {
+  const r = scenario({ ...empty, "ccapp-billing.json": ledger }, `
+    const { billingForTest: B, queryBilling } = await import(${JSON.stringify(path.join(GW, "provider-billing.mjs"))});
+    const cn = { baseUrl: "https://api.moonshot.cn", apiKey: "fixture-cn" };
+    const intl = { baseUrl: "https://api.moonshot.ai", apiKey: "fixture-intl" };
+    const balance = (amount) => Response.json({ code: 0, data: { available_balance: amount } });
+    const rate = () => Response.json({ result: "success", rates: { CNY: 7 } });
+    ${code}
+  `);
+  assert.equal(r.rc, 0, r.err);
+  return JSON.parse(r.out);
+}
+
+test("旧账本升级时先迁移 last，新账户首先响应也不漏记原账户消费", () => {
+  const acct = createHash("sha256").update("https://api.moonshot.cn\0fixture-cn").digest("hex").slice(0, 16);
+  const old = { kimi: { currency: "CNY", since: 1720000000000, last: { at: 1720000000001, acct, bal: 100 } } };
+  for (const first of ["cn", "intl"]) {
+    const j = billingScenario(old, `
+      const usd = [100, 98];
+      globalThis.fetch = async (url) => url.includes("open.er-api.com") ? rate()
+        : balance(url.includes(".cn/") ? 93 : usd.shift());
+      for (const v of ${first === "cn" ? "[cn, intl]" : "[intl, cn]"}) await queryBilling("kimi", v, true);
+      const end = await queryBilling("kimi", intl, true);
+      console.log(JSON.stringify({ end, keys: Object.keys(B.billOf("kimi").accts).length }));
+    `);
+    assert.equal(j.keys, 2);
+    assert.equal(j.end.ledgerCurrency, "USD");
+    assert.deepEqual(j.end.spends.map((x) => x[1]), [1, 2], first);
+    assert.equal(j.end.since, old.kimi.since);
+  }
+});
+
+test("同账户刷新倒序返回：旧响应不改变消费、充值、基准或缓存", () => {
+  const j = billingScenario({}, `
+    let delayed, calls = 0;
+    globalThis.fetch = async (url) => {
+      if (url.includes("open.er-api.com")) return rate();
+      calls++;
+      if (calls === 2) return new Promise((resolve) => { delayed = () => resolve(balance(93)); });
+      return balance(calls === 1 ? 100 : 86);
+    };
+    await queryBilling("kimi", cn, true);
+    const older = queryBilling("kimi", cn, true);
+    const newer = await queryBilling("kimi", cn, true);
+    delayed();
+    const late = await older;
+    const cached = await queryBilling("kimi", cn, false);
+    const end = await queryBilling("kimi", cn, true);
+    const b = B.billOf("kimi");
+    console.log(JSON.stringify({ balances: [newer.balance, late.balance, cached.balance, end.balance],
+      calls, spends: b.spends.map((x) => x[1]), topups: b.topups || 0, last: b.last.bal }));
+  `);
+  assert.deepEqual(j, { balances: [86, 86, 86, 86], calls: 4, spends: [14], topups: 0, last: 86 });
+});
+
+test("离线跨币种账本保留逐笔原币金额；重启、汇率恢复、归档后均不重复折算", () => {
+  const j = billingScenario({}, `
+    globalThis.fetch = async () => { throw new Error("offline"); };
+    for (const [cny, usd] of [[100, 100], [93, 98], [86, 96]]) {
+      B.noteBalance("kimi", "CNY", cny, "cn");
+      B.noteBalance("kimi", "USD", usd, "intl");
+    }
+    // 超过旧版仅保留十次切换的上限。
+    for (let i = 0; i < 7; i++) {
+      B.noteBalance("kimi", "CNY", 86, "cn");
+      B.noteBalance("kimi", "USD", 96, "intl");
+    }
+    const offline = await queryBilling("kimi", { baseUrl: intl.baseUrl }, false);
+    const plan = await queryBilling("kimi", { baseUrl: "https://api.kimi.com/coding" }, false);
+    await new Promise((done) => setTimeout(done, 650));
+    const disk = JSON.parse((await import("node:fs")).readFileSync(process.env.CCAPP_HOME + "/ccapp-billing.json", "utf8"));
+    console.log(JSON.stringify({ offline, plan, disk }));
+  `);
+  assert.equal(j.offline.fx, null);
+  assert.deepEqual(j.offline.spends.map((x) => x[1]), [2, 2]);
+  assert.deepEqual(Object.fromEntries(j.offline.spendLedgers.map((b) => [b.currency, b.spends.map((x) => x[1])])),
+    { CNY: [7, 7], USD: [2, 2] });
+  assert.equal(j.plan.spendLedgers, undefined);
+  assert.equal(j.plan.ledgerCurrency, null);
+  const recovered = billingScenario(j.disk, `
+    globalThis.fetch = async () => rate();
+    const view = () => queryBilling("kimi", { baseUrl: intl.baseUrl }, false);
+    const first = await view();
+    const later = Date.now() + 93 * 86400e3;
+    Date.now = () => later;
+    B.noteBalance("kimi", "USD", 96, "intl");
+    const archived = await view();
+    console.log(JSON.stringify({ first, archived }));
+  `);
+  assert.deepEqual(recovered.first.spends.map((x) => x[1]), [1, 2, 1, 2]);
+  assert.deepEqual(recovered.archived.spends, []);
+  assert.equal(recovered.archived.spentOld, 6);
+  assert.deepEqual(Object.fromEntries(recovered.archived.spendLedgers.map((b) => [b.currency, b.spentOld])),
+    { CNY: 14, USD: 4 });
+
+  // 升级前离线切换时仅留存总额，不能伪造逐笔日期，重复读盘不能再累加一次。
+  const legacy = { kimi: { currency: "USD", spentOld: 2, spends: [[Date.now(), 1]],
+    oldLedgers: [{ currency: "CNY", spent: 7, until: 1700000000000 }] } };
+  const migrated = billingScenario(legacy, `
+    globalThis.fetch = async () => rate();
+    const first = await queryBilling("kimi", { baseUrl: intl.baseUrl }, false);
+    B.billShape({ kimi: B.billOf("kimi") });
+    const again = await queryBilling("kimi", { baseUrl: intl.baseUrl }, false);
+    console.log(JSON.stringify({ first, again }));
+  `);
+  assert.equal(migrated.first.spentOld, 3);
+  assert.deepEqual(migrated.first.spends, legacy.kimi.spends);
+  assert.deepEqual(migrated.again, migrated.first);
 });

@@ -28,6 +28,52 @@ function mergeTokBuckets(a = [], b = []) {
   return [...byHour.values()].sort((x, y) => x[0] - y[0]);
 }
 
+// 单币沿用原来的两列明细。多币才保存 [时间, 原金额, 原币种]，顶层 spends/spentOld
+// 是兼容旧版的单币快照，切回原币或汇率恢复时始终从原始金额重算。
+const validCurrency = (c) => typeof c === "string" && /^[A-Z]{3}$/.test(c);
+const validSpend = (x) => Array.isArray(x) && Number.isFinite(x[0]) && Number.isFinite(x[1]);
+function convertSpend(value, from, to, rate) {
+  if (from === to) return value;
+  if (rate > 0 && Number.isFinite(rate)) {
+    if (from === "USD" && to === "CNY") return value * rate;
+    if (from === "CNY" && to === "USD") return value / rate;
+  }
+  return null;
+}
+function addArchived(book, currency, amount) {
+  if (validCurrency(currency) && Number.isFinite(amount) && amount) {
+    book[currency] = (book[currency] || 0) + amount;
+  }
+}
+function archiveTotal(book, currency, rate) {
+  let total = 0;
+  for (const [cur, amount] of Object.entries(book)) total += convertSpend(amount, cur, currency, rate) ?? 0;
+  return total;
+}
+
+function normalizeMoney(b) {
+  const book = Object.create(null);
+  if (Array.isArray(b.nativeSpends)) b.nativeSpends = b.nativeSpends.filter((x) => validSpend(x) && validCurrency(x[2]));
+  else delete b.nativeSpends;
+  if (isObj(b.spentOldByCurrency)) {
+    for (const [cur, val] of Object.entries(b.spentOldByCurrency)) addArchived(book, cur, val);
+  }
+  if (!Object.keys(book).length) addArchived(book, b.currency, b.spentOld);
+  // 旧版断网时只保留过汇总金额，无法推断逐笔时间，归入累计且只迁移一次。
+  if (!b.nativeSpends && Array.isArray(b.oldLedgers) && validCurrency(b.currency)) {
+    for (const item of b.oldLedgers) addArchived(book, item?.currency, item?.spent);
+    b.nativeSpends = b.spends.map(([t, v]) => [t, v, b.currency]);
+    delete b.oldLedgers;
+  }
+  b.spentOldByCurrency = book;
+  // 先保存旧账户，再接受任意线路的首次余额。已有的账户基准不被旧 last 覆盖。
+  const last = b.last, cur = last?.cur || b.currency;
+  if (typeof last?.acct === "string" && last.acct && Number.isFinite(last.bal) && validCurrency(cur)) {
+    const accts = b.accts ||= Object.create(null);
+    accts[last.acct] ??= { at: Number(last.at) || 0, bal: last.bal, cur };
+  }
+}
+
 // 账本缺字段时 noteTokens 会抛异常，而 server.mjs 不接 uncaughtException（整条 result 会带崩网关）。
 // 读进来先补成完整形状；整体不是对象就按空账本处理。
 function billShape(j) {
@@ -36,7 +82,7 @@ function billShape(j) {
     if (!b || typeof b !== "object" || Array.isArray(b)) { delete j[id]; continue; }
     // 数组元素也要校验：noteTokens/noteBalance 直接按下标读，null/字符串会抛 TypeError 带崩网关
     if (!Array.isArray(b.spends)) b.spends = [];
-    else b.spends = b.spends.filter((x) => Array.isArray(x) && x.length >= 2 && Number.isFinite(x[0]) && Number.isFinite(x[1]));
+    else b.spends = b.spends.filter(validSpend);
     if (!Array.isArray(b.tok)) b.tok = [];
     else b.tok = b.tok.filter((x) => Array.isArray(x) && x.length >= 4 && Number.isFinite(x[0]) && Number.isFinite(x[1]) && Number.isFinite(x[2]) && Number.isFinite(x[3]));
     if (!b.tokOld || typeof b.tokOld !== "object") b.tokOld = { in: 0, out: 0, cache: 0 };
@@ -54,6 +100,7 @@ function billShape(j) {
     } else {
       delete b.accts;
     }
+    normalizeMoney(b);
   }
   for (const [legacyId, mainId] of Object.entries(MERGED_BILL_ID)) {
     const src = Object.hasOwn(j, legacyId) ? j[legacyId] : null;
@@ -80,6 +127,8 @@ function billShape(j) {
         dst.currency = src.currency;
         dst.spends = src.spends;
         dst.spentOld = src.spentOld;
+        dst.spentOldByCurrency = src.spentOldByCurrency;
+        if (src.nativeSpends) dst.nativeSpends = src.nativeSpends;
         if (src.last) dst.last = src.last;
       }
     }
@@ -302,7 +351,7 @@ const acctOf = (v) => crypto.createHash("sha256").update(String(v.baseUrl || "")
 /** 记一次余额：比同账户同币种上次少 → 消费；多 → 充值（只更新基准）。
  *  多按量账户（如 Kimi 国内 CNY 与国际 USD）各自独立维护 b.accts[acct] 余额基准，避免交错延迟补查互相清空基准导致消费漏记。 */
 function noteBalance(id, cur, bal, acct) {
-  if (!Number.isFinite(bal)) return;
+  if (!Number.isFinite(bal) || !validCurrency(cur)) return;
   const b = billOf(id);
   const hadCurrency = !!b.currency;
   const now = Date.now();
@@ -328,28 +377,17 @@ function noteBalance(id, cur, bal, acct) {
     rawDelta = +(prev.bal - bal).toFixed(6);
   }
 
-  if (b.currency && b.currency !== cur) {
-    // 账本汇总币种切换（如国内 CNY ↔ 国际 USD）：将已记的消费按手上的汇率折过去，折不了就将旧币种账本另存；各账户在 accts 里的原生余额基准保持不动
-    const r = FX && FX.rate, k = r && b.currency === "CNY" && cur === "USD" ? 1 / r : r && b.currency === "USD" && cur === "CNY" ? r : 0;
-    if (k) {
-      b.spends = b.spends.map(([t, v]) => [t, +(v * k).toFixed(6)]);
-      b.spentOld = +(b.spentOld * k).toFixed(6);
-    } else if (b.spends.length || b.spentOld) {
-      (b.oldLedgers ||= []).push({ currency: b.currency, spent: +(b.spentOld + b.spends.reduce((a, x) => a + x[1], 0)).toFixed(6), until: now });
-      if (b.oldLedgers.length > 10) b.oldLedgers.shift();
-      b.spends = [];
-      b.spentOld = 0;
-    }
-    log(`[账本] ${id} 汇总币种 ${b.currency} → ${cur}${k ? "，历史消费按汇率折算" : "，旧账本另存"}`);
-  }
+  const archived = b.spentOldByCurrency ||= Object.create(null);
+  if (!b.nativeSpends && b.currency && b.currency !== cur) b.nativeSpends = b.spends.map(([t, v]) => [t, v, b.currency]);
   b.currency = cur;
 
   // 首次建立按量余额基准（此前仅有纯 token 桶、从未记过余额与消费）时，以首次查到余额的时刻作为货币消费起算日
   if (!hadCurrency && !b.last && !b.spends.length && !b.spentOld) {
     b.since = now;
   }
+  const rows = b.nativeSpends || b.spends;
   if (rawDelta !== null) {
-    if (rawDelta > 0) b.spends.push([now, rawDelta]);
+    if (rawDelta > 0) rows.push(b.nativeSpends ? [now, rawDelta, cur] : [now, rawDelta]);
     else if (rawDelta < 0) b.topups = (b.topups || 0) + 1;
   }
   if (acct) {
@@ -362,8 +400,42 @@ function noteBalance(id, cur, bal, acct) {
   }
   b.last = { at: now, bal, cur, ...(acct ? { acct } : {}) };
   const cut = now - KEEP_MS;
-  while (b.spends.length && b.spends[0][0] < cut) b.spentOld += b.spends.shift()[1];
+  while (rows.length && rows[0][0] < cut) {
+    const [, value, from = cur] = rows.shift();
+    addArchived(archived, from, value);
+  }
+  if (b.nativeSpends) {
+    const view = spendSnapshot(b, cur, FX?.rate);
+    b.spends = view.spends;
+    b.oldLedgers = (view.spendLedgers || []).filter((row) => convertSpend(1, row.currency, cur, FX?.rate) === null)
+      .map((row) => ({ currency: row.currency, spent: row.spends.reduce((sum, x) => sum + x[1], row.spentOld), until: now }));
+  }
+  b.spentOld = archiveTotal(archived, cur, FX?.rate);
   saveBill();
+}
+
+// 查询只生成展示快照，不改写原币明细。汇率恢复后的首次查询（即使命中余额缓存）即可显示完整折算值。
+function spendSnapshot(b, currency, rate) {
+  if (!b.currency) return { ledgerCurrency: null, spends: [], spentOld: 0 };
+  if (!b.nativeSpends && b.currency === currency) {
+    return { ledgerCurrency: currency, spends: b.spends, spentOld: b.spentOld };
+  }
+  const books = new Map(), archived = b.spentOldByCurrency || {};
+  function book(cur) {
+    if (!books.has(cur)) books.set(cur, { currency: cur, spends: [], spentOld: archived[cur] || 0 });
+    return books.get(cur);
+  }
+  book(currency);
+  for (const cur of Object.keys(archived)) book(cur);
+  const spends = [];
+  for (const [at, raw, from = b.currency] of b.nativeSpends || b.spends) {
+    book(from).spends.push([at, raw]);
+    const converted = convertSpend(raw, from, currency, rate);
+    if (converted !== null) spends.push([at, converted]);
+  }
+  const result = { ledgerCurrency: currency, spends, spentOld: archiveTotal(archived, currency, rate) };
+  if (books.size > 1) result.spendLedgers = [...books.values()];
+  return result;
 }
 
 /** 一轮结束记 token（按小时合并） */
@@ -401,7 +473,8 @@ export async function usdCny() {
   FX_FLY = (async () => {
     try {
       const j = await fetchJson("https://open.er-api.com/v6/latest/USD", {});
-      if (j.result === "success" && j.rates && j.rates.CNY) { FX = { rate: +j.rates.CNY, at: Date.now(), src: "open.er-api.com" }; FX_FAIL = 0; return FX; }
+      const rate = Number(j?.rates?.CNY);
+      if (j?.result === "success" && Number.isFinite(rate) && rate > 0) { FX = { rate, at: Date.now(), src: "open.er-api.com" }; FX_FAIL = 0; return FX; }
       throw new Error("返回不对");
     } catch (e) {
       FX_FAIL++; FX_NEXT = Date.now() + Math.min(3600e3, 60e3 * 2 ** (FX_FAIL - 1));
@@ -412,23 +485,46 @@ export async function usdCny() {
   return FX_FLY;
 }
 
-const BAL_CACHE = new Map();   // `${id}\0${kind}` → { at, acct, kind, data }
+// 定时补查和手动刷新可能重叠。每个账户单独推进已接纳的序号，迟到的旧回执不能回写余额基准或缓存。
+const BAL_CACHE = new Map();
+const CACHE_MS = 60_000;
+function balanceSlot(id, kind, acct) {
+  const key = `${id}\0${kind}\0${acct}`;
+  const cached = BAL_CACHE.get(key);
+  if (cached) return cached;
+  const cut = Date.now() - CACHE_MS;
+  for (const [key, slot] of BAL_CACHE) if (!slot.pending && slot.at < cut) BAL_CACHE.delete(key);
+  const slot = { issued: 0, accepted: 0, pending: 0, at: 0, data: null };
+  BAL_CACHE.set(key, slot);
+  return slot;
+}
 export async function queryBilling(id, v, force) {
   if (!v) return { error: tz("没有这家厂商") };
   const k = billKind(v, id);
   const out = { id, kind: k.kind, hasKey: !!String(v.apiKey || "").trim() };
+  let slot, seq, acct;
   if (k.kind !== "none" && out.hasKey) {
-    const cacheKey = `${id}\0${k.kind}`;
-    const c = BAL_CACHE.get(cacheKey), acct = acctOf(v);   // 查之前取定：查的途中换了 Key，这次结果也算在查的那个账户上
-    if (!force && c && c.acct === acct && c.kind === k.kind && Date.now() - c.at < 60000) Object.assign(out, c.data);
-    else {
+    acct = acctOf(v);
+    slot = balanceSlot(canonBillId(id), k.kind, acct);
+    if (force || !slot.data || Date.now() - slot.at >= CACHE_MS) {
+      seq = ++slot.issued;
+      slot.pending++;
       try {
         const d = await queryBalance(v, k);
-        if (d && d.currency && Number.isFinite(d.balance)) noteBalance(id, d.currency, d.balance, acct);
-        BAL_CACHE.set(cacheKey, { at: Date.now(), acct, kind: k.kind, data: { ...(d || {}), balanceAt: Date.now() } });
-        Object.assign(out, d || {}, { balanceAt: Date.now() });
+        if (seq > slot.accepted) {
+          if (d && d.currency && Number.isFinite(d.balance)) noteBalance(id, d.currency, d.balance, acct);
+          slot.accepted = seq;
+          slot.at = Date.now();
+          slot.data = { ...(d || {}), balanceAt: slot.at };
+        }
       } catch (e) { out.balanceError = redactProxySecret(redactKey(e.message, String(v.apiKey || "").trim()), v.proxy); }   // 上游报错回显的 Key 与代理凭据不进设置页（UIFS-009 扩到余额）
+      finally { slot.pending--; }
     }
+  }
+  out.fx = await usdCny();
+  if (slot && (!out.balanceError || slot.accepted > seq)) {
+    delete out.balanceError;
+    Object.assign(out, slot.data);
   }
   const b = ledger()[canonBillId(id)];
   if (b) {
@@ -438,10 +534,10 @@ export async function queryBilling(id, v, force) {
       tokOld: b.tokOld,
       ...(isPlanQuota
         ? { since: b.since, spends: [], spentOld: 0, ledgerCurrency: null, checkedAt: null }
-        : { since: b.since, spends: b.spends, spentOld: b.spentOld, ledgerCurrency: b.currency || null, checkedAt: b.last ? b.last.at : null }),
+        : { since: b.since, ...spendSnapshot(b, out.currency || b.currency, out.fx?.rate),
+          checkedAt: (acct ? b.accts?.[acct]?.at : b.last?.at) ?? null }),
     });
   }
-  out.fx = await usdCny();
   return out;
 }
 

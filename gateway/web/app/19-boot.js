@@ -201,14 +201,8 @@
       if (s.product && document.title !== s.product) document.title = s.product;
       state.serverStatus = s;
       // 有效接口或计费线路/上游换了（含同一 ID 在按量与 Plan 之间切换）：对齐顶栏额度 / 余额并作废过期请求
-      const effPid = qbEffectiveProv(s);
-      const effSig = qbProvSig(effPid, s);
-      const effPb = effPid !== s.provider ? (provOf(effPid) || provOf(MERGED_PROV_ID[effPid] || effPid)) : null;
-      const effLogin = effPb ? effPb.keyMode === "login" : (effPid === s.provider && s.keyMode === "login");
-      if (!QB.cur || QB.cur.id !== effPid || QB.cur.sig !== effSig || QB.targetSig !== effSig || (!QB.cur.provisional && QB.cur.login !== effLogin)) {
-        if ((QB.cur ? QB.cur.id : qbLast && qbLast.id) !== effPid) qbPaint({ text: "", lvl: 0 });   // 先画的是别家的：撤掉，等新的
-        qbLoad(false).catch(() => {});
-      }
+      if (!QB.cur && qbLast && qbLast.id !== qbEffectiveProv(s)) qbPaint({ text: "", lvl: 0 });
+      qbSyncTarget();
       state.safeMode = !!s.safeMode;      // 权限下拉按它算实际生效的那档（0.6.9 审计 P1-12 前端半）
       paintAcct(s);
       paintSafeMode(s.safeMode);

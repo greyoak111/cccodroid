@@ -12,36 +12,24 @@
   const pHint = (x) => (provEn() && x.hintEn) || x.hint || "";
   const GROUP_NAME = provEn() ? { claude: "Claude", third: "Third-party (just add a key)", local: "On-device", custom: "Custom endpoints" }
     : { claude: "Claude", third: t("第三方（填 Key 即用）"), local: t("端侧（本机运行）"), custom: t("自定义接口") };
-  const post = (p, body) => api(p, {
-    method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body || {}),
-  });
-
+  const post = (p, body) => api(p, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body || {}) });
   async function loadProviders() {
     const ok = latest("providers");
     try {
       const r = await api("/api/providers");
       if (!ok()) return;
-      state.providers = r.providers || [];
-      state.providerActive = r.active;
-      if (!state.provView || (state.provView !== "__new__" && !state.providers.some((p) => p.id === state.provView))) {
-        state.provView = r.active;
-      }
-      const sel = $("set-provider");
-      const groups = {};
+      state.providers = r.providers || []; state.providerActive = r.active;
+      if (!state.provView || (state.provView !== "__new__" && !state.providers.some((p) => p.id === state.provView))) state.provView = r.active;
+      const sel = $("set-provider"), groups = {};
       for (const p of state.providers) (groups[p.group] = groups[p.group] || []).push(p);
-      const opt = (p) => {
-        const tag = p.active ? "● " : "";
-        const st = p.login ? "" : (p.hasKey ? "" : (provEn() ? " · no key yet" : t(" · 未配 Key")));
-        return `<option value="${esc(p.id)}">${tag}${esc(pLabel(p))}${st}</option>`;
-      };
+      const opt = (p) => `<option value="${esc(p.id)}">${p.active ? "● " : ""}${esc(pLabel(p))}${p.login || p.hasKey ? "" : (provEn() ? " · no key yet" : t(" · 未配 Key"))}</option>`;
       sel.innerHTML = ["claude", "third", "local", "custom"].filter((g) => g !== "local" || groups.local).map((g) =>
         `<optgroup label="${GROUP_NAME[g]}">` + (groups[g] || []).map(opt).join("") +
         (g === "custom" ? `<option value="__new__">${provEn() ? "+ Add a custom endpoint…" : t("＋ 新增自定义接口…")}</option>` : "") + `</optgroup>`).join("");
       sel.value = state.provView;
       $("provider-count").textContent = t("{n} 个", { n: state.providers.length });
       const cur = state.providers.find((p) => p.id === r.active) || {};
-      $("provider-info").textContent = t("当前在用：{name}", { name: pLabel(cur) || r.active });
-      $("provider-info").title = cur.baseUrl || "";
+      $("provider-info").textContent = t("当前在用：{name}", { name: pLabel(cur) || r.active }); $("provider-info").title = cur.baseUrl || "";
       if (setVisible("provider")) renderProvCard();
     } catch (e) {
       if (!ok()) return;
@@ -49,15 +37,12 @@
       if (typeof provCatRetry === "function" && /HTTP 50[234]|Failed to fetch|NetworkError|Load failed/i.test((e && e.message) || "")) provCatRetry();
     }
   }
-
   // 照稿收起接口卡：正在用、而且已经配好的那一家默认只露一行；看别家 / 没配好时自动展开
   let provOpen = null;
   function foldProvCard() {
     const id = state.provView, p = (state.providers || []).find((x) => x.id === id);
-    const auto = !(p && p.active && (p.login || p.local || p.hasKey));
-    const open = provOpen == null ? auto : provOpen;
-    $("prov-card").classList.toggle("hidden", !open);
-    $("prov-more").textContent = open ? t("收起") : t("详情");
+    const auto = !(p && p.active && (p.login || p.local || p.hasKey)), open = provOpen == null ? auto : provOpen;
+    $("prov-card").classList.toggle("hidden", !open); $("prov-more").textContent = open ? t("收起") : t("详情");
   }
   $("prov-more").addEventListener("click", () => { provOpen = $("prov-card").classList.contains("hidden"); foldProvCard(); });
   // 「在模型选单里显示」：管的是下拉框里正在看的那一家；正在用的那家总会列出来，开关锁住
@@ -66,9 +51,7 @@
     $("prov-show-row").classList.toggle("hidden", !p);
     if (!p) return;
     const hid = (state.settings?.hiddenProviders || []).includes(id);
-    sw.checked = p.active || !hid;
-    sw.disabled = !!p.active;
-    sw.title = p.active ? t("正在用的接口总会列在选单里") : "";
+    sw.checked = p.active || !hid; sw.disabled = !!p.active; sw.title = p.active ? t("正在用的接口总会列在选单里") : "";
   }
   $("set-provshow").addEventListener("change", async (e) => {
     const id = state.provView, cur = state.settings?.hiddenProviders || [];
@@ -498,7 +481,7 @@
   function toDisp(v, from, fx) {
     const to = billCur();
     if (!from || from === to) return { v, cur: to, approx: false };
-    if (!fx || !fx.rate) return { v, cur: from, approx: false };          // 拿不到汇率就照原币种显示
+    if (!Number.isFinite(fx?.rate) || fx.rate <= 0 || !["CNY", "USD"].includes(from)) return { v, cur: from, approx: false };
     return { v: from === "CNY" ? v / fx.rate : v * fx.rate, cur: to, approx: true };
   }
   const compact = (n) => { try { return new Intl.NumberFormat(I18N.lang, { notation: "compact", maximumFractionDigits: 1 }).format(n); } catch { return String(n); } };
@@ -538,12 +521,25 @@
       : t("这个平台没有开放余额查询接口。下面是本机记录的 token 用量。"))}</div>`);
     // 消费（按余额变化记的）
     const midnight = new Date(); midnight.setHours(0, 0, 0, 0);
-    if (b.ledgerCurrency) {
-      const sp = b.spends || [];
-      const today = sp.filter((x) => x[0] >= midnight.getTime()).reduce((a, x) => a + x[1], 0);
-      const total = (b.spentOld || 0) + sp.reduce((a, x) => a + x[1], 0);
-      rows.push(`<div class="bill-grid"><span>${t("今日消费")}</span><b>${fmt(today, b.ledgerCurrency)}</b>
-        <span>${t("累计消费")}</span><b>${fmt(total, b.ledgerCurrency)}</b></div>
+    // 多币种原账与兼容字段表示同一批消费。只汇总一次，缺少汇率时分别显示原币金额。
+    const ledgers = b.spendLedgers?.length ? b.spendLedgers
+      : b.ledgerCurrency ? [{ currency: b.ledgerCurrency, spends: b.spends, spentOld: b.spentOld }] : [];
+    const totals = new Map();
+    for (const ledger of ledgers) {
+      const d = toDisp(1, ledger.currency, fx);
+      const bucket = totals.get(d.cur) || { today: 0, total: 0, approx: false };
+      bucket.approx ||= d.approx;
+      bucket.total += (ledger.spentOld || 0) * d.v;
+      for (const [at, amount] of ledger.spends || []) {
+        bucket.total += amount * d.v;
+        if (at >= midnight.getTime()) bucket.today += amount * d.v;
+      }
+      totals.set(d.cur, bucket);
+    }
+    if (totals.size) {
+      const amounts = (k) => [...totals].map(([cur, x]) => (x.approx ? "≈ " : "") + money(x[k], cur)).join(" · ");
+      rows.push(`<div class="bill-grid"><span>${t("今日消费")}</span><b>${amounts("today")}</b>
+        <span>${t("累计消费")}</span><b>${amounts("total")}</b></div>
         ${brief ? "" : `<div class="tiny">${esc(t("按余额变化记账，{date} 起；充值不算消费。同一把 Key 在别处用掉的也算在内。", { date: new Date(b.since).toLocaleDateString() }))}</div>`}`);
     }
     // token
@@ -556,9 +552,9 @@
     rows.push(`<div class="bill-grid"><span>${t("今日 token")}</span><span>${hasTok ? tl(td) : "—"}</span>
       <span>${t("累计 token")}</span><span>${hasTok ? tl([all[0] + (old.in || 0), all[1] + (old.out || 0), all[2] + (old.cache || 0)]) : "—"}</span></div>
       ${hasTok ? "" : `<div class="tiny">${t("用这个接口跑完一轮后开始记录")}</div>`}`);
-    if (!brief && fx && fx.rate && [b.currency, b.ledgerCurrency].some((c) => c && c !== billCur()))
+    if (!brief && (toDisp(1, b.currency, fx).approx || [...totals.values()].some((x) => x.approx)))
       rows.push(`<div class="tiny">${esc(t("按 1 美元 ≈ {r} 人民币换算（{src}，{time}）", { r: fx.rate.toFixed(3), src: fx.src, time: new Date(fx.at).toLocaleString() }))}</div>`);
-    if (b.balanceAt && b.ledgerCurrency) rows.push(`<div class="tiny">${esc(t("{time} 查询；平台扣费有几分钟延迟，跑完会自动补查", { time: new Date(b.balanceAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) }))}</div>`);
+    if (b.balanceAt && totals.size) rows.push(`<div class="tiny">${esc(t("{time} 查询；平台扣费有几分钟延迟，跑完会自动补查", { time: new Date(b.balanceAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) }))}</div>`);
     return rows.join("");
   }
   // 一句话摘要：顶栏细条、设置里的密钥卡、用量页「其他接口」那一行都用它。lvl：0 正常 / 1 偏紧 / 2 告急
@@ -596,15 +592,7 @@
       <div class="bill-big${br.lvl === 2 ? " hot" : ""}">${esc(br.text || "—")}</div>`;
   }
 
-  // ── 额度与余额速览 ──
-  // 顶栏细条（上下文用量）后半段写当前接口还剩多少：账户登录 → 5 小时 / 每周已用；能查余额的厂商 → 余额；
-  // 智谱套餐 → 各窗口已用；都查不了 → 今天的 token。点细条弹速览卡，卡里「查看用量」去用量页的「额度与消费」。
-  // 数据：账户额度是 claude 每轮回报的（网关记着，不另查）；余额走 /api/billing（网关缓存 60 秒；
-  // 跑完一轮会在 30 秒 / 3 分钟 / 10 分钟补查并推 billing 事件），所以常驻显示不会多打厂商接口。
-  // 速览卡的交互（以前在弹层上翻过车，照这几条来）：
-  //   - 只在对话这一栏里摆（colRect）：右侧浏览器是原生视图，摆出栏外会被它盖住
-  //   - 再点细条 = 收起；点卡外收起（pointerdown 捕获，细条本身留给 click 去切换，不然先关又开）；返回键 / Esc 收起
-  //   - 打开整页、设置、弹出菜单时先收起；layout.js 浮层开合后会补发假 resize，这里只重摆位置，不因 resize 关掉
+  // ── 额度与余额速览（顶栏细条 + 速览卡 + 用量页主卡共用状态核）──
   const QB = { cur: null, seq: 0, targetId: "", targetSig: "", inflightId: "", inflightSig: "", inflightProvisional: false, rev: 0 };
   const qbEffectiveProv = (s = state.serverStatus) => curProv() || (s && s.provider) || "";
   function qbProvSig(pid, s = state.serverStatus) {
@@ -612,12 +600,18 @@
     const canonPid = MERGED_PROV_ID[pid] || pid;
     const full = Array.isArray(state.providers) ? (state.providers.find((x) => x && x.id === pid) || state.providers.find((x) => x && x.id === canonPid)) : null;
     const pb = provOf(pid) || provOf(canonPid), isGlobal = !!(s && (pid === s.provider || canonPid === s.provider));
-    const ep = (full && full.endpoint) || "", up = (full && full.baseUrl) || (isGlobal && s.upstream) || "";
-    const km = pb ? (pb.keyMode || "") : full ? (full.login ? "login" : full.hasKey ? "key" : "none") : (isGlobal ? (s.keyMode || "") : "");
-    return `${pid}\0${ep}\0${up}\0${km}\0${(full && full.keyTail) || ""}\0${QB.rev}`;
+    const upstream = isGlobal ? s.upstream || "" : "";
+    const km = pid === s?.provider ? s.keyMode : pb ? pb.keyMode : full ? (full.login ? "login" : full.hasKey ? "key" : "none") : "";
+    return [pid, full?.endpoint, full?.baseUrl, upstream, km, full?.keyTail, QB.rev].join("\0");
+  }
+  const qbMatchesTarget = (cur) => !!cur && cur.id === qbEffectiveProv() && cur.sig === qbProvSig(cur.id);
+  function qbSetCurrent(cur) {
+    QB.cur = cur; qbPaint(); qcRender();
+    if (pageVisible("usage") && $("us-acct")) paintAcctCard(cur);
   }
   function qbInvalidate(triggerReload = false) {
     QB.rev++; QB.targetSig = ""; QB.inflightId = ""; QB.inflightSig = ""; QB.seq++;
+    if (QB.cur) qbSetCurrent(null);
     if (triggerReload) qbSyncTarget(true);
   }
   function qbSyncTarget(forceReload = false) {
@@ -625,13 +619,10 @@
     if (!want) return;
     const wantSig = qbProvSig(want), pb = provOf(want) || provOf(MERGED_PROV_ID[want] || want);
     const targetChanged = want !== QB.targetId || wantSig !== QB.targetSig;
-    if (targetChanged) {
-      QB.targetId = want; QB.targetSig = wantSig; QB.inflightId = ""; QB.inflightSig = "";
-      QB.seq++; // 立即作废在途的旧接口或旧计费线路查询（含同 ID 切按量/Plan、首轮 QB.cur 为空及 A→B→A 切回）
-    }
+    if (targetChanged) { QB.targetId = want; QB.targetSig = wantSig; QB.inflightId = ""; QB.inflightSig = ""; QB.seq++; }
     if (!forceReload && !targetChanged && QB.inflightSig === wantSig && !(QB.inflightProvisional && pb)) return;
     if (forceReload || targetChanged || !QB.cur || QB.cur.id !== want || QB.cur.sig !== wantSig || (QB.cur.provisional && !!pb)) {
-      qbLoad(false).catch(() => {});
+      (pageVisible("usage") ? loadAcctCard(false) : qbLoad(false)).catch(() => {});
     }
   }
   function qbWarnCfg() {
@@ -656,6 +647,7 @@
     const pid = qbEffectiveProv(s), canonPid = MERGED_PROV_ID[pid] || pid;
     if (!pid) return null;
     const reqSig = qbProvSig(pid, s);
+    if (QB.cur && QB.cur.sig !== reqSig) qbSetCurrent(null);
     QB.targetId = pid; QB.targetSig = reqSig;
     const seq = ++QB.seq, pb = pid !== s.provider ? (provOf(pid) || provOf(canonPid)) : null;
     const hasProvList = Array.isArray(state.provList) && state.provList.length > 0;
@@ -672,17 +664,17 @@
       if (cur.login) {
         let st = null, failed = false;
         try { st = await api("/api/login/status"); } catch { failed = true; }
-        if (seq !== QB.seq || cur.id !== qbEffectiveProv() || reqSig !== qbProvSig(cur.id)) return QB.cur;
+        if (seq !== QB.seq || !qbMatchesTarget(cur)) return null;
         // 查询失败（网络/网关忙）别把已经显示的已登录额度清掉；只有接口明确回“没登录”才撤（195-O.9）
-        if (failed && QB.cur && QB.cur.id === cur.id && QB.cur.sig === reqSig) return QB.cur;
+        if (failed && QB.cur && QB.cur.id === cur.id) return QB.cur;
         cur.limits = st && st.loggedIn ? st.limits || null : null;
       } else {
         cur.bill = await api(`/api/billing?id=${encodeURIComponent(cur.id)}${force ? "&refresh=1" : ""}`).catch(() => null);
         if (cur.bill && cur.bill.error) cur.bill = null;
       }
-      if (seq !== QB.seq || cur.id !== qbEffectiveProv() || reqSig !== qbProvSig(cur.id)) return QB.cur;
+      if (seq !== QB.seq || !qbMatchesTarget(cur)) return null;
       if (!cur.login && !cur.bill && QB.cur && QB.cur.id === cur.id && QB.cur.sig === reqSig && QB.cur.bill) return QB.cur;
-      QB.cur = cur; qbPaint(); qbRemind(cur); qcRender();
+      qbSetCurrent(cur); qbRemind(cur);
       return cur;
     } finally {
       if (seq === QB.seq) { QB.inflightId = ""; QB.inflightSig = ""; QB.inflightProvisional = false; }
@@ -790,19 +782,24 @@
   // 用量页「额度与消费」：当前接口的明细 + 其他配过的接口各一行（点开看明细）+ 提醒设置
   const usOther = new Map();   // id → { login, limits } / { bill }
   const usBrief = (id) => { const x = usOther.get(id); if (!x) return ""; const br = x.login ? loginBrief(x.limits) : billBrief(x.bill); return br.text || (x.login ? t("发一条消息后显示") : "—"); };
+  function paintAcctCard(cur) {
+    $("us-acct-name").textContent = cur ? cur.name : "";
+    $("us-acct-cur").innerHTML = !cur ? `<div class="tiny">${t("读取中…")}</div>` : cur.login ? quotaHtml(cur.limits)
+      : cur.bill ? billRows(cur.bill, { id: cur.id }) : `<div class="tiny">${t("查不到这个接口的额度")}</div>`;
+  }
   async function loadAcctCard(force) {
     const visit = pageVisit;
     if (!$("us-acct") || !pageVisible("usage", visit)) return;
-    const ok = latest("acct-card"), live = () => pageVisible("usage", visit) && ok();
+    const ok = latest("acct-card");
+    // 离开用量页期间可能已切过线路，先用当前缓存重画，避免读失败时留着上一页的旧余额。
+    paintAcctCard(qbMatchesTarget(QB.cur) ? QB.cur : null);
     const cur = await qbLoad(force);
+    const live = () => pageVisible("usage", visit) && ok() && qbMatchesTarget(cur);
     if (!live()) return;
-    $("us-acct-name").textContent = cur ? cur.name : "";
-    $("us-acct-cur").innerHTML = !cur ? "" : cur.login ? quotaHtml(cur.limits)
-      : cur.bill ? billRows(cur.bill, { id: cur.id }) : `<div class="tiny">${t("查不到这个接口的额度")}</div>`;
     let list = [];
     try { list = (await sameGet("/api/providers")).providers || []; } catch {}
     if (!live()) return;
-    const mainId = cur ? (cur.canonId || cur.id) : (MERGED_PROV_ID[state.serverStatus?.provider] || state.serverStatus?.provider);
+    const mainId = cur.canonId || cur.id;
     // 官方账户先问清登没登录再决定列不列：先列「读取中…」再删掉，行数一变下面的卡片就往上跳（#38）
     const lst = list.some((p) => p.login && p.id !== mainId) ? await sameGet("/api/login/status").catch(() => null) : null;
     if (!live()) return;
