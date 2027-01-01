@@ -8,13 +8,14 @@
 //         node scripts/ship.mjs <版本> --from <步骤>             从某步重来（之前的步骤视为已完成）
 //         node scripts/ship.mjs <版本> --check                   只对账：清单、包、提交、Release 逐项核一遍，不改东西
 //         node scripts/ship.mjs dev [--install]                  只打包当前工作树（不改版本号、不提交），给装机自测用
-//  步骤:  preflight → bump → changelog → commit → build → verify ┃ push → release → check → site ┃ install
+//  步骤:  preflight → bump → changelog → commit → postcommit → build → verify ┃ push → release → check → site ┃ install
 //  状态记在 ~/.work/ship/<版本>/state.json：断了再跑同一条命令，从没做完的那步接着来。
 //
 //  发版前要写好 android/assets/whatsnew/v<版本>.zh.md 和 .en.md（App 里弹的、Release 正文都是它）。
 //  推送和发布对外可见，所以必须显式给 --publish；按约定要先得到用户点头。
 //  钥匙、令牌都在构建机私有目录，脚本只把路径交给 build.sh / release.sh，不读出来、不打印。
 // ─────────────────────────────────────────────────────────────────────
+import { VER_RE, cmpVer } from "./hotpatch.mjs";
 import fs from "node:fs";
 import path from "node:path";
 import crypto from "node:crypto";
@@ -32,7 +33,7 @@ const WN = path.join(ROOT, "android/assets/whatsnew");
 const APK = path.join(ROOT, "dist/cccodroid.apk");
 // 双方案：cccodroid.apk 是 targetSdk 28（默认、兼容最好），cccodroid-36.apk 给系统不让装 28 的机器。同版本号、同钥匙，互相覆盖安装
 const APK36 = path.join(ROOT, "dist/cccodroid-36.apk");
-const STEPS = ["preflight", "bump", "changelog", "commit", "build", "verify", "push", "release", "check", "site", "install"];
+const STEPS = ["preflight", "bump", "changelog", "commit", "postcommit", "build", "verify", "push", "release", "check", "site", "install"];
 const PUBLIC = ["push", "release", "check", "site"];
 // 官网 cccodroid.net：VPS 上的 cccodroid-site.service 从 GitHub 生成静态站（含 /dl/ 直链），前面是 Cloudflare
 const SITE = "https://cccodroid.net", VPS = "root@167.160.161.115", VPS_KEY = path.join(HOME, ".ssh/vps-keys/167.160.161.115-root");
@@ -44,7 +45,7 @@ const TITLE = opt("--title"), FROM = opt("--from");
 const PUBLISH = flag("--publish"), INSTALL = flag("--install"), CHECK_ONLY = flag("--check");
 const VER = argv[0];
 const DEV = VER === "dev";
-if (!DEV && !/^\d+\.\d+\.\d+(-[\w.]+)?$/.test(VER || "")) { console.error("用法: node scripts/ship.mjs <版本，如 0.3.15> [--title …] [--publish] [--install] [--from 步骤] [--check]\n      node scripts/ship.mjs dev [--install]"); process.exit(2); }
+if (!DEV && !VER_RE.test(VER || "")) { console.error("用法: node scripts/ship.mjs <版本，如 0.3.15> [--title …] [--publish] [--install] [--from 步骤] [--check]\n      node scripts/ship.mjs dev [--install]"); process.exit(2); }
 if (FROM && !STEPS.includes(FROM)) { console.error(`✗ 没有步骤 ${FROM}；可选：${STEPS.join(" ")}`); process.exit(2); }
 
 const W = path.join(HOME, ".work/ship", VER);
@@ -60,25 +61,6 @@ const git = (...a) => sh("git", ["-c", "safe.directory=*", "-C", ROOT, ...a]);
 const gitc = (...a) => sh("git", ["-c", "safe.directory=*", "-c", "user.name=greyoak111", "-c", "user.email=kbai2743@gmail.com", "-C", ROOT, ...a]);
 const shaFile = (f) => crypto.createHash("sha256").update(fs.readFileSync(f)).digest("hex");
 const mani = () => { const s = fs.readFileSync(MANI, "utf8"); return { code: +s.match(/android:versionCode="(\d+)"/)[1], name: s.match(/android:versionName="([^"]*)"/)[1] }; };
-// 版本比较：先比主版本号；相同时正式版 > 预发布，预发布之间按「字母 + 数字」逐段比（beta1 < beta2 < rc1）。
-// 以前整串按 . - 切开转数字，beta1 成了 NaN 当 0，同底版本的 beta→正式、beta1→beta2 都被拦下（#136）
-const cmpVer = (a, b) => {
-  const [ab, ...ap] = String(a).split("-"), [bb, ...bp] = String(b).split("-");
-  const x = ab.split(".").map(Number), y = bb.split(".").map(Number);
-  for (let i = 0; i < Math.max(x.length, y.length); i++) { const d = (x[i] || 0) - (y[i] || 0); if (d) return d; }
-  const pa = ap.join("-"), pb = bp.join("-");
-  if (!pa || !pb) return pa ? -1 : pb ? 1 : 0;
-  const seg = (s) => s.match(/\d+|\D+/g) || [];
-  const sa = seg(pa), sb = seg(pb);
-  for (let i = 0; i < Math.max(sa.length, sb.length); i++) {
-    const u = sa[i], v = sb[i];
-    if (u === undefined || v === undefined) return u === undefined ? -1 : 1;
-    const nu = /^\d/.test(u), nv = /^\d/.test(v);
-    const d = nu && nv ? +u - +v : u < v ? -1 : u > v ? 1 : 0;
-    if (d) return d;
-  }
-  return 0;
-};
 const wn = (lang) => path.join(WN, `v${VER}.${lang}.md`);
 // /sdcard 是 FUSE，刚写的小文件 stat 可能报旧大小：提交前逐个核 stat 与实际读到的字节数
 function fuseOk(files) {
@@ -159,11 +141,20 @@ const S = {
     gitc("commit", "-q", "-m", `v${VER}${title ? "：" + title : ""}\n\nCo-Authored-By: Claude Code <noreply@anthropic.com>`);
     state.commit = git("rev-parse", "HEAD");
     console.log("  " + git("log", "--oneline", "-1"));
-    // 升版提交落定后立即复跑热更打包与 Java 回归门禁，确保新 versionCode 下 CI test 作业 100% 绿灯后再进双包构建
+  },
+  // 提交已成功但终检失败时，续跑必须从这里重新检查，不依赖暂存区是否仍有改动。
+  postcommit() {
+    const head = git("rev-parse", "HEAD");
+    if (mani().name !== VER || git("status", "--porcelain")) throw new Error("终检需要已提交的目标版本和干净的工作区");
     run("node", [path.join(ROOT, "scripts/test.mjs"), "hotpatch-build.test.mjs"], { cwd: ROOT });
     run("sh", [path.join(ROOT, "scripts/java-tests.sh")], { cwd: ROOT });
+    if (head !== git("rev-parse", "HEAD") || git("status", "--porcelain")) throw new Error("终检期间提交或工作区有变动，请重新执行");
+    state.checkedHead = head;
   },
   build() {
+    if (!DEV && (state.checkedHead !== git("rev-parse", "HEAD") || git("status", "--porcelain"))) {
+      throw new Error("当前源码和通过终检的提交不一致，请清理工作区后重跑");
+    }
     // 先出 36 的、改名放一边，再出 28 的（build.sh 的产物固定叫 cccodroid.apk）。dev 只出 28，省一半时间
     fs.rmSync(APK36, { force: true });
     if (!DEV) {
@@ -189,8 +180,11 @@ const S = {
       console.log(`  36 版 ${(state.size36 / 1048576).toFixed(2)} MB  sha256 ${state.sha36}`);
     }
     // 包里的前端要和工作树一致（打包后又改了代码就不算数）
-    if (!DEV && git("status", "--porcelain")) throw new Error("打包后工作区又有改动，重打：--from build");
-    state.head = git("rev-parse", "HEAD");
+    const head = git("rev-parse", "HEAD");
+    if (!DEV && (git("status", "--porcelain") || (!CHECK_ONLY && head !== state.checkedHead))) {
+      throw new Error("打包期间源码发生变化，重打：--from build");
+    }
+    state.head = head;
     console.log(`  ${b.name}（${b.code}） ${(state.size / 1048576).toFixed(2)} MB  sha256 ${state.sha}`);
   },
   push() {
@@ -287,6 +281,21 @@ if (CHECK_ONLY) {
 }
 if (FROM) { for (const s of STEPS.slice(0, STEPS.indexOf(FROM))) state.done[s] ||= "assumed"; for (const s of STEPS.slice(STEPS.indexOf(FROM))) delete state.done[s]; save(); }
 for (const s of plan) {
+  if (s === "postcommit") {
+    // --from 和旧版 state.json 都不能代替本次提交真实通过的终检。
+    const head = git("rev-parse", "HEAD");
+    const verifiedChanged = state.done.verify && state.done.verify !== "assumed" && state.head !== head;
+    if (state.done[s] === "assumed" || !state.checkedHead) delete state.done[s];
+    if (verifiedChanged || (state.checkedHead && state.checkedHead !== head)) {
+      for (const k of STEPS.slice(STEPS.indexOf(s))) delete state.done[k];
+      // 已经核验过的发版切换了提交，先停下让操作者确认，不自动重打并推送另一份源码。
+      if (verifiedChanged) {
+        save();
+        console.error("✗ 已核验的提交变了，已作废终检与双包校验。确认当前提交后再运行发版命令");
+        process.exit(1);
+      }
+    }
+  }
   if (!DEV && state.done[s]) { console.log(`· ${s}（已完成）`); continue; }
   console.log(`▸ ${s}`);
   // --from 跳过了 verify（标成 assumed）：对外的步骤前照样核一遍包，别把没核过的产物传上去（审查 v0.5.9 D3）
