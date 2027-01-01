@@ -61,13 +61,13 @@ final class HotPatch {
     private static final long MAX_ARCHIVE_BYTES = 64L << 20;
 
     private static final Pattern VER_RE = Pattern.compile(
-        "^\\d+\\.\\d+\\.\\d+(?:\\.\\d+)?(?:-[0-9A-Za-z-]+(?:\\.[0-9A-Za-z-]+)*)?(?:\\+[0-9A-Za-z-]+(?:\\.[0-9A-Za-z-]+)*)?$");
+        "^\\d+\\.\\d+\\.\\d+(?:\\.\\d+)?(?:-[0-9A-Za-z-]+(?:\\.[0-9A-Za-z-]+)*)?$");
     private static final Pattern SHA_RE = Pattern.compile("^[0-9a-f]{64}$");
     private static final Pattern TAG_RE = Pattern.compile("^[0-9a-f]{12,64}$");
     private static final Pattern SEALED_TRUE_RE = Pattern.compile("(?m)^let SEALED = true;\\s*$");
     private static final Pattern SEALED_FALSE_RE = Pattern.compile("(?m)\\bSEALED\\s*=\\s*false\\b");
     private static final Pattern WN_NAME_RE = Pattern.compile(
-        "^v\\d+\\.\\d+\\.\\d+(?:\\.\\d+)?(?:-[0-9A-Za-z-]+(?:\\.[0-9A-Za-z-]+)*)?(?:\\+[0-9A-Za-z-]+(?:\\.[0-9A-Za-z-]+)*)?\\.(zh|en)\\.md$");
+        "^v\\d+\\.\\d+\\.\\d+(?:\\.\\d+)?(?:-[0-9A-Za-z-]+(?:\\.[0-9A-Za-z-]+)*)?\\.(zh|en)\\.md$");
 
     private HotPatch() {}
 
@@ -555,7 +555,7 @@ final class HotPatch {
                         for (File f : fs) {
                             if (!isRegularFile(f)) continue;
                             boolean modeSet = f.setExecutable(true, true);
-                            if (!f.canRead() || (requireDirectExec && (!modeSet || !f.canExecute()))) {
+                            if (!f.canRead() || !modeSet || (requireDirectExec && !f.canExecute())) {
                                 throw new IOException("无法设置热更新入口可执行权限：" + d + "/" + f.getName());
                             }
                         }

@@ -71,8 +71,9 @@ final class Updater {
     private boolean pendingRecheck, pendingRecheckManual; // checking 期间收到新检查（如 setFlavor），结束后立即补查
     private PatchClaim activePatchClaim;   // 当前唯一获准进入热更安装的认领票据，阻断自动与手动重入
     private static final long HOTPATCH_META_BUDGET_MS = 18_000L;
-    private static final String APP_TAG_RE = "v\\d+(\\.\\d+)*(?:-[0-9A-Za-z.+-]+)?";
-    private static final String HOTPATCH_TAG_RE = "hotpatch-v\\d+(\\.\\d+)*(?:-[0-9A-Za-z.+-]+)?";
+    private static final String VER_CORE_RE = "\\d+\\.\\d+\\.\\d+(?:\\.\\d+)?(?:-[0-9A-Za-z-]+(?:\\.[0-9A-Za-z-]+)*)?";
+    private static final String APP_TAG_RE = "v" + VER_CORE_RE;
+    private static final String HOTPATCH_TAG_RE = "hotpatch-v" + VER_CORE_RE;
 
     static final class PatchClaim {
         final long gen;
@@ -643,14 +644,18 @@ final class Updater {
         String floor = downgradeFloorForInstall(tag, tagOf(installedDevkitBase()), pin != null ? pin.optString("tag", "") : "", false);
         if (floor != null && !allowDevkitDowngrade(tag, floor, Tr.t("从本地文件安装开发工具包")))
             throw new IOException(Tr.f("{0} 比现在装着的开发工具包旧，没有安装", tag));
+        final String prevDevkitState, prevDevkitMsg;
         synchronized (this) {
             if (devkitMoving() || appInstalling()) throw new IOException(Tr.t("工具包正在下载或安装，等它结束再试"));
+            prevDevkitState = devkit.state;
+            prevDevkitMsg = devkit.message;
             devkitVerifyGen++;
             devkit.set("installing", "");
         }
         GatewayService.pause(true);
         try {
             for (int i = 0; i < 40 && (GatewayService.hasLiveGatewayProcess() || pingGateway()); i++) Thread.sleep(250);
+            ensureGatewayStoppedForReplace(GatewayService.hasLiveGatewayProcess(), pingGateway(), Tr.t("有任务正在跑，等它结束再装"));
             String base = id != null ? id.optString("base") : "";
             String gzSha = id != null && !id.optString("sha256").isEmpty() ? id.optString("sha256") : sha;
             String tarSha = id != null ? id.optString("tarSha256", null) : null;
@@ -659,6 +664,9 @@ final class Updater {
             devkit.set("uptodate", id != null ? "" : Tr.t("本地文件（未核对来源）"));
             Ledger.add(env, "install", true, Tr.t("从本地文件装上 ") + (id != null ? id.optString("tag") : sha.substring(0, 12)),
                 new JSONObject().put("sha256", gzSha).put("verified", id != null));
+        } catch (GatewayStopTimeoutException stopEx) {
+            devkit.set(prevDevkitState, prevDevkitMsg != null && !prevDevkitMsg.isEmpty() ? prevDevkitMsg : stopEx.getMessage());
+            throw stopEx;
         } catch (Exception e) {
             devkit.set("error", e.getMessage());
             Ledger.add(env, "install", false, Tr.t("本地安装失败：") + e.getMessage(), null);
@@ -1582,9 +1590,22 @@ final class Updater {
                 }
                 return r.put("ok", true).put("message", Tr.t("已下载，等待安装"));
             }
+            if (it == app && (it.candGen != appPlanGen
+                    || (!it.candFlavor.isEmpty() && !it.candFlavor.equals(wantFlavor()))
+                    || (it.patchMeta != null && !wantFlavor().equals(flavor())))) {
+                if (it.file != null) it.file.delete();
+                it.file = null; it.url = null; it.patchMeta = null; it.patchSig = null;
+                prefs().edit().remove("appStaged").apply();
+                it.set("unknown", "");
+                checkAsync(true);
+                return r.put("ok", true).put("message", Tr.t("正在重新检查更新"));
+            }
             if (it == devkit) devkitVerifyGen++;
+            // 在置 downloading 并启动线程的同一临界区固定代次与目标方案快照，消除入队与线程启动间的切方案竞态
+            final long enqueuePlanGen = appPlanGen;
+            final String enqueueWantFlavor = wantFlavor();
             it.set("downloading", "");
-            new Thread(() -> download(it, user), "upd-dl-" + id).start();
+            new Thread(() -> download(it, user, enqueuePlanGen, enqueueWantFlavor), "upd-dl-" + id).start();
             return r.put("ok", true).put("message", Tr.t("开始下载"));
         } catch (Exception e) {
             try { r.put("ok", false).put("message", e.getMessage()); } catch (Exception ignored) {}
@@ -1599,13 +1620,25 @@ final class Updater {
         });
     }
 
-    private void download(Item it, boolean user) {
+    static ClaimExit decideDownloadFailure(boolean isApp, boolean planStillMatches, String errMsg) {
+        if (isApp && !planStillMatches) {
+            return new ClaimExit("unknown", "", true, true, true);
+        }
+        return new ClaimExit("error", errMsg, false, isApp, false);
+    }
+
+    private void download(Item it, boolean user, final long startPlanGen, final String startWantFlavor) {
         String via = null;
-        final long startPlanGen;
-        final String startWantFlavor;
         synchronized (this) {
-            startPlanGen = appPlanGen;
-            startWantFlavor = wantFlavor();
+            if (it == app && (appPlanGen != startPlanGen || !startWantFlavor.equals(wantFlavor())
+                    || (it.patchMeta != null && !wantFlavor().equals(flavor())))) {
+                if (it.file != null) it.file.delete();
+                it.file = null; it.url = null; it.patchMeta = null; it.patchSig = null;
+                prefs().edit().remove("appStaged").apply();
+                it.set("unknown", "");
+                checkAsync(true);
+                return;
+            }
         }
         if (it == app) { it.silentFail = false; prefs().edit().remove("appSilentFail").apply(); }   // 新版本重新尝试静默安装
         it.set("downloading", "");
@@ -1705,16 +1738,17 @@ final class Updater {
             }
             boolean triggerRecheck = false;
             synchronized (this) {
-                if (it == app && (appPlanGen != startPlanGen || !startWantFlavor.equals(wantFlavor()))) {
+                boolean planMatches = it != app || (appPlanGen == startPlanGen && startWantFlavor.equals(wantFlavor())
+                    && (it.patchMeta == null || wantFlavor().equals(flavor())));
+                ClaimExit ex = decideDownloadFailure(it == app, planMatches, e.getMessage());
+                if (ex.clearCandidate) {
                     it.file = null;
                     it.url = null;
                     it.patchMeta = null;
                     it.patchSig = null;
-                    it.set("unknown", "");
-                    triggerRecheck = true;
-                } else {
-                    it.set("error", e.getMessage());
                 }
+                it.set(ex.nextState, ex.nextMsg);
+                triggerRecheck = ex.triggerRecheck;
                 if (it == devkit) {
                     repairing = false;
                     devkitPendingLaunch = false;
@@ -2166,6 +2200,17 @@ final class Updater {
     /** 在 MainActivity 的线程里调。ins 的进度打到安装界面 */
     void applyDevkit(Installer ins) throws Exception { applyDevkit(ins, true); }
 
+    static final class GatewayStopTimeoutException extends IOException {
+        GatewayStopTimeoutException(String msg) { super(msg); }
+    }
+
+    static void ensureGatewayStoppedForReplace(boolean liveProcess, boolean pingAlive, String busyMsg)
+            throws GatewayStopTimeoutException {
+        if (liveProcess || pingAlive) {
+            throw new GatewayStopTimeoutException(busyMsg);
+        }
+    }
+
     static boolean canEnterDevkitApply(boolean appInstalling, String devkitState) {
         return !appInstalling && !"installing".equals(devkitState) && !"downloading".equals(devkitState);
     }
@@ -2236,6 +2281,7 @@ final class Updater {
             GatewayService.pause(true);
             try {
                 for (int i = 0; i < 40 && (GatewayService.hasLiveGatewayProcess() || pingGateway()); i++) Thread.sleep(250);
+                ensureGatewayStoppedForReplace(GatewayService.hasLiveGatewayProcess(), pingGateway(), Tr.t("有任务正在跑，等它结束再装"));
                 if (devkit.modules != null) ins.installModules(devkit.modules, devkit.moduleIds, devkit.base, devkit.sha, false);
                 else ins.installDevkit(devkit.file.getPath(), devkit.base, devkit.sha, devkit.tarSha);
                 devkit.file.delete();
@@ -2246,6 +2292,10 @@ final class Updater {
                 Ledger.add(env, repairing ? "repair" : "install", true, (repairing ? Tr.t("修复完成：重装 ") : Tr.t("已装上 ")) + tagOf(devkit.base),
                     new JSONObject().put("sha256", devkit.sha));
                 return true;
+            } catch (GatewayStopTimeoutException stopEx) {
+                devkit.set("ready", stopEx.getMessage());
+                if (!interactive) return false;
+                throw stopEx;
             } catch (Exception e) {
                 devkit.set("error", e.getMessage());
                 Ledger.add(env, repairing ? "repair" : "install", false, (repairing ? Tr.t("修复失败：") : Tr.t("安装失败：")) + e.getMessage(), null);
@@ -2393,9 +2443,15 @@ final class Updater {
                 dropDevkitPlan();   // 同 checkDevkit：没核实的地址别留着给后面的「更新」「重试」用（审查 A5）
                 return r.put("ok", false).put("message", Tr.f("{0} 的工具包清单没核实成（签名对不上或没取到）；过会儿再试", tagOf(base)));
             }
+            final long repairPlanGen;
+            final String repairWantFlavor;
+            synchronized (this) {
+                repairPlanGen = appPlanGen;
+                repairWantFlavor = wantFlavor();
+            }
             devkit.set("downloading", Tr.t("修复：重装 ") + devkit.latest);
             Ledger.add(env, "repair", true, Tr.t("开始修复：重新下载 ") + devkit.latest, null);
-            new Thread(() -> download(devkit, true), "upd-dl-devkit").start();
+            new Thread(() -> download(devkit, true, repairPlanGen, repairWantFlavor), "upd-dl-devkit").start();
             started = true;
             return r.put("ok", true).put("message", Tr.f("开始下载 {0} 用于修复", devkit.latest));
         } catch (Exception e) {

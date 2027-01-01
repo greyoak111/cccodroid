@@ -68,10 +68,14 @@ public class GatewayService extends Service {
         s.killGateway();
     }
 
-    /** 当前宿主是否持有存活（含正在退出收尾中）的网关子进程，供更新器在 HTTP 超时或停机等待时精确判定进程是否已彻底结束 */
+    /** 宿主进程级共享网关子进程追踪器：跨 GatewayService 销毁（self=null）与服务实例重建持续保留存活及退出收尾中的子进程 */
+    static final LiveProcessTracker GLOBAL_PROC_TRACKER = new LiveProcessTracker(new Object());
+
+    /** 当前宿主进程是否仍持有存活（含正在退出或服务销毁后后台收尾中）的网关子进程 */
     static boolean hasLiveGatewayProcess() {
         GatewayService s = self;
-        return s != null && s.procTracker.hasLiveProcess();
+        if (s != null && isProcessAlive(s.proc)) return true;
+        return GLOBAL_PROC_TRACKER.hasLiveProcess();
     }
 
     static boolean isProcessAlive(Process p) {
@@ -89,12 +93,13 @@ public class GatewayService extends Service {
     }
 
     /**
-     * 统一追踪当前运行与正在退出收尾的网关子进程（可在桌面 JVM 单测独立实例化）：
-     *   · detachForReap 在同一把 life 锁内将当前 proc 转入 reaping 集合后再置空当前槽位，消除“已置空但尚未退出”的盲窗；
-     *   · 仅在明确确认 !isProcessAlive(p) 后才从 reaping 集合移除，若强杀后进程仍处于内核收尾存活态，hasLiveProcess 持续返回 true。
+     * 宿主进程级网关子进程存活追踪器（可在桌面 JVM 单测独立实例化）：
+     *   · 同时维护 active（已启动在跑）与 reaping（已摘除槽位、正在退出收尾）两组引用，跨服务实例共享；
+     *   · 仅在明确确认 !isProcessAlive(p) 后才移出集合，即使服务经历 onDestroy() → 重建，未退完的旧网关仍被持续识别为存活。
      */
     static final class LiveProcessTracker {
         private final Object lock;
+        private final java.util.Set<Process> active = new java.util.HashSet<>();
         private final java.util.Set<Process> reaping = new java.util.HashSet<>();
         private volatile Process current;
 
@@ -105,23 +110,43 @@ public class GatewayService extends Service {
         Process current() { return current; }
 
         void publishLocked(Process p) {
-            current = p;
+            synchronized (lock) {
+                current = p;
+                if (p != null) active.add(p);
+            }
+        }
+
+        void handOffToReap(Process p) {
+            if (p == null) return;
+            synchronized (lock) {
+                if (current == p) current = null;
+                active.remove(p);
+                reaping.add(p);
+            }
         }
 
         Process detachForReap() {
             synchronized (lock) {
                 Process p = current;
                 current = null;
-                if (p != null) reaping.add(p);
+                if (p != null) {
+                    active.remove(p);
+                    reaping.add(p);
+                }
                 return p;
             }
         }
 
         void pruneExited() {
             synchronized (lock) {
-                java.util.Iterator<Process> it = reaping.iterator();
-                while (it.hasNext()) {
-                    if (!isProcessAlive(it.next())) it.remove();
+                if (current != null && !isProcessAlive(current)) current = null;
+                java.util.Iterator<Process> ia = active.iterator();
+                while (ia.hasNext()) {
+                    if (!isProcessAlive(ia.next())) ia.remove();
+                }
+                java.util.Iterator<Process> ir = reaping.iterator();
+                while (ir.hasNext()) {
+                    if (!isProcessAlive(ir.next())) ir.remove();
                 }
             }
         }
@@ -130,19 +155,25 @@ public class GatewayService extends Service {
             if (isProcessAlive(current)) return true;
             synchronized (lock) {
                 if (isProcessAlive(current)) return true;
-                java.util.Iterator<Process> it = reaping.iterator();
-                while (it.hasNext()) {
-                    Process p = it.next();
-                    if (isProcessAlive(p)) return true;
-                    it.remove();
+                if (current != null) current = null;
+                boolean anyAlive = false;
+                java.util.Iterator<Process> ia = active.iterator();
+                while (ia.hasNext()) {
+                    if (isProcessAlive(ia.next())) anyAlive = true;
+                    else ia.remove();
                 }
+                java.util.Iterator<Process> ir = reaping.iterator();
+                while (ir.hasNext()) {
+                    if (isProcessAlive(ir.next())) anyAlive = true;
+                    else ir.remove();
+                }
+                return anyAlive;
             }
-            return false;
         }
 
         void terminateAndReap(Process p, long softTimeoutMs, long forceTimeoutMs) {
             if (p == null) return;
-            synchronized (lock) { reaping.add(p); }
+            handOffToReap(p);
             try {
                 p.destroy();
                 try {
@@ -179,7 +210,6 @@ public class GatewayService extends Service {
     private Thread freezeWatcher;
     /** 生命周期锁：停止 / 销毁与启动准备并发时，靠它原子地交接进程（BUG-A03）；划掉后的空闲查询也在它下面复核代次（BUG-A02） */
     private final Object life = new Object();
-    private final LiveProcessTracker procTracker = new LiveProcessTracker(life);
     /** 服务代次：每次停止 / 销毁 +1；准备中的 spawnGateway 见到它变了就放弃启动（BUG-A03） */
     private long lifeGen;
     /** 启动请求代次：每次 onStartCommand +1；划掉后的空闲查询据此发现服务又被拉起过（BUG-A02） */
@@ -468,10 +498,22 @@ public class GatewayService extends Service {
     }
 
     @Override public void onDestroy() {
-        if (env == null) { if (self == this) self = null; super.onDestroy(); return; }  // 未过恢复门：不能构造会读首选项的单例
+        if (env == null) {
+            synchronized (life) {
+                if (proc != null) { GLOBAL_PROC_TRACKER.handOffToReap(proc); proc = null; }
+            }
+            if (self == this) self = null;
+            super.onDestroy();
+            return;
+        }  // 未过恢复门：不能构造会读首选项的单例
+        synchronized (life) {
+            lifeGen++;
+            stopping = true;
+            foreground = false;
+            if (proc != null) GLOBAL_PROC_TRACKER.handOffToReap(proc);
+        }
         if (self == this) self = null;
         gwBlocked = null;
-        synchronized (life) { lifeGen++; stopping = true; foreground = false; }
         ShizukuSetup.get(this).stopKeepaliveWatch();
         Updater.get(this).stopLoop();
         Notify.get(this).stop();
@@ -679,14 +721,14 @@ public class GatewayService extends Service {
             cancel = spawnCancelled(stopping, paused, myGen, lifeGen);
             if (!cancel) {
                 proc = p;
-                procTracker.publishLocked(p);
+                GLOBAL_PROC_TRACKER.publishLocked(p);
                 spawnedAt = android.os.SystemClock.elapsedRealtime();
                 aliveUnprovenSince = 0;
                 gwBlocked = null;
             }
         }
         // 收尾放在锁外：停止方可能正等着这把锁；没交出去的这个进程也要收干净
-        if (cancel) { procTracker.terminateAndReap(p, 5000L, 2000L); throw new Cancelled(); }
+        if (cancel) { GLOBAL_PROC_TRACKER.terminateAndReap(p, 5000L, 2000L); throw new Cancelled(); }
         int gpid = processPid(p);
         long gst = gpid > 0 ? Math.max(0L, procStartTime(gpid)) : -1;
         if (gpid > 0) writeGatewayPid(env.files, gpid, gst);
@@ -697,20 +739,22 @@ public class GatewayService extends Service {
     private void killGateway() {
         Process p;
         synchronized (life) {
-            p = procTracker.detachForReap();
+            p = proc;
             proc = null;
+            if (p != null) GLOBAL_PROC_TRACKER.handOffToReap(p);
         }
-        if (p != null) procTracker.terminateAndReap(p, 5000L, 2000L);
+        if (p != null) GLOBAL_PROC_TRACKER.terminateAndReap(p, 5000L, 2000L);
     }
 
     /** 原子取出 proc 并在后台等待收尾：主线程只发 SIGTERM，绝不 waitFor(5s) 卡死主线程触发 ANR。
-     *  after 在进程真正退出（或 5 秒后强杀并等待收尾）之后执行，退出完成前 reaping 集合持续持有进程引用。 */
+     *  after 在进程真正退出（或 5 秒后强杀并等待收尾）之后执行，退出完成前进程级 GLOBAL_PROC_TRACKER 持续持有引用。 */
     private void killGatewayAsync() { killGatewayAsync(null); }
     private void killGatewayAsync(Runnable after) {
         final Process p;
         synchronized (life) {
-            p = procTracker.detachForReap();
+            p = proc;
             proc = null;
+            if (p != null) GLOBAL_PROC_TRACKER.handOffToReap(p);
         }
         if (p == null) { if (after != null) after.run(); return; }
         p.destroy();
@@ -725,7 +769,7 @@ public class GatewayService extends Service {
                     if (isProcessAlive(p)) p.destroyForcibly();
                 }
             } finally {
-                procTracker.pruneExited();
+                GLOBAL_PROC_TRACKER.pruneExited();
             }
             if (after != null) try { after.run(); } catch (Throwable ignored) {}
         }, "gateway-reap");
