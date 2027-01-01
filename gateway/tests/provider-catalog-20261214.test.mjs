@@ -199,14 +199,17 @@ test("旧 kimi-plan / minimax-plan 历史账本归并、执行密钥回落一致
         kimi: { endpoint: "cn", apiKeys: { "cn-payg": "synthetic-kimi-payg", "cn-plan": "synthetic-new-plan" } },
         "kimi-plan": { endpoint: "cn" },
         minimax: { endpoint: "intl", apiKeys: { "intl-plan": "synthetic-mm-intl-plan" } },
-        "minimax-plan": { endpoint: "intl" },
+        "minimax-plan": { endpoint: "intl", apiKeyEnv: "MINIMAX_API_KEY" },
+        glm: { endpoint: "cn-plan", apiKeys: { "cn-plan": "synthetic-glm-key" } },
       },
     },
     "ccapp-billing.json": {
       "kimi-plan": { since: 1700000000000, spends: [], spentOld: 0, tok: [[h0, 100, 20, 500], [h1, 200, 30, 800]], tokOld: { in: 1000, out: 200, cache: 5000 } },
       kimi: { since: 1750000000000, spends: [[1750000050000, 1.5]], spentOld: 2, currency: "CNY", tok: [[h1, 50, 10, 100]], tokOld: { in: 10, out: 5, cache: 20 } },
+      glm: { since: 1750000000000, spends: [[1750000050000, 9.9]], spentOld: 3, currency: "CNY", tok: [[h1, 10, 5, 0]], tokOld: { in: 0, out: 0, cache: 0 } },
     },
   }, `
+    const { RUNS } = await import(${JSON.stringify(path.join(GW, "runs.mjs"))});
     const hits = [];
     globalThis.fetch = async (url, opts) => {
       const u = String(url);
@@ -216,7 +219,10 @@ test("旧 kimi-plan / minimax-plan 历史账本归并、执行密钥回落一致
       }
       if (u === "https://api.moonshot.cn/v1/users/me/balance") {
         hits.push(["payg", opts?.headers?.Authorization || ""]);
-        return Response.json({ data: { available_balance: 88.5 } });
+        return Response.json({ code: 0, data: { available_balance: 88.5, voucher_balance: 0, cash_balance: 88.5 } });
+      }
+      if (u.endsWith("/api/monitor/usage/quota/limit")) {
+        return Response.json({ data: { level: "pro", limits: [{ unit: 3, percentage: 12, nextResetTime: 0 }] } });
       }
       if (u.startsWith("https://open.er-api.com/")) return Response.json({ result: "success", rates: { CNY: 7 } });
       throw new Error("unexpected fetch: " + u);
@@ -225,7 +231,18 @@ test("旧 kimi-plan / minimax-plan 历史账本归并、执行密钥回落一致
     const execKimiPlanKey = P.keyOf(P.providerById("kimi-plan"));
     const execMmPlanKey = P.keyOf(P.providerById("minimax-plan"));
 
-    // P2-09：先排 kimi 按量补查、再排 kimi-plan 额度补查，互不取消对方定时器
+    // P2-F(1)：旧条目显式内置 apiKeyEnv 在环境变量存在时优先于主接口回落，且无主接口 Key 时账单同样识别 hasKey=true
+    process.env.MINIMAX_API_KEY = "env-own-mm-key";
+    const envPriorityKey = P.keyOf(P.providerById("minimax-plan"));
+    delete process.env.MINIMAX_API_KEY;
+
+    // P2-F(2)：旧 kimi-plan 正在借用主接口 cn-plan 密钥运行时，直接替换主接口 cn-plan 密钥也必须命中 409 busy 保护
+    RUNS.set("run-legacy-plan", { id: "run-legacy-plan", provider: "kimi-plan", ended: false });
+    const replaceWhileLegacyBusy = P.upsertProvider("kimi", { apiKeys: { "cn-plan": "replaced-plan-key" } });
+    const editUnrelatedPaygWhileLegacyBusy = P.upsertProvider("kimi", { apiKeys: { "cn-payg": "synthetic-kimi-payg" } });
+    RUNS.delete("run-legacy-plan");
+
+    // P2-09 & P2-G & P3-F：既测独立 ID 分槽（3+3），又测同一 kimi 从按量切到 cn-plan 后触发全部 6 个定时器回调仍严格各查 3 次
     const origSetTimeout = globalThis.setTimeout, origClearTimeout = globalThis.clearTimeout;
     const activeTimers = new Set();
     globalThis.setTimeout = (fn, ms) => {
@@ -238,30 +255,58 @@ test("旧 kimi-plan / minimax-plan 历史账本归并、执行密钥回落一致
     };
     P.billAfterRun("kimi");
     P.billAfterRun("kimi-plan");
-    const scheduledCount = activeTimers.size;
+    const scheduledSeparate = activeTimers.size;
+    activeTimers.clear();
+
+    // 同一 kimi 先在 cn（按量）排 3 次补查，随即切到 cn-plan（订阅）再排 3 次补查，然后实跑全部 6 个回调
+    P.billAfterRun("kimi");
+    P.upsertProvider("kimi", { endpoint: "cn-plan" });
+    P.billAfterRun("kimi");
+    const switchTimers = [...activeTimers];
     globalThis.setTimeout = origSetTimeout;
     globalThis.clearTimeout = origClearTimeout;
 
+    hits.length = 0;
+    for (const tok of switchTimers) tok.fn();
+    await new Promise((ok) => setTimeout(ok, 250));
+    const switchPaygHits = hits.filter((h) => h[0] === "payg").length;
+    const switchPlanHits = hits.filter((h) => h[0] === "plan").length;
+
+    // 切回 cn 测按量账单与 GLM 订阅消费隔离（P3-G）
+    P.upsertProvider("kimi", { endpoint: "cn" });
     P.noteTokenDelta("kimi-plan", { i: 1300, o: 40, c: 1000 });
     const paygInfo = await P._billForTest.billingInfo("kimi", true);
     const legacyPlanInfo = await P._billForTest.billingInfo("kimi-plan", true);
+    const glmInfo = await P._billForTest.billingInfo("glm", true);
     await new Promise((ok) => setTimeout(ok, 700));
     const disk = JSON.parse((await import("node:fs")).readFileSync(process.env.CCAPP_HOME + "/ccapp-billing.json", "utf8"));
     console.log(JSON.stringify({
-      execKimiPlanKey, execMmPlanKey, scheduledCount, hits,
-      paygInfo, legacyPlanInfo,
+      execKimiPlanKey, execMmPlanKey, envPriorityKey,
+      replaceWhileLegacyBusy, editUnrelatedPaygWhileLegacyBusy,
+      scheduledSeparate, switchTimerCount: switchTimers.length, switchPaygHits, switchPlanHits,
+      paygInfo, legacyPlanInfo, glmInfo,
       hasLegacyKeyOnDisk: Object.hasOwn(disk, "kimi-plan"), diskKimi: disk.kimi,
     }));`);
   assert.equal(r.rc, 0, r.err);
   const j = JSON.parse(r.out);
   assert.equal(j.execKimiPlanKey, "synthetic-new-plan", "旧 kimi-plan 会话执行路径应拿到主接口 cn-plan 密钥");
   assert.equal(j.execMmPlanKey, "synthetic-mm-intl-plan", "旧 minimax-plan 会话执行路径应拿到主接口 intl-plan 密钥");
-  assert.equal(j.scheduledCount, 6, "kimi 按量（3 次）与 kimi-plan 订阅（3 次）补查定时器应独立保留不互冲");
+  assert.equal(j.envPriorityKey, "env-own-mm-key", "P2-F: 旧条目自带有效内置 apiKeyEnv 时不得被主接口回落覆盖");
+  assert.equal(j.replaceWhileLegacyBusy?.status, 409, "P2-F: 旧 kimi-plan 借用主接口密钥运行期间替换该作用域密钥必须返回 409 busy");
+  assert.equal(j.editUnrelatedPaygWhileLegacyBusy?.ok, true, "未改变旧 kimi-plan 有效连接的同值保存不受误拦");
+  assert.equal(j.scheduledSeparate, 6, "kimi 按量（3 次）与 kimi-plan 订阅（3 次）补查定时器应独立保留不互冲");
+  assert.equal(j.switchTimerCount, 6);
+  assert.equal(j.switchPaygHits, 3, "P2-G: 同 ID 从按量切到 Plan 后，原按量 3 次延迟补查仍须打向按量余额接口");
+  assert.equal(j.switchPlanHits, 3, "P2-G: 同 ID 切到 Plan 后的 3 次延迟补查打向订阅额度接口");
+  assert.equal(j.paygInfo.balanceError, undefined, "P3-F: Kimi 按量余额模拟应返回 code:0 且无 balanceError");
+  assert.equal(j.paygInfo.balance, 88.5);
   assert.equal(j.hasLegacyKeyOnDisk, false);
   assert.equal(j.paygInfo.since, 1750000000000, "纯订阅 token 历史不得冲改按量人民币消费起算时间");
   assert.equal(j.paygInfo.ledgerCurrency, "CNY");
   assert.equal(j.legacyPlanInfo.ledgerCurrency, null, "订阅 Plan 额度卡不得混入按量账户的人民币消费明细");
   assert.deepEqual(j.legacyPlanInfo.spends, []);
+  assert.equal(j.glmInfo.ledgerCurrency, null, "P3-G: GLM (kind=glm) 订阅额度卡同样隔离历史货币消费");
+  assert.deepEqual(j.glmInfo.spends, []);
   assert.deepEqual(j.paygInfo.tokOld, { in: 1010, out: 205, cache: 5020 });
   assert.deepEqual(j.paygInfo.tok, [[h0, 100, 20, 500], [h1, 550, 80, 1900]]);
   assert.deepEqual(j.legacyPlanInfo.tok, j.paygInfo.tok);

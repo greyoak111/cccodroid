@@ -605,7 +605,25 @@
   //   - 只在对话这一栏里摆（colRect）：右侧浏览器是原生视图，摆出栏外会被它盖住
   //   - 再点细条 = 收起；点卡外收起（pointerdown 捕获，细条本身留给 click 去切换，不然先关又开）；返回键 / Esc 收起
   //   - 打开整页、设置、弹出菜单时先收起；layout.js 浮层开合后会补发假 resize，这里只重摆位置，不因 resize 关掉
-  const QB = { cur: null, seq: 0 };
+  const QB = { cur: null, seq: 0, targetId: "", inflightId: "", inflightProvisional: false };
+  function qbEffectiveProv(s = state.serverStatus) {
+    return curProv() || (s && s.provider) || "";
+  }
+  function qbSyncTarget(forceReload = false) {
+    const want = qbEffectiveProv();
+    if (!want) return;
+    const hasProvList = Array.isArray(state.provList) && state.provList.length > 0;
+    const targetChanged = want !== QB.targetId;
+    if (targetChanged) {
+      QB.targetId = want;
+      QB.inflightId = "";
+      QB.seq++; // 立即作废在途的旧接口查询（含首轮 QB.cur 仍为空或 A→B→A 快速切回）
+    }
+    const alreadyLoadingSame = !forceReload && !targetChanged && QB.inflightId === want && !(QB.inflightProvisional && hasProvList);
+    if (alreadyLoadingSame) return;
+    const needLoad = forceReload || targetChanged || !QB.cur || QB.cur.id !== want || (QB.cur.provisional && hasProvList);
+    if (needLoad) qbLoad(false).catch(() => {});
+  }
   function qbWarnCfg() {
     try { return { quota: true, bal: 0, ...JSON.parse(localStorage.getItem("cc.qbWarn") || "{}") }; }
     catch { return { quota: true, bal: 0 }; }
@@ -623,10 +641,12 @@
   async function qbLoad(force) {
     const s = state.serverStatus;
     if (!s || !s.provider) return null;
-    const seq = ++QB.seq;
     // 按当前会话用的那家（0.3.16 起会话可以钉在别家上），不是只看全局；
     // 冷启动 provList 尚未返回时，已知的旧独立套餐（kimi-plan / minimax-plan）或已识别的会话接口直接按其自身 ID 查询，避免误落到全局接口。
-    const pid = curProv() || s.provider, canonPid = MERGED_PROV_ID[pid] || pid;
+    const pid = qbEffectiveProv(s), canonPid = MERGED_PROV_ID[pid] || pid;
+    if (!pid) return null;
+    QB.targetId = pid;
+    const seq = ++QB.seq;
     const pb = pid !== s.provider ? (provOf(pid) || provOf(canonPid)) : null;
     const hasProvList = Array.isArray(state.provList) && state.provList.length > 0;
     const cur = pb
@@ -636,23 +656,33 @@
         : (pid !== s.provider && !hasProvList)
           ? { id: pid, canonId: canonPid, name: provLabel(canonPid), login: canonPid === "anthropic", provisional: true }
           : { id: s.provider, canonId: MERGED_PROV_ID[s.provider] || s.provider, name: provName(s), login: s.keyMode === "login", provisional: false };
-    if (cur.login) {
-      let st = null, failed = false;
-      try { st = await api("/api/login/status"); } catch { failed = true; }
-      // 查询失败（网络/网关忙）别把已经显示的已登录额度清掉；只有接口明确回“没登录”才撤（195-O.9）
-      if (failed && QB.cur && QB.cur.id === cur.id) return QB.cur;
-      cur.limits = st && st.loggedIn ? st.limits || null : null;
-    } else {
-      cur.bill = await api(`/api/billing?id=${encodeURIComponent(cur.id)}${force ? "&refresh=1" : ""}`).catch(() => null);
-      if (cur.bill && cur.bill.error) cur.bill = null;
+    QB.inflightId = cur.id;
+    QB.inflightProvisional = !!cur.provisional;
+    try {
+      if (cur.login) {
+        let st = null, failed = false;
+        try { st = await api("/api/login/status"); } catch { failed = true; }
+        if (seq !== QB.seq || cur.id !== qbEffectiveProv()) return QB.cur;
+        // 查询失败（网络/网关忙）别把已经显示的已登录额度清掉；只有接口明确回“没登录”才撤（195-O.9）
+        if (failed && QB.cur && QB.cur.id === cur.id) return QB.cur;
+        cur.limits = st && st.loggedIn ? st.limits || null : null;
+      } else {
+        cur.bill = await api(`/api/billing?id=${encodeURIComponent(cur.id)}${force ? "&refresh=1" : ""}`).catch(() => null);
+        if (cur.bill && cur.bill.error) cur.bill = null;
+      }
+      if (seq !== QB.seq || cur.id !== qbEffectiveProv()) return QB.cur;   // 期间有效接口已变更或已有更新的请求发出，丢弃过期回执
+      if (!cur.login && !cur.bill && QB.cur && QB.cur.id === cur.id && QB.cur.bill) return QB.cur;   // 一时没查到：留着上次的，别把细条上的字清掉
+      QB.cur = cur;
+      qbPaint();
+      qbRemind(cur);
+      qcRender();
+      return cur;
+    } finally {
+      if (seq === QB.seq) {
+        QB.inflightId = "";
+        QB.inflightProvisional = false;
+      }
     }
-    if (seq !== QB.seq) return QB.cur;          // 期间又发了一次（切了接口、连点刷新），以后发的为准
-    if (!cur.login && !cur.bill && QB.cur && QB.cur.id === cur.id && QB.cur.bill) return QB.cur;   // 一时没查到：留着上次的，别把细条上的字清掉
-    QB.cur = cur;
-    qbPaint();
-    qbRemind(cur);
-    qcRender();
-    return cur;
   }
   function qbPaint(br) {
     const el = $("ctxq");

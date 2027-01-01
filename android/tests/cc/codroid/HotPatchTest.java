@@ -408,7 +408,88 @@ public final class HotPatchTest {
             HotPatch.Meta tamperedRetired = HotPatch.retiredByApkUpgradeForHost(filesDir, appDir, pubB64, "cc.codroid", 159L, "0.8.8", true);
             ok("盘上文件不一致时拒绝当正常退役跳过核对", tamperedRetired == null);
 
-            // ── 7. Updater 调度实测：三态探忙（含双次超时桩与 runtimeBusy JSON 解析）、28/36 切换基座选择、ready 暂存防覆盖与 cmpVer 对齐 ──
+            // ── 6b. 留底包自愈还原（P1-A）、loader 模式免 X_OK 兼容（P2-I）与首次热更半途中断回滚 ──
+            HotPatch.Meta healed1 = HotPatch.restoreStoredForHost(
+                filesDir, appDir, pubB64, "cc.codroid", 158L, "0.8.7", true, false, curFloor, null);
+            ok("P1-A: 单文件损坏后 restoreStoredForHost 直接从留底仓自愈成功（不误删归档）",
+                healed1 != null && afterRace.version.equals(healed1.version)
+                && HotPatch.verifyTree(appDir, afterRace.filesSha, afterRace.tag, true).isEmpty());
+            HotPatch.Meta healed2 = HotPatch.restoreStoredForHost(
+                filesDir, appDir, pubB64, "cc.codroid", 158L, "0.8.7", true, true, curFloor, null);
+            ok("P1-A: 恢复出厂设置连续二次重铺同一留底仓仍完整无损",
+                healed2 != null && afterRace.version.equals(healed2.version)
+                && new File(filesDir, "hotpatch/bundle.tar.gz").isFile());
+
+            File firstInterruptDir = new File(tmp, "first-interrupt");
+            File firstApp = new File(firstInterruptDir, "app");
+            firstApp.mkdirs();
+            Files.write(new File(firstApp, "FILES").toPath(), "0000000000000000000000000000000000000000000000000000000000000000 TAG\n".getBytes(StandardCharsets.UTF_8));
+            File firstStore = new File(firstInterruptDir, "hotpatch");
+            firstStore.mkdirs();
+            Files.write(new File(firstStore, "hotpatch.json").toPath(), b1.metaBytes);
+            Files.write(new File(firstStore, "hotpatch.json.sig").toPath(), b1.sigB64.getBytes(StandardCharsets.UTF_8));
+            Files.copy(b1.archive.toPath(), new File(firstStore, "bundle.tar.gz").toPath());
+            Files.write(new File(firstInterruptDir, ".hotpatch-tx").toPath(), "123\n1\n0.8.7.1\n\n".getBytes(StandardCharsets.UTF_8));
+            HotPatch.recoverInterrupted(firstInterruptDir, firstApp);
+            ok("首次热更仅完成 store 换名即中断（无旧 store 备份但有 .hotpatch-tx）时撤回半途 store 保持一致",
+                firstApp.isDirectory() && !firstStore.exists() && !new File(firstInterruptDir, ".hotpatch-tx").exists());
+
+            // ── 7. Updater 调度实测：三态探忙、票据状态机防卡死（P1-B）、工具包互斥（P1-C）、网关退出追踪（P1-D）、预算截止（P2-D）与 cmpVer 对齐 ──
+            Updater.ClaimExit postOkSwitched = Updater.decidePostInstallCompletion(false, true, "ok", "");
+            ok("P1-B: 安装成功期间切换 28/36 方案后退出 installing 转 unknown 并触发重查",
+                "unknown".equals(postOkSwitched.nextState) && postOkSwitched.clearCandidate
+                && postOkSwitched.deleteClaimFile && postOkSwitched.triggerRecheck);
+            Updater.ClaimExit postFailSwitched = Updater.decidePostInstallCompletion(false, false, "", "err");
+            ok("P1-B: 安装失败期间切换 28/36 方案后退出 installing 转 unknown 并触发重查",
+                "unknown".equals(postFailSwitched.nextState) && postFailSwitched.clearCandidate
+                && postFailSwitched.deleteClaimFile && postFailSwitched.triggerRecheck);
+            Updater.ClaimExit preMissingFile = Updater.decidePreInstallRelease(true, false, "ready", "missing");
+            ok("P1-B: 等待空闲期间暂存文件消失后转 error 且清除候选，绝不残留 installing",
+                "error".equals(preMissingFile.nextState) && preMissingFile.clearCandidate && !preMissingFile.triggerRecheck);
+            Updater.ClaimExit preNormalReady = Updater.decidePreInstallRelease(true, true, "wait", "missing");
+            ok("P1-B: 正常探忙避让退回 ready", "ready".equals(preNormalReady.nextState) && !preNormalReady.clearCandidate);
+            Updater.ClaimExit postNormalOk = Updater.decidePostInstallCompletion(true, true, "done", "");
+            ok("P1-B: 正常安装完成转 uptodate", "uptodate".equals(postNormalOk.nextState) && postNormalOk.clearCandidate);
+            Updater.ClaimExit postNormalErr = Updater.decidePostInstallCompletion(true, false, "", "boom");
+            ok("P1-B: 正常安装失败转 error", "error".equals(postNormalErr.nextState) && postNormalErr.clearCandidate);
+
+            ok("P1-C: 热更持票安装期间拒绝进入 applyDevkit", !Updater.canEnterDevkitApply(true, "ready"));
+            ok("P1-C: 工具包已在下载或安装中拒绝重入 applyDevkit",
+                !Updater.canEnterDevkitApply(false, "installing") && !Updater.canEnterDevkitApply(false, "downloading"));
+            ok("P1-C: 空闲且无热更持票时允许进入 applyDevkit", Updater.canEnterDevkitApply(false, "ready"));
+
+            final java.util.concurrent.atomic.AtomicBoolean stubAlive = new java.util.concurrent.atomic.AtomicBoolean(true);
+            final java.util.concurrent.atomic.AtomicBoolean stubForcibly = new java.util.concurrent.atomic.AtomicBoolean(false);
+            Process stubbornProc = new Process() {
+                @Override public java.io.OutputStream getOutputStream() { return new java.io.ByteArrayOutputStream(); }
+                @Override public InputStream getInputStream() { return new ByteArrayInputStream(new byte[0]); }
+                @Override public InputStream getErrorStream() { return new ByteArrayInputStream(new byte[0]); }
+                @Override public int waitFor() { return stubAlive.get() ? 1 : 0; }
+                @Override public boolean waitFor(long timeout, java.util.concurrent.TimeUnit unit) { return !stubAlive.get(); }
+                @Override public int exitValue() {
+                    if (stubAlive.get()) throw new IllegalThreadStateException("still running");
+                    return 0;
+                }
+                @Override public void destroy() {}
+                @Override public Process destroyForcibly() { stubForcibly.set(true); return this; }
+                @Override public boolean isAlive() { return stubAlive.get(); }
+            };
+            GatewayService.LiveProcessTracker tracker = new GatewayService.LiveProcessTracker(new Object());
+            tracker.publishLocked(stubbornProc);
+            ok("P1-D: 运行中网关进程识别为存活", tracker.hasLiveProcess());
+            Process detached = tracker.detachForReap();
+            ok("P1-D: killGateway 置空当前槽位后、收尾完成前仍识别为存活",
+                detached == stubbornProc && tracker.current() == null && tracker.hasLiveProcess());
+            tracker.terminateAndReap(detached, 5L, 5L);
+            ok("P1-D: destroyForcibly 已发出但内核进程未退完时仍识别为存活（绝不抢切目录）",
+                stubForcibly.get() && tracker.hasLiveProcess());
+            stubAlive.set(false);
+            ok("P1-D: 进程真正退出后自动清出 reaping 集合并回报无存活进程", !tracker.hasLiveProcess());
+
+            int shortBudget = Updater.hotpatchBudgetLeftMs(System.nanoTime() + 80_000_000L);
+            ok("P2-D: 小清单剩余预算取消 500ms 下限保底", shortBudget >= 1 && shortBudget <= 85);
+            mustThrow("P2-D: 截止时刻已过立即抛超时",
+                () -> Updater.hotpatchBudgetLeftMs(System.nanoTime() - 1_000_000L), "超时");
             final URL dummyUrl = new URL("http://127.0.0.1:8765/api/status");
             Updater.GatewayConnOpener timeoutOpener = () -> new HttpURLConnection(dummyUrl) {
                 @Override public void disconnect() {}
@@ -452,6 +533,7 @@ public final class HotPatchTest {
             ok("cmpVer: 0.8.8-rc.2 < 0.8.8-rc2", Updater.cmpVer("0.8.8-rc.2", "0.8.8-rc2") < 0);
             ok("cmpVer: 0.8.8-rc.1+2 == 0.8.8-rc.1+1", Updater.cmpVer("0.8.8-rc.1+2", "0.8.8-rc.1+1") == 0);
             ok("cmpVer: 0.8.8 > 0.8.8-rc.1", Updater.cmpVer("0.8.8", "0.8.8-rc.1") > 0);
+            ok("cmpVer: 0.8.8-rc. > 0.8.8-rc（与 Node split 行为严格一致）", Updater.cmpVer("0.8.8-rc.", "0.8.8-rc") > 0);
             ok("cmpVer: 0.8.10 > 0.8.9", Updater.cmpVer("0.8.10", "0.8.9") > 0);
 
             System.out.println("✓ HotPatchTest 全部通过（" + checks + " 项安全、并发与生命周期断言）");

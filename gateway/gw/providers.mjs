@@ -98,22 +98,22 @@ const selectedEndpoint = (raw, pre) => {
   const eps = pre && Array.isArray(pre.endpoints) ? pre.endpoints : [];
   return eps.find((e) => e.id === (raw && raw.endpoint)) || eps[0] || null;
 };
-function mergedLegacyKey(id, ep) {
+function mergedLegacyKey(id, ep, rawTable = PROVIDERS_RAW.providers) {
   const m = MERGED_PLAN_SOURCES[id], legacyEndpoint = m && m.endpoints[ep && ep.id];
   if (!legacyEndpoint) return "";
-  const legacyRaw = PROVIDERS_RAW.providers[m.legacy];
+  const legacyRaw = rawTable && rawTable[m.legacy];
   if (!legacyRaw || selectedEndpoint(legacyRaw, PRESETS[m.legacy])?.id !== legacyEndpoint) return "";
   return typeof legacyRaw.apiKey === "string" ? legacyRaw.apiKey.trim() : "";
 }
-function presetKeyAt(id, raw, ep, pre) {
+function presetKeyAt(id, raw, ep, pre, rawTable = PROVIDERS_RAW.providers) {
   const bag = keyBag(raw), scope = ep && ep.keyScope;
   if (scope && Object.hasOwn(bag, scope)) return bag[scope];
   // 旧版只有 apiKey：它属于旧配置当时选中的线路，不能被同一接口的其他线路复用。
   if (raw && typeof raw.apiKey === "string" && raw.apiKey.trim() && selectedEndpoint(raw, pre)?.id === ep?.id) return raw.apiKey.trim();
-  return ep ? mergedLegacyKey(id, ep) : "";
+  return ep ? mergedLegacyKey(id, ep, rawTable) : "";
 }
 
-function composeProvider(id, raw) {
+function composeProvider(id, raw, rawTable = PROVIDERS_RAW.providers) {
   const pre = PRESETS[id];
   raw = cleanRaw(id, raw);
   let v;
@@ -158,7 +158,7 @@ function composeProvider(id, raw) {
     if (!(raw && raw.defaultModel) && ep.defaultModel) v.defaultModel = ep.defaultModel;
     if (!(raw && raw.fastModel) && ep.fastModel) v.fastModel = ep.fastModel;
     if (pre && !pre.local) {
-      const key = v.endpointLost ? "" : presetKeyAt(id, raw, ep, pre);
+      const key = v.endpointLost ? "" : presetKeyAt(id, raw, ep, pre, rawTable);
       if (key) v.apiKey = key; else delete v.apiKey;
     }
   } else if (pre && !pre.local && pre.keyScope) {
@@ -471,18 +471,14 @@ export function upsertProvider(id, b, prepare) {
       keyCleared = true;
     }
   }
-  // 保留使用中的连接修改保护（审查 B01），也覆盖终端和受管服务。默认型号、窗口、名字等照常放行。
+  // 保留使用中的连接修改保护（审查 B01），同时覆盖所有有效连接（含通过主接口作用域回落或 clearLegacyScopes 受影响的旧 *-plan 会话）。
   const conn = (v) => [v.apiKey, JSON.stringify(Object.entries(keyBag(v)).sort()), v.baseUrl, v.authStyle, v.endpoint, v.proxy].map((x) => String(x || "")).join("\0");
-  const legacyIds = new Set([...clearLegacyScopes].map((scope) => {
+  const legacyIdsToClear = new Set([...clearLegacyScopes].map((scope) => {
     const m = MERGED_PLAN_SOURCES[id];
     return m && Object.keys(m.endpoints).some((epId) => PRESETS[id]?.endpoints?.find((e) => e.id === epId)?.keyScope === scope) ? m.legacy : null;
   }).filter(Boolean));
-  if (!isNew && conn(PROVIDERS_RAW.providers[id] || {}) !== conn(cur) && [...RUNS.values()].some((r) => !r.ended && (r.provider === id || legacyIds.has(r.provider))))
-    return { error: "busy", status: 409, message: tz("这一家正在用，等这一轮跑完再改地址或密钥。") };
-  // 受管桥先持久化非秘密的旧/新指纹，再同步写接口；回调不接收密钥，HTTP 请求也不能提供它。
-  const rollback = prepare?.(id), previous = PROVIDERS_RAW.providers[id];
-  const previousLegacy = new Map();
-  for (const legacyId of legacyIds) {
+  const stagedLegacyUpdates = new Map();
+  for (const legacyId of legacyIdsToClear) {
     const m = Object.values(MERGED_PLAN_SOURCES).find((x) => x.legacy === legacyId);
     const legacyRaw = PROVIDERS_RAW.providers[legacyId];
     if (!m || !legacyRaw) continue;
@@ -493,10 +489,32 @@ export function upsertProvider(id, b, prepare) {
       if (!epId || selectedEndpoint(legacyRaw, PRESETS[legacyId])?.id !== m.endpoints[epId]) continue;
       if (nextLegacy.apiKey != null) { delete nextLegacy.apiKey; changed = true; }
     }
-    if (changed) {
-      if (!previousLegacy.has(legacyId)) previousLegacy.set(legacyId, legacyRaw);
-      PROVIDERS_RAW.providers[legacyId] = nextLegacy;
+    if (changed) stagedLegacyUpdates.set(legacyId, nextLegacy);
+  }
+  const simRawTable = { ...PROVIDERS_RAW.providers, [id]: cur };
+  for (const [legacyId, nextLegacy] of stagedLegacyUpdates) simRawTable[legacyId] = nextLegacy;
+  const effConnOf = (pid, table) => {
+    const composed = composeProvider(pid, table[pid], table);
+    const merged = withMergedPlanKey(pid, composed, table);
+    const effKey = ownConfiguredKey(pid, merged, table);
+    return [effKey, merged.baseUrl, merged.authStyle, merged.endpoint, merged.proxy].map((x) => String(x || "")).join("\0");
+  };
+  const affectedLegacyIds = new Set();
+  const mergedPlan = MERGED_PLAN_SOURCES[id];
+  if (mergedPlan?.legacy && PRESETS[mergedPlan.legacy]) {
+    if (effConnOf(mergedPlan.legacy, PROVIDERS_RAW.providers) !== effConnOf(mergedPlan.legacy, simRawTable)) {
+      affectedLegacyIds.add(mergedPlan.legacy);
     }
+  }
+  const selfChanged = !isNew && conn(PROVIDERS_RAW.providers[id] || {}) !== conn(cur);
+  if ((selfChanged || affectedLegacyIds.size > 0) && [...RUNS.values()].some((r) => !r.ended && ((selfChanged && r.provider === id) || affectedLegacyIds.has(r.provider))))
+    return { error: "busy", status: 409, message: tz("这一家正在用，等这一轮跑完再改地址或密钥。") };
+  // 受管桥先持久化非秘密的旧/新指纹，再同步写接口；回调不接收密钥，HTTP 请求也不能提供它。
+  const rollback = prepare?.(id), previous = PROVIDERS_RAW.providers[id];
+  const previousLegacy = new Map();
+  for (const [legacyId, nextLegacy] of stagedLegacyUpdates) {
+    previousLegacy.set(legacyId, PROVIDERS_RAW.providers[legacyId]);
+    PROVIDERS_RAW.providers[legacyId] = nextLegacy;
   }
   PROVIDERS_RAW.providers[id] = cur;
   try { saveProvidersRaw(); }
@@ -518,14 +536,15 @@ function mergedActiveProvider(id) {
   const want = SETTINGS.provider && PROVIDERS_CFG.providers[SETTINGS.provider] ? SETTINGS.provider : PROVIDERS_CFG.active;
   return id === PROVIDER.id && PRESETS[want]?.mergedInto === id;
 }
-function providerAtScope(id, scope) {
-  const pre = PRESETS[id], configured = PROVIDERS_CFG.providers[id];
+function providerAtScope(id, scope, rawTable = PROVIDERS_RAW.providers) {
+  const pre = PRESETS[id];
+  const configured = rawTable === PROVIDERS_RAW.providers ? PROVIDERS_CFG.providers[id] : (pre || rawTable[id] ? composeProvider(id, rawTable[id], rawTable) : null);
   if (!configured) return null;
-  if (!scope) return mergedActiveProvider(id) ? PROVIDER : configured;
+  if (!scope) return rawTable === PROVIDERS_RAW.providers && mergedActiveProvider(id) ? PROVIDER : configured;
   if (!pre) return null;
   const ep = (pre.endpoints || []).find((e) => e.keyScope === scope);
   if (!ep) return pre.keyScope === scope && !pre.endpoints ? configured : null;
-  const oldRaw = PROVIDERS_RAW.providers[id] || {}, raw = { ...oldRaw };
+  const oldRaw = (rawTable && rawTable[id]) || {}, raw = { ...oldRaw };
   const oldEp = selectedEndpoint(oldRaw, pre);
   const lost = oldRaw.endpoint && !(pre.endpoints || []).some((e) => e.id === oldRaw.endpoint);
   if (raw.apiKey && (lost || oldEp?.id !== ep.id)) {
@@ -533,7 +552,7 @@ function providerAtScope(id, scope) {
     delete raw.apiKey;
   }
   raw.endpoint = ep.id;
-  return { ...composeProvider(id, raw), id };
+  return { ...composeProvider(id, raw, rawTable), id };
 }
 export async function testProvider(id, keyScope = "") {
   const scope = String(keyScope || "").trim();
@@ -571,19 +590,41 @@ export async function discoverProviderModels(b = {}) {
   return discoverModels({ baseUrl: rawBase, modelsUrl, authStyle, apiKey, proxy });
 }
 
+function ownConfiguredKey(id, v, rawTable = PROVIDERS_RAW.providers) {
+  if (!v || v.login || v.endpointLost) return "";
+  const explicit = !!(rawTable && rawTable[id]) || id !== BUILTIN_PROVIDER.id;
+  return String(loadApiKey({ ...v, id, explicit }) || "").trim();
+}
+
 // 旧独立 Plan 的全局选择会合成主接口的 Plan 线路；钉在旧 ID 上的会话/项目若用户后来在主接口换了新 Plan Key，
-// 账单查询与实际对话执行共用同一套受地区与线路状态约束的作用域回落（线路失配或旧条目自带显式 Key 时绝不越权借用）。
-function withMergedPlanKey(id, v) {
-  if (!v || v.endpointLost || String(v.apiKey || "").trim()) return v;
+// 先解析旧条目自身合法密钥来源（含内置 apiKeyEnv），仅在自身未配置且线路有效时按地区借用主接口对应 Plan 作用域密钥。
+function withMergedPlanKey(id, v, rawTable = PROVIDERS_RAW.providers) {
+  if (!v || v.endpointLost) return v;
+  const own = ownConfiguredKey(id, v, rawTable);
+  if (own) return String(v.apiKey || "").trim() ? v : { ...v, apiKey: own };
   const mainId = PRESETS[id]?.mergedInto;
   if (!mainId) return v;
-  const scoped = providerAtScope(mainId, `${v.endpoint || "cn"}-plan`);
-  return scoped?.apiKey ? { ...v, apiKey: scoped.apiKey } : v;
+  const scoped = providerAtScope(mainId, `${v.endpoint || "cn"}-plan`, rawTable);
+  const scopedKey = scoped ? ownConfiguredKey(mainId, scoped, rawTable) : "";
+  return scopedKey ? { ...v, apiKey: scopedKey } : v;
 }
 
 function billingTarget(id) {
-  if (mergedActiveProvider(id)) return PROVIDER;
-  return withMergedPlanKey(id, PROVIDERS_CFG.providers[id]);
+  if (mergedActiveProvider(id)) {
+    const k = keyOf(PROVIDER);
+    return k && !String(PROVIDER.apiKey || "").trim() ? { ...PROVIDER, apiKey: k } : PROVIDER;
+  }
+  const v = PROVIDERS_CFG.providers[id];
+  if (!v) return v;
+  const merged = withMergedPlanKey(id, v);
+  const own = ownConfiguredKey(id, merged);
+  return own && !String(merged.apiKey || "").trim() ? { ...merged, apiKey: own } : merged;
+}
+function billingTargetAtScope(id, scope) {
+  const scoped = providerAtScope(id, scope);
+  if (!scoped) return null;
+  const own = ownConfiguredKey(id, scoped);
+  return own && !String(scoped.apiKey || "").trim() ? { ...scoped, apiKey: own } : scoped;
 }
 function billingInfo(id, force) {
   return queryBilling(id, billingTarget(id), force);
@@ -591,18 +632,37 @@ function billingInfo(id, force) {
 
 /** 一轮跑完补查余额（能查的平台），消费记录才连得上。
  *  平台扣费有延迟（DeepSeek 实测跑完 20 秒还没扣、几分钟后才扣），所以分几次查：30 秒、3 分钟、10 分钟。
- *  按实际接口 ID 与计费形态分槽，避免旧 Plan 会话与主接口按量账户互相冲掉对方的补查定时器。 */
+ *  排定补查时固定当时的计费作用域与非敏感账户指纹，回调触发时按原作用域重核有效配置，避免同 ID 切线路后补查目标漂移。 */
 const billPending = new Map();
 export function billAfterRun(id) {
   const v = billingTarget(id);
   const k = v ? billKind(v, id) : { kind: "none" };
   if (!v || k.kind === "none" || !String(v.apiKey || "").trim()) return;
-  const timerSlot = `${id}\0${k.kind}`;
+  const snapScope = !PRESETS[id]?.mergedInto
+    ? (PRESETS[id]?.endpoints?.find((e) => e.id === v.endpoint)?.keyScope || PRESETS[id]?.keyScope || "")
+    : "";
+  const snapKey = String(v.apiKey || "").trim();
+  const snapBase = String(v.baseUrl || "");
+  const acctFp = crypto.createHash("sha256").update(`${snapBase}\0${snapKey}`).digest("hex").slice(0, 16);
+  const timerSlot = `${id}\0${k.kind}\0${acctFp}`;
   const notifyId = canonBillId(id);
   for (const t of billPending.get(timerSlot) || []) clearTimeout(t);
+  const resolveStillValidTarget = () => {
+    const cur = snapScope ? billingTargetAtScope(id, snapScope) : billingTarget(id);
+    if (!cur || String(cur.baseUrl || "") !== snapBase || String(cur.apiKey || "").trim() !== snapKey) return null;
+    return cur;
+  };
   // 查完推一条 billing，顶栏和用量页跟着更新。
   const done = () => publish({ type: "billing", id: notifyId, rawId: id });
-  billPending.set(timerSlot, [30e3, 180e3, 600e3].map((ms) => { const t = setTimeout(() => billingInfo(id, true).then(done).catch(() => { /* 下次定时查询重试 */ }), ms); t.unref?.(); return t; }));
+  billPending.set(timerSlot, [30e3, 180e3, 600e3].map((ms) => {
+    const t = setTimeout(() => {
+      const target = resolveStillValidTarget();
+      if (!target) return;
+      queryBilling(id, target, true).then(done).catch(() => { /* 下次定时查询重试 */ });
+    }, ms);
+    t.unref?.();
+    return t;
+  }));
 }
 
 export const KEY_FILE = path.join(CFG.home, ".cache", "ccapp-key");

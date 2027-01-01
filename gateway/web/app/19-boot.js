@@ -199,12 +199,15 @@
       }
       if (s.uiTag) uiTag = s.uiTag;
       if (s.product && document.title !== s.product) document.title = s.product;
-      // 接口换了（或第一次拿到状态）：顶栏的额度 / 余额跟着换
-      if (!QB.cur || QB.cur.id !== s.provider || QB.cur.login !== (s.keyMode === "login")) {
-        if ((QB.cur ? QB.cur.id : qbLast && qbLast.id) !== s.provider) qbPaint({ text: "", lvl: 0 });   // 先画的是别家的：撤掉，等新的
-        state.serverStatus = s; qbLoad(false).catch(() => {});
-      }
       state.serverStatus = s;
+      // 有效接口换了（或第一次拿到状态）：按当前会话钉住的接口或全局接口对齐顶栏额度 / 余额，避免已钉会话被全局轮询顶掉
+      const effPid = qbEffectiveProv(s);
+      const effPb = effPid !== s.provider ? (provOf(effPid) || provOf(MERGED_PROV_ID[effPid] || effPid)) : null;
+      const effLogin = effPb ? effPb.keyMode === "login" : (effPid === s.provider && s.keyMode === "login");
+      if (!QB.cur || QB.cur.id !== effPid || QB.targetId !== effPid || (!QB.cur.provisional && QB.cur.login !== effLogin)) {
+        if ((QB.cur ? QB.cur.id : qbLast && qbLast.id) !== effPid) qbPaint({ text: "", lvl: 0 });   // 先画的是别家的：撤掉，等新的
+        qbLoad(false).catch(() => {});
+      }
       state.safeMode = !!s.safeMode;      // 权限下拉按它算实际生效的那档（0.6.9 审计 P1-12 前端半）
       paintAcct(s);
       paintSafeMode(s.safeMode);

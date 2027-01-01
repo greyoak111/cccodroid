@@ -185,7 +185,7 @@ test("归档桶 tokOld 有历史记录时仍显示今日与累计 token，不误
 
 test("钉在旧 kimi-plan 的会话：顶栏与用量主卡识别为 Kimi 且不把主接口重复列进其他接口", async () => {
   const src = fs.readFileSync(new URL("../web/app/09-settings.js", import.meta.url), "utf8");
-  const qbFn = slice(src, "  const QB = { cur: null, seq: 0 };", "  function qbPaint(br) {", "09-settings.js");
+  const qbFn = slice(src, '  const QB = { cur: null, seq: 0, targetId: "", inflightId: "", inflightProvisional: false };', "  function qbPaint(br) {", "09-settings.js");
   const acctFn = slice(src, "  const usOther = new Map();", "  // 提醒设置", "09-settings.js");
   const billCalls = [];
   const els = new Map([
@@ -243,7 +243,7 @@ test("钉在旧 kimi-plan 的会话：顶栏与用量主卡识别为 Kimi 且不
 
 test("冷启动 provList 尚未返回时：钉在 kimi-plan 的当前会话直接查询 kimi-plan 额度，不误落到全局接口", async () => {
   const src = fs.readFileSync(new URL("../web/app/09-settings.js", import.meta.url), "utf8");
-  const qbFn = slice(src, "  const QB = { cur: null, seq: 0 };", "  function qbPaint(br) {", "09-settings.js");
+  const qbFn = slice(src, '  const QB = { cur: null, seq: 0, targetId: "", inflightId: "", inflightProvisional: false };', "  function qbPaint(br) {", "09-settings.js");
   const calls = [];
   const ctx = {
     t: T, esc: ESC,
@@ -272,4 +272,64 @@ test("冷启动 provList 尚未返回时：钉在 kimi-plan 的当前会话直�
   assert.equal(ctx.__qb.QB.cur.canonId, "kimi");
   assert.equal(ctx.__qb.QB.cur.name, "Kimi");
   assert.equal(ctx.__qb.QB.cur.provisional, true);
+});
+
+test("P2-H：全局查询在途、厂商清单先到、会话后解析为 kimi-plan，以及 A→B→A 快速切换时均绝不提交过期额度回执", async () => {
+  const src = fs.readFileSync(new URL("../web/app/09-settings.js", import.meta.url), "utf8");
+  const qbFn = slice(src, '  const QB = { cur: null, seq: 0, targetId: "", inflightId: "", inflightProvisional: false };', "  function qbPaint(br) {", "09-settings.js");
+  let activeSessionProv = "";
+  const pendingReqs = [];
+  const ctx = {
+    t: T, esc: ESC,
+    state: {
+      serverStatus: { provider: "deepseek", keyMode: "key" },
+      provList: [],
+    },
+    curProv: () => activeSessionProv,
+    provOf: (id) => ctx.state.provList.find((p) => p.id === id) || null,
+    provLabel: (id) => (ctx.provOf(id)?.label) || id,
+    provName: () => "DeepSeek",
+    quotaWins: () => [],
+    billBrief: () => ({ text: "ok", lvl: 0 }),
+    qbPaint: () => {},
+    qbRemind: () => {},
+    qcRender: () => {},
+    api: (u) => new Promise((resolve) => { pendingReqs.push({ u, resolve }); }),
+  };
+  vm.runInNewContext(`${qbFn}\nglobalThis.__qb = { qbLoad, qbSyncTarget, QB };`, ctx);
+
+  // 场景 1：首轮全局 deepseek 查询在途（QB.cur 仍为 null），随后清单先到、会话解析为 kimi-plan，旧 deepseek 后回
+  const pGlobal = ctx.__qb.qbLoad(false);
+  assert.equal(pendingReqs.length, 1);
+  assert.equal(pendingReqs[0].u, "/api/billing?id=deepseek");
+  ctx.state.provList = [
+    { id: "deepseek", label: "DeepSeek", keyMode: "key" },
+    { id: "kimi", label: "Kimi", keyMode: "key" },
+  ];
+  ctx.__qb.qbSyncTarget();
+  activeSessionProv = "kimi-plan";
+  ctx.__qb.qbSyncTarget(); // 对应 provChanged()
+  assert.equal(pendingReqs.length, 2);
+  assert.equal(pendingReqs[1].u, "/api/billing?id=kimi-plan");
+
+  // 旧的全局 deepseek 回执先返回，随后 kimi-plan 返回
+  pendingReqs[0].resolve({ kind: "deepseek", currency: "CNY", balance: 10 });
+  await pGlobal;
+  assert.equal(ctx.__qb.QB.cur, null, "过期全局 deepseek 回执不得写入 QB.cur");
+  pendingReqs[1].resolve({ kind: "kimi-plan", plan: [{ window: "5h", pct: 15 }] });
+  await new Promise((r) => setTimeout(r, 10));
+  assert.equal(ctx.__qb.QB.cur?.id, "kimi-plan");
+
+  // 场景 2：A(kimi-plan) → B(deepseek) → A(kimi-plan) 快速切回，在途 B 的晚到回执必须被作废
+  pendingReqs.length = 0;
+  activeSessionProv = "deepseek";
+  ctx.__qb.qbSyncTarget();
+  assert.equal(pendingReqs.length, 1);
+  assert.equal(pendingReqs[0].u, "/api/billing?id=deepseek");
+  activeSessionProv = "kimi-plan";
+  ctx.__qb.qbSyncTarget();
+  pendingReqs[0].resolve({ kind: "deepseek", currency: "CNY", balance: 99 });
+  if (pendingReqs[1]) pendingReqs[1].resolve({ kind: "kimi-plan", plan: [{ window: "5h", pct: 20 }] });
+  await new Promise((r) => setTimeout(r, 10));
+  assert.equal(ctx.__qb.QB.cur?.id, "kimi-plan", "A→B→A 切回后 B 的迟到回执不得覆盖 A");
 });

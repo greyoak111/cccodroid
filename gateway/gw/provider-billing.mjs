@@ -368,26 +368,27 @@ export async function usdCny() {
   return FX_FLY;
 }
 
-const BAL_CACHE = new Map();   // id → { at, acct, data }
+const BAL_CACHE = new Map();   // `${id}\0${kind}` → { at, acct, kind, data }
 export async function queryBilling(id, v, force) {
   if (!v) return { error: tz("没有这家厂商") };
   const k = billKind(v, id);
   const out = { id, kind: k.kind, hasKey: !!String(v.apiKey || "").trim() };
   if (k.kind !== "none" && out.hasKey) {
-    const c = BAL_CACHE.get(id), acct = acctOf(v);   // 查之前取定：查的途中换了 Key，这次结果也算在查的那个账户上
+    const cacheKey = `${id}\0${k.kind}`;
+    const c = BAL_CACHE.get(cacheKey), acct = acctOf(v);   // 查之前取定：查的途中换了 Key，这次结果也算在查的那个账户上
     if (!force && c && c.acct === acct && c.kind === k.kind && Date.now() - c.at < 60000) Object.assign(out, c.data);
     else {
       try {
         const d = await queryBalance(v, k);
         if (d && d.currency && Number.isFinite(d.balance)) noteBalance(id, d.currency, d.balance, acct);
-        BAL_CACHE.set(id, { at: Date.now(), acct, kind: k.kind, data: { ...(d || {}), balanceAt: Date.now() } });
+        BAL_CACHE.set(cacheKey, { at: Date.now(), acct, kind: k.kind, data: { ...(d || {}), balanceAt: Date.now() } });
         Object.assign(out, d || {}, { balanceAt: Date.now() });
       } catch (e) { out.balanceError = redactProxySecret(redactKey(e.message, String(v.apiKey || "").trim()), v.proxy); }   // 上游报错回显的 Key 与代理凭据不进设置页（UIFS-009 扩到余额）
     }
   }
   const b = ledger()[canonBillId(id)];
   if (b) {
-    const isPlanQuota = k.kind === "kimi-plan" || k.kind === "minimax-plan" || k.kind === "glm-plan";
+    const isPlanQuota = k.kind === "kimi-plan" || k.kind === "minimax-plan" || k.kind === "glm";
     Object.assign(out, {
       tok: b.tok,
       tokOld: b.tokOld,

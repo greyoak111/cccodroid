@@ -64,11 +64,11 @@
     loadCtxModel();                          // 上下文刻度跟着这个会话的模型
     provChanged();
   }
-  // 会话用的那家变了：顶栏的额度 / 余额跟着换
+  // 会话用的那家变了：顶栏的额度 / 余额跟着换（即使首轮 QB.cur 仍为空或 A→B→A 切回，也立即作废在途旧请求）
   function provChanged(pending = false) {
     if (pending) { syncCapsScope(); return; }
     if (!state.caps || state.capsScope !== capsQuery()) loadCaps();
-    if (QB.cur && QB.cur.id !== curProv()) qbLoad(false).catch(() => {});
+    qbSyncTarget();
   }
   // 新会话拿到会话号：暂存的选择就是它记下的（网关在 init 时已记上），不必再问一遍
   function adoptPendingModel() {
@@ -192,10 +192,7 @@
       info = r; ML = r.models || [];
       if (r.providers) {
         state.provList = r.providers;
-        const wantPid = curProv();
-        if (wantPid && (!QB.cur || QB.cur.id !== wantPid || QB.cur.provisional)) {
-          qbLoad(false).catch(() => {});
-        }
+        qbSyncTarget();
       }
       loadedProv = browse = from;
       return true;
@@ -350,10 +347,7 @@
       dropProvModels();
       if (r.providers) {
         state.provList = r.providers;
-        const wantPid = curProv();
-        if (wantPid && (!QB.cur || QB.cur.id !== wantPid || QB.cur.provisional)) {
-          qbLoad(false).catch(() => {});
-        }
+        qbSyncTarget();
       }
       const sel = $("set-model");
       // 原生厂商（官方账户）：不挑 = 用它自己的默认模型。
