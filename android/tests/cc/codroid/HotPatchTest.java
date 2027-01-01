@@ -475,6 +475,33 @@ public final class HotPatchTest {
                 @Override public boolean isAlive() { return stubAlive.get(); }
             };
             GatewayService.LiveProcessTracker tracker = new GatewayService.LiveProcessTracker(new Object());
+            mustThrow("P3-01: 启动取消时释放启动登记", () -> tracker.startTracked(() -> {
+                ok("P3-01: 末次代次检查前已阻止目录切换", tracker.hasLiveProcess());
+                throw new IOException("spawn cancelled");
+            }), "spawn cancelled");
+            ok("P3-01: 未创建进程时无陈旧登记", !tracker.hasLiveProcess());
+            CountDownLatch starting = new CountDownLatch(1), finishStart = new CountDownLatch(1);
+            AtomicReference<Throwable> startError = new AtomicReference<>();
+            Thread starter = new Thread(() -> {
+                try {
+                    tracker.startTracked(() -> {
+                        starting.countDown();
+                        if (!finishStart.await(5, java.util.concurrent.TimeUnit.SECONDS)) throw new IOException("start timeout");
+                        return stubbornProc;
+                    });
+                } catch (Throwable e) { startError.set(e); }
+            });
+            starter.start();
+            try {
+                ok("P3-01: start 阻塞时其他线程仍可立即判忙",
+                    starting.await(5, java.util.concurrent.TimeUnit.SECONDS) && tracker.hasLiveProcess());
+                mustThrow("P3-01: 重建时另一次启动失败", () -> tracker.startTracked(() -> {
+                    throw new IOException("next failed");
+                }), "next failed");
+                ok("P3-01: 并发启动失败不会撤销前一个登记", tracker.hasLiveProcess());
+            } finally { finishStart.countDown(); starter.join(6000L); }
+            ok("P3-01: start 返回至发布间仍识别为存活",
+                !starter.isAlive() && startError.get() == null && tracker.current() == null && tracker.hasLiveProcess());
             tracker.publishLocked(stubbornProc);
             ok("P1-D: 运行中网关进程识别为存活", tracker.hasLiveProcess());
             Process detached = tracker.detachForReap();
@@ -502,7 +529,7 @@ public final class HotPatchTest {
                 @Override public Process destroyForcibly() { return this; }
                 @Override public boolean isAlive() { return crossServiceAlive.get(); }
             };
-            GatewayService.GLOBAL_PROC_TRACKER.publishLocked(crossServiceProc);
+            GatewayService.GLOBAL_PROC_TRACKER.startTracked(() -> crossServiceProc);
             GatewayService.GLOBAL_PROC_TRACKER.handOffToReap(crossServiceProc);
             ok("P1-01: 服务销毁（self==null）且进程处于后台收尾态时 hasLiveGatewayProcess 仍为 true",
                 GatewayService.hasLiveGatewayProcess());
@@ -518,6 +545,57 @@ public final class HotPatchTest {
             Updater.ClaimExit dlCurFail = Updater.decideDownloadFailure(true, true, "network reset");
             ok("P2-01: 当前方案下载失败正常转 error",
                 "error".equals(dlCurFail.nextState) && !dlCurFail.triggerRecheck);
+
+            ok("P1-03: 整包允许跨基座换方案，热更不能跨方案",
+                Updater.matchesAppPlan(7, "36", 7, "36", "28", false)
+                && !Updater.matchesAppPlan(7, "36", 7, "36", "28", true));
+            ok("P1-03: 下载校验期间换方案或切回原方案均不提交旧待装记录",
+                !Updater.matchesAppPlan(7, "28", 8, "36", "28", false)
+                && !Updater.matchesAppPlan(7, "28", 9, "28", "28", false)
+                && !Updater.matchesAppPlan(7, "28", 7, "36", "28", false));
+            Updater.Item candidate = new Updater.Item("app", "app");
+            candidate.candGen = 7;
+            candidate.candFlavor = "28";
+            candidate.file = new File("28.apk");
+            candidate.sha = "old";
+            Updater.ApkClaim staleApk = new Updater.ApkClaim(candidate);
+            candidate.candGen = 8;
+            candidate.candFlavor = "36";
+            candidate.file = new File("36.apk");
+            candidate.sha = "new";
+            ok("P1-03: 安装前校验使用独立快照，旧方案或旧代次不得交接",
+                staleApk.file.getName().equals("28.apk") && "old".equals(staleApk.sha)
+                && !staleApk.tryHandOff(8, "36", -1) && !staleApk.tryHandOff(9, "28", 10)
+                && !staleApk.tryHandOff(7, "36", 10));
+            Updater.ApkClaim currentApk = new Updater.ApkClaim(candidate);
+            ok("P1-03: 新方案复核通过且只能交接一次",
+                currentApk.tryHandOff(8, "36", 12, 1000L) && !currentApk.tryHandOff(8, "36", 13, 1001L));
+
+            ok("P1-03: 系统取消或失败回执只能释放对应会话",
+                currentApk.acceptsResult(12) && !currentApk.acceptsResult(13) && !currentApk.acceptsResult(-1));
+            ok("P1-03: 交接初期处于阻塞安装态，广播延迟超 15 秒后可兜底转入待用户确认态",
+                currentApk.isBlockingInstall() && !currentApk.isAwaitingUser()
+                && !currentApk.shouldFallbackToAwaitingUser(15_999L)
+                && currentApk.shouldFallbackToAwaitingUser(16_000L));
+            currentApk.markAwaitingUser();
+            ok("P1-03: STATUS_PENDING_USER_ACTION 后解除阻塞锁死（允许未知来源返回重试/切方案/装工具包）且保留回执归属",
+                currentApk.isAwaitingUser() && !currentApk.isBlockingInstall()
+                && !currentApk.shouldFallbackToAwaitingUser(30_000L)
+                && currentApk.acceptsResult(12));
+            Updater.ApkClaim silentApk = new Updater.ApkClaim(candidate);
+            ok("P1-03: 静默安装不会被其他系统回执释放且不可降级为待用户确认态",
+                silentApk.tryHandOff(8, "36", -1, 1000L) && !silentApk.acceptsResult(-1) && !silentApk.acceptsResult(12)
+                && !silentApk.shouldFallbackToAwaitingUser(50_000L));
+            silentApk.markAwaitingUser();
+            ok("P1-03: 静默 pm install 全程保持阻塞互斥",
+                silentApk.isBlockingInstall() && !silentApk.isAwaitingUser());
+            ok("P1-03: 冷启仅恢复本应用已提交的自更新会话",
+                Updater.canResumeApkSession(12, 12, "app", "app", "app", true)
+                && !Updater.canResumeApkSession(12, 12, "app", "app", "app", false)
+                && !Updater.canResumeApkSession(12, 13, "app", "app", "app", true)
+                && !Updater.canResumeApkSession(-1, -1, "app", "app", "app", true)
+                && !Updater.canResumeApkSession(12, 12, "app", "other", "app", true)
+                && !Updater.canResumeApkSession(12, 12, "app", "app", "other", true));
 
             mustThrow("P2-08: 工具包停机等待结束后网关进程仍存活时严禁进入替换",
                 () -> Updater.ensureGatewayStoppedForReplace(true, false, "busy"), "busy");
@@ -538,7 +616,6 @@ public final class HotPatchTest {
             byte[] fastGot = Installer.readStreamWithDeadline(fastDrip, null, null, 64, System.nanoTime() + 150_000_000L);
             ok("P2-02: 预算内分块流正常读完 10 字节", fastGot.length == 10);
 
-            final Thread readerThread = Thread.currentThread();
             final java.util.concurrent.atomic.AtomicBoolean slowClosed = new java.util.concurrent.atomic.AtomicBoolean(false);
             InputStream slowDrip = new InputStream() {
                 int sent = 0;
@@ -552,13 +629,11 @@ public final class HotPatchTest {
                 }
                 @Override public void close() {
                     slowClosed.set(true);
-                    readerThread.interrupt();
                 }
             };
             long slowT0 = System.nanoTime();
             mustThrow("P2-02: 40ms/字节慢速分块流在 110ms 总预算下到点主动中断抛超时",
                 () -> Installer.readStreamWithDeadline(slowDrip, null, null, 64, System.nanoTime() + 110_000_000L), "超时");
-            Thread.interrupted(); // 清除测试主线程中断位
             long slowElapsedMs = (System.nanoTime() - slowT0) / 1_000_000L;
             ok("P2-02: 慢速分块流未耗尽全部 400ms 即提前打断（实测 " + slowElapsedMs + "ms）", slowElapsedMs < 260L);
 

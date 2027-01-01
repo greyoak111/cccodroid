@@ -14,6 +14,13 @@ import java.net.HttpURLConnection;
 import java.net.URL;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.Future;
+import java.util.concurrent.RejectedExecutionException;
+import java.util.concurrent.SynchronousQueue;
+import java.util.concurrent.ThreadPoolExecutor;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 import java.util.zip.GZIPInputStream;
 import org.json.JSONObject;
 
@@ -286,104 +293,97 @@ final class Installer {
         } finally { c.disconnect(); }
     }
 
-    private static final java.util.concurrent.ScheduledExecutorService DEADLINE_WATCHDOG =
-        java.util.concurrent.Executors.newSingleThreadScheduledExecutor(new java.util.concurrent.ThreadFactory() {
-            @Override public Thread newThread(Runnable r) {
-                Thread t = new Thread(r, "installer-deadline");
-                t.setDaemon(true);
-                return t;
-            }
+    // 小清单的 read、close 和 disconnect 都可能等待同一把底层锁。调用方只等 Future，
+    // 取消和读分开限流；即使系统网络栈迟迟不返回，也不积压工作线程或待处理请求。
+    private static ThreadPoolExecutor deadlinePool(String name) {
+        return new ThreadPoolExecutor(0, 4, 30L, TimeUnit.SECONDS, new SynchronousQueue<>(), r -> {
+            Thread t = new Thread(r, name);
+            t.setDaemon(true);
+            return t;
         });
+    }
+    private static final ThreadPoolExecutor MANIFEST_IO = deadlinePool("installer-manifest");
+    private static final ThreadPoolExecutor MANIFEST_CANCEL = deadlinePool("installer-cancel");
 
     private static int deadlineLeftMs(long deadlineNs) throws IOException {
         long left = (deadlineNs - System.nanoTime()) / 1_000_000L;
         if (left <= 0) throw new IOException(Tr.t("超时"));
-        return (int) Math.min(8000L, Math.max(1L, left));
+        return (int) Math.min(8000L, left);
     }
 
-    /** 按绝对截止时刻流式读取输入流：每次 read 前复核剩余预算，并由后台守护定时器到点主动关闭流/连接以打断慢速分块阻塞 */
-    static byte[] readStreamWithDeadline(
-            final InputStream in,
-            final java.io.Closeable extraAbortable,
-            final HttpURLConnection conn,
-            long maxBytes,
-            long deadlineNs) throws IOException {
-        long limit = maxBytes > 0 ? Math.min(maxBytes, SMALL_MAX) : SMALL_MAX;
-        long waitNs = deadlineNs - System.nanoTime();
-        if (waitNs <= 0L) throw new IOException(Tr.t("超时"));
-        final java.util.concurrent.atomic.AtomicBoolean timedOut = new java.util.concurrent.atomic.AtomicBoolean(false);
-        java.util.concurrent.ScheduledFuture<?> killer = DEADLINE_WATCHDOG.schedule(new Runnable() {
-            @Override public void run() {
-                timedOut.set(true);
-                try { if (in != null) in.close(); } catch (Throwable ignored) {}
-                try { if (extraAbortable != null) extraAbortable.close(); } catch (Throwable ignored) {}
-                try { if (conn != null) conn.disconnect(); } catch (Throwable ignored) {}
-            }
-        }, waitNs, java.util.concurrent.TimeUnit.NANOSECONDS);
-        try {
-            java.io.ByteArrayOutputStream b = new java.io.ByteArrayOutputStream();
-            byte[] buf = new byte[8192];
-            while (true) {
-                int stepBudget = deadlineLeftMs(deadlineNs);
-                if (conn != null) conn.setReadTimeout(stepBudget);
-                int r;
-                try {
-                    r = in.read(buf);
-                } catch (IOException readEx) {
-                    if (timedOut.get() || (deadlineNs - System.nanoTime()) <= 0L) {
-                        throw new IOException(Tr.t("超时"), readEx);
-                    }
-                    throw readEx;
-                }
-                if (timedOut.get() || (deadlineNs - System.nanoTime()) <= 0L) {
-                    throw new IOException(Tr.t("超时"));
-                }
-                if (r < 0) break;
-                if (r == 0) continue;
-                if (b.size() + (long) r > limit) throw new IOException(Tr.t("响应太大，不像清单文件"));
-                b.write(buf, 0, r);
-            }
-            deadlineLeftMs(deadlineNs);
-            return b.toByteArray();
-        } finally {
-            killer.cancel(false);
+    private static byte[] readLimited(InputStream in, HttpURLConnection conn, long limit, long deadlineNs)
+            throws IOException {
+        java.io.ByteArrayOutputStream b = new java.io.ByteArrayOutputStream();
+        byte[] buf = new byte[8192];
+        while (true) {
+            int stepBudget = deadlineLeftMs(deadlineNs);
+            if (conn != null) conn.setReadTimeout(stepBudget);
+            int n = in.read(buf);
+            if (n < 0) return b.toByteArray();
+            if (b.size() + (long) n > limit) throw new IOException(Tr.t("响应太大，不像清单文件"));
+            b.write(buf, 0, n);
         }
     }
 
-    /** 严格按单一总截止时刻拉取小文件：连接、响应头与慢速分块响应体全程受同一绝对截止时钟与主动断连守卫约束 */
-    static byte[] httpGetSmallDeadline(String url, long deadlineNs, long maxBytes) throws IOException {
+    /** 输入流为空时由工作线程完成 HTTP 请求并负责回收。测试和已有流共用同一截止逻辑。 */
+    static byte[] readStreamWithDeadline(InputStream in, java.io.Closeable extraAbortable,
+            HttpURLConnection conn, long maxBytes, long deadlineNs) throws IOException {
         long limit = maxBytes > 0 ? Math.min(maxBytes, SMALL_MAX) : SMALL_MAX;
-        int connBudget = deadlineLeftMs(deadlineNs);
-        final HttpURLConnection c = open(url);
-        c.setConnectTimeout(connBudget);
-        c.setReadTimeout(connBudget);
-        final java.util.concurrent.atomic.AtomicBoolean headerTimedOut = new java.util.concurrent.atomic.AtomicBoolean(false);
-        long waitNs = Math.max(1L, deadlineNs - System.nanoTime());
-        java.util.concurrent.ScheduledFuture<?> connKiller = DEADLINE_WATCHDOG.schedule(new Runnable() {
-            @Override public void run() {
-                headerTimedOut.set(true);
-                try { c.disconnect(); } catch (Throwable ignored) {}
-            }
-        }, waitNs, java.util.concurrent.TimeUnit.NANOSECONDS);
+        deadlineLeftMs(deadlineNs);
+        Future<byte[]> request;
         try {
-            int status;
-            try {
-                status = code(c, url);
-            } catch (IOException connEx) {
-                if (headerTimedOut.get() || (deadlineNs - System.nanoTime()) <= 0L) {
-                    throw new IOException(Tr.t("超时"), connEx);
+            request = MANIFEST_IO.submit(() -> {
+                if (in != null) return readLimited(in, conn, limit, deadlineNs);
+                try {
+                    String url = conn.getURL().toString();
+                    int budget = deadlineLeftMs(deadlineNs);
+                    conn.setConnectTimeout(budget);
+                    conn.setReadTimeout(budget);
+                    int status = code(conn, url);
+                    if (status != 200) throw new IOException("HTTP " + status + " " + url);
+                    conn.setReadTimeout(deadlineLeftMs(deadlineNs));
+                    if (conn.getContentLengthLong() > limit) throw new IOException(Tr.t("响应太大，不像清单文件：") + url);
+                    try (InputStream body = conn.getInputStream()) {
+                        return readLimited(body, conn, limit, deadlineNs);
+                    }
+                } finally {
+                    conn.disconnect();
                 }
-                throw connEx;
-            } finally {
-                connKiller.cancel(false);
+            });
+        } catch (RejectedExecutionException busy) {
+            throw new IOException(Tr.t("超时"), busy);
+        }
+        try {
+            byte[] data = request.get(deadlineNs - System.nanoTime(), TimeUnit.NANOSECONDS);
+            if (deadlineNs - System.nanoTime() <= 0) throw new IOException(Tr.t("超时"));
+            return data;
+        } catch (ExecutionException e) {
+            Throwable cause = e.getCause();
+            if (cause instanceof Error) throw (Error) cause;
+            if (deadlineNs - System.nanoTime() <= 0) throw new IOException(Tr.t("超时"), cause);
+            if (cause instanceof IOException) throw (IOException) cause;
+            throw new IOException(cause);
+        } catch (InterruptedException | TimeoutException e) {
+            if (e instanceof InterruptedException) Thread.currentThread().interrupt();
+            try {
+                MANIFEST_CANCEL.execute(() -> {
+                    request.cancel(true);
+                    // 读取线程的 finally 也可能正在断连，清理失败不能成为后台线程的未捕获异常。
+                    if (conn != null) try { conn.disconnect(); } catch (RuntimeException ignored) { /* 并发断连 */ }
+                    if (extraAbortable != null) try { extraAbortable.close(); } catch (IOException | RuntimeException ignored) { /* 已取消 */ }
+                    if (in != null) try { in.close(); } catch (IOException | RuntimeException ignored) { /* 已取消 */ }
+                });
+            } catch (RejectedExecutionException busy) {
+                // 不让清理线程饱和拖住调用方；网络线程还有自己的读超时及 finally。
+                request.cancel(false);
             }
-            if (status != 200) throw new IOException("HTTP " + status + " " + url);
-            deadlineLeftMs(deadlineNs);
-            if (c.getContentLengthLong() > limit) throw new IOException(Tr.t("响应太大，不像清单文件：") + url);
-            try (InputStream in = c.getInputStream()) {
-                return readStreamWithDeadline(in, null, c, limit, deadlineNs);
-            }
-        } finally { c.disconnect(); }
+            throw new IOException(Tr.t("超时"), e);
+        }
+    }
+
+    static byte[] httpGetSmallDeadline(String url, long deadlineNs, long maxBytes) throws IOException {
+        deadlineLeftMs(deadlineNs);
+        return readStreamWithDeadline(null, null, open(url), maxBytes, deadlineNs);
     }
     static final long SMALL_MAX = 32L << 20;
 

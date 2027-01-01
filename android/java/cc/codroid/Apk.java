@@ -97,8 +97,14 @@ final class Apk {
 
     /** @param what 回调时带回去的标记：app / shizuku / file（查看器里装的别的 APK） */
     static void install(Context c, File apk, String what) throws IOException {
+        install(c, apk, what, null);
+    }
+
+    /** 整包自更新在复制、fsync 后再核对方案；过期会话不提交，由 finally 释放。 */
+    static void install(Context c, File apk, String what, java.util.function.IntPredicate beforeCommit) throws IOException {
         PackageInstaller pi = c.getPackageManager().getPackageInstaller();
         PackageInstaller.SessionParams p = new PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL);
+        if ("app".equals(what)) p.setAppPackageName(c.getPackageName());
         p.setSize(apk.length());
         int id = pi.createSession(p);
         boolean committed = false;
@@ -108,9 +114,12 @@ final class Apk {
                 for (int n; (n = in.read(buf)) > 0; ) out.write(buf, 0, n);
                 s.fsync(out);
             }
-            Intent i = new Intent(c, Events.class).setAction(Events.ACTION_INSTALLED).putExtra("what", what);
+            Intent i = new Intent(c, Events.class).setAction(Events.ACTION_INSTALLED)
+                .putExtra("what", what).putExtra("installSession", id);
             int fl = PendingIntent.FLAG_UPDATE_CURRENT | (Build.VERSION.SDK_INT >= 31 ? PendingIntent.FLAG_MUTABLE : 0);
-            s.commit(PendingIntent.getBroadcast(c, id, i, fl).getIntentSender());
+            PendingIntent result = PendingIntent.getBroadcast(c, id, i, fl);
+            if (beforeCommit != null && !beforeCommit.test(id)) { result.cancel(); return; }
+            s.commit(result.getIntentSender());
             committed = true;
         } finally {
             if (!committed) try { pi.abandonSession(id); } catch (Exception ignored) {}

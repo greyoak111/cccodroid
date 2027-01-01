@@ -101,6 +101,7 @@ public class GatewayService extends Service {
         private final Object lock;
         private final java.util.Set<Process> active = new java.util.HashSet<>();
         private final java.util.Set<Process> reaping = new java.util.HashSet<>();
+        private int starting;
         private volatile Process current;
 
         LiveProcessTracker(Object lock) {
@@ -108,6 +109,22 @@ public class GatewayService extends Service {
         }
 
         Process current() { return current; }
+
+        /** 先登记启动意图再做末次代次检查，避免 start 阻塞或已返回、尚未发布时被判定为已停机。
+         *  调用启动器时不持 tracker 锁，避免与停止方的 life → tracker 锁序相反。 */
+        Process startTracked(java.util.concurrent.Callable<Process> starter) throws Exception {
+            synchronized (lock) { starting++; }
+            Process child = null;
+            try {
+                child = starter.call();
+                return child;
+            } finally {
+                synchronized (lock) {
+                    starting--;
+                    if (child != null) active.add(child);
+                }
+            }
+        }
 
         void publishLocked(Process p) {
             synchronized (lock) {
@@ -154,7 +171,7 @@ public class GatewayService extends Service {
         boolean hasLiveProcess() {
             if (isProcessAlive(current)) return true;
             synchronized (lock) {
-                if (isProcessAlive(current)) return true;
+                if (starting > 0 || isProcessAlive(current)) return true;
                 if (current != null) current = null;
                 boolean anyAlive = false;
                 java.util.Iterator<Process> ia = active.iterator();
@@ -711,8 +728,10 @@ public class GatewayService extends Service {
         // 先换上新的再起：网关读到 stdin 之前答不了话，核身份不会拿旧的去比
         Env.spawnKey = ks.toString();
         Env.resetBoot();
-        checkSpawn(myGen);                   // pb.start 前最后一眼（BUG-A03）
-        Process p = pb.start();
+        Process p = GLOBAL_PROC_TRACKER.startTracked(() -> {
+            checkSpawn(myGen);               // pb.start 前最后一眼（BUG-A03）
+            return pb.start();
+        });
         // 进程发布与停止方清理在有同一把锁里交接：停止/销毁要么看到这个新进程把它收走，
         // 要么在发布前把代次改掉，让这里当场结束它 —— 以前两次 kill 都可能早于新 Process 发布，
         // 准备完成后仍会把网关拉起来、留下停止后才启动的进程（BUG-A03）
@@ -728,12 +747,16 @@ public class GatewayService extends Service {
             }
         }
         // 收尾放在锁外：停止方可能正等着这把锁；没交出去的这个进程也要收干净
-        if (cancel) { GLOBAL_PROC_TRACKER.terminateAndReap(p, 5000L, 2000L); throw new Cancelled(); }
+        if (cancel) { terminate(p); throw new Cancelled(); }
         int gpid = processPid(p);
         long gst = gpid > 0 ? Math.max(0L, procStartTime(gpid)) : -1;
         if (gpid > 0) writeGatewayPid(env.files, gpid, gst);
         try (java.io.OutputStream o = p.getOutputStream()) { o.write((ks + "\n").getBytes(java.nio.charset.StandardCharsets.US_ASCII)); }
         catch (java.io.IOException e) { Log.w(TAG, "启动随机数没交过去：" + e.getMessage()); }
+    }
+
+    private static void terminate(Process p) {
+        GLOBAL_PROC_TRACKER.terminateAndReap(p, 5000L, 2000L);
     }
 
     private void killGateway() {

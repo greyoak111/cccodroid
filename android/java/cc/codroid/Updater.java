@@ -8,6 +8,7 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.pm.PackageInfo;
+import android.content.pm.PackageInstaller;
 import android.content.pm.PackageManager;
 import android.net.ConnectivityManager;
 import android.os.Build;
@@ -67,13 +68,72 @@ final class Updater {
     private volatile boolean devkitLaunching; // apply("devkit", true) 已切线程发起替换，待 MainActivity 接手进入 installing
     private boolean devkitPendingLaunch;   // 工具包下载完准备进安装界面时恰逢热更持票切换，待热更收尾后自动续接
     private long devkitVerifyGen;          // 每次工具包安装 / 修复 / 下载 / 清理递增，防过期 upd-verify 线程覆盖新状态（Wave 3 5.3）
-    private long appPlanGen;               // 每次切换 28/36 方案递增，作废在途的旧检查/旧下载热更候选
+    private long appPlanGen;               // 每次切换 28/36 方案递增，作废在途的旧检查、下载、安装前校验
     private boolean pendingRecheck, pendingRecheckManual; // checking 期间收到新检查（如 setFlavor），结束后立即补查
     private PatchClaim activePatchClaim;   // 当前唯一获准进入热更安装的认领票据，阻断自动与手动重入
+    private ApkClaim activeApkClaim;
     private static final long HOTPATCH_META_BUDGET_MS = 18_000L;
     private static final String VER_CORE_RE = "\\d+\\.\\d+\\.\\d+(?:\\.\\d+)?(?:-[0-9A-Za-z-]+(?:\\.[0-9A-Za-z-]+)*)?";
     private static final String APP_TAG_RE = "v" + VER_CORE_RE;
     private static final String HOTPATCH_TAG_RE = "hotpatch-v" + VER_CORE_RE;
+
+    /** 整包可跨方案安装，热更只能匹配当前基座。切回原方案也不能复用旧代次的结果。 */
+    static boolean matchesAppPlan(long gen, String target, long currentGen, String want, String installed, boolean patch) {
+        return gen == currentGen && want.equals(target) && (!patch || want.equals(installed));
+    }
+
+    /** 认领至交接全程以 Updater 为锁。锁外校验、探忙与安装只读这份快照。 */
+    static final class ApkClaim {
+        final long gen;
+        final File file;
+        final String target, sha, version;
+        final boolean forceSystem;
+        private boolean handedOff;
+        private boolean awaitingUser;
+        private long handedOffAtMs;
+        private int session = -1;
+
+        ApkClaim(Item app) {
+            gen = app.candGen;
+            target = app.candFlavor;
+            file = app.file;
+            sha = app.sha;
+            version = app.latest;
+            forceSystem = app.silentFail;
+        }
+
+        boolean tryHandOff(long currentGen, String want, int sessionId) {
+            return tryHandOff(currentGen, want, sessionId, System.nanoTime() / 1_000_000L);
+        }
+
+        boolean tryHandOff(long currentGen, String want, int sessionId, long nowMs) {
+            if (handedOff || gen != currentGen || !target.equals(want)) return false;
+            handedOff = true;
+            handedOffAtMs = nowMs;
+            session = sessionId;
+            return true;
+        }
+
+        void markAwaitingUser() {
+            if (handedOff && session >= 0) awaitingUser = true;
+        }
+
+        boolean isAwaitingUser() {
+            return handedOff && session >= 0 && awaitingUser;
+        }
+
+        boolean isBlockingInstall() {
+            return !isAwaitingUser();
+        }
+
+        boolean shouldFallbackToAwaitingUser(long nowMs) {
+            return handedOff && session >= 0 && !awaitingUser && (nowMs - handedOffAtMs) >= 15_000L;
+        }
+
+        boolean acceptsResult(int sessionId) {
+            return handedOff && session >= 0 && session == sessionId;
+        }
+    }
 
     static final class PatchClaim {
         final long gen;
@@ -193,6 +253,7 @@ final class Updater {
                     app.latest = latest; app.patchMeta = null; app.patchSig = null;
                     app.candGen = appPlanGen; app.candFlavor = stFlavor;
                     app.set("ready", "");
+                    restoreApkSession();
                 } else {
                     // 文件没了 / 已经装上 / 方案或版本对不上了：这份待装记录留着也没用
                     f.delete();
@@ -334,10 +395,11 @@ final class Updater {
     /** 装 28 被系统以 targetSdk 太旧拒掉：记下只能 36，改下 36 那套 */
     private synchronized void markOnly36(String why) {
         Log.i(TAG, "系统拒装 targetSdk 28 → 以后只用 36：" + why);
+        abandonAwaitingApkClaimLocked();
         appPlanGen++;
         prefs().edit().putString("only36", why.length() > 200 ? why.substring(0, 200) : why).apply();
-        prefs().edit().remove("appStaged").apply();
-        if (activePatchClaim == null) {
+        prefs().edit().remove("appStaged").remove("appInstallSession").apply();
+        if (!appInstalling()) {
             if (app.file != null) app.file.delete();
             app.file = null;
             app.url = null;
@@ -365,12 +427,18 @@ final class Updater {
         if (want.equals("28") && !only36().isEmpty())
             return Tr.t("这台机器的系统已经不让装 targetSdk 28 的版本，切过去会装不上，所以没有切换。") + "\n" + only36();
         if (want.equals(flavorPref())) return null;
+        // 已提交给 pm 的静默安装或尚未弹出确认框的交接无法撤回；已处于待用户确认态的系统会话可主动 abandon 并切新方案。
+        recoverEndedSessionLocked();
+        if (activeApkClaim != null && activeApkClaim.handedOff) {
+            if (!activeApkClaim.isAwaitingUser()) return Tr.t("正在安装");
+            abandonAwaitingApkClaimLocked();
+        }
         appPlanGen++;
-        prefs().edit().putString("flavor", want).apply();
+        prefs().edit().putString("flavor", want).remove("appStaged").remove("appInstallSession").apply();
         Log.i(TAG, "安装包方案 → " + want + "（要下 " + wantFlavor() + "，装着 " + flavor() + "，gen=" + appPlanGen + "）");
         // 要的和装着的不一样：马上查一次，查到就照自动更新的规则下（用户在设置页点「安装」走系统确认）
-        // 在途的那份不删不清（05-008）：下完按 appPlanGen 与 checkApkSigner 拒掉，pendingRecheck 保证新方案接着重查
-        boolean moving = "downloading".equals(app.state) || "installing".equals(app.state) || activePatchClaim != null;
+        // 在途的文件由持有者在提交或交接前按代次丢弃并重查，不能在校验中途删除。
+        boolean moving = "downloading".equals(app.state) || appInstalling();
         if (!moving) {
             if (app.file != null && (app.patchMeta != null || !app.file.getName().endsWith("-" + wantFlavor() + ".apk"))) {
                 app.file.delete();
@@ -381,10 +449,9 @@ final class Updater {
             }
             appWaiting = false;
             appWaitingUser = false;
-            prefs().edit().remove("appStaged").apply();
-            try { ctx.getSystemService(NotificationManager.class).cancel(21); } catch (Exception ignored) {}
             app.set("unknown", "");
         }
+        try { ctx.getSystemService(NotificationManager.class).cancel(21); } catch (Exception ignored) { /* 通知可能已取消 */ }
         checkAsync(true);
         return null;
     }
@@ -941,7 +1008,8 @@ final class Updater {
         final boolean hadValidReady, readyIsHot;
         final String readyLatest, readyFlavor;
         synchronized (this) {
-            if (!canOverwriteAppOnCheck(app.state, appWaiting, devkitMoving()) || activePatchClaim != null) return;
+            recoverEndedSessionLocked();
+            if (!canOverwriteAppOnCheck(app.state, appWaiting, devkitMoving()) || appInstalling()) return;
             myGen = appPlanGen;
             curVer = app.current;
             want = wantFlavor();
@@ -1030,7 +1098,8 @@ final class Updater {
                         boolean ready = isReadyHotpatch(f, meta.archiveBytes, meta.archiveSha);
                         synchronized (this) {
                             if (appPlanGen != myGen || !want.equals(wantFlavor()) || !want.equals(flavor())
-                                    || !canOverwriteAppOnCheck(app.state, appWaiting, devkitMoving()) || activePatchClaim != null) return;
+                                    || !canOverwriteAppOnCheck(app.state, appWaiting, devkitMoving()) || appInstalling()) return;
+                            abandonAwaitingApkClaimLocked();
                             app.latest = meta.version;
                             app.url = primary; app.alt = alt; app.alt2 = alt2;
                             app.size = meta.archiveBytes; app.sha = meta.archiveSha;
@@ -1082,7 +1151,8 @@ final class Updater {
                 boolean ready = isReadyApk(f, sz, sha);
                 synchronized (this) {
                     if (appPlanGen != myGen || !want.equals(wantFlavor())
-                            || !canOverwriteAppOnCheck(app.state, appWaiting, devkitMoving()) || activePatchClaim != null) return;
+                            || !canOverwriteAppOnCheck(app.state, appWaiting, devkitMoving()) || appInstalling()) return;
+                    abandonAwaitingApkClaimLocked();
                     app.latest = ver;
                     app.url = primary; app.alt = alt; app.alt2 = alt2;
                     app.size = sz; app.sha = sha; app.file = f;
@@ -1543,8 +1613,10 @@ final class Updater {
         JSONObject r = new JSONObject();
         try {
             if (it == null) return r.put("ok", false).put("message", Tr.t("未知项 ") + id);
+            recoverEndedSessionLocked();
+            if (it == app && user) abandonAwaitingApkClaimLocked();
             if ("downloading".equals(it.state) || "installing".equals(it.state)
-                    || (it == app && activePatchClaim != null)
+                    || (it == app && appInstalling())
                     || (it == devkit && (devkitMoving() || appInstalling()))) {
                 return r.put("ok", true).put("message", Tr.t("进行中"));
             }
@@ -1566,6 +1638,9 @@ final class Updater {
                 if ("error".equals(it.state)) { checkAsync(true); return r.put("ok", true).put("message", Tr.t("正在重新检查更新")); }
                 return r.put("ok", false).put("message", Tr.t("没有可用的更新，先检查"));
             }
+            if (it == app && discardStaleAppLocked(it.candGen, it.candFlavor)) {
+                return r.put("ok", true).put("message", Tr.t("正在重新检查更新"));
+            }
             if ("ready".equals(it.state)) {
                 if (it == app) {
                     if (app.patchMeta != null) {
@@ -1577,9 +1652,9 @@ final class Updater {
                         new Thread(() -> runClaimedHotpatch(claim, byUser), "upd-install").start();
                         return r.put("ok", true).put("message", Tr.t("正在应用热更新…"));
                     }
-                    app.set("installing", "");
-                    final boolean byUser = user;
-                    new Thread(() -> installApp(byUser), "upd-install").start();
+                    final ApkClaim claim = tryClaimApkLocked(user);
+                    if (claim == null) return r.put("ok", true).put("message", appWaiting ? app.message : Tr.t("进行中"));
+                    new Thread(() -> runClaimedApk(claim, user), "upd-install").start();
                     return r.put("ok", true).put("message", Tr.t("正在安装"));
                 }
                 if (user) {
@@ -1589,16 +1664,6 @@ final class Updater {
                     return r.put("ok", true).put("message", Tr.t("正在替换开发工具包"));
                 }
                 return r.put("ok", true).put("message", Tr.t("已下载，等待安装"));
-            }
-            if (it == app && (it.candGen != appPlanGen
-                    || (!it.candFlavor.isEmpty() && !it.candFlavor.equals(wantFlavor()))
-                    || (it.patchMeta != null && !wantFlavor().equals(flavor())))) {
-                if (it.file != null) it.file.delete();
-                it.file = null; it.url = null; it.patchMeta = null; it.patchSig = null;
-                prefs().edit().remove("appStaged").apply();
-                it.set("unknown", "");
-                checkAsync(true);
-                return r.put("ok", true).put("message", Tr.t("正在重新检查更新"));
             }
             if (it == devkit) devkitVerifyGen++;
             // 在置 downloading 并启动线程的同一临界区固定代次与目标方案快照，消除入队与线程启动间的切方案竞态
@@ -1627,20 +1692,31 @@ final class Updater {
         return new ClaimExit("error", errMsg, false, isApp, false);
     }
 
+    private boolean appPlanMatchesLocked(long gen, String target) {
+        return matchesAppPlan(gen, target, appPlanGen, wantFlavor(), flavor(), app.patchMeta != null);
+    }
+
+    /** 调用者持 Updater 锁；过期的在途任务退出时补查，此前的检查可能已因 downloading/installing 跳过。 */
+    private boolean discardStaleAppLocked(long gen, String target) {
+        if (appPlanMatchesLocked(gen, target)) return false;
+        if (app.file != null) app.file.delete();
+        app.file = null; app.url = null; app.patchMeta = null; app.patchSig = null;
+        appWaiting = false; appWaitingUser = false;
+        prefs().edit().remove("appStaged").apply();
+        app.set("unknown", "");
+        checkAsync(true);
+        return true;
+    }
+
     private void download(Item it, boolean user, final long startPlanGen, final String startWantFlavor) {
-        String via = null;
+        String via = null, stagedApp = null;
+        PatchClaim claimedPatch = null;
+        ApkClaim claimedApk = null;
+        boolean launchDevkitNow = false;
         synchronized (this) {
-            if (it == app && (appPlanGen != startPlanGen || !startWantFlavor.equals(wantFlavor())
-                    || (it.patchMeta != null && !wantFlavor().equals(flavor())))) {
-                if (it.file != null) it.file.delete();
-                it.file = null; it.url = null; it.patchMeta = null; it.patchSig = null;
-                prefs().edit().remove("appStaged").apply();
-                it.set("unknown", "");
-                checkAsync(true);
-                return;
-            }
+            if (it == app && discardStaleAppLocked(startPlanGen, startWantFlavor)) return;
         }
-        if (it == app) { it.silentFail = false; prefs().edit().remove("appSilentFail").apply(); }   // 新版本重新尝试静默安装
+        if (it == app) { it.silentFail = false; prefs().edit().remove("appSilentFail").remove("appInstallSession").apply(); }   // 新版本重新尝试静默安装
         it.set("downloading", "");
         it.done = 0; it.total = it.size;
         try {
@@ -1655,17 +1731,10 @@ final class Updater {
                 Installer ins = installer(it); ins.download(it.url, new String[]{ it.alt, it.alt2 }, it.file, it.size, it.sha); via = ins.lastHost;
             }
             if (it == app) {
+                synchronized (this) {
+                    if (discardStaleAppLocked(startPlanGen, startWantFlavor)) return;
+                }
                 if (it.patchMeta != null) {
-                    synchronized (this) {
-                        if (appPlanGen != startPlanGen || !startWantFlavor.equals(wantFlavor()) || !wantFlavor().equals(flavor())) {
-                            if (it.file != null) it.file.delete();
-                            it.file = null; it.url = null; it.patchMeta = null; it.patchSig = null;
-                            prefs().edit().remove("appStaged").apply();
-                            it.set("unknown", "");
-                            checkAsync(true);
-                            return;
-                        }
-                    }
                     PackageInfo me = ctx.getPackageManager().getPackageInfo(ctx.getPackageName(), 0);
                     long myCode = versionCode(me);
                     boolean allowRepair = !HotPatch.isActive(ctx, env.files);
@@ -1675,16 +1744,16 @@ final class Updater {
                         throw new IOException(Tr.t("热更新包校验不通过"));
                     }
                     String metaB64 = java.util.Base64.getEncoder().encodeToString(it.patchMeta);
-                    prefs().edit().putString("appStaged", new JSONObject().put("kind", "hotpatch")
+                    stagedApp = new JSONObject().put("kind", "hotpatch")
                         .put("file", it.file.getPath()).put("size", it.file.length()).put("sha256", meta.archiveSha)
                         .put("url", it.url).put("latest", meta.version)
-                        .put("patchMetaB64", metaB64).put("patchSig", it.patchSig).toString()).apply();
+                        .put("patchMetaB64", metaB64).put("patchSig", it.patchSig).toString();
                 } else {
-                    checkApkSigner(it.file);
+                    checkApkSigner(it.file, startWantFlavor);
                     // 待装记录：进程被杀 / 冷启动后，点之前那条「已下载」通知还能接着装（#123-2）
-                    prefs().edit().putString("appStaged", new JSONObject().put("file", it.file.getPath())
+                    stagedApp = new JSONObject().put("file", it.file.getPath())
                         .put("size", it.file.length()).put("sha256", it.sha == null ? "" : it.sha).put("url", it.url)
-                        .put("latest", it.latest).put("flavor", wantFlavor()).toString()).apply();
+                        .put("latest", it.latest).put("flavor", startWantFlavor).toString();
                 }
             }
             if (it == devkit) {
@@ -1693,27 +1762,19 @@ final class Updater {
                 if (it.modules != null) st.put("modSha", it.modSha).put("moduleIds", new JSONArray(it.moduleIds));
                 prefs().edit().putString("devkitStaged", st.toString()).apply();
             }
-            PatchClaim claimedPatch = null;
-            boolean launchDevkitNow = false;
             synchronized (this) {
-                if (it == app && it.patchMeta != null
-                        && (appPlanGen != startPlanGen || !startWantFlavor.equals(wantFlavor()) || !wantFlavor().equals(flavor()))) {
-                    if (it.file != null) it.file.delete();
-                    it.file = null; it.url = null; it.patchMeta = null; it.patchSig = null;
-                    prefs().edit().remove("appStaged").apply();
-                    it.set("unknown", "");
-                    checkAsync(true);
-                    return;
-                }
                 if (it == app) {
+                    // 文件校验期间可切方案。待装记录、ready 与认领必须和 setFlavor 互斥。
+                    if (discardStaleAppLocked(startPlanGen, startWantFlavor)) return;
+                    prefs().edit().putString("appStaged", stagedApp).apply();
                     it.candGen = startPlanGen;
                     it.candFlavor = startWantFlavor;
                 }
                 it.set("ready", via != null ? Tr.f("从 {0} 下载", via) : "");
                 if (it == app && it.patchMeta != null) {
                     if (user || loopOn) claimedPatch = tryClaimHotpatchLocked(user);
-                } else if (it == app && user) {
-                    app.set("installing", "");
+                } else if (it == app) {
+                    if (user || loopOn) claimedApk = tryClaimApkLocked(user);
                 } else if (it == devkit && user) {
                     // 在从 downloading 切到 ready 的同一把锁里连续占住 devkitLaunching，消除与热更认领的空窗
                     if (!appInstalling()) {
@@ -1724,13 +1785,11 @@ final class Updater {
                     }
                 }
             }
-            if (it == app) {
-                if (claimedPatch != null) runClaimedHotpatch(claimedPatch, user);
-                else if (it.patchMeta == null) { if (user) installApp(true); else maybeSilentInstallApp(); }
+            if (launchDevkitNow) startDevkitApply();
+            else if (it == devkit) {
+                notifyReady(it);
+                if (!user) releaseApp();
             }
-            else if (launchDevkitNow) startDevkitApply();
-            else if (user) notifyReady(it);
-            else { notifyReady(it); releaseApp(); }
         } catch (Exception e) {
             if (it == app) {
                 if (it.file != null) it.file.delete();
@@ -1738,8 +1797,7 @@ final class Updater {
             }
             boolean triggerRecheck = false;
             synchronized (this) {
-                boolean planMatches = it != app || (appPlanGen == startPlanGen && startWantFlavor.equals(wantFlavor())
-                    && (it.patchMeta == null || wantFlavor().equals(flavor())));
+                boolean planMatches = it != app || appPlanMatchesLocked(startPlanGen, startWantFlavor);
                 ClaimExit ex = decideDownloadFailure(it == app, planMatches, e.getMessage());
                 if (ex.clearCandidate) {
                     it.file = null;
@@ -1756,7 +1814,11 @@ final class Updater {
             }
             if (triggerRecheck) checkAsync(true);
             if (it == devkit) releaseApp();
+            return;
         }
+        // 下载已提交。安装失败由对应票据收尾，不再按下载失败删除待装文件。
+        if (claimedPatch != null) runClaimedHotpatch(claimedPatch, user);
+        else if (claimedApk != null) runClaimedApk(claimedApk, user);
     }
 
     /** 模块化：按依赖顺序逐块下到 files/（断点续传、两个来源互为备用、按 modules.json 的 sha256 核），全部下完才落 modules.json */
@@ -1781,7 +1843,7 @@ final class Updater {
     private static boolean isSha(String h) { return h != null && h.matches("[0-9a-f]{64}"); }
 
     /** 下载来的 APK 必须是本应用、同一把签名钥匙。签名不同系统本来也拒装，这里先挡住，免得弹一个必失败的确认框 */
-    private void checkApkSigner(File apk) throws Exception {
+    private void checkApkSigner(File apk, String target) throws Exception {
         PackageManager pm = ctx.getPackageManager();
         PackageInfo a = Apk.archiveInfo(ctx, apk);
         if (a == null || !ctx.getPackageName().equals(a.packageName)) throw new IOException(Tr.t("下载的不是 cccodroid 安装包"));
@@ -1791,7 +1853,7 @@ final class Updater {
         // 只比「已装的那张」不够：已装的被换过（root、别的安装途径），比较基准就跟着换了。另外钉死发布证书（更新链复盘 U-03）
         if (!java.util.Arrays.asList(SIGNERS).contains(sa)) throw new IOException(Tr.t("安装包不是 cccodroid 发布证书签的，拒绝安装"));
         String got = a.applicationInfo != null && a.applicationInfo.targetSdkVersion >= 29 ? "36" : "28";
-        if (!got.equals(wantFlavor())) throw new IOException(Tr.f("下载的是 targetSdk {0} 的安装包，要的是 {1}", got, wantFlavor()));
+        if (!got.equals(target)) throw new IOException(Tr.f("下载的是 targetSdk {0} 的安装包，要的是 {1}", got, target));
         // 比真实版本号，别只信更新源声称的 tag（审查 10-29 第六份 低1）：同版本只在换 28/36 时才装，不然中间人能让它反复重装
         PackageInfo me = pm.getPackageInfo(ctx.getPackageName(), 0);
         String mine = ctx.getApplicationInfo().targetSdkVersion >= 29 ? "36" : "28";
@@ -1828,7 +1890,10 @@ final class Updater {
 
     boolean devkitMoving() { return isDevkitMovingState(devkit.state) || devkitLaunching; }
 
-    synchronized boolean appInstalling() { return "installing".equals(app.state) || activePatchClaim != null; }
+    synchronized boolean appInstalling() {
+        return "installing".equals(app.state) || activePatchClaim != null
+            || (activeApkClaim != null && activeApkClaim.isBlockingInstall());
+    }
 
     /** 推迟 APK，等工具包这一步走完（synchronized 防与 releaseApp 丢唤醒） */
     private synchronized boolean deferApp(boolean user) {
@@ -1841,7 +1906,7 @@ final class Updater {
     private void releaseApp() {
         boolean user;
         PatchClaim claimedPatch = null;
-        boolean runFullApk = false;
+        ApkClaim claimedApk = null;
         synchronized (this) {
             if (!appWaiting || devkitMoving()) return;
             user = appWaitingUser;
@@ -1849,13 +1914,12 @@ final class Updater {
             if (!"ready".equals(app.state)) return;
             if (app.patchMeta != null) {
                 if (user || loopOn) claimedPatch = tryClaimHotpatchLocked(user);
-            } else {
-                app.set(user ? "installing" : "ready", "");
-                runFullApk = true;
+            } else if (user || loopOn) {
+                claimedApk = tryClaimApkLocked(user);
             }
         }
         if (claimedPatch != null) runClaimedHotpatch(claimedPatch, user);
-        else if (runFullApk) { if (user) installApp(true); else maybeSilentInstallApp(); }
+        else if (claimedApk != null) runClaimedApk(claimedApk, user);
     }
 
     /** 在 Updater 同一把锁下原子认领待装热更并推进 ready → installing，彻底阻断自动与手动重入 */
@@ -1863,14 +1927,7 @@ final class Updater {
         if (activePatchClaim != null || !"ready".equals(app.state) || app.patchMeta == null || app.patchSig == null) {
             return null;
         }
-        if (app.candGen != appPlanGen || !wantFlavor().equals(flavor())) {
-            if (app.file != null) app.file.delete();
-            app.file = null; app.url = null; app.patchMeta = null; app.patchSig = null;
-            prefs().edit().remove("appStaged").apply();
-            app.set("unknown", "");
-            checkAsync(true);
-            return null;
-        }
+        if (discardStaleAppLocked(app.candGen, app.candFlavor)) return null;
         if (app.file == null || !app.file.isFile()) {
             prefs().edit().remove("appStaged").apply();
             app.patchMeta = null; app.patchSig = null;
@@ -1970,73 +2027,181 @@ final class Updater {
         releasePendingDevkitAfterHotpatch();
     }
 
-    void installApp() { installApp(true); }
-
-    void installApp(boolean user) {
-        if (app.patchMeta != null) {
-            PatchClaim claim;
-            synchronized (this) { claim = tryClaimHotpatchLocked(user); }
-            if (claim != null) runClaimedHotpatch(claim, user);
-            return;
-        }
-        if (app.file == null || !app.file.isFile()) { app.set("error", Tr.t("安装包不见了，重新检查更新")); return; }
-        if (deferApp(true)) return;
-        // 冷启动从磁盘恢复的待装包可能已被换掉 / 已经装上了：安装前按包名、签名、targetSdk 方案和版本重核一遍（#123-2）
-        try { checkApkSigner(app.file); }
-        catch (Exception e) {
-            app.file.delete();
-            prefs().edit().remove("appStaged").apply();
-            app.set("error", e.getMessage());
-            return;
-        }
-        // 下完到现在这份文件可能被换过：按更新源给的哈希再核一遍（更新链复盘 U-10）
-        try { if (!isSha(app.sha) || !app.sha.equals(Installer.sha256(app.file))) throw new IOException(Tr.t("安装包和下载时校验的不是同一份，已删掉，重新检查更新")); }
-        catch (Exception e) {
-            app.file.delete();
-            prefs().edit().remove("appStaged").apply();
-            app.set("error", e.getMessage());
-            return;
-        }
+    private ApkClaim tryClaimApkLocked(boolean user) {
+        if (appInstalling() || activeApkClaim != null || !"ready".equals(app.state) || app.patchMeta != null) return null;
+        if (discardStaleAppLocked(app.candGen, app.candFlavor) || deferApp(user)) return null;
+        activeApkClaim = new ApkClaim(app);
         app.set("installing", "");
-        // 上次静默安装已经失败过：这次用户点「安装」就走系统确认，别再回到同一条失败路
-        boolean forceSystem = app.silentFail;
-        // 有 Shizuku（实测可跑命令）就静默装；否则走系统安装确认
-        if (!forceSystem && Priv.verified() && !gatewayBusy()) {
-            // 后台自动安装时先停网关（防旧网关与后台替换冲突，U-08）；界面在前台时绝不能提前杀网关，
-            // 否则 pm install 扫描校验的 5–15 秒窗口内用户看到的整个 WebView 会连环报 HTTP 502（包替换提交时系统会原子强杀整组进程）
-            boolean fg = MainActivity.appForeground();
-            if (!fg) GatewayService.pause(true);
-            String out;
-            try { out = Priv.pipeInstall(app.file, fg, app.latest); }
-            finally { if (!fg) GatewayService.pause(false); }
-            Log.i(TAG, "pm install → " + out);     // 走到这里多半说明没装上（装上的话本进程已经没了）
-            if (sdkTooOld(out) && "28".equals(wantFlavor())) { markOnly36(out.trim()); return; }
-            if (!out.contains("Success")) { app.silentFail = true; prefs().edit().putBoolean("appSilentFail", true).apply(); app.set("ready", Tr.f("静默安装失败（{0}），点安装走系统确认", out)); }
-            return;
-        }
-        // 走系统安装确认：装完系统把我们整个杀掉，界面不会自己回来 —— 记一笔，SysEvents 收到 MY_PACKAGE_REPLACED 时把界面拉起来
-        if (MainActivity.appForeground()) ctx.getSharedPreferences("upd", Context.MODE_PRIVATE).edit().putLong("reopenAt", System.currentTimeMillis()).apply();
-        try { Apk.install(ctx, app.file, "app"); }
-        catch (Exception e) { app.set("error", Tr.t("安装失败：") + e.getMessage()); }
+        return activeApkClaim;
     }
 
-    /** 自动模式：热更新无需 Shizuku，等会话与终端都空闲时无感切换；整包 APK 在 Shizuku 可用、无任务且不在前台时静默装，否则通知用户 */
-    private void maybeSilentInstallApp() {
-        if (!loopOn) return;
-        PatchClaim claimedPatch = null;
-        synchronized (this) {
-            if (deferApp(false)) return;
-            if (app.patchMeta != null) {
-                claimedPatch = tryClaimHotpatchLocked(false);
-                if (claimedPatch == null) return;
-            }
+    private void abandonApkSessionQuiet(int sessionId) {
+        if (sessionId >= 0) {
+            try { ctx.getPackageManager().getPackageInstaller().abandonSession(sessionId); }
+            catch (Exception ignored) {}
         }
-        if (claimedPatch != null) {
-            runClaimedHotpatch(claimedPatch, false);
+        try { ctx.getSystemService(NotificationManager.class).cancel(40); }
+        catch (Exception ignored) {}
+    }
+
+    private void abandonAwaitingApkClaimLocked() {
+        if (activeApkClaim == null || !activeApkClaim.isAwaitingUser()) return;
+        int oldSession = activeApkClaim.session;
+        activeApkClaim = null;
+        prefs().edit().remove("appInstallSession").apply();
+        abandonApkSessionQuiet(oldSession);
+    }
+
+    /** 系统弹窗 / 通知待用户确认：界面恢复 ready 允许用户从未知来源授权页返回后重装、切方案或装工具包，同时保留回执归属。 */
+    synchronized void onInstallPendingUser(String what, int session) {
+        if (!"app".equals(what) || activeApkClaim == null || !activeApkClaim.acceptsResult(session)) return;
+        ApkClaim claim = activeApkClaim;
+        if (!appPlanMatchesLocked(claim.gen, claim.target)) {
+            abandonApkSessionQuiet(session);
+            releaseApkLocked(claim);
             return;
         }
-        if (Priv.verified() && !gatewayBusy() && !MainActivity.appForeground()) installApp(false);
-        else notifyReady(app);
+        claim.markAwaitingUser();
+        app.set("ready", "");
+    }
+
+    /** 校验、探忙、暂停网关均可耗时。真正交给任一安装器前，再与切换方案串行判定一次。 */
+    private synchronized boolean handOffApk(ApkClaim claim, int session, boolean foreground) {
+        if (activeApkClaim != claim || claim.handedOff) return false;
+        if (!claim.tryHandOff(appPlanGen, wantFlavor(), session)) {
+            releaseApkLocked(claim);
+            return false;
+        }
+        if (session >= 0) {
+            SharedPreferences.Editor edit = prefs().edit().putInt("appInstallSession", session);
+            if (foreground) edit.putLong("reopenAt", System.currentTimeMillis());
+            edit.apply();
+        }
+        return true;
+    }
+
+    static boolean canResumeApkSession(int expected, int session, String pkg, String installer, String target, boolean committed) {
+        return expected >= 0 && expected == session && committed && pkg != null && pkg.equals(installer) && pkg.equals(target);
+    }
+
+    /** 冷启动时只凭系统中仍存在的已提交自更新会话恢复互斥。仅有回执编号不能阻止重试。 */
+    private void restoreApkSession() {
+        int id = prefs().getInt("appInstallSession", -1);
+        if (id < 0) return;
+        try {
+            PackageInstaller.SessionInfo info = ctx.getPackageManager().getPackageInstaller().getSessionInfo(id);
+            if (info == null || !canResumeApkSession(id, info.getSessionId(), ctx.getPackageName(),
+                    info.getInstallerPackageName(), info.getAppPackageName(),
+                    Build.VERSION.SDK_INT >= 29 ? info.isCommitted() : info.isSealed())) return;
+            ApkClaim claim = new ApkClaim(app);
+            if (!claim.tryHandOff(appPlanGen, wantFlavor(), id)) return;
+            claim.markAwaitingUser();
+            activeApkClaim = claim;
+        } catch (RuntimeException e) {
+            Log.w(TAG, "恢复安装会话失败", e);
+        }
+    }
+
+    /** 若系统取消或结束会话却未送达结果，在下一次操作时允许重试；若广播被系统延迟或吞掉，超时后退回待用户确认态防卡死。 */
+    private void recoverEndedSessionLocked() {
+        ApkClaim claim = activeApkClaim;
+        if (claim == null || claim.session < 0) return;
+        boolean alive;
+        try {
+            alive = ctx.getPackageManager().getPackageInstaller().getSessionInfo(claim.session) != null;
+        } catch (RuntimeException e) {
+            Log.w(TAG, "查询安装会话失败", e);
+            return;
+        }
+        if (!alive) {
+            if (releaseApkLocked(claim)) app.set("ready", "");
+        } else if (claim.shouldFallbackToAwaitingUser(System.nanoTime() / 1_000_000L)) {
+            claim.markAwaitingUser();
+            app.set("ready", "");
+        }
+    }
+
+    /** 返回 false 表示票据已失效，调用方不得再覆盖新方案的状态。 */
+    private boolean releaseApkLocked(ApkClaim claim) {
+        if (activeApkClaim != claim) return false;
+        activeApkClaim = null;
+        if (claim.session >= 0) prefs().edit().remove("appInstallSession").apply();
+        return !discardStaleAppLocked(claim.gen, claim.target);
+    }
+
+    private void runClaimedApk(ApkClaim claim, boolean user) {
+        boolean verified = false;
+        try {
+            // 冷启动恢复的文件也按入队方案复核，校验期间不读可变的 app.*。
+            if (claim.file == null || !claim.file.isFile()) throw new IOException(Tr.t("安装包不见了，重新检查更新"));
+            checkApkSigner(claim.file, claim.target);
+            if (!isSha(claim.sha) || !claim.sha.equals(Installer.sha256(claim.file)))
+                throw new IOException(Tr.t("安装包和下载时校验的不是同一份，已删掉，重新检查更新"));
+            verified = true;
+            boolean silent = !claim.forceSystem && Priv.verified() && !gatewayBusy();
+            boolean fgAtCheck = MainActivity.appForeground();
+            synchronized (this) {
+                // 校验中已切换的请求不暂停网关，也不再创建系统安装会话。
+                if (!appPlanMatchesLocked(claim.gen, claim.target)) {
+                    releaseApkLocked(claim);
+                    return;
+                }
+                if (!user && (!loopOn || !silent || fgAtCheck)) {
+                    if (!releaseApkLocked(claim)) return;
+                    app.set("ready", "");
+                    if (loopOn) notifyReady(app);
+                    return;
+                }
+            }
+            if (silent) {
+                // 前台不能提前停网关，否则 pm install 校验期间 WebView 会报 502。
+                boolean fg = MainActivity.appForeground();
+                if (!fg) GatewayService.pause(true);
+                String out;
+                try {
+                    if (!handOffApk(claim, -1, false)) return;
+                    out = Priv.pipeInstall(claim.file, fg, claim.version);
+                } finally { if (!fg) GatewayService.pause(false); }
+                Log.i(TAG, "pm install → " + out);
+                synchronized (this) {
+                    if (!releaseApkLocked(claim)) return;
+                    if (sdkTooOld(out) && "28".equals(claim.target)) { markOnly36(out.trim()); return; }
+                    if (out != null && out.contains("Success")) {
+                        prefs().edit().remove("appStaged").apply();
+                        app.set("uptodate", "");
+                    } else {
+                        app.silentFail = true;
+                        prefs().edit().putBoolean("appSilentFail", true).apply();
+                        app.set("ready", Tr.f("静默安装失败（{0}），点安装走系统确认", out));
+                    }
+                }
+                return;
+            }
+            // 系统安装器异步回调，直到 onInstallResult 才释放票据。冷启动可按回执编号排除旧请求。
+            Apk.install(ctx, claim.file, "app", session -> handOffApk(claim, session, MainActivity.appForeground()));
+        } catch (Exception e) {
+            synchronized (this) {
+                if (!releaseApkLocked(claim)) return;
+                if (!verified) {
+                    if (claim.file != null) claim.file.delete();
+                    prefs().edit().remove("appStaged").apply();
+                }
+                app.set("error", (verified ? Tr.t("安装失败：") : "") + e.getMessage());
+            }
+        }
+    }
+
+    /** 自动安装与手动安装共用同一认领入口，整包无法静默安装时只发通知。 */
+    private void maybeSilentInstallApp() {
+        PatchClaim patch;
+        ApkClaim apk;
+        synchronized (this) {
+            if (!loopOn || !"ready".equals(app.state)) return;
+            patch = app.patchMeta != null ? tryClaimHotpatchLocked(false) : null;
+            apk = app.patchMeta == null ? tryClaimApkLocked(false) : null;
+        }
+        if (patch != null) runClaimedHotpatch(patch, false);
+        else if (apk != null) runClaimedApk(apk, false);
     }
 
     private void runClaimedHotpatch(PatchClaim claim, boolean user) {
@@ -2122,11 +2287,21 @@ final class Updater {
     }
 
     void onInstallResult(String what, boolean ok, String msg) {
-        Item it = "app".equals(what) ? app : null;
-        if (it == null) return;
+        onInstallResult(what, ok, msg, -1);
+    }
+
+    synchronized void onInstallResult(String what, boolean ok, String msg, int session) {
+        if (!"app".equals(what)) return;
+        if (activeApkClaim != null) {
+            if (!activeApkClaim.acceptsResult(session) || !releaseApkLocked(activeApkClaim)) return;
+        } else {
+            // 进程重建后只接收同一份待装 APK 的回执，兼容旧版未携带 session 的回调。
+            if (session != prefs().getInt("appInstallSession", -1) || app.patchMeta != null || !"ready".equals(app.state)) return;
+            prefs().edit().remove("appInstallSession").apply();
+        }
         if (!ok && sdkTooOld(msg) && "28".equals(wantFlavor())) { markOnly36(msg); return; }
         if (ok) prefs().edit().remove("appStaged").apply();
-        it.set(ok ? "uptodate" : "ready", ok ? "" : msg);
+        app.set(ok ? "uptodate" : "ready", ok ? "" : msg);
     }
 
     /** 卸载之后（MainActivity.uninstallUi）：状态改成「未安装」 */

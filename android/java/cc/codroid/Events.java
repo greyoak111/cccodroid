@@ -51,6 +51,8 @@ public class Events extends BroadcastReceiver {
         String msg = i.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE);
         Log.i("cccodroid", "安装结果 " + what + " status=" + st + " " + msg);
         if (st == PackageInstaller.STATUS_PENDING_USER_ACTION) {
+            int session = i.getIntExtra("installSession", -1);
+            if ("app".equals(what)) Updater.get(c).onInstallPendingUser(what, session);
             Intent confirm = i.getParcelableExtra(Intent.EXTRA_INTENT);
             if (confirm == null) return;
             confirm.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
@@ -74,6 +76,6 @@ public class Events extends BroadcastReceiver {
             return;
         }
         if ("shizuku".equals(what)) ShizukuSetup.get(c).onInstalled(ok, why);
-        else Updater.get(c).onInstallResult(what, ok, why);
+        else Updater.get(c).onInstallResult(what, ok, why, i.getIntExtra("installSession", -1));
     }
 }
