@@ -312,3 +312,65 @@ test("旧 kimi-plan / minimax-plan 历史账本归并、执行密钥回落一致
   assert.deepEqual(j.legacyPlanInfo.tok, j.paygInfo.tok);
   assert.equal(j.legacyPlanInfo.plan.length, 2);
 });
+
+test("P2-04 & P2-05 & P2-07：旧套餐全局合并继承 apiKeyEnv、双向活跃运行保护与多按量账户交错补查消费记账", () => {
+  const r = scenario({
+    "ccapp-providers.json": {
+      active: "minimax-plan",
+      providers: {
+        "minimax-plan": { endpoint: "intl", apiKeyEnv: "MINIMAX_API_KEY" },
+        kimi: { endpoint: "cn", apiKeys: { "cn-payg": "k-cn", "intl-payg": "k-intl" } },
+      },
+    },
+    "ccapp-billing.json": {},
+  }, `
+    const { RUNS } = await import(${JSON.stringify(path.join(GW, "runs.mjs"))});
+    const { billingForTest, usdCny } = await import(${JSON.stringify(path.join(GW, "provider-billing.mjs"))});
+    process.env.MINIMAX_API_KEY = "env-global-mm-plan";
+    globalThis.fetch = async (url) => {
+      const u = String(url);
+      if (u.startsWith("https://open.er-api.com/")) return Response.json({ result: "success", rates: { CNY: 7 } });
+      if (u.endsWith("/backend/account/token_plan/remains_percent")) {
+        return Response.json({ model_remains: [{ current_interval_used_percent: 12, current_interval_total_percent: 100 }] });
+      }
+      throw new Error("unexpected fetch: " + u);
+    };
+    await usdCny();
+    P.applyProvider();
+
+    // P2-04：active=minimax-plan 合成为 minimax 时，全局 PROVIDER、API_KEY 与 billingInfo("minimax") 均拿到内置 apiKeyEnv
+    const globalProvId = P.PROVIDER.id;
+    const globalKey = P.API_KEY;
+    const mmBill = await P._billForTest.billingInfo("minimax", true);
+
+    // P2-05：反向占用保护 —— 全局合成的主接口 minimax 正在运行时，修改旧 minimax-plan 必须返回 409 busy
+    RUNS.set("run-main-mm", { id: "run-main-mm", provider: "minimax", ended: false });
+    const reverseSaveBusy = P.upsertProvider("minimax-plan", { apiKey: "override-mm-plan" });
+    RUNS.delete("run-main-mm");
+
+    // P2-07：Kimi 国内 CNY [100,93,86] 与国际 USD [100,98,96] 在汇率 7 下交错记账，总消费严格等于 6 USD（不因切账户清空基准漏记）
+    billingForTest.noteBalance("kimi", "CNY", 100, "acct-cn");
+    billingForTest.noteBalance("kimi", "USD", 100, "acct-intl");
+    billingForTest.noteBalance("kimi", "CNY", 93, "acct-cn");
+    billingForTest.noteBalance("kimi", "USD", 98, "acct-intl");
+    billingForTest.noteBalance("kimi", "CNY", 86, "acct-cn");
+    billingForTest.noteBalance("kimi", "USD", 96, "acct-intl");
+    const kimiLedger = billingForTest.billOf("kimi");
+    const totalUsd = +(kimiLedger.spends.reduce((a, x) => a + x[1], 0)).toFixed(6);
+
+    console.log(JSON.stringify({
+      globalProvId, globalKey, mmHasKey: mmBill.hasKey,
+      reverseSaveBusy,
+      kimiCur: kimiLedger.currency, kimiSpends: kimiLedger.spends.map((x) => x[1]), totalUsd,
+    }));
+  `);
+  assert.equal(r.rc, 0, r.err);
+  const j = JSON.parse(r.out);
+  assert.equal(j.globalProvId, "minimax");
+  assert.equal(j.globalKey, "env-global-mm-plan");
+  assert.equal(j.mmHasKey, true);
+  assert.equal(j.reverseSaveBusy?.status, 409, "合成主接口运行期间修改源旧套餐必须命中反向 409 busy 保护");
+  assert.equal(j.kimiCur, "USD");
+  assert.deepEqual(j.kimiSpends, [1, 2, 1, 2]);
+  assert.equal(j.totalUsd, 6);
+});

@@ -185,7 +185,7 @@ test("归档桶 tokOld 有历史记录时仍显示今日与累计 token，不误
 
 test("钉在旧 kimi-plan 的会话：顶栏与用量主卡识别为 Kimi 且不把主接口重复列进其他接口", async () => {
   const src = fs.readFileSync(new URL("../web/app/09-settings.js", import.meta.url), "utf8");
-  const qbFn = slice(src, '  const QB = { cur: null, seq: 0, targetId: "", inflightId: "", inflightProvisional: false };', "  function qbPaint(br) {", "09-settings.js");
+  const qbFn = slice(src, '  const QB = { cur: null, seq: 0, targetId: "", targetSig: "", inflightId: "", inflightSig: "", inflightProvisional: false, rev: 0 };', "  function qbPaint(br) {", "09-settings.js");
   const acctFn = slice(src, "  const usOther = new Map();", "  // 提醒设置", "09-settings.js");
   const billCalls = [];
   const els = new Map([
@@ -243,7 +243,7 @@ test("钉在旧 kimi-plan 的会话：顶栏与用量主卡识别为 Kimi 且不
 
 test("冷启动 provList 尚未返回时：钉在 kimi-plan 的当前会话直接查询 kimi-plan 额度，不误落到全局接口", async () => {
   const src = fs.readFileSync(new URL("../web/app/09-settings.js", import.meta.url), "utf8");
-  const qbFn = slice(src, '  const QB = { cur: null, seq: 0, targetId: "", inflightId: "", inflightProvisional: false };', "  function qbPaint(br) {", "09-settings.js");
+  const qbFn = slice(src, '  const QB = { cur: null, seq: 0, targetId: "", targetSig: "", inflightId: "", inflightSig: "", inflightProvisional: false, rev: 0 };', "  function qbPaint(br) {", "09-settings.js");
   const calls = [];
   const ctx = {
     t: T, esc: ESC,
@@ -276,7 +276,7 @@ test("冷启动 provList 尚未返回时：钉在 kimi-plan 的当前会话直�
 
 test("P2-H：全局查询在途、厂商清单先到、会话后解析为 kimi-plan，以及 A→B→A 快速切换时均绝不提交过期额度回执", async () => {
   const src = fs.readFileSync(new URL("../web/app/09-settings.js", import.meta.url), "utf8");
-  const qbFn = slice(src, '  const QB = { cur: null, seq: 0, targetId: "", inflightId: "", inflightProvisional: false };', "  function qbPaint(br) {", "09-settings.js");
+  const qbFn = slice(src, '  const QB = { cur: null, seq: 0, targetId: "", targetSig: "", inflightId: "", inflightSig: "", inflightProvisional: false, rev: 0 };', "  function qbPaint(br) {", "09-settings.js");
   let activeSessionProv = "";
   const pendingReqs = [];
   const ctx = {
@@ -332,4 +332,58 @@ test("P2-H：全局查询在途、厂商清单先到、会话后解析为 kimi-p
   if (pendingReqs[1]) pendingReqs[1].resolve({ kind: "kimi-plan", plan: [{ window: "5h", pct: 20 }] });
   await new Promise((r) => setTimeout(r, 10));
   assert.equal(ctx.__qb.QB.cur?.id, "kimi-plan", "A→B→A 切回后 B 的迟到回执不得覆盖 A");
+});
+
+test("P2-06：同一 kimi 从按量切换到 cn-plan 后作废在途按量回执，且旧非空 provList 缺失新钉接口时仍按新接口暂查", async () => {
+  const src = fs.readFileSync(new URL("../web/app/09-settings.js", import.meta.url), "utf8");
+  const qbFn = slice(src, '  const QB = { cur: null, seq: 0, targetId: "", targetSig: "", inflightId: "", inflightSig: "", inflightProvisional: false, rev: 0 };', "  function qbPaint(br) {", "09-settings.js");
+  let activeSessionProv = "";
+  const pendingReqs = [];
+  let modelsReloaded = 0;
+  const ctx = {
+    t: T, esc: ESC,
+    state: {
+      serverStatus: { provider: "kimi", keyMode: "key", upstream: "https://api.moonshot.cn/anthropic" },
+      providers: [{ id: "kimi", endpoint: "cn", baseUrl: "https://api.moonshot.cn/anthropic", hasKey: true, keyTail: "1111" }],
+      provList: [{ id: "kimi", label: "Kimi", keyMode: "key" }],
+    },
+    curProv: () => activeSessionProv,
+    provOf: (id) => ctx.state.provList.find((p) => p.id === id) || null,
+    provLabel: (id) => (ctx.provOf(id)?.label) || id,
+    provName: () => "Kimi",
+    loadModels: async () => { modelsReloaded++; },
+    quotaWins: () => [],
+    billBrief: () => ({ text: "ok", lvl: 0 }),
+    qbPaint: () => {},
+    qbRemind: () => {},
+    qcRender: () => {},
+    api: (u) => new Promise((resolve) => { pendingReqs.push({ u, resolve }); }),
+  };
+  vm.runInNewContext(`${qbFn}\nglobalThis.__qb = { qbLoad, qbSyncTarget, qbInvalidate, QB };`, ctx);
+
+  // 1) 同 ID kimi 按量查询在途，保存切换到 cn-plan 后旧按量响应晚到，绝不写入 balance=9
+  const pOldPayg = ctx.__qb.qbLoad(false);
+  assert.equal(pendingReqs.length, 1);
+  ctx.state.providers = [{ id: "kimi", endpoint: "cn-plan", baseUrl: "https://api.kimi.com/coding/", hasKey: true, keyTail: "2222" }];
+  ctx.state.serverStatus = { provider: "kimi", keyMode: "key", upstream: "https://api.kimi.com/coding/" };
+  ctx.__qb.qbInvalidate(true);
+  assert.equal(pendingReqs.length, 2, "同 ID 切线路后应立即补发新线路额度查询");
+  pendingReqs[0].resolve({ kind: "kimi", currency: "CNY", balance: 9 });
+  await pOldPayg;
+  assert.equal(ctx.__qb.QB.cur, null, "旧按量线路的迟到回执必须被丢弃");
+  pendingReqs[1].resolve({ kind: "kimi-plan", plan: [{ window: "5h", pct: 25 }] });
+  await new Promise((r) => setTimeout(r, 10));
+  assert.equal(ctx.__qb.QB.cur?.bill?.kind, "kimi-plan");
+
+  // 2) 本地已有非空旧 provList（不含 custom-2），新会话钉在 custom-2 时仍按 custom-2 查询并触发清单补拉
+  pendingReqs.length = 0;
+  activeSessionProv = "custom-2";
+  ctx.__qb.qbSyncTarget();
+  assert.equal(pendingReqs.length, 1);
+  assert.equal(pendingReqs[0].u, "/api/billing?id=custom-2");
+  assert.equal(modelsReloaded, 1);
+  pendingReqs[0].resolve({ kind: "none", tok: [] });
+  await new Promise((r) => setTimeout(r, 10));
+  assert.equal(ctx.__qb.QB.cur?.id, "custom-2");
+  assert.equal(ctx.__qb.QB.cur?.provisional, true);
 });

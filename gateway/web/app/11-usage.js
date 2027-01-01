@@ -627,6 +627,7 @@ Context window: 200k (optional; only if the provider doesn't report one)</pre>
           let r;
           try { r = await post("/api/providers/save", { id: p.id, clearKey: true }); } catch (e2) { return toast(e2.message, true); }
           if (r && r.ok === false) return toast(t("清除失败：{msg}", { msg: r.message || "?" }), true);
+          if (typeof qbInvalidate === "function") qbInvalidate(true);
           clearProvDraftKey(box, cardId);
           if (!live()) return toast(t("已清除"));
           keyEl.value = "";
@@ -640,6 +641,7 @@ Context window: 200k (optional; only if the provider doesn't report one)</pre>
           let r;
           try { r = await post("/api/providers/save", { id: p.id, clearProxy: true }); } catch (e2) { return toast(e2.message, true); }
           if (r && r.ok === false) return toast(t("清除失败：{msg}", { msg: r.message || "?" }), true);
+          if (typeof qbInvalidate === "function") qbInvalidate(true);
           clearProvDraftProxy(box, cardId, previous);
           if (!live()) return toast(t("已清除"));
           return reloadProv(t("已清除"));
@@ -651,6 +653,7 @@ Context window: 200k (optional; only if the provider doesn't report one)</pre>
           let r;
           try { r = await post("/api/providers/delete", { id: p.id }); } catch (e2) { return toast(e2.message, true); }
           if (r && r.ok === false) return toast(t("删除失败：{msg}", { msg: r.message || "?" }), true);
+          if (typeof qbInvalidate === "function") qbInvalidate(true);
           commitProvDraft(box, cardId);
           const wasActive = state.providerActive === p.id;
           if (state.provView === cardId) state.provView = wasActive ? null : state.providerActive;   // 已切走就别让旧删除回执抢回视图
@@ -706,6 +709,7 @@ Context window: 200k (optional; only if the provider doesn't report one)</pre>
         let r;
         try { r = await post("/api/providers/save", body); } catch (e2) { return toast(e2.message, true); }
         if (!r || r.ok === false) return toast(r?.message || t("失败"), true);
+        if (typeof qbInvalidate === "function") qbInvalidate(true);
         const unchanged = live() && JSON.stringify(provDraftCurrent(box)) === JSON.stringify(submitted);
         clearProvDraftProxy(box, cardId, submittedProxy);
         // 换了主机又没给新 Key：网关把旧 Key 清掉了，得说清楚、让用户重新填（0.6.9 审计 P1-2）

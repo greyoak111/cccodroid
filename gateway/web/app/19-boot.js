@@ -200,11 +200,12 @@
       if (s.uiTag) uiTag = s.uiTag;
       if (s.product && document.title !== s.product) document.title = s.product;
       state.serverStatus = s;
-      // 有效接口换了（或第一次拿到状态）：按当前会话钉住的接口或全局接口对齐顶栏额度 / 余额，避免已钉会话被全局轮询顶掉
+      // 有效接口或计费线路/上游换了（含同一 ID 在按量与 Plan 之间切换）：对齐顶栏额度 / 余额并作废过期请求
       const effPid = qbEffectiveProv(s);
+      const effSig = qbProvSig(effPid, s);
       const effPb = effPid !== s.provider ? (provOf(effPid) || provOf(MERGED_PROV_ID[effPid] || effPid)) : null;
       const effLogin = effPb ? effPb.keyMode === "login" : (effPid === s.provider && s.keyMode === "login");
-      if (!QB.cur || QB.cur.id !== effPid || QB.targetId !== effPid || (!QB.cur.provisional && QB.cur.login !== effLogin)) {
+      if (!QB.cur || QB.cur.id !== effPid || QB.cur.sig !== effSig || QB.targetSig !== effSig || (!QB.cur.provisional && QB.cur.login !== effLogin)) {
         if ((QB.cur ? QB.cur.id : qbLast && qbLast.id) !== effPid) qbPaint({ text: "", lvl: 0 });   // 先画的是别家的：撤掉，等新的
         qbLoad(false).catch(() => {});
       }

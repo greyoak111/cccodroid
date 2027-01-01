@@ -605,24 +605,34 @@
   //   - 只在对话这一栏里摆（colRect）：右侧浏览器是原生视图，摆出栏外会被它盖住
   //   - 再点细条 = 收起；点卡外收起（pointerdown 捕获，细条本身留给 click 去切换，不然先关又开）；返回键 / Esc 收起
   //   - 打开整页、设置、弹出菜单时先收起；layout.js 浮层开合后会补发假 resize，这里只重摆位置，不因 resize 关掉
-  const QB = { cur: null, seq: 0, targetId: "", inflightId: "", inflightProvisional: false };
-  function qbEffectiveProv(s = state.serverStatus) {
-    return curProv() || (s && s.provider) || "";
+  const QB = { cur: null, seq: 0, targetId: "", targetSig: "", inflightId: "", inflightSig: "", inflightProvisional: false, rev: 0 };
+  const qbEffectiveProv = (s = state.serverStatus) => curProv() || (s && s.provider) || "";
+  function qbProvSig(pid, s = state.serverStatus) {
+    if (!pid) return "";
+    const canonPid = MERGED_PROV_ID[pid] || pid;
+    const full = Array.isArray(state.providers) ? (state.providers.find((x) => x && x.id === pid) || state.providers.find((x) => x && x.id === canonPid)) : null;
+    const pb = provOf(pid) || provOf(canonPid), isGlobal = !!(s && (pid === s.provider || canonPid === s.provider));
+    const ep = (full && full.endpoint) || "", up = (full && full.baseUrl) || (isGlobal && s.upstream) || "";
+    const km = pb ? (pb.keyMode || "") : full ? (full.login ? "login" : full.hasKey ? "key" : "none") : (isGlobal ? (s.keyMode || "") : "");
+    return `${pid}\0${ep}\0${up}\0${km}\0${(full && full.keyTail) || ""}\0${QB.rev}`;
+  }
+  function qbInvalidate(triggerReload = false) {
+    QB.rev++; QB.targetSig = ""; QB.inflightId = ""; QB.inflightSig = ""; QB.seq++;
+    if (triggerReload) qbSyncTarget(true);
   }
   function qbSyncTarget(forceReload = false) {
     const want = qbEffectiveProv();
     if (!want) return;
-    const hasProvList = Array.isArray(state.provList) && state.provList.length > 0;
-    const targetChanged = want !== QB.targetId;
+    const wantSig = qbProvSig(want), pb = provOf(want) || provOf(MERGED_PROV_ID[want] || want);
+    const targetChanged = want !== QB.targetId || wantSig !== QB.targetSig;
     if (targetChanged) {
-      QB.targetId = want;
-      QB.inflightId = "";
-      QB.seq++; // 立即作废在途的旧接口查询（含首轮 QB.cur 仍为空或 A→B→A 快速切回）
+      QB.targetId = want; QB.targetSig = wantSig; QB.inflightId = ""; QB.inflightSig = "";
+      QB.seq++; // 立即作废在途的旧接口或旧计费线路查询（含同 ID 切按量/Plan、首轮 QB.cur 为空及 A→B→A 切回）
     }
-    const alreadyLoadingSame = !forceReload && !targetChanged && QB.inflightId === want && !(QB.inflightProvisional && hasProvList);
-    if (alreadyLoadingSame) return;
-    const needLoad = forceReload || targetChanged || !QB.cur || QB.cur.id !== want || (QB.cur.provisional && hasProvList);
-    if (needLoad) qbLoad(false).catch(() => {});
+    if (!forceReload && !targetChanged && QB.inflightSig === wantSig && !(QB.inflightProvisional && pb)) return;
+    if (forceReload || targetChanged || !QB.cur || QB.cur.id !== want || QB.cur.sig !== wantSig || (QB.cur.provisional && !!pb)) {
+      qbLoad(false).catch(() => {});
+    }
   }
   function qbWarnCfg() {
     try { return { quota: true, bal: 0, ...JSON.parse(localStorage.getItem("cc.qbWarn") || "{}") }; }
@@ -645,43 +655,37 @@
     // 冷启动 provList 尚未返回时，已知的旧独立套餐（kimi-plan / minimax-plan）或已识别的会话接口直接按其自身 ID 查询，避免误落到全局接口。
     const pid = qbEffectiveProv(s), canonPid = MERGED_PROV_ID[pid] || pid;
     if (!pid) return null;
-    QB.targetId = pid;
-    const seq = ++QB.seq;
-    const pb = pid !== s.provider ? (provOf(pid) || provOf(canonPid)) : null;
+    const reqSig = qbProvSig(pid, s);
+    QB.targetId = pid; QB.targetSig = reqSig;
+    const seq = ++QB.seq, pb = pid !== s.provider ? (provOf(pid) || provOf(canonPid)) : null;
     const hasProvList = Array.isArray(state.provList) && state.provList.length > 0;
     const cur = pb
-      ? { id: pid, canonId: canonPid, name: provLabel(pb.id), login: pb.keyMode === "login", provisional: false }
+      ? { id: pid, canonId: canonPid, name: provLabel(pb.id), login: pb.keyMode === "login", provisional: false, sig: reqSig }
       : (pid !== s.provider && Object.hasOwn(MERGED_PROV_ID, pid))
-        ? { id: pid, canonId: canonPid, name: provLabel(canonPid) !== canonPid ? provLabel(canonPid) : MERGED_PROV_NAME[pid], login: false, provisional: !hasProvList }
-        : (pid !== s.provider && !hasProvList)
-          ? { id: pid, canonId: canonPid, name: provLabel(canonPid), login: canonPid === "anthropic", provisional: true }
-          : { id: s.provider, canonId: MERGED_PROV_ID[s.provider] || s.provider, name: provName(s), login: s.keyMode === "login", provisional: false };
-    QB.inflightId = cur.id;
-    QB.inflightProvisional = !!cur.provisional;
+        ? { id: pid, canonId: canonPid, name: provLabel(canonPid) !== canonPid ? provLabel(canonPid) : MERGED_PROV_NAME[pid], login: false, provisional: !hasProvList, sig: reqSig }
+        : (pid !== s.provider)
+          ? { id: pid, canonId: canonPid, name: provLabel(canonPid), login: canonPid === "anthropic", provisional: true, sig: reqSig }
+          : { id: s.provider, canonId: MERGED_PROV_ID[s.provider] || s.provider, name: provName(s), login: s.keyMode === "login", provisional: false, sig: reqSig };
+    if (cur.provisional && hasProvList && !pb && !Object.hasOwn(MERGED_PROV_ID, pid) && typeof loadModels === "function") loadModels(false).catch(() => {});
+    QB.inflightId = cur.id; QB.inflightSig = reqSig; QB.inflightProvisional = !!cur.provisional;
     try {
       if (cur.login) {
         let st = null, failed = false;
         try { st = await api("/api/login/status"); } catch { failed = true; }
-        if (seq !== QB.seq || cur.id !== qbEffectiveProv()) return QB.cur;
+        if (seq !== QB.seq || cur.id !== qbEffectiveProv() || reqSig !== qbProvSig(cur.id)) return QB.cur;
         // 查询失败（网络/网关忙）别把已经显示的已登录额度清掉；只有接口明确回“没登录”才撤（195-O.9）
-        if (failed && QB.cur && QB.cur.id === cur.id) return QB.cur;
+        if (failed && QB.cur && QB.cur.id === cur.id && QB.cur.sig === reqSig) return QB.cur;
         cur.limits = st && st.loggedIn ? st.limits || null : null;
       } else {
         cur.bill = await api(`/api/billing?id=${encodeURIComponent(cur.id)}${force ? "&refresh=1" : ""}`).catch(() => null);
         if (cur.bill && cur.bill.error) cur.bill = null;
       }
-      if (seq !== QB.seq || cur.id !== qbEffectiveProv()) return QB.cur;   // 期间有效接口已变更或已有更新的请求发出，丢弃过期回执
-      if (!cur.login && !cur.bill && QB.cur && QB.cur.id === cur.id && QB.cur.bill) return QB.cur;   // 一时没查到：留着上次的，别把细条上的字清掉
-      QB.cur = cur;
-      qbPaint();
-      qbRemind(cur);
-      qcRender();
+      if (seq !== QB.seq || cur.id !== qbEffectiveProv() || reqSig !== qbProvSig(cur.id)) return QB.cur;
+      if (!cur.login && !cur.bill && QB.cur && QB.cur.id === cur.id && QB.cur.sig === reqSig && QB.cur.bill) return QB.cur;
+      QB.cur = cur; qbPaint(); qbRemind(cur); qcRender();
       return cur;
     } finally {
-      if (seq === QB.seq) {
-        QB.inflightId = "";
-        QB.inflightProvisional = false;
-      }
+      if (seq === QB.seq) { QB.inflightId = ""; QB.inflightSig = ""; QB.inflightProvisional = false; }
     }
   }
   function qbPaint(br) {
@@ -909,6 +913,7 @@
           // 没清掉就别说「已清除」（审查 D-04）
           try { await post("/api/providers/save", { id: p.id, clearKey: true, ...(scope ? { keyScope: scope } : {}) }); }
           catch (e2) { return toast(e2.message, true); }
+          if (typeof qbInvalidate === "function") qbInvalidate(true);
           clearProvDraftKey(box, p.id, scope);        // 切走了也不能让已清除的 Key 草稿之后复活
           if (!live()) return toast(t("已清除"));
           for (const el of keyEls) if (!scope || (el.dataset && el.dataset.scope === scope)) el.value = "";
@@ -929,6 +934,7 @@
         if (act === "save" || anyInput || body.endpoint !== p.endpoint) {
           let r;
           try { r = await post("/api/providers/save", body); } catch (e2) { return toast(e2.message, true); }
+          if (typeof qbInvalidate === "function") qbInvalidate(true);
           // 线路失效后只重选、没填新 Key：网关把旧 Key 清掉了（196-凭据.1）
           const msg = r && r.keyCleared ? t("失效线路的旧 Key 已清掉，请重新填") : t("已保存");
           if (!live()) return toast(msg);                          // 卡已切走：只报结果，不动当前卡
@@ -960,9 +966,11 @@
   async function reloadProv(msg, thenTest) {
     toast(msg);
     const id = state.provView;
+    if (typeof qbInvalidate === "function") qbInvalidate();
     dropProvModels();   // 改的可能是别家（项目 / 定时任务菜单用的那份缓存）
     await loadProviders();
-    if (id === state.providerActive) await loadModels(true);
+    if (id === state.providerActive) { await loadModels(true); if (typeof refreshStatus === "function") refreshStatus(); }
+    if (typeof qbSyncTarget === "function") qbSyncTarget(true);
     refreshSessModel();   // 默认型号可能改了：跟随默认（或钉在这家默认型号上）的会话标签跟着重画（#81）
     if (thenTest) {
       const p = state.providers.find((x) => x.id === id);

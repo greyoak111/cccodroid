@@ -486,6 +486,82 @@ public final class HotPatchTest {
             stubAlive.set(false);
             ok("P1-D: 进程真正退出后自动清出 reaping 集合并回报无存活进程", !tracker.hasLiveProcess());
 
+            // P1-01（三轮）：跨 GatewayService 实例销毁（self == null）与重建，进程级 GLOBAL_PROC_TRACKER 仍持续保活追踪
+            final java.util.concurrent.atomic.AtomicBoolean crossServiceAlive = new java.util.concurrent.atomic.AtomicBoolean(true);
+            Process crossServiceProc = new Process() {
+                @Override public java.io.OutputStream getOutputStream() { return new java.io.ByteArrayOutputStream(); }
+                @Override public InputStream getInputStream() { return new ByteArrayInputStream(new byte[0]); }
+                @Override public InputStream getErrorStream() { return new ByteArrayInputStream(new byte[0]); }
+                @Override public int waitFor() { return crossServiceAlive.get() ? 1 : 0; }
+                @Override public boolean waitFor(long timeout, java.util.concurrent.TimeUnit unit) { return !crossServiceAlive.get(); }
+                @Override public int exitValue() {
+                    if (crossServiceAlive.get()) throw new IllegalThreadStateException("still running");
+                    return 0;
+                }
+                @Override public void destroy() {}
+                @Override public Process destroyForcibly() { return this; }
+                @Override public boolean isAlive() { return crossServiceAlive.get(); }
+            };
+            GatewayService.GLOBAL_PROC_TRACKER.publishLocked(crossServiceProc);
+            GatewayService.GLOBAL_PROC_TRACKER.handOffToReap(crossServiceProc);
+            ok("P1-01: 服务销毁（self==null）且进程处于后台收尾态时 hasLiveGatewayProcess 仍为 true",
+                GatewayService.hasLiveGatewayProcess());
+            crossServiceAlive.set(false);
+            ok("P1-01: 旧网关进程彻底退出后进程级 hasLiveGatewayProcess 归零",
+                !GatewayService.hasLiveGatewayProcess());
+
+            // P2-01 / P2-08 / P2-02（三轮）：下载入队代次失败收束、工具包停机终检与慢速分块响应硬截止
+            Updater.ClaimExit dlStaleFail = Updater.decideDownloadFailure(true, false, "network reset");
+            ok("P2-01: 旧方案下载失败时清空旧候选转 unknown 并触发新方案重查",
+                "unknown".equals(dlStaleFail.nextState) && dlStaleFail.clearCandidate
+                && dlStaleFail.deleteClaimFile && dlStaleFail.triggerRecheck);
+            Updater.ClaimExit dlCurFail = Updater.decideDownloadFailure(true, true, "network reset");
+            ok("P2-01: 当前方案下载失败正常转 error",
+                "error".equals(dlCurFail.nextState) && !dlCurFail.triggerRecheck);
+
+            mustThrow("P2-08: 工具包停机等待结束后网关进程仍存活时严禁进入替换",
+                () -> Updater.ensureGatewayStoppedForReplace(true, false, "busy"), "busy");
+            mustThrow("P2-08: 工具包停机等待结束后网关端口仍响应时严禁进入替换",
+                () -> Updater.ensureGatewayStoppedForReplace(false, true, "busy"), "busy");
+            Updater.ensureGatewayStoppedForReplace(false, false, "busy");
+            ok("P2-08: 网关进程与端口均已确认退出后放行工具包替换", true);
+
+            InputStream fastDrip = new InputStream() {
+                int sent = 0;
+                @Override public int read() throws IOException {
+                    if (sent >= 10) return -1;
+                    sent++;
+                    try { Thread.sleep(1L); } catch (InterruptedException e) { throw new IOException("interrupted", e); }
+                    return 'a';
+                }
+            };
+            byte[] fastGot = Installer.readStreamWithDeadline(fastDrip, null, null, 64, System.nanoTime() + 150_000_000L);
+            ok("P2-02: 预算内分块流正常读完 10 字节", fastGot.length == 10);
+
+            final Thread readerThread = Thread.currentThread();
+            final java.util.concurrent.atomic.AtomicBoolean slowClosed = new java.util.concurrent.atomic.AtomicBoolean(false);
+            InputStream slowDrip = new InputStream() {
+                int sent = 0;
+                @Override public int read() throws IOException {
+                    if (slowClosed.get()) throw new IOException("stream closed");
+                    if (sent >= 10) return -1;
+                    sent++;
+                    try { Thread.sleep(40L); } catch (InterruptedException e) { throw new IOException("interrupted", e); }
+                    if (slowClosed.get()) throw new IOException("stream closed");
+                    return 'b';
+                }
+                @Override public void close() {
+                    slowClosed.set(true);
+                    readerThread.interrupt();
+                }
+            };
+            long slowT0 = System.nanoTime();
+            mustThrow("P2-02: 40ms/字节慢速分块流在 110ms 总预算下到点主动中断抛超时",
+                () -> Installer.readStreamWithDeadline(slowDrip, null, null, 64, System.nanoTime() + 110_000_000L), "超时");
+            Thread.interrupted(); // 清除测试主线程中断位
+            long slowElapsedMs = (System.nanoTime() - slowT0) / 1_000_000L;
+            ok("P2-02: 慢速分块流未耗尽全部 400ms 即提前打断（实测 " + slowElapsedMs + "ms）", slowElapsedMs < 260L);
+
             int shortBudget = Updater.hotpatchBudgetLeftMs(System.nanoTime() + 80_000_000L);
             ok("P2-D: 小清单剩余预算取消 500ms 下限保底", shortBudget >= 1 && shortBudget <= 85);
             mustThrow("P2-D: 截止时刻已过立即抛超时",
@@ -535,6 +611,16 @@ public final class HotPatchTest {
             ok("cmpVer: 0.8.8 > 0.8.8-rc.1", Updater.cmpVer("0.8.8", "0.8.8-rc.1") > 0);
             ok("cmpVer: 0.8.8-rc. > 0.8.8-rc（与 Node split 行为严格一致）", Updater.cmpVer("0.8.8-rc.", "0.8.8-rc") > 0);
             ok("cmpVer: 0.8.10 > 0.8.9", Updater.cmpVer("0.8.10", "0.8.9") > 0);
+
+            // P2-09：三处版本语法严格统一（禁止 +build 元数据与预发布空段）
+            ok("P2-09: Updater 标签识别接受标准热更与预发布版本",
+                "0.8.9".equals(Updater.appTagVersion("v0.8.9"))
+                && "0.8.7.1".equals(Updater.appTagVersion("hotpatch-v0.8.7.1"))
+                && "0.8.9-rc.1".equals(Updater.appTagVersion("hotpatch-v0.8.9-rc.1")));
+            ok("P2-09: Updater 标签识别统一拒绝 +build 元数据与末尾空段",
+                Updater.appTagVersion("v0.8.9+build.1") == null
+                && Updater.appTagVersion("hotpatch-v0.8.9-rc.1+build.1") == null
+                && Updater.appTagVersion("hotpatch-v0.8.9-rc.") == null);
 
             System.out.println("✓ HotPatchTest 全部通过（" + checks + " 项安全、并发与生命周期断言）");
         } finally {

@@ -10,8 +10,10 @@ import { fileURLToPath } from "node:url";
 
 import {
   ROOT,
+  VER_RE,
   classifyUnpatchablePaths,
   cmpVer,
+  readManifestInfo,
   resolveAndVerifyBaseRef,
   buildAndSignHotpatch,
   syncGithubHotpatchRelease,
@@ -79,7 +81,7 @@ test("classifyUnpatchablePaths：完整拦截 Java/原生/Manifest/res、根级 
   ]);
 });
 
-test("resolveAndVerifyBaseRef & cmpVer：强校验 --since 的 versionCode 与祖先关系，且版本比较与 Java 逐项一致", () => {
+test("resolveAndVerifyBaseRef & VER_RE & cmpVer：独立 Git 历史夹具覆盖升版后 158、同版本码中间提交与浅历史克隆（P0-01 / P1-02 / P2-09）", () => {
   assert.ok(cmpVer("0.8.7.1", "0.8.7") > 0);
   assert.ok(cmpVer("0.8.8-rc.2", "0.8.8-rc2") < 0);
   assert.equal(cmpVer("0.8.8-rc.1+2", "0.8.8-rc.1+1"), 0);
@@ -87,29 +89,117 @@ test("resolveAndVerifyBaseRef & cmpVer：强校验 --since 的 versionCode 与�
   assert.ok(cmpVer("0.8.8-rc.", "0.8.8-rc") > 0);
   assert.ok(cmpVer("0.8.10", "0.8.9") > 0);
 
-  // --since 指向 HEAD（versionCode=157）但声明 --min-apk 156 时必须拒绝
-  assert.throws(
-    () => resolveAndVerifyBaseRef({ root: ROOT, minApkCode: 156, maxApkCode: 156, sinceOpt: "HEAD" }),
-    /versionCode.*不一致/,
-  );
-  // P1-E：即便 HEAD 的 versionCode 仍为 157，但若它不是引入 versionCode=157 的正式基座提交，也必须拒绝作为 --since
-  const headSha = execFileSync("git", ["-C", ROOT, "rev-parse", "HEAD"], { encoding: "utf8" }).trim();
-  const resolved = resolveAndVerifyBaseRef({ root: ROOT, minApkCode: 157, maxApkCode: 157 });
-  assert.equal(resolved.baseInfo.code, 157);
-  assert.equal(resolved.baseInfo.name, "0.8.7");
-  if (headSha !== resolved.sinceRef) {
-    assert.throws(
-      () => resolveAndVerifyBaseRef({ root: ROOT, minApkCode: 157, maxApkCode: 157, sinceOpt: "HEAD" }),
-      /不是.*基座提交/,
-    );
+  // P2-09：版本语法与 Java 清单校验、客户端标签发现严格一致
+  for (const good of ["0.8.9", "0.8.7.1", "0.8.9-rc.1", "0.8.9-beta1"]) {
+    assert.equal(VER_RE.test(good), true, `应接受合法版本号 ${good}`);
   }
-  assert.equal(
-    resolveAndVerifyBaseRef({ root: ROOT, minApkCode: 157, maxApkCode: 157, sinceOpt: resolved.sinceRef }).sinceRef,
-    resolved.sinceRef,
-  );
-  // maxApkCode 超过当前 AndroidManifest.xml 的 versionCode 时必须拒绝
+  for (const bad of ["0.8.9+build.1", "0.8.9-rc.1+build.1", "0.8.9-rc.", "0.8.9-.1", "0.8.9..1"]) {
+    assert.equal(VER_RE.test(bad), false, `应拒绝不规范版本号 ${bad}`);
+  }
+
+  // P0-01 & P1-02：使用独立确定性 Git 历史夹具，彻底解耦真实仓库浮动 HEAD 与 CI 默认浅克隆深度
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "hotpatch-git-fixture-"));
+  try {
+    const repo = path.join(tmp, "origin-repo");
+    fs.mkdirSync(path.join(repo, "android"), { recursive: true });
+    fs.mkdirSync(path.join(repo, "gateway"), { recursive: true });
+    const g = (cwd, ...args) => execFileSync("git", ["-C", cwd, ...args], { encoding: "utf8" }).trim();
+    const writeMani = (dir, code, name) => {
+      fs.writeFileSync(
+        path.join(dir, "android/AndroidManifest.xml"),
+        `<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="cc.codroid" android:versionCode="${code}" android:versionName="${name}"/>\n`,
+      );
+    };
+    g(tmp, "init", repo);
+    g(repo, "config", "user.name", "Test Runner");
+    g(repo, "config", "user.email", "test@example.com");
+
+    // 提交 1：v0.8.6（versionCode=156，带正式标签）
+    writeMani(repo, 156, "0.8.6");
+    fs.writeFileSync(path.join(repo, "gateway/server.mjs"), "// v0.8.6\n");
+    g(repo, "add", ".");
+    g(repo, "commit", "-m", "release v0.8.6");
+    const c156 = g(repo, "rev-parse", "HEAD");
+    g(repo, "tag", "v0.8.6");
+
+    // 提交 2：引入 versionCode=157 的正式发版提交（不打本地标签，测试沿 Manifest 历史与父提交证据定位）
+    writeMani(repo, 157, "0.8.7");
+    g(repo, "add", ".");
+    g(repo, "commit", "-m", "release v0.8.7");
+    const c157Base = g(repo, "rev-parse", "HEAD");
+
+    // 提交 3：仍为 versionCode=157 的未发布中间开发提交
+    fs.writeFileSync(path.join(repo, "gateway/server.mjs"), "// dev intermediate on 157\n");
+    g(repo, "add", ".");
+    g(repo, "commit", "-m", "feat: intermediate work on 157");
+    const c157Mid = g(repo, "rev-parse", "HEAD");
+
+    // 1) HEAD 处于 157 中间开发提交时：自动定位到 c157Base，显式 --since HEAD / c157Mid 均拒绝
+    const rAt157 = resolveAndVerifyBaseRef({ root: repo, minApkCode: 157, maxApkCode: 157, headRef: c157Mid });
+    assert.equal(rAt157.sinceRef, c157Base);
+    assert.equal(rAt157.baseInfo.code, 157);
+    assert.equal(rAt157.baseInfo.name, "0.8.7");
+    assert.throws(
+      () => resolveAndVerifyBaseRef({ root: repo, minApkCode: 157, maxApkCode: 157, sinceOpt: c157Mid, headRef: c157Mid }),
+      /不是引入 versionCode=157 的正式发版基座提交/,
+    );
+    assert.throws(
+      () => resolveAndVerifyBaseRef({ root: repo, minApkCode: 156, maxApkCode: 156, sinceOpt: c157Mid, headRef: c157Mid }),
+      /versionCode.*不一致/,
+    );
+
+    // 2) P1-02：浅历史克隆（depth=1 及 depth=2 截断在同码中间提交，且无标签）—— 自动推断与显式 --since HEAD 均必须拒绝
+    const shallow1 = path.join(tmp, "shallow-d1");
+    g(tmp, "clone", "--depth", "1", "--no-tags", `file://${repo}`, shallow1);
+    assert.throws(
+      () => resolveAndVerifyBaseRef({ root: shallow1, minApkCode: 157, maxApkCode: 157 }),
+      /浅历史克隆/,
+    );
+    assert.throws(
+      () => resolveAndVerifyBaseRef({ root: shallow1, minApkCode: 157, maxApkCode: 157, sinceOpt: "HEAD" }),
+      /浅历史克隆/,
+    );
+
+    // 提交 4：模拟 ship.mjs 升版至 versionCode=158 / 0.8.8（P0-01 回归验证）
+    writeMani(repo, 158, "0.8.8");
+    g(repo, "add", ".");
+    g(repo, "commit", "-m", "v0.8.8");
+    const c158Bump = g(repo, "rev-parse", "HEAD");
+
+    // 升版到 158 后：158 基座自动指向 c158Bump，157 基座仍精确指向 c157Base，c157Mid 仍被判非基座，--since HEAD 报版本码 158 != 157
+    const rAt158 = resolveAndVerifyBaseRef({ root: repo, minApkCode: 158, maxApkCode: 158, headRef: c158Bump });
+    assert.equal(rAt158.sinceRef, c158Bump);
+    assert.equal(rAt158.baseInfo.code, 158);
+    assert.equal(resolveAndVerifyBaseRef({ root: repo, minApkCode: 157, maxApkCode: 157, headRef: c158Bump }).sinceRef, c157Base);
+    assert.throws(
+      () => resolveAndVerifyBaseRef({ root: repo, minApkCode: 157, maxApkCode: 157, sinceOpt: c157Mid, headRef: c158Bump }),
+      /不是引入 versionCode=157 的正式发版基座提交/,
+    );
+    assert.throws(
+      () => resolveAndVerifyBaseRef({ root: repo, minApkCode: 157, maxApkCode: 157, sinceOpt: "HEAD" }),
+      /versionCode 为 158，与 --min-apk 157 不一致/,
+    );
+
+    // 升版到 158 后的 CI 默认 depth=1 浅克隆：同样确定性拒绝无证据推断，且 maxApkCode 超上限守卫正常生效
+    const shallow158 = path.join(tmp, "shallow-158");
+    g(tmp, "clone", "--depth", "1", "--no-tags", `file://${repo}`, shallow158);
+    assert.equal(readManifestInfo(shallow158).code, 158);
+    assert.throws(
+      () => resolveAndVerifyBaseRef({ root: shallow158, minApkCode: 158, maxApkCode: 99999 }),
+      /不能高于当前 AndroidManifest/,
+    );
+    assert.throws(
+      () => resolveAndVerifyBaseRef({ root: shallow158, minApkCode: 158, maxApkCode: 158 }),
+      /浅历史克隆/,
+    );
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+
+  // 真实仓库动态边界检查（兼容任意当前 versionCode 与任意 CI 检出深度）
+  const curMani = readManifestInfo(ROOT);
   assert.throws(
-    () => resolveAndVerifyBaseRef({ root: ROOT, minApkCode: 157, maxApkCode: 99999 }),
+    () => resolveAndVerifyBaseRef({ root: ROOT, minApkCode: curMani.code, maxApkCode: curMani.code + 100 }),
     /不能高于当前 AndroidManifest/,
   );
 });
@@ -213,7 +303,7 @@ test("caps.mjs & index.mjs：/api/status 暴露 runtimeBusy 且涵盖模块、�
   assert.match(indexSrc, /hasActiveArchiveJobs\(\)/);
 });
 
-test("syncGithubHotpatchRelease：503 禁误判缺 Release、已公开资产严格不可变、既有草稿续传必转公开、普通标签强核双 APK", async () => {
+test("syncGithubHotpatchRelease：零 DELETE 并发草稿保护、独立解析 Git ref 与未建 ref 草稿、空响应防护及普通标签强核双 APK", async () => {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "hotpatch-pub-test-"));
   try {
     const fArch = path.join(tmp, "cccodroid-hotpatch.tar.gz");
@@ -232,15 +322,17 @@ test("syncGithubHotpatchRelease：503 禁误判缺 Release、已公开资产严�
       ["cccodroid-hotpatch.json.sig", fSig, "text/plain; charset=utf-8"],
     ];
     const commit = "a".repeat(40);
+    const otherCommit = "f".repeat(40);
     const tag = "hotpatch-v0.8.8.1";
 
-    // 1) 查询已有 Release 返回 503 时必须中止，绝不误走 POST 新建
+    // 1) 查询已有标签或 Release 返回 503 时必须中止，绝不误走 POST 新建
     let postCount = 0;
     await assert.rejects(
       syncGithubHotpatchRelease({
         tag, commit, isNormalVerTag: false, prerelease: false, body: "notes", uploads, token: "t", log: () => {},
         fetchImpl: async (url, opts) => {
           if (opts?.method === "POST") postCount++;
+          if (url.endsWith(`/git/ref/tags/${tag}`)) return new Response("not found", { status: 404 });
           return new Response("service unavailable", { status: 503 });
         },
       }),
@@ -248,7 +340,34 @@ test("syncGithubHotpatchRelease：503 禁误判缺 Release、已公开资产严�
     );
     assert.equal(postCount, 0);
 
-    // 2) 已公开 Release 三件字节完全一致 → 幂等跳过上传且零 DELETE
+    // 2) P2-03：尚无 Release（404），但同名 Git 标签已指向其他提交 → 创建前即中止
+    await assert.rejects(
+      syncGithubHotpatchRelease({
+        tag, commit, isNormalVerTag: false, prerelease: false, body: "notes", uploads, token: "t", log: () => {},
+        fetchImpl: async (url, opts) => {
+          if (opts?.method === "POST") postCount++;
+          if (url.endsWith(`/git/ref/tags/${tag}`)) return Response.json({ object: { type: "commit", sha: otherCommit } });
+          return new Response("not found", { status: 404 });
+        },
+      }),
+      /已指向/,
+    );
+    assert.equal(postCount, 0);
+
+    // 3) P2-03：查询 Release 返回空对象 HTTP 200 `{}` → 立即拒绝畸形结构
+    await assert.rejects(
+      syncGithubHotpatchRelease({
+        tag, commit, isNormalVerTag: false, prerelease: false, body: "notes", uploads, token: "t", log: () => {},
+        fetchImpl: async (url) => {
+          if (url.endsWith(`/git/ref/tags/${tag}`)) return Response.json({ object: { type: "commit", sha: commit } });
+          if (url.endsWith(`/releases/tags/${tag}`)) return Response.json({});
+          throw new Error(`unexpected ${url}`);
+        },
+      }),
+      /结构无效/,
+    );
+
+    // 4) 已公开 Release 三件字节完全一致 → 幂等跳过上传且零 DELETE
     const mkAsset = (name, buf, id) => ({
       name,
       size: buf.length,
@@ -262,6 +381,13 @@ test("syncGithubHotpatchRelease：503 禁误判缺 Release、已公开资产严�
       mkAsset("cccodroid-hotpatch.json", bMeta1, 2),
       mkAsset("cccodroid-hotpatch.json.sig", bSig1, 3),
     ];
+    const pubRelObj = {
+      draft: false,
+      body: "notes",
+      url: "https://api.github.com/rel/1",
+      upload_url: "https://uploads.github.com/rel/1/assets{?name}",
+      assets: pubAssets,
+    };
     let deleteCount = 0;
     let uploadCount = 0;
     await syncGithubHotpatchRelease({
@@ -270,8 +396,8 @@ test("syncGithubHotpatchRelease：503 禁误判缺 Release、已公开资产严�
         const m = opts.method || "GET";
         if (m === "DELETE") deleteCount++;
         if (m === "POST") uploadCount++;
-        if (url.endsWith(`/releases/tags/${tag}`)) {
-          return Response.json({ draft: false, body: "notes", url: "https://api.github.com/rel/1", upload_url: "https://uploads.github.com/rel/1/assets{?name}", assets: pubAssets });
+        if (url.endsWith(`/releases/tags/${tag}`) || url === "https://api.github.com/rel/1") {
+          return Response.json(pubRelObj);
         }
         if (url.endsWith(`/git/ref/tags/${tag}`)) {
           return Response.json({ object: { type: "commit", sha: commit } });
@@ -284,7 +410,7 @@ test("syncGithubHotpatchRelease：503 禁误判缺 Release、已公开资产严�
     assert.equal(deleteCount, 0);
     assert.equal(uploadCount, 0);
 
-    // 3) P1-F：已公开 Release 归档相同但 seq 变为 100（清单/签名内容不同）→ 严禁 DELETE 覆盖，立即抛错
+    // 5) P1-F：已公开 Release 归档相同但 seq 变为 100（清单/签名内容不同）→ 严禁覆盖，零 DELETE
     fs.writeFileSync(fMeta, Buffer.from('{"seq":100}\n'));
     fs.writeFileSync(fSig, Buffer.from("sig-100\n"));
     await assert.rejects(
@@ -292,20 +418,18 @@ test("syncGithubHotpatchRelease：503 禁误判缺 Release、已公开资产严�
         tag, commit, isNormalVerTag: false, prerelease: false, body: "notes", uploads, token: "t", log: () => {},
         fetchImpl: async (url, opts = {}) => {
           if (opts.method === "DELETE") deleteCount++;
-          if (url.endsWith(`/releases/tags/${tag}`)) {
-            return Response.json({ draft: false, body: "notes", url: "https://api.github.com/rel/1", upload_url: "https://uploads.github.com/rel/1/assets{?name}", assets: pubAssets });
-          }
+          if (url.endsWith(`/releases/tags/${tag}`) || url === "https://api.github.com/rel/1") return Response.json(pubRelObj);
           if (url.endsWith(`/git/ref/tags/${tag}`)) return Response.json({ object: { type: "commit", sha: commit } });
           const hit = pubAssets.find((a) => a.browser_download_url === url || a.url === url);
           if (hit) return new Response(hit._buf, { status: 200 });
           throw new Error(`unexpected ${url}`);
         },
       }),
-      /禁止.*公开资产/,
+      /禁止覆盖/,
     );
     assert.equal(deleteCount, 0);
 
-    // 4) P1-F：已公开 Release 远端资产核对请求返回 503 → 失败关闭，绝不进入覆盖
+    // 6) P1-03：初次读取为草稿，期间并发发布者将其公开，且回下第二件已有资产遇 503 → 立即中止且全程零 DELETE
     fs.writeFileSync(fMeta, bMeta1);
     fs.writeFileSync(fSig, bSig1);
     await assert.rejects(
@@ -313,51 +437,118 @@ test("syncGithubHotpatchRelease：503 禁误判缺 Release、已公开资产严�
         tag, commit, isNormalVerTag: false, prerelease: false, body: "notes", uploads, token: "t", log: () => {},
         fetchImpl: async (url, opts = {}) => {
           if (opts.method === "DELETE") deleteCount++;
-          if (url.endsWith(`/releases/tags/${tag}`)) {
-            return Response.json({ draft: false, body: "notes", url: "https://api.github.com/rel/1", upload_url: "https://uploads.github.com/rel/1/assets{?name}", assets: pubAssets });
+          if (url.endsWith(`/git/ref/tags/${tag}`)) return new Response("not found yet", { status: 404 });
+          if (url.endsWith(`/releases/tags/${tag}`)) return new Response("draft not by tag", { status: 404 });
+          if (url.includes("/releases?per_page=")) {
+            return Response.json([{
+              tag_name: tag,
+              target_commitish: commit,
+              draft: true,
+              body: "draft",
+              url: "https://api.github.com/rel/race1",
+              upload_url: "https://uploads.github.com/rel/race1/assets{?name}",
+              assets: pubAssets,
+            }]);
           }
-          if (url.endsWith(`/git/ref/tags/${tag}`)) return Response.json({ object: { type: "commit", sha: commit } });
-          return new Response("gateway timeout", { status: 503 });
+          if (url === pubAssets[0].url) return new Response(pubAssets[0]._buf, { status: 200 });
+          if (url === pubAssets[1].url) return new Response("upstream 503", { status: 503 });
+          throw new Error(`unexpected ${url}`);
         },
       }),
-      /无法核实已公开 Release/,
+      /无法核实 Release.*HTTP 503/,
     );
-    assert.equal(deleteCount, 0);
+    assert.equal(deleteCount, 0, "并发草稿遇 503 绝不得执行任何 DELETE");
 
-    // 5) P2-E：恢复已存在的草稿 Release（draft=true）→ 补齐上传后必须 PATCH draft:false 转为公开
+    // 7) P2-03：未创建 Git ref 的已有草稿（/releases/tags 404，/releases 列表中存在且 target_commitish 匹配）→ 补齐上传并公开后核验新建标签 SHA
     const uploadedDraft = new Map();
     let patchedPayload = null;
+    let draftPublished = false;
     const finalRel = await syncGithubHotpatchRelease({
       tag, commit, isNormalVerTag: false, prerelease: false, body: "published-notes", uploads, token: "t", log: () => {},
       fetchImpl: async (url, opts = {}) => {
         const m = opts.method || "GET";
-        if (m === "GET" && url.endsWith(`/releases/tags/${tag}`)) {
-          return Response.json({ draft: true, body: "old-draft", url: "https://api.github.com/rel/draft1", upload_url: "https://uploads.github.com/rel/draft1/assets{?name}", assets: [] });
-        }
+        if (m === "DELETE") deleteCount++;
         if (m === "GET" && url.endsWith(`/git/ref/tags/${tag}`)) {
-          return Response.json({ object: { type: "commit", sha: commit } });
+          return draftPublished
+            ? Response.json({ object: { type: "commit", sha: commit } })
+            : new Response("tag not created before publish", { status: 404 });
+        }
+        if (m === "GET" && url.endsWith(`/releases/tags/${tag}`)) {
+          return new Response("draft invisible to by-tag endpoint", { status: 404 });
+        }
+        if (m === "GET" && url.includes("/releases?per_page=")) {
+          return Response.json([{
+            tag_name: tag,
+            target_commitish: commit,
+            draft: true,
+            body: "old-draft",
+            url: "https://api.github.com/rel/draft1",
+            upload_url: "https://uploads.github.com/rel/draft1/assets{?name}",
+            assets: [],
+          }]);
+        }
+        if (m === "GET" && url === "https://api.github.com/rel/draft1") {
+          return Response.json({
+            tag_name: tag,
+            target_commitish: commit,
+            draft: !draftPublished,
+            body: "old-draft",
+            url: "https://api.github.com/rel/draft1",
+            upload_url: "https://uploads.github.com/rel/draft1/assets{?name}",
+            assets: [],
+          });
         }
         if (m === "POST" && url.startsWith("https://uploads.github.com/rel/draft1/assets?name=")) {
           const name = decodeURIComponent(url.split("?name=")[1]);
           const buf = Buffer.from(opts.body);
           const assetUrl = `https://api.github.com/rel/draft1/asset/${encodeURIComponent(name)}`;
           uploadedDraft.set(assetUrl, buf);
-          return Response.json({ name, size: buf.length, url: assetUrl, browser_download_url: assetUrl });
+          return Response.json({ name, size: buf.length, digest: `sha256:${sha(buf)}`, url: assetUrl, browser_download_url: assetUrl });
         }
         if (m === "GET" && uploadedDraft.has(url)) {
           return new Response(uploadedDraft.get(url), { status: 200 });
         }
         if (m === "PATCH" && url === "https://api.github.com/rel/draft1") {
           patchedPayload = JSON.parse(opts.body);
-          return Response.json({ draft: false, html_url: `https://github.com/greyoak111/cccodroid/releases/tag/${tag}`, body: patchedPayload.body });
+          draftPublished = patchedPayload.draft === false;
+          return Response.json({
+            draft: false,
+            url: "https://api.github.com/rel/draft1",
+            upload_url: "https://uploads.github.com/rel/draft1/assets{?name}",
+            html_url: `https://github.com/greyoak111/cccodroid/releases/tag/${tag}`,
+            body: patchedPayload.body,
+          });
         }
         throw new Error(`unexpected ${m} ${url}`);
       },
     });
-    assert.equal(patchedPayload?.draft, false, "已有草稿恢复完成后必须显式 PATCH draft:false");
+    assert.equal(patchedPayload?.draft, false, "未建 ref 的草稿恢复完成后必须显式 PATCH draft:false");
     assert.equal(finalRel.draft, false);
+    assert.equal(deleteCount, 0);
 
-    // 6) P2-E：普通 v* Release 只有 28 版 APK（缺 cccodroid-36.apk）→ 拒绝追加热更资产
+    // 8) P2-03：PATCH 返回空对象 `{}` 时必须拒绝误报成功
+    await assert.rejects(
+      syncGithubHotpatchRelease({
+        tag, commit, isNormalVerTag: false, prerelease: false, body: "notes", uploads: [], token: "t", log: () => {},
+        fetchImpl: async (url, opts = {}) => {
+          const m = opts.method || "GET";
+          if (m === "GET" && url.endsWith(`/git/ref/tags/${tag}`)) return new Response("404", { status: 404 });
+          if (m === "GET" && url.endsWith(`/releases/tags/${tag}`)) return new Response("404", { status: 404 });
+          if (m === "GET" && url.includes("/releases?per_page=")) return Response.json([]);
+          if (m === "POST" && url.endsWith("/releases")) {
+            return Response.json({ draft: true, url: "https://api.github.com/rel/new1", upload_url: "https://uploads.github.com/rel/new1/assets{?name}", assets: [] });
+          }
+          if (m === "GET" && url === "https://api.github.com/rel/new1") {
+            return Response.json({ draft: true, url: "https://api.github.com/rel/new1", upload_url: "https://uploads.github.com/rel/new1/assets{?name}", assets: [] });
+          }
+          if (m === "PATCH") return Response.json({});
+          throw new Error(`unexpected ${m} ${url}`);
+        },
+      }),
+      /结构无效/,
+    );
+
+    // 9) 普通 v* Release 只有 28 版 APK（缺 cccodroid-36.apk）→ 拒绝追加热更资产
     await assert.rejects(
       syncGithubHotpatchRelease({
         tag: "v0.8.8", commit, isNormalVerTag: true, prerelease: false, body: "notes", uploads, token: "t", log: () => {},

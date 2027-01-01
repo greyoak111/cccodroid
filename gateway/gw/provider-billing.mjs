@@ -43,6 +43,17 @@ function billShape(j) {
     else for (const k of ["in", "out", "cache"]) if (typeof b.tokOld[k] !== "number") b.tokOld[k] = 0;
     if (typeof b.spentOld !== "number") b.spentOld = 0;
     if (typeof b.since !== "number") b.since = Date.now();
+    if (b.accts && typeof b.accts === "object" && !Array.isArray(b.accts)) {
+      const cleanAccts = Object.create(null);
+      for (const [ak, av] of Object.entries(b.accts)) {
+        if (av && typeof av === "object" && Number.isFinite(av.bal) && typeof av.cur === "string" && av.cur) {
+          cleanAccts[ak] = { at: Number(av.at) || 0, bal: +av.bal, cur: av.cur };
+        }
+      }
+      b.accts = cleanAccts;
+    } else {
+      delete b.accts;
+    }
   }
   for (const [legacyId, mainId] of Object.entries(MERGED_BILL_ID)) {
     const src = Object.hasOwn(j, legacyId) ? j[legacyId] : null;
@@ -62,6 +73,9 @@ function billShape(j) {
         cache: dst.tokOld.cache + src.tokOld.cache,
       };
       dst.tok = mergeTokBuckets(dst.tok, src.tok);
+      if (src.accts) {
+        dst.accts = Object.assign(Object.create(null), src.accts, dst.accts || {});
+      }
       if (!dst.currency && src.currency) {
         dst.currency = src.currency;
         dst.spends = src.spends;
@@ -285,38 +299,68 @@ async function queryBalance(v, k) {
 
 // 账户身份：同一家接口换了 Key（或地址）就是另一个账户，两个账户的余额差不是消费（#135）。只存哈希的前 16 位
 const acctOf = (v) => crypto.createHash("sha256").update(String(v.baseUrl || "") + "\0" + String(v.apiKey || "").trim()).digest("hex").slice(0, 16);
-/** 记一次余额：比上次少 → 消费；多 → 充值（只更新基准） */
+/** 记一次余额：比同账户同币种上次少 → 消费；多 → 充值（只更新基准）。
+ *  多按量账户（如 Kimi 国内 CNY 与国际 USD）各自独立维护 b.accts[acct] 余额基准，避免交错延迟补查互相清空基准导致消费漏记。 */
 function noteBalance(id, cur, bal, acct) {
   if (!Number.isFinite(bal)) return;
   const b = billOf(id);
   const hadCurrency = !!b.currency;
-  // 升级前记的基准没有账户指纹：分不清是不是同一个账户，重新起算一次（宁可少记这一笔，也别把两个账户的差额记成消费）
-  if (acct && b.last && b.last.acct !== acct) { b.last = null; log(`[账本] ${id} 换了账户（或基准是升级前记的），余额基准重新起算`); }
-  if (b.currency && b.currency !== cur) {
-    // 换了币种（换了线路、双币余额谁多换了）：余额基准重新起算；已记的消费是旧币种的，不能直接贴上新币种（#102 04-009）。
-    // 人民币/美元之间按手上的汇率折过去；折不了就把旧账本收起来另存，从零记
-    b.last = null;
-    const r = FX && FX.rate, k = r && b.currency === "CNY" && cur === "USD" ? 1 / r : r && b.currency === "USD" && cur === "CNY" ? r : 0;
-    if (k) { b.spends = b.spends.map(([t, v]) => [t, +(v * k).toFixed(6)]); b.spentOld = +(b.spentOld * k).toFixed(6); }
-    else if (b.spends.length || b.spentOld) {
-      (b.oldLedgers ||= []).push({ currency: b.currency, spent: +(b.spentOld + b.spends.reduce((a, x) => a + x[1], 0)).toFixed(6), until: Date.now() });
-      if (b.oldLedgers.length > 10) b.oldLedgers.shift();
-      b.spends = []; b.spentOld = 0;
+  const now = Date.now();
+  const accts = (b.accts && typeof b.accts === "object" && !Array.isArray(b.accts))
+    ? b.accts
+    : (b.accts = Object.create(null));
+
+  let prev = null;
+  if (acct) {
+    if (Object.hasOwn(accts, acct)) {
+      prev = accts[acct];
+    } else if (b.last && b.last.acct === acct && Number.isFinite(b.last.bal) && (b.last.cur || b.currency) === cur) {
+      prev = { at: b.last.at || 0, bal: b.last.bal, cur };
+    } else if (b.last && b.last.acct !== acct) {
+      log(`[账本] ${id} 新增或切换账户基准（${cur}），独立建立余额基线`);
     }
-    log(`[账本] ${id} 币种 ${b.currency} → ${cur}${k ? "，旧消费按汇率折算" : "，旧账本另存"}`);
+  } else if (b.last && !b.last.acct && b.currency === cur && Number.isFinite(b.last.bal)) {
+    prev = { at: b.last.at || 0, bal: b.last.bal, cur };
+  }
+
+  let rawDelta = null;
+  if (prev && prev.cur === cur && Number.isFinite(prev.bal)) {
+    rawDelta = +(prev.bal - bal).toFixed(6);
+  }
+
+  if (b.currency && b.currency !== cur) {
+    // 账本汇总币种切换（如国内 CNY ↔ 国际 USD）：将已记的消费按手上的汇率折过去，折不了就将旧币种账本另存；各账户在 accts 里的原生余额基准保持不动
+    const r = FX && FX.rate, k = r && b.currency === "CNY" && cur === "USD" ? 1 / r : r && b.currency === "USD" && cur === "CNY" ? r : 0;
+    if (k) {
+      b.spends = b.spends.map(([t, v]) => [t, +(v * k).toFixed(6)]);
+      b.spentOld = +(b.spentOld * k).toFixed(6);
+    } else if (b.spends.length || b.spentOld) {
+      (b.oldLedgers ||= []).push({ currency: b.currency, spent: +(b.spentOld + b.spends.reduce((a, x) => a + x[1], 0)).toFixed(6), until: now });
+      if (b.oldLedgers.length > 10) b.oldLedgers.shift();
+      b.spends = [];
+      b.spentOld = 0;
+    }
+    log(`[账本] ${id} 汇总币种 ${b.currency} → ${cur}${k ? "，历史消费按汇率折算" : "，旧账本另存"}`);
   }
   b.currency = cur;
-  const now = Date.now();
+
   // 首次建立按量余额基准（此前仅有纯 token 桶、从未记过余额与消费）时，以首次查到余额的时刻作为货币消费起算日
   if (!hadCurrency && !b.last && !b.spends.length && !b.spentOld) {
     b.since = now;
   }
-  if (b.last && Number.isFinite(b.last.bal)) {
-    const d = +(b.last.bal - bal).toFixed(6);
-    if (d > 0) b.spends.push([now, d]);
-    else if (d < 0) b.topups = (b.topups || 0) + 1;
+  if (rawDelta !== null) {
+    if (rawDelta > 0) b.spends.push([now, rawDelta]);
+    else if (rawDelta < 0) b.topups = (b.topups || 0) + 1;
   }
-  b.last = { at: now, bal, ...(acct ? { acct } : {}) };
+  if (acct) {
+    accts[acct] = { at: now, bal, cur };
+    const keys = Object.keys(accts);
+    if (keys.length > 16) {
+      keys.sort((k1, k2) => (accts[k1]?.at || 0) - (accts[k2]?.at || 0));
+      for (const oldKey of keys.slice(0, keys.length - 16)) delete accts[oldKey];
+    }
+  }
+  b.last = { at: now, bal, cur, ...(acct ? { acct } : {}) };
   const cut = now - KEEP_MS;
   while (b.spends.length && b.spends[0][0] < cut) b.spentOld += b.spends.shift()[1];
   saveBill();
