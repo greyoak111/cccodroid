@@ -1579,6 +1579,11 @@ public class MainActivity extends Activity {
         new Thread(() -> { try { applyDevkitRun(upd); } finally { DEVKIT_APPLYING.set(false); } }, "devkit-apply").start();
     }
     private void applyDevkitRun(Updater upd) {
+        if (upd.appInstalling()) {
+            upd.cancelDevkitLaunch();
+            ui.post(() -> android.widget.Toast.makeText(this, Tr.t("正在应用热更新…"), android.widget.Toast.LENGTH_LONG).show());
+            return;
+        }
         if (Updater.gatewayBusy()) {
             upd.cancelDevkitLaunch();
             ui.post(() -> android.widget.Toast.makeText(this, Tr.t("有任务正在跑，等它结束再更新开发工具包"), android.widget.Toast.LENGTH_LONG).show());

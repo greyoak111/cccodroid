@@ -65,6 +65,7 @@ final class Updater {
     private volatile JSONObject lastVerify;
     private volatile boolean repairing;    // 这次下载 / 安装是「修复」发起的（账本里分开记）
     private volatile boolean devkitLaunching; // apply("devkit", true) 已切线程发起替换，待 MainActivity 接手进入 installing
+    private boolean devkitPendingLaunch;   // 工具包下载完准备进安装界面时恰逢热更持票切换，待热更收尾后自动续接
     private long devkitVerifyGen;          // 每次工具包安装 / 修复 / 下载 / 清理递增，防过期 upd-verify 线程覆盖新状态（Wave 3 5.3）
     private long appPlanGen;               // 每次切换 28/36 方案递增，作废在途的旧检查/旧下载热更候选
     private boolean pendingRecheck, pendingRecheckManual; // checking 期间收到新检查（如 setFlavor），结束后立即补查
@@ -649,7 +650,7 @@ final class Updater {
         }
         GatewayService.pause(true);
         try {
-            for (int i = 0; i < 40 && pingGateway(); i++) Thread.sleep(250);
+            for (int i = 0; i < 40 && (GatewayService.hasLiveGatewayProcess() || pingGateway()); i++) Thread.sleep(250);
             String base = id != null ? id.optString("base") : "";
             String gzSha = id != null && !id.optString("sha256").isEmpty() ? id.optString("sha256") : sha;
             String tarSha = id != null ? id.optString("tarSha256", null) : null;
@@ -886,13 +887,13 @@ final class Updater {
         }
     }
 
-    private static int hotpatchBudgetLeftMs(long deadlineNs) throws IOException {
+    static int hotpatchBudgetLeftMs(long deadlineNs) throws IOException {
         long left = (deadlineNs - System.nanoTime()) / 1_000_000L;
         if (left <= 0) throw new IOException(Tr.t("超时"));
-        return (int) Math.min(8000L, Math.max(500L, left));
+        return (int) Math.min(8000L, Math.max(1L, left));
     }
 
-    /** 按同一来源成对拉取热更清单与签名（单文件严格限 64 KiB / 4 KiB，共享总时间预算），并现场初核签名防单源半同步错配 */
+    /** 按同一来源成对拉取热更清单与签名（单文件严格限 64 KiB / 4 KiB，共享总时间预算且无保底下限），并现场初核签名防单源半同步错配 */
     private static SignedMetaPair fetchHotpatchPair(String tag, JSONObject metaAsset, JSONObject sigAsset, long deadlineNs) throws IOException {
         String metaPrimary = metaAsset != null ? metaAsset.optString("browser_download_url", "") : "";
         String sigPrimary = sigAsset != null ? sigAsset.optString("browser_download_url", "") : "";
@@ -909,8 +910,10 @@ final class Updater {
         for (int i = 0; i < pairs.size(); i++) {
             String[] p = pairs.get(i);
             try {
-                byte[] mb = Installer.httpGetSmall(p[0], hotpatchBudgetLeftMs(deadlineNs), HotPatch.MAX_META_BYTES);
-                String sig = new String(Installer.httpGetSmall(p[1], hotpatchBudgetLeftMs(deadlineNs), HotPatch.MAX_SIG_BYTES), StandardCharsets.UTF_8);
+                hotpatchBudgetLeftMs(deadlineNs);
+                byte[] mb = Installer.httpGetSmallDeadline(p[0], deadlineNs, HotPatch.MAX_META_BYTES);
+                String sig = new String(Installer.httpGetSmallDeadline(p[1], deadlineNs, HotPatch.MAX_SIG_BYTES), StandardCharsets.UTF_8);
+                hotpatchBudgetLeftMs(deadlineNs);
                 if (!HotPatch.verifySignature(mb, sig)) {
                     throw new IOException("热更新清单签名校验失败");
                 }
@@ -998,6 +1001,7 @@ final class Updater {
                 if (metaAsset != null && sigAsset != null && archAsset != null) {
                     try {
                         SignedMetaPair pair = fetchHotpatchPair(tag, metaAsset, sigAsset, metaDeadline);
+                        hotpatchBudgetLeftMs(metaDeadline);
                         HotPatch.Meta meta = HotPatch.verifyMeta(pair.metaBytes, pair.sigText, Ed25519.INDEX_PUBKEY_B64,
                             ctx.getPackageName(), myCode, myApkVer, tag, HotPatch.readFloor(ctx, myCode), true, allowRepair);
                         long assetSize = archAsset.optLong("size", meta.archiveBytes);
@@ -1657,6 +1661,7 @@ final class Updater {
                 prefs().edit().putString("devkitStaged", st.toString()).apply();
             }
             PatchClaim claimedPatch = null;
+            boolean launchDevkitNow = false;
             synchronized (this) {
                 if (it == app && it.patchMeta != null
                         && (appPlanGen != startPlanGen || !startWantFlavor.equals(wantFlavor()) || !wantFlavor().equals(flavor()))) {
@@ -1676,23 +1681,46 @@ final class Updater {
                     if (user || loopOn) claimedPatch = tryClaimHotpatchLocked(user);
                 } else if (it == app && user) {
                     app.set("installing", "");
+                } else if (it == devkit && user) {
+                    // 在从 downloading 切到 ready 的同一把锁里连续占住 devkitLaunching，消除与热更认领的空窗
+                    if (!appInstalling()) {
+                        devkitLaunching = true;
+                        launchDevkitNow = true;
+                    } else {
+                        devkitPendingLaunch = true;
+                    }
                 }
             }
             if (it == app) {
                 if (claimedPatch != null) runClaimedHotpatch(claimedPatch, user);
                 else if (it.patchMeta == null) { if (user) installApp(true); else maybeSilentInstallApp(); }
             }
-            else if (user) startDevkitApply();
+            else if (launchDevkitNow) startDevkitApply();
+            else if (user) notifyReady(it);
             else { notifyReady(it); releaseApp(); }
         } catch (Exception e) {
             if (it == app) {
                 if (it.file != null) it.file.delete();
                 prefs().edit().remove("appStaged").apply();
             }
+            boolean triggerRecheck = false;
             synchronized (this) {
-                it.set("error", e.getMessage());
-                if (it == devkit) repairing = false;
+                if (it == app && (appPlanGen != startPlanGen || !startWantFlavor.equals(wantFlavor()))) {
+                    it.file = null;
+                    it.url = null;
+                    it.patchMeta = null;
+                    it.patchSig = null;
+                    it.set("unknown", "");
+                    triggerRecheck = true;
+                } else {
+                    it.set("error", e.getMessage());
+                }
+                if (it == devkit) {
+                    repairing = false;
+                    devkitPendingLaunch = false;
+                }
             }
+            if (triggerRecheck) checkAsync(true);
             if (it == devkit) releaseApp();
         }
     }
@@ -1823,20 +1851,89 @@ final class Updater {
         return claim;
     }
 
-    private synchronized void releaseHotpatchClaimToReady(PatchClaim claim, String readyMsg) {
-        if (activePatchClaim != claim) return;
-        activePatchClaim = null;
-        if (appPlanGen == claim.gen && wantFlavor().equals(flavor()) && claim.file != null && claim.file.isFile()) {
-            app.set("ready", readyMsg);
-        } else {
-            if (claim.file != null) claim.file.delete();
-            if (appPlanGen != claim.gen || !wantFlavor().equals(flavor())) {
-                app.file = null; app.url = null; app.patchMeta = null; app.patchSig = null;
-                prefs().edit().remove("appStaged").apply();
-                app.set("unknown", "");
-                checkAsync(true);
+    /**
+     * 热更认领票据统一收束规则（无 Context 依赖的纯状态机核，供线上运行与 JVM 单测共用）：
+     * 只要票据结束（释放回 ready、延后等工具包、安装成功、安装失败或暂存包丢失/方案已切），app.state 绝不残留 installing。
+     */
+    static final class ClaimExit {
+        final String nextState;
+        final String nextMsg;
+        final boolean clearCandidate;
+        final boolean deleteClaimFile;
+        final boolean triggerRecheck;
+
+        ClaimExit(String nextState, String nextMsg, boolean clearCandidate, boolean deleteClaimFile, boolean triggerRecheck) {
+            this.nextState = nextState;
+            this.nextMsg = nextMsg == null ? "" : nextMsg;
+            this.clearCandidate = clearCandidate;
+            this.deleteClaimFile = deleteClaimFile;
+            this.triggerRecheck = triggerRecheck;
+        }
+    }
+
+    static ClaimExit decidePreInstallRelease(
+            boolean planStillMatches, boolean claimFileExists, String readyMsg, String missingFileErrMsg) {
+        if (!planStillMatches) {
+            return new ClaimExit("unknown", "", true, true, true);
+        }
+        if (!claimFileExists) {
+            return new ClaimExit("error", missingFileErrMsg, true, false, false);
+        }
+        return new ClaimExit("ready", readyMsg, false, false, false);
+    }
+
+    static ClaimExit decidePostInstallCompletion(
+            boolean planStillMatches, boolean installSucceeded, String okMsg, String failMsg) {
+        if (!planStillMatches) {
+            return new ClaimExit("unknown", "", true, true, true);
+        }
+        if (installSucceeded) {
+            return new ClaimExit("uptodate", okMsg, true, true, false);
+        }
+        return new ClaimExit("error", failMsg, true, true, false);
+    }
+
+    private void applyClaimExitLocked(PatchClaim claim, ClaimExit ex) {
+        if (activePatchClaim == claim) activePatchClaim = null;
+        if (ex.deleteClaimFile && claim != null && claim.file != null) claim.file.delete();
+        if (ex.clearCandidate) {
+            app.file = null;
+            app.url = null;
+            app.patchMeta = null;
+            app.patchSig = null;
+            appWaiting = false;
+            appWaitingUser = false;
+            prefs().edit().remove("appStaged").apply();
+        }
+        app.set(ex.nextState, ex.nextMsg);
+    }
+
+    private void releasePendingDevkitAfterHotpatch() {
+        boolean launch = false;
+        synchronized (this) {
+            if (devkitPendingLaunch) {
+                devkitPendingLaunch = false;
+                if ("ready".equals(devkit.state) && !devkitMoving() && !appInstalling()) {
+                    devkitLaunching = true;
+                    launch = true;
+                }
             }
         }
+        if (launch) startDevkitApply();
+    }
+
+    private void releaseHotpatchClaimToReady(PatchClaim claim, String readyMsg) {
+        boolean triggerRecheck = false;
+        synchronized (this) {
+            if (activePatchClaim != claim) return;
+            boolean planMatches = appPlanGen == claim.gen && wantFlavor().equals(flavor());
+            boolean fileOk = claim.file != null && claim.file.isFile();
+            ClaimExit ex = decidePreInstallRelease(planMatches, fileOk, readyMsg, Tr.t("安装包不见了，重新检查更新"));
+            applyClaimExitLocked(claim, ex);
+            triggerRecheck = ex.triggerRecheck;
+        }
+        if (triggerRecheck) checkAsync(true);
+        releasePendingDevkitAfterHotpatch();
     }
 
     void installApp() { installApp(true); }
@@ -1913,13 +2010,23 @@ final class Updater {
             releaseHotpatchClaimToReady(claim, user ? Tr.t("有任务正在跑，等它结束再装") : Tr.t("热更新已就绪，空闲时自动生效"));
             return;
         }
+        boolean deferred = false;
         synchronized (this) {
-            if (devkitMoving()) {
-                activePatchClaim = null;
-                deferApp(user);
-                return;
-            }
             if (appPlanGen != claim.gen || !wantFlavor().equals(flavor())) {
+                // 锁外将在下方统一触发重查并释放工具包等待
+            } else if (devkitMoving()) {
+                if (claim.file != null && claim.file.isFile()) {
+                    activePatchClaim = null;
+                    if (!deferApp(user)) {
+                        app.set("ready", user ? Tr.t("有任务正在跑，等它结束再装") : Tr.t("热更新已就绪，空闲时自动生效"));
+                    }
+                    deferred = true;
+                }
+            }
+        }
+        if (deferred) return;
+        synchronized (this) {
+            if (appPlanGen != claim.gen || !wantFlavor().equals(flavor()) || claim.file == null || !claim.file.isFile()) {
                 releaseHotpatchClaimToReady(claim, "");
                 return;
             }
@@ -1940,7 +2047,7 @@ final class Updater {
                 return;
             }
             synchronized (this) {
-                if (appPlanGen != claim.gen || !wantFlavor().equals(flavor())) {
+                if (appPlanGen != claim.gen || !wantFlavor().equals(flavor()) || claim.file == null || !claim.file.isFile()) {
                     GatewayService.pause(false, null);
                     pausedGw = false;
                     releaseHotpatchClaimToReady(claim, "");
@@ -1949,35 +2056,25 @@ final class Updater {
             }
             kickGw = true;
             HotPatch.Meta m = HotPatch.install(ctx, env, claim.file, claim.meta, claim.sig);
-            claim.file.delete();
-            prefs().edit().remove("appStaged").apply();
             try { ctx.getSystemService(NotificationManager.class).cancel(21); } catch (Exception ignored) {}
-            boolean triggerRecheck = false;
+            boolean triggerRecheck;
             synchronized (this) {
-                activePatchClaim = null;
                 refreshCurrent();
-                if (appPlanGen == claim.gen && wantFlavor().equals(flavor())) {
-                    app.file = null; app.url = null; app.patchMeta = null; app.patchSig = null;
-                    app.set("uptodate", Tr.t("热更新已生效"));
-                } else {
-                    triggerRecheck = true;
-                }
+                boolean planMatches = appPlanGen == claim.gen && wantFlavor().equals(flavor());
+                ClaimExit ex = decidePostInstallCompletion(planMatches, true, Tr.t("热更新已生效"), "");
+                applyClaimExitLocked(claim, ex);
+                triggerRecheck = ex.triggerRecheck;
             }
             Ledger.add(env, "install", true, Tr.f("已应用热更新 v{0}", m.version),
                 new JSONObject().put("sha256", m.archiveSha).put("seq", m.seq));
             if (triggerRecheck) checkAsync(true);
         } catch (Exception e) {
-            if (claim.file != null) claim.file.delete();
-            prefs().edit().remove("appStaged").apply();
-            boolean triggerRecheck = false;
+            boolean triggerRecheck;
             synchronized (this) {
-                activePatchClaim = null;
-                if (appPlanGen == claim.gen) {
-                    app.file = null; app.url = null; app.patchMeta = null; app.patchSig = null;
-                    app.set("error", Tr.t("安装失败：") + e.getMessage());
-                } else {
-                    triggerRecheck = true;
-                }
+                boolean planMatches = appPlanGen == claim.gen && wantFlavor().equals(flavor());
+                ClaimExit ex = decidePostInstallCompletion(planMatches, false, "", Tr.t("安装失败：") + e.getMessage());
+                applyClaimExitLocked(claim, ex);
+                triggerRecheck = ex.triggerRecheck;
             }
             try { Ledger.add(env, "install", false, Tr.t("安装失败：") + e.getMessage(), null); } catch (Exception ignored) {}
             if (triggerRecheck) checkAsync(true);
@@ -1986,6 +2083,7 @@ final class Updater {
                 if (kickGw) GatewayService.pauseKick();
                 GatewayService.pause(false, null);
             }
+            releasePendingDevkitAfterHotpatch();
         }
     }
 
@@ -2068,8 +2166,22 @@ final class Updater {
     /** 在 MainActivity 的线程里调。ins 的进度打到安装界面 */
     void applyDevkit(Installer ins) throws Exception { applyDevkit(ins, true); }
 
+    static boolean canEnterDevkitApply(boolean appInstalling, String devkitState) {
+        return !appInstalling && !"installing".equals(devkitState) && !"downloading".equals(devkitState);
+    }
+
     /** interactive=false 用于冷启动 boot()：过期或降级的暂存包直接丢弃清理并返回 false，绝不在启动阶段弹确认框阻塞 */
     boolean applyDevkit(Installer ins, boolean interactive) throws Exception {
+        synchronized (this) {
+            if (!canEnterDevkitApply(appInstalling(), devkit.state)) {
+                devkitLaunching = false;
+                if (!interactive) return false;
+                throw new IOException(Tr.t("正在应用热更新…"));
+            }
+            // 先占住 devkitLaunching，阻断降级确认弹窗等前置检查期间热更并发认领
+            devkitLaunching = true;
+        }
+        boolean ownedInstall = false;
         try {
             String tag = tagOf(devkit.base);
             if (!interactive && stagedDevkitOutdated(tag, devkitFloor())) {
@@ -2094,6 +2206,12 @@ final class Updater {
                 }
             }
             synchronized (this) {
+                if (!canEnterDevkitApply(appInstalling(), devkit.state)) {
+                    devkitLaunching = false;
+                    if (!interactive) return false;
+                    throw new IOException(Tr.t("正在应用热更新…"));
+                }
+                ownedInstall = true;
                 devkitVerifyGen++;
                 devkitLaunching = false;
                 devkit.set("installing", "");
@@ -2117,7 +2235,7 @@ final class Updater {
             } catch (Exception e) { devkit.set("error", e.getMessage()); releaseApp(); throw e; }
             GatewayService.pause(true);
             try {
-                for (int i = 0; i < 40 && pingGateway(); i++) Thread.sleep(250);
+                for (int i = 0; i < 40 && (GatewayService.hasLiveGatewayProcess() || pingGateway()); i++) Thread.sleep(250);
                 if (devkit.modules != null) ins.installModules(devkit.modules, devkit.moduleIds, devkit.base, devkit.sha, false);
                 else ins.installDevkit(devkit.file.getPath(), devkit.base, devkit.sha, devkit.tarSha);
                 devkit.file.delete();
@@ -2137,7 +2255,7 @@ final class Updater {
             }
         } finally {
             synchronized (this) {
-                repairing = false;
+                if (ownedInstall) repairing = false;
                 devkitLaunching = false;
             }
             releaseApp();
@@ -2412,7 +2530,7 @@ final class Updater {
 
     private static int cmpPre(String a, String b) {
         String sa = a.split("\\+", 2)[0], sb = b.split("\\+", 2)[0];
-        String[] x = sa.split("\\."), y = sb.split("\\.");
+        String[] x = sa.split("\\.", -1), y = sb.split("\\.", -1);
         int n = Math.min(x.length, y.length);
         for (int i = 0; i < n; i++) {
             int c = cmpPrePart(x[i], y[i]);

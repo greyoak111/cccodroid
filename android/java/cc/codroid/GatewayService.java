@@ -68,18 +68,96 @@ public class GatewayService extends Service {
         s.killGateway();
     }
 
-    /** 当前宿主是否持有存活的网关子进程（供更新器在 HTTP 超时时区分“网关未启动”与“网关高负载未响应”） */
+    /** 当前宿主是否持有存活（含正在退出收尾中）的网关子进程，供更新器在 HTTP 超时或停机等待时精确判定进程是否已彻底结束 */
     static boolean hasLiveGatewayProcess() {
         GatewayService s = self;
-        if (s == null) return false;
-        Process p = s.proc;
+        return s != null && s.procTracker.hasLiveProcess();
+    }
+
+    static boolean isProcessAlive(Process p) {
         if (p == null) return false;
-        if (Build.VERSION.SDK_INT >= 26) return p.isAlive();
         try {
-            p.exitValue();
+            return p.isAlive();
+        } catch (Throwable t) {
+            try {
+                p.exitValue();
+                return false;
+            } catch (IllegalThreadStateException e) {
+                return true;
+            }
+        }
+    }
+
+    /**
+     * 统一追踪当前运行与正在退出收尾的网关子进程（可在桌面 JVM 单测独立实例化）：
+     *   · detachForReap 在同一把 life 锁内将当前 proc 转入 reaping 集合后再置空当前槽位，消除“已置空但尚未退出”的盲窗；
+     *   · 仅在明确确认 !isProcessAlive(p) 后才从 reaping 集合移除，若强杀后进程仍处于内核收尾存活态，hasLiveProcess 持续返回 true。
+     */
+    static final class LiveProcessTracker {
+        private final Object lock;
+        private final java.util.Set<Process> reaping = new java.util.HashSet<>();
+        private volatile Process current;
+
+        LiveProcessTracker(Object lock) {
+            this.lock = lock != null ? lock : new Object();
+        }
+
+        Process current() { return current; }
+
+        void publishLocked(Process p) {
+            current = p;
+        }
+
+        Process detachForReap() {
+            synchronized (lock) {
+                Process p = current;
+                current = null;
+                if (p != null) reaping.add(p);
+                return p;
+            }
+        }
+
+        void pruneExited() {
+            synchronized (lock) {
+                java.util.Iterator<Process> it = reaping.iterator();
+                while (it.hasNext()) {
+                    if (!isProcessAlive(it.next())) it.remove();
+                }
+            }
+        }
+
+        boolean hasLiveProcess() {
+            if (isProcessAlive(current)) return true;
+            synchronized (lock) {
+                if (isProcessAlive(current)) return true;
+                java.util.Iterator<Process> it = reaping.iterator();
+                while (it.hasNext()) {
+                    Process p = it.next();
+                    if (isProcessAlive(p)) return true;
+                    it.remove();
+                }
+            }
             return false;
-        } catch (IllegalThreadStateException e) {
-            return true;
+        }
+
+        void terminateAndReap(Process p, long softTimeoutMs, long forceTimeoutMs) {
+            if (p == null) return;
+            synchronized (lock) { reaping.add(p); }
+            try {
+                p.destroy();
+                try {
+                    if (!p.waitFor(Math.max(0L, softTimeoutMs), java.util.concurrent.TimeUnit.MILLISECONDS)) {
+                        p.destroyForcibly();
+                        if (forceTimeoutMs > 0L) {
+                            p.waitFor(forceTimeoutMs, java.util.concurrent.TimeUnit.MILLISECONDS);
+                        }
+                    }
+                } catch (InterruptedException e) {
+                    if (isProcessAlive(p)) p.destroyForcibly();
+                }
+            } finally {
+                pruneExited();
+            }
         }
     }
 
@@ -101,6 +179,7 @@ public class GatewayService extends Service {
     private Thread freezeWatcher;
     /** 生命周期锁：停止 / 销毁与启动准备并发时，靠它原子地交接进程（BUG-A03）；划掉后的空闲查询也在它下面复核代次（BUG-A02） */
     private final Object life = new Object();
+    private final LiveProcessTracker procTracker = new LiveProcessTracker(life);
     /** 服务代次：每次停止 / 销毁 +1；准备中的 spawnGateway 见到它变了就放弃启动（BUG-A03） */
     private long lifeGen;
     /** 启动请求代次：每次 onStartCommand +1；划掉后的空闲查询据此发现服务又被拉起过（BUG-A02） */
@@ -498,7 +577,9 @@ public class GatewayService extends Service {
         if (syncRes.kind == AppFiles.SyncResult.UPDATED) {
             Log.i(TAG, "刚升级（" + syncRes.detail + "），起网关前按新安装包重铺 files/app");
         }
-        if (syncRes.kind != AppFiles.SyncResult.OK) env = new Env(this);   // 热更回退或重铺后刷新生效版本号
+        // 无论 ensureSynced 返回 OK（可能刚由 recoverInterrupted 无损扶正 .hpold-*）还是 UPDATED/RESTORED，
+        // 都在恢复与核对完成后统一重读生效版本号，确保注入网关的 CCAPP_APP_VERSION 与 CCAPP_FILES_SHA 严格同源
+        env = new Env(this);
         // 不让 node 按路径去读 server.mjs：核完到它读进来之间能被换掉（安全 5）。引导 boot.mjs 从安装包里取原文经 -e 交过去，
         // 它按 FILES 核 node 实际读到的每个模块的字节再执行（gateway/boot.mjs）
         String boot = AppFiles.assetText(this, "app/boot.mjs");
@@ -598,13 +679,14 @@ public class GatewayService extends Service {
             cancel = spawnCancelled(stopping, paused, myGen, lifeGen);
             if (!cancel) {
                 proc = p;
+                procTracker.publishLocked(p);
                 spawnedAt = android.os.SystemClock.elapsedRealtime();
                 aliveUnprovenSince = 0;
                 gwBlocked = null;
             }
         }
         // 收尾放在锁外：停止方可能正等着这把锁；没交出去的这个进程也要收干净
-        if (cancel) { terminate(p); throw new Cancelled(); }
+        if (cancel) { procTracker.terminateAndReap(p, 5000L, 2000L); throw new Cancelled(); }
         int gpid = processPid(p);
         long gst = gpid > 0 ? Math.max(0L, procStartTime(gpid)) : -1;
         if (gpid > 0) writeGatewayPid(env.files, gpid, gst);
@@ -614,30 +696,41 @@ public class GatewayService extends Service {
 
     private void killGateway() {
         Process p;
-        synchronized (life) { p = proc; proc = null; }
-        if (p != null) terminate(p);
+        synchronized (life) {
+            p = procTracker.detachForReap();
+            proc = null;
+        }
+        if (p != null) procTracker.terminateAndReap(p, 5000L, 2000L);
     }
 
     /** 原子取出 proc 并在后台等待收尾：主线程只发 SIGTERM，绝不 waitFor(5s) 卡死主线程触发 ANR。
-     *  after 在进程真正退出（或 5 秒后强杀）之后执行，用来把「等网关收尾再决定要不要停机」的逻辑搬到后台。 */
+     *  after 在进程真正退出（或 5 秒后强杀并等待收尾）之后执行，退出完成前 reaping 集合持续持有进程引用。 */
     private void killGatewayAsync() { killGatewayAsync(null); }
     private void killGatewayAsync(Runnable after) {
         final Process p;
-        synchronized (life) { p = proc; proc = null; }
+        synchronized (life) {
+            p = procTracker.detachForReap();
+            proc = null;
+        }
         if (p == null) { if (after != null) after.run(); return; }
         p.destroy();
         Thread t = new Thread(() -> {
-            try { if (!p.waitFor(5, java.util.concurrent.TimeUnit.SECONDS)) p.destroyForcibly(); } catch (InterruptedException ignored) {}
+            try {
+                try {
+                    if (!p.waitFor(5, java.util.concurrent.TimeUnit.SECONDS)) {
+                        p.destroyForcibly();
+                        p.waitFor(2, java.util.concurrent.TimeUnit.SECONDS);
+                    }
+                } catch (InterruptedException ignored) {
+                    if (isProcessAlive(p)) p.destroyForcibly();
+                }
+            } finally {
+                procTracker.pruneExited();
+            }
             if (after != null) try { after.run(); } catch (Throwable ignored) {}
         }, "gateway-reap");
         t.setDaemon(true);
         t.start();
-    }
-
-    /** SIGTERM 让网关自己收尾（它会连带杀掉正在跑的 claude 进程树），5 秒不退再强杀 */
-    private static void terminate(Process p) {
-        p.destroy();
-        try { if (!p.waitFor(5, java.util.concurrent.TimeUnit.SECONDS)) p.destroyForcibly(); } catch (InterruptedException ignored) {}
     }
 
     /** 准备 / 启动期间服务被停掉或停住：放弃这次启动，别在停止之后再拉起一个网关（BUG-A03） */

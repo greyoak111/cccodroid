@@ -285,6 +285,31 @@ final class Installer {
             try (InputStream in = c.getInputStream()) { return readAllBytes(in, limit); }
         } finally { c.disconnect(); }
     }
+
+    private static int deadlineLeftMs(long deadlineNs) throws IOException {
+        long left = (deadlineNs - System.nanoTime()) / 1_000_000L;
+        if (left <= 0) throw new IOException(Tr.t("超时"));
+        return (int) Math.min(8000L, Math.max(1L, left));
+    }
+
+    /** 严格按单一总截止时刻拉取小文件：连接前、读取响应体前及读取完成后均按剩余真实预算核对，不设额外保底下限 */
+    static byte[] httpGetSmallDeadline(String url, long deadlineNs, long maxBytes) throws IOException {
+        long limit = maxBytes > 0 ? Math.min(maxBytes, SMALL_MAX) : SMALL_MAX;
+        int connBudget = deadlineLeftMs(deadlineNs);
+        HttpURLConnection c = open(url);
+        c.setConnectTimeout(connBudget);
+        c.setReadTimeout(connBudget);
+        try {
+            if (code(c, url) != 200) throw new IOException("HTTP " + c.getResponseCode() + " " + url);
+            int readBudget = deadlineLeftMs(deadlineNs);
+            c.setReadTimeout(readBudget);
+            if (c.getContentLengthLong() > limit) throw new IOException(Tr.t("响应太大，不像清单文件：") + url);
+            byte[] data;
+            try (InputStream in = c.getInputStream()) { data = readAllBytes(in, limit); }
+            deadlineLeftMs(deadlineNs);
+            return data;
+        } finally { c.disconnect(); }
+    }
     static final long SMALL_MAX = 32L << 20;
 
     // ── 分段并行下载 ──
