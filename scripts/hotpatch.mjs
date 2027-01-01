@@ -28,7 +28,7 @@ export const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "
 export const INDEX_PUBKEY_B64 = "4u1V3UuRVZgXwqXXQaQIBaefPf2PCGqKqvsna9Pgzzs=";
 const REPO = "greyoak111/cccodroid";
 const SITE = "https://cccodroid.net";
-const VER_RE = /^\d+\.\d+\.\d+(?:\.\d+)?(?:-[0-9A-Za-z.+-]+)?$/;
+const VER_RE = /^\d+\.\d+\.\d+(?:\.\d+)?(?:-[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$/;
 const EXEC_DIRS = new Set(["scripts", "bin", "pre", "lib"]);
 
 const sha256 = (buf) => crypto.createHash("sha256").update(buf).digest("hex");
@@ -44,13 +44,12 @@ function spkiFromRawEd25519(pubB64) {
   });
 }
 
-const ALLOWED_7ZIP_LICENSES = new Set([
+const ALLOWED_THIRD_PARTY_LICENSES = new Set([
+  "third_party/shizuku/LICENSE",
   "third_party/7zip/License.txt",
   "third_party/7zip/copying.txt",
   "third_party/7zip/unRarLicense.txt",
   "third_party/7zip/README.md",
-]);
-const ALLOWED_GLIBC_LICENSES = new Set([
   "third_party/glibc/COPYING.LIB",
   "third_party/glibc/README.md",
 ]);
@@ -83,9 +82,8 @@ export function classifyUnpatchablePaths(paths) {
       // BrowserPane.readWeb 永远从只读 APK assets/app/web/... 直读注入外部站点，不读可写 files/app
       p === "gateway/web/vendor/cc-pick.js" ||
       p.startsWith("gateway/web/vendor/eruda/") ||
-      (p.startsWith("third_party/shizuku/") && p !== "third_party/shizuku/LICENSE") ||
-      (p.startsWith("third_party/7zip/") && !ALLOWED_7ZIP_LICENSES.has(p)) ||
-      (p.startsWith("third_party/glibc/") && !ALLOWED_GLIBC_LICENSES.has(p))
+      // 全部 third_party 代码/预编译产物（含 shizuku、7zip、glibc、node-forge 及新增目录）除拷入 app/licenses 的许可文本外一律拦截
+      (p.startsWith("third_party/") && !ALLOWED_THIRD_PARTY_LICENSES.has(p))
     ) {
       blocked.push(p);
     }
@@ -249,14 +247,16 @@ export function stageHotpatchTree({
     fs.copyFileSync(path.join(root, "third_party/7zip", f), path.join(licDir, "7zip-" + f));
   }
 
-  // 正式版版本配置开关硬检查：cc.codroid 目标禁止将 SEALED=false 打进热更新包
+  // 正式版版本配置开关正向硬检查：cc.codroid 目标必须明确声明 let SEALED = true; 且不得出现 SEALED = false
   const edPath = path.join(appDir, "gw/edition.mjs");
   const edSrc = fs.readFileSync(edPath, "utf8");
-  if (target === "cc.codroid" && /^let SEALED = false;/m.test(edSrc)) {
-    throw new Error("正式版（cc.codroid）热更新包不允许包含 SEALED = false 的 gw/edition.mjs");
+  if (target === "cc.codroid" && (!/^let SEALED = true;\s*$/m.test(edSrc) || /\bSEALED\s*=\s*false\b/.test(edSrc))) {
+    throw new Error("正式版（cc.codroid）热更新包要求 gw/edition.mjs 明确锁定 let SEALED = true;");
   }
 
-  // 收集全部常规文件计算确定性 TAG 与 FILES
+  // 收集全部常规文件计算确定性 TAG 与 FILES。
+  // 注：APK 整包（build.sh）的 TAG 额外混入原生 libcc*.so 以供 AppFiles.updatedFrom 在无热更状态下识别纯原生库升级；
+  // 热更包跨兼容基座共享宿主原生库，其 TAG 由全量排序后的 app/ 文件摘要与目标热更版本号唯一派生，供 HotPatch.verifyTree 绑定与前端 uiTag 自动刷新。
   const entries = [];
   const walk = (relDir) => {
     const absDir = relDir ? path.join(appDir, relDir) : appDir;
@@ -286,15 +286,15 @@ export function stageHotpatchTree({
   fs.writeFileSync(path.join(appDir, "FILES"), filesBuf);
   const filesSha256 = sha256(filesBuf);
 
-  // 附带基座之后到当前热更版本之间的近期 whatsnew（最多最近 5 个版本），跨多版热更升级也能完整弹出中间说明
+  // 附带基座之后到当前热更版本之间的近期 whatsnew（最多最近 3 个版本，与宿主 WhatsNew.MAX = 3 严格一致）
   const wnSrc = path.join(srcAnd, "assets/whatsnew");
   const wnDst = path.join(stageDir, "whatsnew");
   const wnFiles = [];
   if (fs.existsSync(wnSrc)) {
     const wnByVer = new Map();
     for (const f of fs.readdirSync(wnSrc)) {
-      const m = /^v(\d+\.\d+\.\d+(?:\.\d+)?(?:-[0-9A-Za-z.+-]+)?)\.(zh|en)\.md$/.exec(f);
-      if (!m) continue;
+      const m = /^v(.+)\.(zh|en)\.md$/.exec(f);
+      if (!m || !VER_RE.test(m[1])) continue;
       const v = m[1];
       if (cmpVer(v, version) > 0) continue;
       if (baseVersion ? cmpVer(v, baseVersion) <= 0 : v !== version) continue;
@@ -303,7 +303,7 @@ export function stageHotpatchTree({
       if (!wnByVer.has(v)) wnByVer.set(v, []);
       wnByVer.get(v).push(f);
     }
-    const pickedVers = [...wnByVer.keys()].sort((a, b) => cmpVer(b, a)).slice(0, 5);
+    const pickedVers = [...wnByVer.keys()].sort((a, b) => cmpVer(b, a)).slice(0, 3);
     for (const v of pickedVers) {
       for (const f of wnByVer.get(v).sort()) {
         fs.mkdirSync(wnDst, { recursive: true });
@@ -508,7 +508,11 @@ function isGitAncestor(root, ancestorRef, headRef = "HEAD") {
   }
 }
 
-function findBaseRefByVersionCode(root, code, headRef = "HEAD") {
+function gitRevParseCommit(root, ref) {
+  return execFileSync("git", ["-c", "safe.directory=*", "-C", root, "rev-parse", "--verify", `${ref}^{commit}`], { encoding: "utf8" }).trim();
+}
+
+function findCanonicalBaseCandidates(root, code, headRef = "HEAD") {
   const tags = execFileSync("git", ["-c", "safe.directory=*", "-C", root, "tag", "-l", "v*"], { encoding: "utf8" })
     .split("\n").map((s) => s.trim()).filter((t) => /^v\d+\.\d+\.\d+/.test(t));
   const matchingTags = [];
@@ -518,14 +522,6 @@ function findBaseRefByVersionCode(root, code, headRef = "HEAD") {
       if (info.code === code && isGitAncestor(root, t, headRef)) matchingTags.push(t);
     } catch {}
   }
-  if (matchingTags.length === 1) return matchingTags[0];
-  if (matchingTags.length > 1) {
-    // 排除预发布标签后若唯一则选正式标签，否则要求显式 --since 消除歧义
-    const stable = matchingTags.filter((t) => !t.includes("-"));
-    if (stable.length === 1) return stable[0];
-    throw new Error(`发现多个 versionCode=${code} 的标签（${matchingTags.join(", ")}），请显式指定 --since <tag>`);
-  }
-  // 本机尚未 fetch 远端 GitHub Release 标签时，沿 AndroidManifest.xml 全量变更历史定位首次引入该 versionCode 的发版提交
   const revs = execFileSync("git", ["-c", "safe.directory=*", "-C", root, "log", headRef, "--format=%H", "--", "android/AndroidManifest.xml"], { encoding: "utf8" })
     .split("\n").map((s) => s.trim()).filter(Boolean);
   const introCommits = [];
@@ -539,6 +535,18 @@ function findBaseRefByVersionCode(root, code, headRef = "HEAD") {
       if (olderCode !== code) introCommits.push(sha);
     } catch {}
   }
+  return { matchingTags, introCommits };
+}
+
+function findBaseRefByVersionCode(root, code, headRef = "HEAD") {
+  const { matchingTags, introCommits } = findCanonicalBaseCandidates(root, code, headRef);
+  if (matchingTags.length === 1) return matchingTags[0];
+  if (matchingTags.length > 1) {
+    // 排除预发布标签后若唯一则选正式标签，否则要求显式 --since 消除歧义
+    const stable = matchingTags.filter((t) => !t.includes("-"));
+    if (stable.length === 1) return stable[0];
+    throw new Error(`发现多个 versionCode=${code} 的标签（${matchingTags.join(", ")}），请显式指定 --since <tag>`);
+  }
   if (introCommits.length === 1) return introCommits[0];
   if (introCommits.length > 1) {
     throw new Error(`历史中存在多处引入 versionCode=${code} 的提交，请显式指定 --since <ref>`);
@@ -546,7 +554,7 @@ function findBaseRefByVersionCode(root, code, headRef = "HEAD") {
   return null;
 }
 
-/** 校验并解析基座引用：强制 since 属于 HEAD 祖先且 Manifest versionCode === minApkCode，maxApkCode 不超过当前工作区 */
+/** 校验并解析基座引用：强制 since 属于 HEAD 祖先、Manifest versionCode === minApkCode 且绑定正式发版基座（禁止同版本码未发布中间提交绕过宿主差异检查） */
 export function resolveAndVerifyBaseRef({ root = ROOT, minApkCode, maxApkCode = minApkCode, sinceOpt = null, headRef = "HEAD" }) {
   if (!Number.isInteger(minApkCode) || minApkCode <= 0) throw new Error(`minApkCode 无效：${minApkCode}`);
   if (!Number.isInteger(maxApkCode) || maxApkCode < minApkCode) throw new Error(`maxApkCode 无效：${maxApkCode}`);
@@ -565,6 +573,16 @@ export function resolveAndVerifyBaseRef({ root = ROOT, minApkCode, maxApkCode = 
     const sinceInfo = readManifestInfo(root, sinceRef);
     if (sinceInfo.code !== minApkCode) {
       throw new Error(`--since ${sinceRef} 的 AndroidManifest versionCode 为 ${sinceInfo.code}，与 --min-apk ${minApkCode} 不一致`);
+    }
+    const sinceSha = gitRevParseCommit(root, sinceRef);
+    const { matchingTags, introCommits } = findCanonicalBaseCandidates(root, minApkCode, headRef);
+    if (matchingTags.length > 0) {
+      const tagShas = new Set(matchingTags.map((t) => gitRevParseCommit(root, t)));
+      if (!tagShas.has(sinceSha)) {
+        throw new Error(`--since ${sinceRef}（${sinceSha.slice(0, 12)}）不是 versionCode=${minApkCode} 正式发布标签（${matchingTags.join(", ")}）指向的基座提交，拒绝采用未发布的中间提交`);
+      }
+    } else if (introCommits.length > 0 && !introCommits.includes(sinceSha)) {
+      throw new Error(`--since ${sinceRef}（${sinceSha.slice(0, 12)}）不是引入 versionCode=${minApkCode} 的正式发版基座提交（${introCommits.map((x) => x.slice(0, 12)).join(", ")}），拒绝采用同版本码的未发布中间提交`);
     }
     return { sinceRef, baseInfo: sinceInfo, curMani };
   }
@@ -603,6 +621,163 @@ function resolveGithubToken() {
   return "";
 }
 
+/**
+ * GitHub Release 热更资产同步状态机（支持注入 fetchImpl 供离线单测）：
+ *   1. 仅 HTTP 404 视为不存在，5xx/鉴权/网络异常一律中止；
+ *   2. 已公开 Release（!rel.draft）严格不可变：逐件下载核对全部已存在热更资产字节与 sha256，任何一处摘要不同或无法核实立即中止，绝不 DELETE 覆盖；
+ *   3. 普通版本标签（v*）追加热更前必须同时存在完整 cccodroid.apk 与 cccodroid-36.apk（含有效大小与 sha256 digest）；
+ *   4. 新建草稿与续传已有草稿（rel.draft === true）在三件上传并逐件回下对账通过后，统一 PATCH { draft: false, body } 并校验最终 !rel.draft。
+ */
+export async function syncGithubHotpatchRelease({
+  repo = REPO,
+  tag,
+  commit,
+  isNormalVerTag,
+  prerelease,
+  body,
+  uploads,
+  token,
+  fetchImpl = globalThis.fetch,
+  log = console.log,
+}) {
+  const auth = {
+    authorization: "Bearer " + token,
+    accept: "application/vnd.github+json",
+    "x-github-api-version": "2022-11-28",
+  };
+  const api = async (method, url, reqBody, extra = {}) => {
+    const r = await fetchImpl(url, { method, headers: { ...auth, ...extra }, body: reqBody });
+    const t = await r.text();
+    if (!r.ok) {
+      const err = new Error(`${method} ${url} → HTTP ${r.status}: ${t.slice(0, 300)}`);
+      err.status = r.status;
+      throw err;
+    }
+    return t ? JSON.parse(t) : {};
+  };
+
+  let rel = null;
+  {
+    const r = await fetchImpl(`https://api.github.com/repos/${repo}/releases/tags/${tag}`, {
+      method: "GET",
+      headers: auth,
+    });
+    const t = await r.text();
+    if (r.status === 404) {
+      rel = null;
+    } else if (!r.ok) {
+      throw new Error(`GET https://api.github.com/repos/${repo}/releases/tags/${tag} → HTTP ${r.status}: ${t.slice(0, 300)}`);
+    } else {
+      rel = t ? JSON.parse(t) : null;
+    }
+  }
+
+  let createdDraft = false;
+  const verifiedExisting = new Set();
+
+  if (rel) {
+    const ref = await api("GET", `https://api.github.com/repos/${repo}/git/ref/tags/${tag}`);
+    let tagCommit = ref.object.sha;
+    if (ref.object.type === "tag") tagCommit = (await api("GET", ref.object.url)).object.sha;
+    if (tagCommit !== commit) {
+      throw new Error(`${tag} 已指向 ${tagCommit.slice(0, 12)}，与当前提交 ${commit.slice(0, 12)} 不同，请提升热更版本号`);
+    }
+    if (isNormalVerTag) {
+      for (const reqApk of ["cccodroid.apk", "cccodroid-36.apk"]) {
+        const apkAsset = (rel.assets || []).find((a) => a && a.name === reqApk && a.size > 0);
+        if (!apkAsset || !/^sha256:[0-9a-f]{64}$/i.test(String(apkAsset.digest || ""))) {
+          throw new Error(`普通版本标签 ${tag} 上缺少完整且带有效摘要的 ${reqApk}，拒绝追加热更资产（纯热更请使用默认 hotpatch-v* 标签）`);
+        }
+      }
+    }
+    if (!rel.draft) {
+      // 已公开 Release：先逐件实测核对所有已存在的热更资产，任何一件大小/摘要不符或下载失败（如 503）立即失败中止，绝不进入删除重传
+      for (const [name, filePath] of uploads) {
+        const existing = (rel.assets || []).find((a) => a && a.name === name);
+        if (!existing) continue;
+        const localBuf = fs.readFileSync(filePath);
+        const wantSha = sha256(localBuf);
+        if (existing.size !== localBuf.length) {
+          throw new Error(`${tag} 已公开发布且 ${name} 字节数不一致（线上 ${existing.size} ≠ 本地 ${localBuf.length}），禁止覆盖已公开资产`);
+        }
+        if (existing.digest && String(existing.digest).toLowerCase() !== `sha256:${wantSha}`) {
+          throw new Error(`${tag} 已公开发布且 ${name} digest 不一致，禁止覆盖已公开资产；请提升版本号发布`);
+        }
+        const dlUrl = existing.browser_download_url || existing.url;
+        const dlHeaders = existing.browser_download_url ? auth : { ...auth, accept: "application/octet-stream" };
+        const resp = await fetchImpl(dlUrl, { headers: dlHeaders, signal: AbortSignal.timeout(60000) });
+        if (!resp.ok) {
+          throw new Error(`无法核实已公开 Release ${tag} 上的 ${name}（HTTP ${resp.status}），中止发布以防非幂等覆盖`);
+        }
+        const gotSha = sha256(Buffer.from(await resp.arrayBuffer()));
+        if (gotSha !== wantSha) {
+          throw new Error(`${tag} 已公开发布且 ${name} 内容 sha256 不同（线上 ${gotSha.slice(0, 12)} ≠ 本地 ${wantSha.slice(0, 12)}），禁止非幂等覆盖已公开资产；请提升版本号发布`);
+        }
+        verifiedExisting.add(name);
+      }
+    }
+  } else {
+    if (isNormalVerTag) {
+      throw new Error(`禁止使用普通版本标签 ${tag} 直接创建不含 APK 的纯热更 Release（旧客户端与换方案路径会报缺包）；纯热更请使用默认 hotpatch-v* 标签`);
+    }
+    rel = await api("POST", `https://api.github.com/repos/${repo}/releases`, JSON.stringify({
+      tag_name: tag,
+      target_commitish: commit,
+      name: `cccodroid ${tag}`,
+      body,
+      draft: true,
+      prerelease: !!prerelease,
+    }));
+    createdDraft = true;
+  }
+
+  const isDraft = !!rel.draft || createdDraft;
+  for (const [name, filePath, ctype] of uploads) {
+    const localBuf = fs.readFileSync(filePath);
+    const wantSha = sha256(localBuf);
+    const existing = (rel.assets || []).find((a) => a && a.name === name);
+    if (verifiedExisting.has(name)) {
+      log(`  · ${name} 已存在且实测字节摘要一致，跳过重传`);
+      continue;
+    }
+    if (existing && isDraft && existing.digest === `sha256:${wantSha}` && existing.size === localBuf.length) {
+      const checkExisting = await fetchImpl(existing.url, {
+        headers: { ...auth, accept: "application/octet-stream" },
+        signal: AbortSignal.timeout(60000),
+      });
+      if (checkExisting.ok && sha256(Buffer.from(await checkExisting.arrayBuffer())) === wantSha) {
+        log(`  · ${name} 草稿资产已存在且回下摘要一致，跳过重传`);
+        continue;
+      }
+    }
+    if (existing) {
+      if (!isDraft) {
+        throw new Error(`拒绝在已公开 Release ${tag} 上删除资产 ${name}`);
+      }
+      await api("DELETE", existing.url);
+    }
+    const upUrl = rel.upload_url.replace(/\{.*\}$/, "") + "?name=" + encodeURIComponent(name);
+    const asset = await api("POST", upUrl, localBuf, { "content-type": ctype });
+    const dlHeaders = isDraft ? { ...auth, accept: "application/octet-stream" } : {};
+    const dlUrl = isDraft ? asset.url : asset.browser_download_url;
+    const checkResp = await fetchImpl(dlUrl, { headers: dlHeaders, signal: AbortSignal.timeout(60000) });
+    if (!checkResp.ok) throw new Error(`回下校验失败 ${name} → HTTP ${checkResp.status}`);
+    const gotSha = sha256(Buffer.from(await checkResp.arrayBuffer()));
+    if (gotSha !== wantSha) throw new Error(`远端 ${name} sha256 不匹配：${gotSha} ≠ ${wantSha}`);
+    log(`  ✓ ${name} (${asset.size} B, sha256 对账通过)`);
+  }
+
+  if (isDraft) {
+    rel = await api("PATCH", rel.url, JSON.stringify({ draft: false, body }));
+  } else if (!isNormalVerTag && rel.body !== body) {
+    rel = await api("PATCH", rel.url, JSON.stringify({ body }));
+  }
+  if (rel.draft) {
+    throw new Error(`${tag} 发布收尾失败：远端 Release 仍处于草稿态（draft=true）`);
+  }
+  return rel;
+}
+
 async function publishHotpatchRelease({ root, res, sinceTag, baseVerName }) {
   const git = (...a) => execFileSync("git", ["-c", "safe.directory=*", "-C", root, ...a], { encoding: "utf8" }).trim();
   const run = (cmd, args, o = {}) => {
@@ -614,10 +789,16 @@ async function publishHotpatchRelease({ root, res, sinceTag, baseVerName }) {
   if (br !== "main") throw new Error(`当前分支为 ${br}，正式发布须在 main 分支`);
 
   const { meta } = res;
+  const isPrerelease = meta.version.includes("-");
   const wnDir = path.join(root, "android/assets/whatsnew");
-  const hasZhNote = fs.existsSync(path.join(wnDir, `v${meta.version}.zh.md`));
-  const hasEnNote = fs.existsSync(path.join(wnDir, `v${meta.version}.en.md`));
-  if (!meta.version.includes("-") && (hasZhNote || hasEnNote)) {
+  const zhNotePath = path.join(wnDir, `v${meta.version}.zh.md`);
+  const enNotePath = path.join(wnDir, `v${meta.version}.en.md`);
+  const hasZhNote = fs.existsSync(zhNotePath) && fs.statSync(zhNotePath).size > 0;
+  const hasEnNote = fs.existsSync(enNotePath) && fs.statSync(enNotePath).size > 0;
+  if (!isPrerelease) {
+    if (!hasZhNote || !hasEnNote) {
+      throw new Error(`正式热更发布缺少中英文更新说明：android/assets/whatsnew/v${meta.version}.{zh,en}.md`);
+    }
     for (const lang of ["zh", "en"]) {
       const clFile = path.join(root, `gateway/web/changelog/${lang}.json`);
       const list = JSON.parse(fs.readFileSync(clFile, "utf8"));
@@ -640,8 +821,8 @@ async function publishHotpatchRelease({ root, res, sinceTag, baseVerName }) {
   const commit = git("rev-parse", "HEAD");
   const tag = meta.release;
   const isNormalVerTag = tag.startsWith("v");
-  const zhNote = hasZhNote ? fs.readFileSync(path.join(wnDir, `v${meta.version}.zh.md`), "utf8").trim() + "\n\n" : "";
-  const enNote = hasEnNote ? fs.readFileSync(path.join(wnDir, `v${meta.version}.en.md`), "utf8").trim() + "\n\n" : "";
+  const zhNote = hasZhNote ? fs.readFileSync(zhNotePath, "utf8").trim() + "\n\n" : "";
+  const enNote = hasEnNote ? fs.readFileSync(enNotePath, "utf8").trim() + "\n\n" : "";
 
   const body = "**简体中文** · [English](#english)\n\n" + zhNote + [
     "### 应用方式",
@@ -661,90 +842,21 @@ async function publishHotpatchRelease({ root, res, sinceTag, baseVerName }) {
     `- Source commit: ${commit}`,
   ].join("\n");
 
-  const auth = {
-    authorization: "Bearer " + token,
-    accept: "application/vnd.github+json",
-    "x-github-api-version": "2022-11-28",
-  };
-  const api = async (method, url, reqBody, extra = {}) => {
-    const r = await fetch(url, { method, headers: { ...auth, ...extra }, body: reqBody });
-    const t = await r.text();
-    if (!r.ok) throw new Error(`${method} ${url} → HTTP ${r.status}: ${t.slice(0, 300)}`);
-    return t ? JSON.parse(t) : {};
-  };
-
-  let rel = null;
-  try { rel = await api("GET", `https://api.github.com/repos/${REPO}/releases/tags/${tag}`); } catch {}
-  let createdDraft = false;
-  if (rel) {
-    const ref = await api("GET", `https://api.github.com/repos/${REPO}/git/ref/tags/${tag}`);
-    let tagCommit = ref.object.sha;
-    if (ref.object.type === "tag") tagCommit = (await api("GET", ref.object.url)).object.sha;
-    if (tagCommit !== commit) {
-      throw new Error(`${tag} 已指向 ${tagCommit.slice(0, 12)}，与当前提交 ${commit.slice(0, 12)} 不同，请提升热更版本号`);
-    }
-    if (isNormalVerTag) {
-      const apkAsset = (rel.assets || []).find((a) => a && a.name === "cccodroid.apk" && a.size > 0);
-      if (!apkAsset) {
-        throw new Error(`普通版本标签 ${tag} 上缺少完整 cccodroid.apk，拒绝追加热更资产（纯热更请使用默认 hotpatch-v${meta.version} 标签）`);
-      }
-    }
-    // 若该 Release 已公开且已挂有热更清单，仅允许内容哈希一致的幂等补传，禁止原地覆写不同 seq/归档
-    const existingMetaAsset = (rel.assets || []).find((a) => a && a.name === "cccodroid-hotpatch.json");
-    if (!rel.draft && existingMetaAsset) {
-      const prevResp = await fetch(existingMetaAsset.browser_download_url, { headers: auth, signal: AbortSignal.timeout(30000) });
-      if (prevResp.ok) {
-        const prevMeta = JSON.parse(await prevResp.text());
-        if (prevMeta?.archive?.sha256 && prevMeta.archive.sha256 !== meta.archive.sha256) {
-          throw new Error(`${tag} 已公开发布且归档 sha256 不同（线上 ${prevMeta.archive.sha256.slice(0, 12)} ≠ 本地 ${meta.archive.sha256.slice(0, 12)}），请提升新版本号发布`);
-        }
-      }
-    }
-  } else {
-    if (isNormalVerTag) {
-      throw new Error(`禁止使用普通版本标签 ${tag} 直接创建不含 APK 的纯热更 Release（旧客户端与换方案路径会报缺包）；纯热更请使用默认 hotpatch-v${meta.version}`);
-    }
-    // 新建纯热更 Release：先以 draft=true 草稿态上传并逐件回下对账，全部无误后再一次性公开
-    rel = await api("POST", `https://api.github.com/repos/${REPO}/releases`, JSON.stringify({
-      tag_name: tag,
-      target_commitish: commit,
-      name: `cccodroid ${tag}`,
-      body,
-      draft: true,
-      prerelease: meta.version.includes("-"),
-    }));
-    createdDraft = true;
-  }
-
   const uploads = [
     ["cccodroid-hotpatch.tar.gz", res.archivePath, "application/gzip"],
     ["cccodroid-hotpatch.json", res.metaPath, "application/json"],
     ["cccodroid-hotpatch.json.sig", res.sigPath, "text/plain; charset=utf-8"],
   ];
-  for (const [name, filePath, ctype] of uploads) {
-    const wantSha = sha256File(filePath);
-    const existing = (rel.assets || []).find((a) => a && a.name === name);
-    if (existing && existing.digest === `sha256:${wantSha}` && existing.size === fs.statSync(filePath).size) {
-      console.log(`  · ${name} 已存在且摘要一致，跳过重传`);
-      continue;
-    }
-    if (existing) await api("DELETE", existing.url);
-    const upUrl = rel.upload_url.replace(/\{.*\}$/, "") + "?name=" + encodeURIComponent(name);
-    const asset = await api("POST", upUrl, fs.readFileSync(filePath), { "content-type": ctype });
-    const dlHeaders = rel.draft || createdDraft ? { ...auth, accept: "application/octet-stream" } : {};
-    const dlUrl = rel.draft || createdDraft ? asset.url : asset.browser_download_url;
-    const checkResp = await fetch(dlUrl, { headers: dlHeaders, signal: AbortSignal.timeout(60000) });
-    if (!checkResp.ok) throw new Error(`回下校验失败 ${name} → HTTP ${checkResp.status}`);
-    const gotSha = sha256(Buffer.from(await checkResp.arrayBuffer()));
-    if (gotSha !== wantSha) throw new Error(`远端 ${name} sha256 不匹配：${gotSha} ≠ ${wantSha}`);
-    console.log(`  ✓ ${name} (${asset.size} B, sha256 对账通过)`);
-  }
-
-  if (createdDraft) {
-    rel = await api("PATCH", rel.url, JSON.stringify({ draft: false, body }));
-  } else if (!isNormalVerTag) {
-    rel = await api("PATCH", rel.url, JSON.stringify({ body }));
-  }
+  const rel = await syncGithubHotpatchRelease({
+    repo: REPO,
+    tag,
+    commit,
+    isNormalVerTag,
+    prerelease: isPrerelease,
+    body,
+    uploads,
+    token,
+  });
 
   const vpsKeyDir = path.join(process.env.HOME || "", ".ssh/vps-keys/167.160.161.115-root");
   if (fs.existsSync(path.join(vpsKeyDir, "id_ed25519"))) {
