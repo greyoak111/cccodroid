@@ -28,7 +28,8 @@ export const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "
 export const INDEX_PUBKEY_B64 = "4u1V3UuRVZgXwqXXQaQIBaefPf2PCGqKqvsna9Pgzzs=";
 const REPO = "greyoak111/cccodroid";
 const SITE = "https://cccodroid.net";
-const VER_RE = /^\d+\.\d+\.\d+(?:\.\d+)?(?:-[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$/;
+// 统一构建输入、热更清单与客户端标签发现的版本语法（3~4 段数字 + 可选非空点分预发布段，禁止空段与 +build 元数据）
+export const VER_RE = /^\d+\.\d+\.\d+(?:\.\d+)?(?:-[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$/;
 const EXEC_DIRS = new Set(["scripts", "bin", "pre", "lib"]);
 
 const sha256 = (buf) => crypto.createHash("sha256").update(buf).digest("hex");
@@ -512,9 +513,39 @@ function gitRevParseCommit(root, ref) {
   return execFileSync("git", ["-c", "safe.directory=*", "-C", root, "rev-parse", "--verify", `${ref}^{commit}`], { encoding: "utf8" }).trim();
 }
 
+function isShallowGitRepo(root) {
+  try {
+    return execFileSync("git", ["-c", "safe.directory=*", "-C", root, "rev-parse", "--is-shallow-repository"], { encoding: "utf8" }).trim() === "true";
+  } catch {
+    return false;
+  }
+}
+
+/** 直接读取 commit 对象的原始 parent 头：浅历史截断边界上的提交仍保留真实 parent SHA，但该 parent 对象在本地缺失 */
+function readRawCommitParents(root, commitSha) {
+  const raw = execFileSync("git", ["-c", "safe.directory=*", "-C", root, "cat-file", "-p", `${commitSha}^{commit}`], { encoding: "utf8" });
+  const headerEnd = raw.indexOf("\n\n");
+  const header = headerEnd >= 0 ? raw.slice(0, headerEnd) : raw;
+  const parents = [];
+  for (const line of header.split("\n")) {
+    const m = /^parent ([0-9a-f]{40})$/i.exec(line.trim());
+    if (m) parents.push(m[1]);
+  }
+  return parents;
+}
+
+function readManifestCodeOrNeg(root, ref) {
+  try {
+    const code = readManifestInfo(root, ref).code;
+    return Number.isInteger(code) && code > 0 ? code : -1;
+  } catch {
+    return -1;
+  }
+}
+
 function findCanonicalBaseCandidates(root, code, headRef = "HEAD") {
   const tags = execFileSync("git", ["-c", "safe.directory=*", "-C", root, "tag", "-l", "v*"], { encoding: "utf8" })
-    .split("\n").map((s) => s.trim()).filter((t) => /^v\d+\.\d+\.\d+/.test(t));
+    .split("\n").map((s) => s.trim()).filter((t) => /^v\d+\.\d+\.\d+/.test(t) && VER_RE.test(t.slice(1)));
   const matchingTags = [];
   for (const t of tags) {
     try {
@@ -525,21 +556,42 @@ function findCanonicalBaseCandidates(root, code, headRef = "HEAD") {
   const revs = execFileSync("git", ["-c", "safe.directory=*", "-C", root, "log", headRef, "--format=%H", "--", "android/AndroidManifest.xml"], { encoding: "utf8" })
     .split("\n").map((s) => s.trim()).filter(Boolean);
   const introCommits = [];
+  let shallowTruncated = false;
   for (let i = 0; i < revs.length; i++) {
     const sha = revs[i];
     try {
       const info = readManifestInfo(root, sha);
       if (info.code !== code) continue;
-      const nextOlder = revs[i + 1];
-      const olderCode = nextOlder ? readManifestInfo(root, nextOlder).code : -1;
-      if (olderCode !== code) introCommits.push(sha);
+      const parents = readRawCommitParents(root, sha);
+      if (parents.length === 0) {
+        introCommits.push(sha);
+        continue;
+      }
+      let missingParent = false;
+      let allParentsDifferent = true;
+      for (const pSha of parents) {
+        if (!gitRefExists(root, pSha)) {
+          missingParent = true;
+          break;
+        }
+        if (readManifestCodeOrNeg(root, pSha) === code) {
+          allParentsDifferent = false;
+        }
+      }
+      if (missingParent) {
+        shallowTruncated = true;
+        continue;
+      }
+      if (allParentsDifferent) {
+        introCommits.push(sha);
+      }
     } catch {}
   }
-  return { matchingTags, introCommits };
+  return { matchingTags, introCommits, shallowTruncated: shallowTruncated || (matchingTags.length === 0 && introCommits.length === 0 && isShallowGitRepo(root)) };
 }
 
 function findBaseRefByVersionCode(root, code, headRef = "HEAD") {
-  const { matchingTags, introCommits } = findCanonicalBaseCandidates(root, code, headRef);
+  const { matchingTags, introCommits, shallowTruncated } = findCanonicalBaseCandidates(root, code, headRef);
   if (matchingTags.length === 1) return matchingTags[0];
   if (matchingTags.length > 1) {
     // 排除预发布标签后若唯一则选正式标签，否则要求显式 --since 消除歧义
@@ -551,10 +603,13 @@ function findBaseRefByVersionCode(root, code, headRef = "HEAD") {
   if (introCommits.length > 1) {
     throw new Error(`历史中存在多处引入 versionCode=${code} 的提交，请显式指定 --since <ref>`);
   }
+  if (shallowTruncated) {
+    throw new Error(`当前仓库为浅历史克隆，无法核实 versionCode=${code} 的正式发布标签或基座引入提交（请先运行 git fetch --unshallow --tags origin）`);
+  }
   return null;
 }
 
-/** 校验并解析基座引用：强制 since 属于 HEAD 祖先、Manifest versionCode === minApkCode 且绑定正式发版基座（禁止同版本码未发布中间提交绕过宿主差异检查） */
+/** 校验并解析基座引用：强制具备可核实的正式标签或完整父提交引入证据，浅历史证据不足与同版本码未发布中间提交一律拒绝 */
 export function resolveAndVerifyBaseRef({ root = ROOT, minApkCode, maxApkCode = minApkCode, sinceOpt = null, headRef = "HEAD" }) {
   if (!Number.isInteger(minApkCode) || minApkCode <= 0) throw new Error(`minApkCode 无效：${minApkCode}`);
   if (!Number.isInteger(maxApkCode) || maxApkCode < minApkCode) throw new Error(`maxApkCode 无效：${maxApkCode}`);
@@ -575,13 +630,20 @@ export function resolveAndVerifyBaseRef({ root = ROOT, minApkCode, maxApkCode = 
       throw new Error(`--since ${sinceRef} 的 AndroidManifest versionCode 为 ${sinceInfo.code}，与 --min-apk ${minApkCode} 不一致`);
     }
     const sinceSha = gitRevParseCommit(root, sinceRef);
-    const { matchingTags, introCommits } = findCanonicalBaseCandidates(root, minApkCode, headRef);
+    const { matchingTags, introCommits, shallowTruncated } = findCanonicalBaseCandidates(root, minApkCode, headRef);
+    if (matchingTags.length === 0 && introCommits.length === 0) {
+      throw new Error(
+        shallowTruncated
+          ? `当前仓库为浅历史克隆，无法证明 --since ${sinceRef} 是 versionCode=${minApkCode} 的正式发版基座（请先运行 git fetch --unshallow --tags origin）`
+          : `找不到 versionCode=${minApkCode} 的正式发布标签或基座引入提交证据，无法核验 --since ${sinceRef}`,
+      );
+    }
     if (matchingTags.length > 0) {
       const tagShas = new Set(matchingTags.map((t) => gitRevParseCommit(root, t)));
       if (!tagShas.has(sinceSha)) {
         throw new Error(`--since ${sinceRef}（${sinceSha.slice(0, 12)}）不是 versionCode=${minApkCode} 正式发布标签（${matchingTags.join(", ")}）指向的基座提交，拒绝采用未发布的中间提交`);
       }
-    } else if (introCommits.length > 0 && !introCommits.includes(sinceSha)) {
+    } else if (!introCommits.includes(sinceSha)) {
       throw new Error(`--since ${sinceRef}（${sinceSha.slice(0, 12)}）不是引入 versionCode=${minApkCode} 的正式发版基座提交（${introCommits.map((x) => x.slice(0, 12)).join(", ")}），拒绝采用同版本码的未发布中间提交`);
     }
     return { sinceRef, baseInfo: sinceInfo, curMani };
@@ -621,12 +683,26 @@ function resolveGithubToken() {
   return "";
 }
 
+function isValidReleaseObj(r) {
+  return Boolean(
+    r &&
+    typeof r === "object" &&
+    !Array.isArray(r) &&
+    typeof r.url === "string" &&
+    r.url.trim().length > 0 &&
+    typeof r.upload_url === "string" &&
+    r.upload_url.trim().length > 0 &&
+    typeof r.draft === "boolean",
+  );
+}
+
 /**
- * GitHub Release 热更资产同步状态机（支持注入 fetchImpl 供离线单测）：
- *   1. 仅 HTTP 404 视为不存在，5xx/鉴权/网络异常一律中止；
- *   2. 已公开 Release（!rel.draft）严格不可变：逐件下载核对全部已存在热更资产字节与 sha256，任何一处摘要不同或无法核实立即中止，绝不 DELETE 覆盖；
- *   3. 普通版本标签（v*）追加热更前必须同时存在完整 cccodroid.apk 与 cccodroid-36.apk（含有效大小与 sha256 digest）；
- *   4. 新建草稿与续传已有草稿（rel.draft === true）在三件上传并逐件回下对账通过后，统一 PATCH { draft: false, body } 并校验最终 !rel.draft。
+ * GitHub Release 热更资产同步状态机（零 DELETE、独立核验 Git ref / 已公开 Release / 草稿 Release，支持注入 fetchImpl 供离线单测）：
+ *   1. 先独立核验 Git ref：若同名标签已存在且指向不同提交，无论有无 Release 均立即中止；
+ *   2. 仅 HTTP 404 视为已公开 Release 不存在，随后通过 /releases 列表检索未建 ref 的同名草稿（校验 target_commitish），空响应或畸形结构一律拒绝；
+ *   3. 全程零 DELETE 操作：无论是草稿续传、并发公开还是公开幂等重试，凡已存在的同名热更资产均强制回下核对字节与 sha256，
+ *      任何不一致或回下失败（如 503）立即失败关闭，只补充缺失资产，彻底杜绝草稿并发转公开后误删公开资产；
+ *   4. 收尾前重拉最新 Release 状态，若仍为草稿则 PATCH { draft: false }，最终强制核验 rel.draft === false 且远端 Git 标签指向当前提交。
  */
 export async function syncGithubHotpatchRelease({
   repo = REPO,
@@ -653,9 +729,48 @@ export async function syncGithubHotpatchRelease({
       err.status = r.status;
       throw err;
     }
-    return t ? JSON.parse(t) : {};
+    if (!t || !t.trim()) return null;
+    return JSON.parse(t);
   };
 
+  const resolveRemoteTagSha = async () => {
+    const r = await fetchImpl(`https://api.github.com/repos/${repo}/git/ref/tags/${tag}`, {
+      method: "GET",
+      headers: auth,
+    });
+    const t = await r.text();
+    if (r.status === 404) return null;
+    if (!r.ok) {
+      throw new Error(`GET https://api.github.com/repos/${repo}/git/ref/tags/${tag} → HTTP ${r.status}: ${t.slice(0, 300)}`);
+    }
+    const ref = t && t.trim() ? JSON.parse(t) : null;
+    if (!ref || !ref.object || typeof ref.object.sha !== "string") {
+      throw new Error(`查询 Git 标签 ${tag} 返回结构无效`);
+    }
+    let sha = ref.object.sha;
+    if (ref.object.type === "tag") {
+      if (typeof ref.object.url !== "string" || !ref.object.url) {
+        throw new Error(`附注标签 ${tag} 缺少对象 URL`);
+      }
+      const tagObj = await api("GET", ref.object.url);
+      if (!tagObj || !tagObj.object || typeof tagObj.object.sha !== "string") {
+        throw new Error(`附注标签 ${tag} 返回结构无效`);
+      }
+      sha = tagObj.object.sha;
+    }
+    if (!/^[0-9a-f]{40}$/i.test(sha)) {
+      throw new Error(`Git 标签 ${tag} 的目标 SHA 无效：${sha}`);
+    }
+    return sha;
+  };
+
+  // 1) 独立核对远端 Git 标签状态：同名标签已指向其他提交时，即使尚无 Release 也严禁继续创建或发布
+  const initialTagCommit = await resolveRemoteTagSha();
+  if (initialTagCommit !== null && initialTagCommit !== commit) {
+    throw new Error(`${tag} 已指向 ${initialTagCommit.slice(0, 12)}，与当前提交 ${commit.slice(0, 12)} 不同，请提升热更版本号`);
+  }
+
+  // 2) 查询已公开 Release；若 404，再从 /releases 列表检索尚未创建 Git ref 的同名草稿 Release
   let rel = null;
   {
     const r = await fetchImpl(`https://api.github.com/repos/${repo}/releases/tags/${tag}`, {
@@ -664,23 +779,51 @@ export async function syncGithubHotpatchRelease({
     });
     const t = await r.text();
     if (r.status === 404) {
-      rel = null;
+      const lr = await fetchImpl(`https://api.github.com/repos/${repo}/releases?per_page=30`, {
+        method: "GET",
+        headers: auth,
+      });
+      const lt = await lr.text();
+      if (lr.status === 404) {
+        rel = null;
+      } else if (!lr.ok) {
+        throw new Error(`GET https://api.github.com/repos/${repo}/releases → HTTP ${lr.status}: ${lt.slice(0, 300)}`);
+      } else {
+        const list = lt && lt.trim() ? JSON.parse(lt) : null;
+        if (!Array.isArray(list)) {
+          throw new Error("查询 Releases 列表返回结构无效（非数组）");
+        }
+        const hits = list.filter((x) => x && x.tag_name === tag);
+        if (hits.length > 1) {
+          throw new Error(`远端存在多个同名 ${tag} Release 草稿，请先人工清理歧义`);
+        }
+        if (hits.length === 1) {
+          if (!isValidReleaseObj(hits[0])) {
+            throw new Error(`远端草稿 Release ${tag} 返回结构无效`);
+          }
+          rel = hits[0];
+        }
+      }
     } else if (!r.ok) {
       throw new Error(`GET https://api.github.com/repos/${repo}/releases/tags/${tag} → HTTP ${r.status}: ${t.slice(0, 300)}`);
     } else {
-      rel = t ? JSON.parse(t) : null;
+      const parsed = t && t.trim() ? JSON.parse(t) : null;
+      if (!isValidReleaseObj(parsed)) {
+        throw new Error(`查询 Release ${tag} 返回结构无效`);
+      }
+      rel = parsed;
     }
   }
 
-  let createdDraft = false;
-  const verifiedExisting = new Set();
-
   if (rel) {
-    const ref = await api("GET", `https://api.github.com/repos/${repo}/git/ref/tags/${tag}`);
-    let tagCommit = ref.object.sha;
-    if (ref.object.type === "tag") tagCommit = (await api("GET", ref.object.url)).object.sha;
-    if (tagCommit !== commit) {
-      throw new Error(`${tag} 已指向 ${tagCommit.slice(0, 12)}，与当前提交 ${commit.slice(0, 12)} 不同，请提升热更版本号`);
+    if (!rel.draft && initialTagCommit === null) {
+      throw new Error(`已公开 Release ${tag} 缺少对应的 Git 标签引用，中止发布`);
+    }
+    if (rel.draft && initialTagCommit === null) {
+      const tc = String(rel.target_commitish || "").trim();
+      if (!tc || tc !== commit) {
+        throw new Error(`草稿 Release ${tag} 的 target_commitish（${tc || "空"}）与当前提交 ${commit.slice(0, 12)} 不一致`);
+      }
     }
     if (isNormalVerTag) {
       for (const reqApk of ["cccodroid.apk", "cccodroid-36.apk"]) {
@@ -690,37 +833,11 @@ export async function syncGithubHotpatchRelease({
         }
       }
     }
-    if (!rel.draft) {
-      // 已公开 Release：先逐件实测核对所有已存在的热更资产，任何一件大小/摘要不符或下载失败（如 503）立即失败中止，绝不进入删除重传
-      for (const [name, filePath] of uploads) {
-        const existing = (rel.assets || []).find((a) => a && a.name === name);
-        if (!existing) continue;
-        const localBuf = fs.readFileSync(filePath);
-        const wantSha = sha256(localBuf);
-        if (existing.size !== localBuf.length) {
-          throw new Error(`${tag} 已公开发布且 ${name} 字节数不一致（线上 ${existing.size} ≠ 本地 ${localBuf.length}），禁止覆盖已公开资产`);
-        }
-        if (existing.digest && String(existing.digest).toLowerCase() !== `sha256:${wantSha}`) {
-          throw new Error(`${tag} 已公开发布且 ${name} digest 不一致，禁止覆盖已公开资产；请提升版本号发布`);
-        }
-        const dlUrl = existing.browser_download_url || existing.url;
-        const dlHeaders = existing.browser_download_url ? auth : { ...auth, accept: "application/octet-stream" };
-        const resp = await fetchImpl(dlUrl, { headers: dlHeaders, signal: AbortSignal.timeout(60000) });
-        if (!resp.ok) {
-          throw new Error(`无法核实已公开 Release ${tag} 上的 ${name}（HTTP ${resp.status}），中止发布以防非幂等覆盖`);
-        }
-        const gotSha = sha256(Buffer.from(await resp.arrayBuffer()));
-        if (gotSha !== wantSha) {
-          throw new Error(`${tag} 已公开发布且 ${name} 内容 sha256 不同（线上 ${gotSha.slice(0, 12)} ≠ 本地 ${wantSha.slice(0, 12)}），禁止非幂等覆盖已公开资产；请提升版本号发布`);
-        }
-        verifiedExisting.add(name);
-      }
-    }
   } else {
     if (isNormalVerTag) {
       throw new Error(`禁止使用普通版本标签 ${tag} 直接创建不含 APK 的纯热更 Release（旧客户端与换方案路径会报缺包）；纯热更请使用默认 hotpatch-v* 标签`);
     }
-    rel = await api("POST", `https://api.github.com/repos/${repo}/releases`, JSON.stringify({
+    const created = await api("POST", `https://api.github.com/repos/${repo}/releases`, JSON.stringify({
       tag_name: tag,
       target_commitish: commit,
       name: `cccodroid ${tag}`,
@@ -728,52 +845,93 @@ export async function syncGithubHotpatchRelease({
       draft: true,
       prerelease: !!prerelease,
     }));
-    createdDraft = true;
+    if (!isValidReleaseObj(created)) {
+      throw new Error(`创建草稿 Release ${tag} 返回结构无效`);
+    }
+    rel = created;
   }
 
-  const isDraft = !!rel.draft || createdDraft;
+  const verifyRemoteAssetMatches = async (existing, name, localBuf, wantSha, preferDraftApiUrl) => {
+    if (typeof existing.size === "number" && existing.size !== localBuf.length) {
+      throw new Error(`${tag} 上已有资产 ${name} 字节数不一致（线上 ${existing.size} ≠ 本地 ${localBuf.length}），禁止覆盖；请提升版本号发布`);
+    }
+    if (existing.digest && String(existing.digest).toLowerCase() !== `sha256:${wantSha}`) {
+      throw new Error(`${tag} 上已有资产 ${name} digest 不一致，禁止覆盖；请提升版本号发布`);
+    }
+    const useApiUrl = preferDraftApiUrl || !existing.browser_download_url;
+    const dlUrl = useApiUrl ? existing.url : existing.browser_download_url;
+    if (typeof dlUrl !== "string" || !dlUrl) {
+      throw new Error(`${tag} 上已有资产 ${name} 缺少下载地址，无法核实内容`);
+    }
+    const dlHeaders = useApiUrl ? { ...auth, accept: "application/octet-stream" } : auth;
+    const resp = await fetchImpl(dlUrl, { headers: dlHeaders, signal: AbortSignal.timeout(60000) });
+    if (!resp.ok) {
+      throw new Error(`无法核实 Release ${tag} 上的已有资产 ${name}（HTTP ${resp.status}），中止发布以防非幂等覆盖`);
+    }
+    const gotSha = sha256(Buffer.from(await resp.arrayBuffer()));
+    if (gotSha !== wantSha) {
+      throw new Error(`${tag} 上已有资产 ${name} 内容 sha256 不同（线上 ${gotSha.slice(0, 12)} ≠ 本地 ${wantSha.slice(0, 12)}），禁止覆盖；请提升版本号发布`);
+    }
+  };
+
+  // 3) 逐件处理三件热更资产：已有资产一律实测回下核对（绝不 DELETE），仅补传缺失项
   for (const [name, filePath, ctype] of uploads) {
     const localBuf = fs.readFileSync(filePath);
     const wantSha = sha256(localBuf);
     const existing = (rel.assets || []).find((a) => a && a.name === name);
-    if (verifiedExisting.has(name)) {
+    if (existing) {
+      await verifyRemoteAssetMatches(existing, name, localBuf, wantSha, !!rel.draft);
       log(`  · ${name} 已存在且实测字节摘要一致，跳过重传`);
       continue;
     }
-    if (existing && isDraft && existing.digest === `sha256:${wantSha}` && existing.size === localBuf.length) {
-      const checkExisting = await fetchImpl(existing.url, {
-        headers: { ...auth, accept: "application/octet-stream" },
-        signal: AbortSignal.timeout(60000),
-      });
-      if (checkExisting.ok && sha256(Buffer.from(await checkExisting.arrayBuffer())) === wantSha) {
-        log(`  · ${name} 草稿资产已存在且回下摘要一致，跳过重传`);
-        continue;
-      }
-    }
-    if (existing) {
-      if (!isDraft) {
-        throw new Error(`拒绝在已公开 Release ${tag} 上删除资产 ${name}`);
-      }
-      await api("DELETE", existing.url);
-    }
     const upUrl = rel.upload_url.replace(/\{.*\}$/, "") + "?name=" + encodeURIComponent(name);
     const asset = await api("POST", upUrl, localBuf, { "content-type": ctype });
-    const dlHeaders = isDraft ? { ...auth, accept: "application/octet-stream" } : {};
-    const dlUrl = isDraft ? asset.url : asset.browser_download_url;
-    const checkResp = await fetchImpl(dlUrl, { headers: dlHeaders, signal: AbortSignal.timeout(60000) });
-    if (!checkResp.ok) throw new Error(`回下校验失败 ${name} → HTTP ${checkResp.status}`);
-    const gotSha = sha256(Buffer.from(await checkResp.arrayBuffer()));
-    if (gotSha !== wantSha) throw new Error(`远端 ${name} sha256 不匹配：${gotSha} ≠ ${wantSha}`);
+    if (!asset || typeof asset !== "object") {
+      throw new Error(`上传资产 ${name} 返回结构无效`);
+    }
+    await verifyRemoteAssetMatches(asset, name, localBuf, wantSha, !!rel.draft);
     log(`  ✓ ${name} (${asset.size} B, sha256 对账通过)`);
   }
 
-  if (isDraft) {
-    rel = await api("PATCH", rel.url, JSON.stringify({ draft: false, body }));
-  } else if (!isNormalVerTag && rel.body !== body) {
-    rel = await api("PATCH", rel.url, JSON.stringify({ body }));
+  // 4) 收尾前重拉最新 Release 状态（若支持按 rel.url GET），应对并发发布者已提前公开的场景
+  let latestRel = rel;
+  {
+    const rr = await fetchImpl(rel.url, { method: "GET", headers: auth });
+    if (rr.status !== 404) {
+      const rt = await rr.text();
+      if (!rr.ok) {
+        throw new Error(`GET ${rel.url} → HTTP ${rr.status}: ${rt.slice(0, 300)}`);
+      }
+      const parsedLatest = rt && rt.trim() ? JSON.parse(rt) : null;
+      if (!isValidReleaseObj(parsedLatest)) {
+        throw new Error(`收尾复核 Release ${tag} 返回结构无效`);
+      }
+      latestRel = parsedLatest;
+    }
   }
-  if (rel.draft) {
-    throw new Error(`${tag} 发布收尾失败：远端 Release 仍处于草稿态（draft=true）`);
+
+  if (latestRel.draft) {
+    const patched = await api("PATCH", latestRel.url, JSON.stringify({ draft: false, target_commitish: commit, body }));
+    if (!isValidReleaseObj(patched)) {
+      throw new Error(`公开草稿 Release ${tag} 返回结构无效`);
+    }
+    rel = patched;
+  } else if (!isNormalVerTag && latestRel.body !== body) {
+    const patched = await api("PATCH", latestRel.url, JSON.stringify({ body }));
+    if (!isValidReleaseObj(patched)) {
+      throw new Error(`更新 Release ${tag} 说明返回结构无效`);
+    }
+    rel = patched;
+  } else {
+    rel = latestRel;
+  }
+
+  if (rel.draft !== false) {
+    throw new Error(`${tag} 发布收尾失败：远端 Release 仍处于草稿态（draft=${rel.draft}）`);
+  }
+  const finalTagCommit = await resolveRemoteTagSha();
+  if (finalTagCommit !== commit) {
+    throw new Error(`${tag} 公开后 Git 标签指向校验不通过（实际 ${finalTagCommit || "缺失"}，期望 ${commit.slice(0, 12)}）`);
   }
   return rel;
 }
@@ -847,16 +1005,30 @@ async function publishHotpatchRelease({ root, res, sinceTag, baseVerName }) {
     ["cccodroid-hotpatch.json", res.metaPath, "application/json"],
     ["cccodroid-hotpatch.json.sig", res.sigPath, "text/plain; charset=utf-8"],
   ];
-  const rel = await syncGithubHotpatchRelease({
-    repo: REPO,
-    tag,
-    commit,
-    isNormalVerTag,
-    prerelease: isPrerelease,
-    body,
-    uploads,
-    token,
-  });
+  const lockFile = path.join(os.tmpdir(), `cccodroid-hotpatch-pub-${tag.replace(/[^A-Za-z0-9._-]/g, "_")}.lock`);
+  let lockFd;
+  try {
+    lockFd = fs.openSync(lockFile, "wx", 0o600);
+    fs.writeFileSync(lockFd, `${process.pid}\n`);
+  } catch {
+    throw new Error(`本机已有针对 ${tag} 的热更发布正在进行（锁文件 ${lockFile}）`);
+  }
+  let rel;
+  try {
+    rel = await syncGithubHotpatchRelease({
+      repo: REPO,
+      tag,
+      commit,
+      isNormalVerTag,
+      prerelease: isPrerelease,
+      body,
+      uploads,
+      token,
+    });
+  } finally {
+    try { if (lockFd !== undefined) fs.closeSync(lockFd); } catch {}
+    try { fs.unlinkSync(lockFile); } catch {}
+  }
 
   const vpsKeyDir = path.join(process.env.HOME || "", ".ssh/vps-keys/167.160.161.115-root");
   if (fs.existsSync(path.join(vpsKeyDir, "id_ed25519"))) {

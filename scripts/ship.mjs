@@ -159,6 +159,9 @@ const S = {
     gitc("commit", "-q", "-m", `v${VER}${title ? "：" + title : ""}\n\nCo-Authored-By: Claude Code <noreply@anthropic.com>`);
     state.commit = git("rev-parse", "HEAD");
     console.log("  " + git("log", "--oneline", "-1"));
+    // 升版提交落定后立即复跑热更打包与 Java 回归门禁，确保新 versionCode 下 CI test 作业 100% 绿灯后再进双包构建
+    run("node", [path.join(ROOT, "scripts/test.mjs"), "hotpatch-build.test.mjs"], { cwd: ROOT });
+    run("sh", [path.join(ROOT, "scripts/java-tests.sh")], { cwd: ROOT });
   },
   build() {
     // 先出 36 的、改名放一边，再出 28 的（build.sh 的产物固定叫 cccodroid.apk）。dev 只出 28，省一半时间
