@@ -589,6 +589,14 @@ public final class HotPatchTest {
             silentApk.markAwaitingUser();
             ok("P1-03: 静默 pm install 全程保持阻塞互斥",
                 silentApk.isBlockingInstall() && !silentApk.isAwaitingUser());
+            ok("P2-02: abandonAndConfirmGone 正常撤销返回 true",
+                Updater.abandonAndConfirmGone(21, id -> {}, id -> true));
+            ok("P2-02: abandonSession 抛异常且系统会话仍存活时必须返回 false 保留归属",
+                !Updater.abandonAndConfirmGone(21, id -> { throw new SecurityException("install in progress"); }, id -> true));
+            ok("P2-02: abandonSession 抛异常但复查系统会话已结束时返回 true 允许释放",
+                Updater.abandonAndConfirmGone(21, id -> { throw new IllegalStateException("already gone"); }, id -> false));
+            ok("P2-02: abandonSession 与复查均抛异常时保守返回 false 不盲放",
+                !Updater.abandonAndConfirmGone(21, id -> { throw new RuntimeException("fail"); }, id -> { throw new RuntimeException("fail2"); }));
             ok("P1-03: 冷启仅恢复本应用已提交的自更新会话",
                 Updater.canResumeApkSession(12, 12, "app", "app", "app", true)
                 && !Updater.canResumeApkSession(12, 12, "app", "app", "app", false)

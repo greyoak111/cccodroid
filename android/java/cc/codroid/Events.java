@@ -52,7 +52,7 @@ public class Events extends BroadcastReceiver {
         Log.i("cccodroid", "安装结果 " + what + " status=" + st + " " + msg);
         if (st == PackageInstaller.STATUS_PENDING_USER_ACTION) {
             int session = i.getIntExtra("installSession", -1);
-            if ("app".equals(what)) Updater.get(c).onInstallPendingUser(what, session);
+            if ("app".equals(what) && !Updater.get(c).onInstallPendingUser(what, session)) return;
             Intent confirm = i.getParcelableExtra(Intent.EXTRA_INTENT);
             if (confirm == null) return;
             confirm.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);

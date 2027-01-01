@@ -72,6 +72,13 @@ final class Updater {
     private boolean pendingRecheck, pendingRecheckManual; // checking 期间收到新检查（如 setFlavor），结束后立即补查
     private PatchClaim activePatchClaim;   // 当前唯一获准进入热更安装的认领票据，阻断自动与手动重入
     private ApkClaim activeApkClaim;
+    static final long APK_PENDING_FALLBACK_MS = 15_000L;
+    private static final java.util.concurrent.ScheduledExecutorService APK_SESSION_WATCHDOG =
+        java.util.concurrent.Executors.newSingleThreadScheduledExecutor(r -> {
+            Thread t = new Thread(r, "upd-apk-session");
+            t.setDaemon(true);
+            return t;
+        });
     private static final long HOTPATCH_META_BUDGET_MS = 18_000L;
     private static final String VER_CORE_RE = "\\d+\\.\\d+\\.\\d+(?:\\.\\d+)?(?:-[0-9A-Za-z-]+(?:\\.[0-9A-Za-z-]+)*)?";
     private static final String APP_TAG_RE = "v" + VER_CORE_RE;
@@ -127,7 +134,7 @@ final class Updater {
         }
 
         boolean shouldFallbackToAwaitingUser(long nowMs) {
-            return handedOff && session >= 0 && !awaitingUser && (nowMs - handedOffAtMs) >= 15_000L;
+            return handedOff && session >= 0 && !awaitingUser && (nowMs - handedOffAtMs) >= APK_PENDING_FALLBACK_MS;
         }
 
         boolean acceptsResult(int sessionId) {
@@ -395,11 +402,11 @@ final class Updater {
     /** 装 28 被系统以 targetSdk 太旧拒掉：记下只能 36，改下 36 那套 */
     private synchronized void markOnly36(String why) {
         Log.i(TAG, "系统拒装 targetSdk 28 → 以后只用 36：" + why);
-        abandonAwaitingApkClaimLocked();
+        boolean sessionCleared = tryReleaseAwaitingApkClaimLocked();
         appPlanGen++;
-        prefs().edit().putString("only36", why.length() > 200 ? why.substring(0, 200) : why).apply();
-        prefs().edit().remove("appStaged").remove("appInstallSession").apply();
-        if (!appInstalling()) {
+        prefs().edit().putString("only36", why.length() > 200 ? why.substring(0, 200) : why).remove("appStaged").apply();
+        if (sessionCleared) prefs().edit().remove("appInstallSession").apply();
+        if (!appInstalling() && activeApkClaim == null) {
             if (app.file != null) app.file.delete();
             app.file = null;
             app.url = null;
@@ -412,6 +419,7 @@ final class Updater {
 
     // ── 状态 ───────────────────────────────────────────────────────────
     JSONObject status() throws Exception {
+        synchronized (this) { recoverEndedSessionLocked(); }
         refreshCurrent();
         JSONArray a = new JSONArray();
         for (Item i : new Item[]{app, devkit, claude}) a.put(i.json());
@@ -427,11 +435,10 @@ final class Updater {
         if (want.equals("28") && !only36().isEmpty())
             return Tr.t("这台机器的系统已经不让装 targetSdk 28 的版本，切过去会装不上，所以没有切换。") + "\n" + only36();
         if (want.equals(flavorPref())) return null;
-        // 已提交给 pm 的静默安装或尚未弹出确认框的交接无法撤回；已处于待用户确认态的系统会话可主动 abandon 并切新方案。
+        // 已提交给 pm 的静默安装或尚未弹出确认框的交接无法撤回；已处于待用户确认态的系统会话须确认系统撤销成功后才允许切换。
         recoverEndedSessionLocked();
         if (activeApkClaim != null && activeApkClaim.handedOff) {
-            if (!activeApkClaim.isAwaitingUser()) return Tr.t("正在安装");
-            abandonAwaitingApkClaimLocked();
+            if (!tryReleaseAwaitingApkClaimLocked()) return Tr.t("正在安装");
         }
         appPlanGen++;
         prefs().edit().putString("flavor", want).remove("appStaged").remove("appInstallSession").apply();
@@ -1099,7 +1106,7 @@ final class Updater {
                         synchronized (this) {
                             if (appPlanGen != myGen || !want.equals(wantFlavor()) || !want.equals(flavor())
                                     || !canOverwriteAppOnCheck(app.state, appWaiting, devkitMoving()) || appInstalling()) return;
-                            abandonAwaitingApkClaimLocked();
+                            if (activeApkClaim != null && !tryReleaseAwaitingApkClaimLocked()) return;
                             app.latest = meta.version;
                             app.url = primary; app.alt = alt; app.alt2 = alt2;
                             app.size = meta.archiveBytes; app.sha = meta.archiveSha;
@@ -1152,7 +1159,7 @@ final class Updater {
                 synchronized (this) {
                     if (appPlanGen != myGen || !want.equals(wantFlavor())
                             || !canOverwriteAppOnCheck(app.state, appWaiting, devkitMoving()) || appInstalling()) return;
-                    abandonAwaitingApkClaimLocked();
+                    if (activeApkClaim != null && !tryReleaseAwaitingApkClaimLocked()) return;
                     app.latest = ver;
                     app.url = primary; app.alt = alt; app.alt2 = alt2;
                     app.size = sz; app.sha = sha; app.file = f;
@@ -1614,7 +1621,11 @@ final class Updater {
         try {
             if (it == null) return r.put("ok", false).put("message", Tr.t("未知项 ") + id);
             recoverEndedSessionLocked();
-            if (it == app && user) abandonAwaitingApkClaimLocked();
+            if (it == app && user && activeApkClaim != null && activeApkClaim.isAwaitingUser()) {
+                if (!tryReleaseAwaitingApkClaimLocked()) {
+                    return r.put("ok", true).put("message", Tr.t("正在安装"));
+                }
+            }
             if ("downloading".equals(it.state) || "installing".equals(it.state)
                     || (it == app && appInstalling())
                     || (it == devkit && (devkitMoving() || appInstalling()))) {
@@ -2035,34 +2046,78 @@ final class Updater {
         return activeApkClaim;
     }
 
-    private void abandonApkSessionQuiet(int sessionId) {
-        if (sessionId >= 0) {
-            try { ctx.getPackageManager().getPackageInstaller().abandonSession(sessionId); }
-            catch (Exception ignored) {}
+    static boolean abandonAndConfirmGone(int sessionId,
+            java.util.function.IntConsumer abandoner,
+            java.util.function.IntPredicate sessionAlive) {
+        if (sessionId < 0) return true;
+        try {
+            abandoner.accept(sessionId);
+            return true;
+        } catch (RuntimeException e) {
+            try {
+                return !sessionAlive.test(sessionId);
+            } catch (RuntimeException checkEx) {
+                return false;
+            }
         }
+    }
+
+    private boolean tryAbandonPackageSession(int sessionId) {
+        if (sessionId < 0) return true;
+        final PackageInstaller pi;
+        try {
+            pi = ctx.getPackageManager().getPackageInstaller();
+        } catch (RuntimeException e) {
+            return false;
+        }
+        return abandonAndConfirmGone(sessionId, pi::abandonSession, id -> pi.getSessionInfo(id) != null);
+    }
+
+    /** 仅在系统安装会话确认已撤销或已结束时，才解除本地待确认票据归属并取消通知 #40。 */
+    private boolean tryReleaseAwaitingApkClaimLocked() {
+        ApkClaim claim = activeApkClaim;
+        if (claim == null) return true;
+        if (!claim.isAwaitingUser()) return false;
+        if (!tryAbandonPackageSession(claim.session)) return false;
         try { ctx.getSystemService(NotificationManager.class).cancel(40); }
         catch (Exception ignored) {}
-    }
-
-    private void abandonAwaitingApkClaimLocked() {
-        if (activeApkClaim == null || !activeApkClaim.isAwaitingUser()) return;
-        int oldSession = activeApkClaim.session;
         activeApkClaim = null;
         prefs().edit().remove("appInstallSession").apply();
-        abandonApkSessionQuiet(oldSession);
+        return true;
     }
 
-    /** 系统弹窗 / 通知待用户确认：界面恢复 ready 允许用户从未知来源授权页返回后重装、切方案或装工具包，同时保留回执归属。 */
-    synchronized void onInstallPendingUser(String what, int session) {
-        if (!"app".equals(what) || activeApkClaim == null || !activeApkClaim.acceptsResult(session)) return;
+    /** 系统弹窗 / 通知待用户确认：返回 true 表示回执属于当前有效安装会话，允许弹出系统确认页或挂通知。 */
+    synchronized boolean onInstallPendingUser(String what, int session) {
+        if (!"app".equals(what)) return true;
+        if (activeApkClaim == null || !activeApkClaim.acceptsResult(session)) {
+            if (session >= 0) tryAbandonPackageSession(session);
+            return false;
+        }
         ApkClaim claim = activeApkClaim;
         if (!appPlanMatchesLocked(claim.gen, claim.target)) {
-            abandonApkSessionQuiet(session);
-            releaseApkLocked(claim);
-            return;
+            if (tryAbandonPackageSession(session)) {
+                try { ctx.getSystemService(NotificationManager.class).cancel(40); }
+                catch (Exception ignored) {}
+                releaseApkLocked(claim);
+            } else {
+                claim.markAwaitingUser();
+                app.set("ready", "");
+            }
+            return false;
         }
         claim.markAwaitingUser();
         app.set("ready", "");
+        return true;
+    }
+
+    void schedulePendingUserFallback(final ApkClaim claim, final int session, long delayMs) {
+        APK_SESSION_WATCHDOG.schedule(() -> {
+            synchronized (Updater.this) {
+                if (activeApkClaim == claim && claim.acceptsResult(session) && !claim.isAwaitingUser()) {
+                    recoverEndedSessionLocked();
+                }
+            }
+        }, Math.max(1L, delayMs), java.util.concurrent.TimeUnit.MILLISECONDS);
     }
 
     /** 校验、探忙、暂停网关均可耗时。真正交给任一安装器前，再与切换方案串行判定一次。 */
@@ -2076,6 +2131,7 @@ final class Updater {
             SharedPreferences.Editor edit = prefs().edit().putInt("appInstallSession", session);
             if (foreground) edit.putLong("reopenAt", System.currentTimeMillis());
             edit.apply();
+            schedulePendingUserFallback(claim, session, APK_PENDING_FALLBACK_MS + 50L);
         }
         return true;
     }
@@ -2121,12 +2177,14 @@ final class Updater {
         }
     }
 
-    /** 返回 false 表示票据已失效，调用方不得再覆盖新方案的状态。 */
+    /** 返回 false 表示票据已失效，调用方不得再覆盖新方案的状态；释放有效票据时先退出 installing，避免 markOnly36 被残留状态自锁。 */
     private boolean releaseApkLocked(ApkClaim claim) {
         if (activeApkClaim != claim) return false;
         activeApkClaim = null;
         if (claim.session >= 0) prefs().edit().remove("appInstallSession").apply();
-        return !discardStaleAppLocked(claim.gen, claim.target);
+        if (discardStaleAppLocked(claim.gen, claim.target)) return false;
+        if ("installing".equals(app.state)) app.set("ready", "");
+        return true;
     }
 
     private void runClaimedApk(ApkClaim claim, boolean user) {

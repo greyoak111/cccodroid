@@ -58,6 +58,9 @@ if [ -f "$AJAR" ]; then
   java -cp "$OUT:$AJAR" cc.codroid.HotPatchTest
   javac -encoding UTF-8 -nowarn -d "$OUT" -cp "$OUT:$AJAR" "$ROOT/android/tests/cc/codroid/InstallerDeadlineTest.java"
   java -cp "$OUT:$AJAR" cc.codroid.InstallerDeadlineTest
+  mkdir -p "$OUT/ustub"
+  javac -encoding UTF-8 -nowarn -d "$OUT/ustub" -cp "$OUT:$AJAR" $(find "$ROOT/android/tests/ustub" -name '*.java') "$ROOT/android/tests/cc/codroid/UpdaterApkSessionTest.java"
+  java -cp "$OUT/ustub:$OUT:$AJAR" cc.codroid.UpdaterApkSessionTest
 else
   if [ "${ALLOW_NO_ANDROID_JAR:-0}" = "1" ] && [ "${CI:-}" != "true" ] && [ "${GITHUB_ACTIONS:-}" != "true" ]; then
     echo "⚠ 跳过依赖 android.jar 的 Java 测试（ALLOW_NO_ANDROID_JAR=1，仅限本机）" >&2
