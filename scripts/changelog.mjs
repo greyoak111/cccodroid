@@ -5,7 +5,7 @@
 //  内容就是 GitHub Releases 的正文（tag v*，跳过预发布），按「---  ## English」拆成中英两份；
 //  每版都一样的「安装 / Install」小节去掉，其余原样。还没发布的版本（android/assets/whatsnew 里
 //  比最新 Release 新的）用 APK 自带的更新说明补在最前面，这样打包时当前版本也在里面。
-//  拉不到 GitHub 时沿用上次生成的已发布部分，只补 whatsnew。
+//  拉不到 GitHub 或指定 CCAPP_CHANGELOG_OFFLINE=1 时保留已有日期，按 whatsnew 刷新待发布条目。
 //
 //  用法:  node scripts/changelog.mjs          写好新版的 whatsnew 说明后跑一次，连同生成结果一起提交
 //  格式:  [{ v: "0.3.12", date: "2026-10-22", md: "…" }, …]  新的在前。还没发布的版本记生成这天（就是要发的那天），
@@ -66,7 +66,7 @@ async function fetchGithubReleases() {
 }
 
 let released = null;
-try {
+if (process.env.CCAPP_CHANGELOG_OFFLINE !== "1") try {
   let list;
   try {
     // 每条 Release 一行 JSON。以前把各页的数组用正则 ][ → , 拼起来：正文里写了 [文字][引用] 这种 Markdown 就被拼坏了
@@ -96,13 +96,20 @@ fs.mkdirSync(OUT, { recursive: true });
 for (const lang of ["zh", "en"]) {
   const file = path.join(OUT, lang + ".json");
   let rel = released ? released[lang] : [];
-  if (!released) try { rel = JSON.parse(fs.readFileSync(file, "utf8")).filter((x) => !x.pre); } catch {}
+  const dates = new Map();
+  if (!released) try {
+    const previous = JSON.parse(fs.readFileSync(file, "utf8"));
+    for (const x of previous) if (x.date) dates.set(x.v, x.date);
+    rel = previous.filter((x) => !x.pre);
+  } catch (e) {
+    if (e.code !== "ENOENT") throw e;
+  }
   const top = rel.reduce((m, x) => (cmpVer(x.v, m) > 0 ? x.v : m), "0");
   const fresh = [];
   for (const f of fs.existsSync(WN) ? fs.readdirSync(WN) : []) {
     const m = f.match(/^v(\d+\.\d+\.\d+(?:\.\d+)?)\.(zh|en)\.md$/);
     if (!m || m[2] !== lang || cmpVer(m[1], top) <= 0) continue;
-    fresh.push({ v: m[1], date: today, pre: 1, md: tidy(fs.readFileSync(path.join(WN, f), "utf8")) });
+    fresh.push({ v: m[1], date: dates.get(m[1]) ?? today, pre: 1, md: tidy(fs.readFileSync(path.join(WN, f), "utf8")) });
   }
   const all = [...fresh, ...rel].sort((a, b) => cmpVer(b.v, a.v));
   fs.writeFileSync(file, JSON.stringify(all) + "\n");
