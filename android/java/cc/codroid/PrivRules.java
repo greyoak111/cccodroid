@@ -25,6 +25,34 @@ final class PrivRules {
             && argv[2] != null;
     }
 
+    private static final Pattern UNTRUSTABLE_BODY = Pattern.compile(
+        "[\\\\$`*?\\[{\\r]"
+        + "|(^|[ \\t\\n;|&()])(?:cd|pushd|popd|chroot)(?=$|[ \\t\\n;|&()])"
+        + "|(^|[ \\t\\n;|&()])-[A-Za-z0-9]*C[A-Za-z0-9]*(?=$|[ \\t\\n;|&()])"
+        + "|(^|[ \\t\\n;|&()])--(?:directory|work-tree)(?:=|[ \\t\\n]|$)"
+        + "|(^|[ \\t\\n;|&()])[A-Za-z_][A-Za-z0-9_]*=");
+    private static final Pattern ALLOWED_REDIRECT = Pattern.compile(
+        "(?:[0-9]*>>?|[0-9]*<|&>>?)[ \\t]*/dev/null(?=$|[ \\t\\n;|&)])"
+        + "|[0-9]*[<>]&(?:-|[0-9]+)(?=$|[ \\t\\n;|&)])");
+
+    /** 仅用于判断是否显示同一命令的限时授权选项，不参与白名单和自保护判定。 */
+    static boolean trustableExec(String[] argv, String cwd, boolean hasEnv) {
+        if (hasEnv || !"/".equals(cwd) || !isSimpleSh(argv)) return false;
+        String body = argv[2];
+        // 每个斜杠必须属于独立的 /dev/null 路径，禁止其他路径、路径拼接或紧贴另一重定向。
+        String path = "/dev/null";
+        for (int i = body.indexOf('/'); i >= 0; i = body.indexOf('/', i + path.length())) {
+            if (!body.startsWith(path, i)) return false;
+            int end = i + path.length();
+            if (i > 0 && " \t\n><&;|(".indexOf(body.charAt(i - 1)) < 0) return false;
+            if (end < body.length() && " \t\n;|&)".indexOf(body.charAt(end)) < 0) return false;
+        }
+        String clean = body.replace("\"", "").replace("'", "");
+        if (UNTRUSTABLE_BODY.matcher(body).find() || UNTRUSTABLE_BODY.matcher(clean).find()) return false;
+        String stripped = ALLOWED_REDIRECT.matcher(clean).replaceAll(" ");
+        return stripped.indexOf('<') < 0 && stripped.indexOf('>') < 0;
+    }
+
     /** 动到本应用（pkg）、Shizuku / Sui 自己的命令：开了免确认也照样问（别让一条命令把保护本身拆掉）。
      *  只是尽力而为：写法看不清的（变量、命令替换、通配、转义、编码解码、把输出再当命令跑的 xargs / sh）一律当成可能动到，回到确认框；
      *  引号去掉前后都看（cc.codro"i"d、ba''se64 这种拆词，审查 0601 中-3、0601b）。脚本文件里写的看不见，拦不住 */

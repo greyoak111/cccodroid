@@ -10,6 +10,8 @@ javac -encoding UTF-8 -nowarn -d "$OUT" "$ROOT/android/tests/stub/android/util/B
 java -cp "$OUT" cc.codroid.Ed25519Vectors
 javac -encoding UTF-8 -nowarn -d "$OUT" "$ROOT/android/java/cc/codroid/PrivRules.java" "$ROOT/android/tests/cc/codroid/PrivRulesTest.java"
 java -cp "$OUT" cc.codroid.PrivRulesTest
+javac -encoding UTF-8 -nowarn -d "$OUT" "$ROOT/android/java/cc/codroid/PrivApprovalQueue.java" "$ROOT/android/tests/cc/codroid/PrivApprovalQueueTest.java"
+java -cp "$OUT" cc.codroid.PrivApprovalQueueTest
 javac -encoding UTF-8 -nowarn -d "$OUT" "$ROOT/android/java/cc/codroid/NoAskDuration.java" "$ROOT/android/tests/cc/codroid/NoAskDurationTest.java"
 java -cp "$OUT" cc.codroid.NoAskDurationTest
 javac -encoding UTF-8 -nowarn -d "$OUT" "$ROOT/android/java/cc/codroid/KeyAttest.java" "$ROOT/android/tests/cc/codroid/KeyAttestTest.java"

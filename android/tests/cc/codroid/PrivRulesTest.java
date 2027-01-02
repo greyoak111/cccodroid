@@ -9,6 +9,13 @@ public final class PrivRulesTest {
     }
     static void sh(boolean expect, String cmd) { want(expect, "/system/bin/sh", "-c", cmd); }
 
+    static void trust(boolean expected, String cwd, boolean env, String... argv) {
+        if (PrivRules.trustableExec(argv, cwd, env) != expected) {
+            fail++;
+            System.out.println("FAIL trustableExec " + expected + " " + String.join(" ", argv));
+        }
+    }
+
     static void self(boolean expect, String cmd) {
         if (PrivRules.touchesSelf(cmd, "cc.codroid") != expect) { fail++; System.out.println("FAIL " + (expect ? "应当算动到自己" : "不该算动到自己") + "：" + cmd); }
     }
@@ -25,6 +32,23 @@ public final class PrivRulesTest {
     }
 
     public static void main(String[] a) {
+        // 同一命令限时授权只允许固定外壳、根工作目录和独立的 /dev/null 路径。
+        for (String body : new String[]{"id", "id 2>/dev/null", "id >/dev/null", "id < /dev/null",
+                "id >/dev/null 2>/dev/null; id", "id >>/dev/null&& id", "id 2>/dev/null|wc", "id >/dev/null 2>&1"}) {
+            trust(true, "/", false, "/system/bin/sh", "-c", body);
+        }
+        for (String body : new String[]{"id >/sdcard/x", "id >/dev/null/../x", "./a", "id >/sdcard/dev/null",
+                "id >/dev/null.extra", "id >x/dev/null", "id >/dev/null 2>./err", "id >/dev/null/", "id >/dev//null",
+                "cd sdcard && pm install -r app.apk", "'c'\"d\" sdcard && pm install -r app.apk",
+                "tar -C sdcard -xf payload.tar", "tar -xzCf sdcard payload.tgz", "tar --directory=sdcard -xf payload.tar",
+                "cd data && cd local && cd tmp && PATH=. payload", "PATH=. payload",
+                "cat >/dev/null<mutable_file", "cat < mutable_file", "echo hi > mutable_file"}) {
+            trust(false, "/", false, "sh", "-c", body);
+        }
+        trust(false, "/sdcard", false, "sh", "-c", "id");
+        trust(false, "/", true, "sh", "-c", "id");
+        trust(false, "/", false, "sh", "-c", "id", "extra");
+        trust(false, "/", false, "/system/bin/id");
         // 11-04 报告 A3：am start 成功也有输出
         if (!PrivRules.amStarted(0, "Starting: Intent { cmp=cc.codroid/.MainActivity }")) { fail++; System.out.println("FAIL amStarted 成功输出"); }
         if (!PrivRules.amStarted(0, "Warning: Activity not started, its current task has been brought to the front")) { fail++; System.out.println("FAIL amStarted 已在前台"); }

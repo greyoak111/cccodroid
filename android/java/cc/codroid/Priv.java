@@ -11,6 +11,7 @@ import android.net.LocalSocketAddress;
 import android.os.Build;
 import android.os.Process;
 import android.util.Log;
+import cc.codroid.PrivApprovalQueue.Result;
 import java.io.ByteArrayOutputStream;
 import java.io.DataInputStream;
 import java.io.DataOutputStream;
@@ -885,8 +886,24 @@ final class Priv {
     // 「不再问」只对一字不差的同一条命令生效（不然用户放行一条，混进来的脚本跟着搭车）；同一时间只问一条；
     // 应用不在前台就直接拒绝（后台弹不出来，空等 60 秒还占线程）。问的时候设备工具不许动屏幕（见 DeviceTools.call），
     // 免得自己把「允许」点了。
-    private static final java.util.concurrent.ConcurrentHashMap<String, Long> TRUST = new java.util.concurrent.ConcurrentHashMap<>();
-    private static final java.util.concurrent.ConcurrentHashMap<String, Object[]> ASKS = new java.util.concurrent.ConcurrentHashMap<>();
+    private static final PrivApprovalQueue APPROVALS = new PrivApprovalQueue(Priv::monoMs, Priv::foreground, Priv::noAsk);
+    private static final java.util.concurrent.ConcurrentHashMap<String, PendingAsk> ASKS = new java.util.concurrent.ConcurrentHashMap<>();
+
+    private static final class PendingAsk {
+        final java.util.concurrent.CountDownLatch done = new java.util.concurrent.CountDownLatch(1);
+        final long deadline, generation;
+        final int expired;
+        Result answer = Result.DENIED;
+
+        PendingAsk(long deadline, long generation, int expired) {
+            this.deadline = deadline;
+            this.generation = generation;
+            this.expired = expired;
+        }
+
+        boolean active() { return done.getCount() > 0 && monoMs() < deadline; }
+    }
+
     // 「截屏给 Claude」是用户在界面上点的：界面经原生桥（带口令，外面的脚本拿不到）领一个一次性截屏码，
     // 网关直接经套接字把它连同请求递过来（不经命令行和环境变量，别的进程看不到）；码只放行 sh -c "screencap -p"，
     // 25 秒＋延时内最多两次（失败会重试一次）
@@ -914,8 +931,6 @@ final class Priv {
     static boolean asking() { return !ASKS.isEmpty(); }
 
     // ── 免确认 ──
-    // 总开关（设置页，打开时原生对话框给免责说明、用户点头才生效）与「本会话都允许」的会话口令（只在内存里）
-    private static final java.util.Set<String> SESS_OK = java.util.Collections.newSetFromMap(new java.util.concurrent.ConcurrentHashMap<>());
     /** 允许过屏幕类设备工具的会话口令（只在内存里） */
     private static final java.util.Set<String> DEV_SESS = java.util.Collections.newSetFromMap(new java.util.concurrent.ConcurrentHashMap<>());
     private static boolean devSessOk(String sess, String who, String tool) {
@@ -1141,22 +1156,11 @@ final class Priv {
         catch (Exception e) { return ""; }
     }
 
-    private static boolean trustable(String[] argv, String cwd, JSONObject env) {
-        if (env != null || !"/".equals(cwd)) return false;
-        // 直接起某个程序（不是 sh -c）：程序本身就是文件，内容随时能换
-        if (!(argv.length == 3 && "-c".equals(argv[1]) && ("/system/bin/sh".equals(argv[0]) || "sh".equals(argv[0])))) return false;
-        for (int i = 1; i < argv.length; i++) if (argv[i].indexOf('/') >= 0) return false;
-        return true;
-    }
-
     static boolean foreground() {
         android.app.ActivityManager.RunningAppProcessInfo i = new android.app.ActivityManager.RunningAppProcessInfo();
         android.app.ActivityManager.getMyMemoryState(i);
         return i.importance <= android.app.ActivityManager.RunningAppProcessInfo.IMPORTANCE_FOREGROUND;
     }
-
-    /** 弹原生对话框等用户回答；true = 允许 */
-    private static boolean ask(String cmd, String who, String key) { return ask(cmd, who, key, true); }
 
     /** 别的模块要用户点头时用（只给「允许这一次」） */
     static boolean confirm(String text, String who, String key) { return ask(text, who, key, false); }
@@ -1181,71 +1185,67 @@ final class Priv {
             : "";
     }
 
-    /** trustable = false：只给「允许这一次」。命令里引用了文件（或工作目录不是根）时，信任的是文本不是文件内容，
-     *  别人把文件换掉再原样发一遍就搭上车了（10-31 三轮复核） */
-    private static boolean ask(String cmd, String who, String key, boolean trustable) { return ask(cmd, who, key, trustable, null); }
-    /** sess：发起方带着的会话口令（见 run.mjs privToken）。给了就在确认框里多一个「本会话都允许」 */
-    private static boolean ask(String cmd, String who, String key, boolean trustable, String sess) {
-        return ask(cmd, who, key, trustable, sess, false);
+    /** 非命令操作共用确认队列，不复用命令、会话或限时授权。 */
+    private static boolean ask(String cmd, String who, String key, boolean trustable) {
+        return APPROVALS.request(false, null, null,
+            deadline -> showAsk(cmd, who, key, trustable, false, false, deadline)).allowed();
     }
 
-    private static boolean ask(String cmd, String who, String key, boolean trustable, String sess, boolean canRenew) {
-        Long t = trustable ? TRUST.get(key) : null;
-        if (t != null && monoMs() < t) return true;
-        // 命令整条摆出来（对话框正文能滚动）：截头截尾的话，危险的那段正好藏在省略的中间。太长的不问，直接拒
-        if (cmd.length() > 4000) return false;
-        String show = cmd;
+    /** 自保护请求既不能复用已授予的权限，也不能为后续请求创建授权。 */
+    private static Result askExec(String cmd, String who, String key, boolean trustable, String sess, boolean self) {
+        return APPROVALS.request(!self, self ? null : sess, !self && trustable ? key : null,
+            deadline -> showAsk(cmd, who, key, !self && trustable, !self && sess != null, !self, deadline));
+    }
+
+    private static Result showAsk(String cmd, String who, String key, boolean trustable, boolean hasSession,
+                                  boolean canRenew, long deadline) throws InterruptedException {
+        if (cmd.length() > 4000) return Result.TOO_LONG;
         String id = Long.toHexString(System.nanoTime()) + Integer.toHexString((int) (Math.random() * 0x7fffffff));
-        java.util.concurrent.CountDownLatch done = new java.util.concurrent.CountDownLatch(1);
-        int expired;
-        long generation;
+        PendingAsk slot;
         synchronized (NOASK_GATE) {
-            expired = canRenew && !noAsk() ? expiredDuration() : 0;
-            generation = renewalGeneration;
+            slot = new PendingAsk(deadline, renewalGeneration, canRenew ? expiredDuration() : 0);
         }
-        Object[] slot = { done, Boolean.FALSE, Boolean.FALSE, Boolean.FALSE, expired, generation };
-        synchronized (ASKS) {     // 「同一时间只问一条」：查和登记要一起做，不然同时来的两条都会弹
-            if (!ASKS.isEmpty() || !foreground()) return false;
-            ASKS.put(id, slot);
-        }
+        if (!foreground()) return Result.BACKGROUND;
+        if (!slot.active()) return Result.TIMEOUT;
+        ASKS.put(id, slot);
         try {
             ctx.startActivity(MainActivity.internal(ctx, MainActivity.ACTION_PRIV_OK).putExtra("id", id)
-                .putExtra("cmd", show).putExtra("who", who).putExtra("trust", trustable).putExtra("sess", sess != null)
-                // 设置页的免责框：按来路认（exec 的 key 是 JSON 数组开头，撞不上），不看正文 —— 正文是命令原文，能伪造成免责说明的样子（审查 0601 高-2）
-                // 装 APK（apk_install）及其他非 Shizuku 动作同理按来路认，避免误报为 Shizuku 特权命令或系统浏览器打开
+                .putExtra("cmd", cmd).putExtra("who", who).putExtra("trust", trustable).putExtra("sess", hasSession)
+                // 按操作来源确定确认类型，不能由请求正文指定。
                 .putExtra("kind", dialogKind(trustable, key))
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
-            done.await(60, java.util.concurrent.TimeUnit.SECONDS);
-        } catch (Exception e) { Log.w(TAG, "问不了用户", e); }
-        finally { ASKS.remove(id); MainActivity.dropPriv(id); }
-        if (trustable && Boolean.TRUE.equals(slot[2])) {
-            if (TRUST.size() > 64) TRUST.clear();
-            TRUST.put(key, monoMs() + 10 * 60_000L);
+            long left = deadline - monoMs();
+            if (left <= 0 || !slot.done.await(left, java.util.concurrent.TimeUnit.MILLISECONDS)) return Result.TIMEOUT;
+            return slot.answer;
+        } catch (RuntimeException e) {
+            Log.w(TAG, "无法显示原生确认框", e);
+            return Result.INTERRUPTED;
+        } finally {
+            ASKS.remove(id);
+            MainActivity.dropPriv(id);
         }
-        if (sess != null && Boolean.TRUE.equals(slot[1]) && Boolean.TRUE.equals(slot[3])) {
-            if (SESS_OK.size() > 64) SESS_OK.clear();
-            SESS_OK.add(sess);
-            Log.i(TAG, "这个会话后面的特权命令不再逐条问（" + who + "）");
-        }
-        return Boolean.TRUE.equals(slot[1]);
     }
 
-    /** 对话框的回答：how 0=拒绝 1=允许这一次 2=允许，这条命令 10 分钟内不再问 3=允许，这个会话后面的都不再问 */
+    static boolean pendingAsk(String id) {
+        PendingAsk slot = id == null ? null : ASKS.get(id);
+        return slot != null && slot.active();
+    }
+
     static int renewalDuration(String id) {
-        Object[] slot = ASKS.get(id);
-        return slot != null && (long) slot[5] == renewalGeneration ? (int) slot[4] : 0;
+        PendingAsk slot = ASKS.get(id);
+        return slot != null && slot.generation == renewalGeneration ? slot.expired : 0;
     }
 
     static void renewAndAllow(Activity activity, String id, int minutes, java.util.function.Consumer<Boolean> complete) {
-        Object[] slot = ASKS.get(id);
+        PendingAsk slot = ASKS.get(id);
         if (slot == null || renewalDuration(id) == 0 || !NoAskDuration.supports(minutes)) {
             complete.accept(false);
             return;
         }
-        long generation = (long) slot[5];
+        long generation = slot.generation;
         Consent.grantAfterVerification(activity, Consent.NOASK, NoAskDuration.value(minutes, System.currentTimeMillis()),
             () -> ASKS.get(id) == slot && renewalGeneration == generation
-                && ((java.util.concurrent.CountDownLatch) slot[0]).getCount() > 0,
+                && slot.active(),
             saved -> {
                 if (saved) {
                     synchronized (NOASK_GATE) {
@@ -1257,13 +1257,26 @@ final class Priv {
             });
     }
 
+    /** 0 拒绝，1 仅本次，2 同一命令十分钟，3 当前会话。只接受首次有效回答。 */
     static void answer(String id, int how) {
-        Object[] slot = id == null ? null : ASKS.get(id);
+        PendingAsk slot = id == null ? null : ASKS.get(id);
         if (slot == null) return;
-        slot[2] = how == 2;
-        slot[3] = how == 3;
-        slot[1] = how > 0;
-        ((java.util.concurrent.CountDownLatch) slot[0]).countDown();
+        synchronized (slot) {
+            if (!slot.active()) return;
+            slot.answer = Result.fromAnswer(how);
+            slot.done.countDown();
+        }
+    }
+
+    static String refusalMessage(Result reason) {
+        switch (reason) {
+            case BACKGROUND: return Tr.t("请先把 cccodroid 切到前台");
+            case FULL: return Tr.t("特权命令确认队列已满，请稍后重试。");
+            case TIMEOUT: return Tr.t("特权命令确认超时，命令未执行。");
+            case TOO_LONG: return Tr.t("特权命令过长，无法完整显示，命令未执行。");
+            case DENIED: return Tr.t("用户拒绝了这条特权命令。");
+            default: return Tr.t("特权命令确认中断，命令未执行。");
+        }
     }
 
     /** 弹窗展示命令：仅在严格 3 参数的 sh/-c 形式下缩略为 argv[2]，其余完整拼出 argv 防额外参数隐藏（P1-02） */
@@ -1308,18 +1321,20 @@ final class Priv {
         String checkText = execCheckText(argv, envStr);
         boolean risky = PrivRules.risky(argv, envp != null, req.optString("cwd", "/")) && !(envp == null && shotArmed(argv, req.optString("shot", null)))
             || PrivRules.namesSelf(checkText, ctx.getPackageName());   // 免问的 am force-stop 等点了本应用 / Shizuku 的名：也要问（审查 0601c + P1-02）
-        // 免确认：设置里打开了总开关，或这个会话已经点过「本会话都允许」。动到本应用自己、Shizuku / Sui 的命令照样问
-        String sess = risky && "claude".equals(who) ? sessToken(peerPid) : null;
-        boolean self = risky && touchesSelf(argv, envStr);
-        String pass = !risky || self ? null : noAsk() ? "免确认" : sess != null && SESS_OK.contains(sess) ? "本会话已允许" : null;
-        if (pass != null) who = who + "·" + pass;
-        else if (risky && !ask(text, who, a + "\0" + req.optString("cwd", "/") + "\0" + e, trustable(argv, req.optString("cwd", "/"), e), self ? null : sess, !self)) {
-            audit(t0, who, req, 126, 0);
-            frame(out, 4, Tr.t("特权命令未获允许（应用需在前台且无其他待确认项）。如需后台免确认，可在下次弹窗勾选「本会话都允许」，或在「设置 → 设备与权限」开启限时免确认。").getBytes(StandardCharsets.UTF_8));
-            frameExit(out, 126);
-            return null;
-        }
         String dir = req.optString("cwd", "/");
+        if (risky) {
+            boolean self = touchesSelf(argv, envStr);
+            String sess = !self && "claude".equals(who) ? sessToken(peerPid) : null;
+            Result result = askExec(text, who, a + "\0" + dir + "\0" + e,
+                PrivRules.trustableExec(argv, dir, e != null), sess, self);
+            if (!result.allowed()) {
+                audit(t0, who, req, 126, 0);
+                frame(out, 4, refusalMessage(result).getBytes(StandardCharsets.UTF_8));
+                frameExit(out, 126);
+                return null;
+            }
+            if (!result.audit.isEmpty()) who += "·" + result.audit;
+        }
         java.lang.Process p;
         try { p = newProcess(argv, envp, dir); }
         catch (Throwable t) { audit(t0, who, req, 127, 0); frame(out, 4, (Tr.t("起进程失败：") + t).getBytes(StandardCharsets.UTF_8)); frameExit(out, 127); return null; }

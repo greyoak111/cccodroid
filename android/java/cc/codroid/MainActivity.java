@@ -299,7 +299,14 @@ public class MainActivity extends Activity {
         PageConsent.visible(this, false);
         if (fold != null) fold.stop();
         // 放掉这一个界面占着的东西（审查 #105 06-008）：窗格的 500ms 轮询、两个 WebView、网页的选文件回调、
-        // 静态回调里捕获的本界面（新界面 showWeb 时会换成它自己的，这里只清还指着自己的）
+        // 静态回调里捕获的本界面（新界面 showWeb 时会换成它自己的，这里只清还指着自己的）与归属本实例的特权确认框
+        for (java.util.Map.Entry<String, android.app.Dialog> e : PRIV_DLG.entrySet()) {
+            android.app.Dialog dlg = e.getValue();
+            if (dlg != null && dlg.getOwnerActivity() == this && PRIV_DLG.remove(e.getKey(), dlg)) {
+                Priv.answer(e.getKey(), 0);
+                try { dlg.setOnDismissListener(null); dlg.dismiss(); } catch (Exception ignored) {}
+            }
+        }
         ui.removeCallbacksAndMessages(null);
         closePane(false);
         if (fileCb != null) { try { fileCb.onReceiveValue(null); } catch (Exception ignored) {} fileCb = null; }
@@ -722,7 +729,7 @@ public class MainActivity extends Activity {
     /** 白名单以外的特权命令执行前问一句（见 Priv.ask / PrivRules）：关掉、按返回都算拒绝。
      *  按钮一秒后才能点，盖在上面的窗口挡着时不收触摸 —— 防止脚本抢在用户前面把「允许」点掉 */
     private void confirmPriv(String id, String cmd, String who, boolean trustable, boolean sess, String kind, boolean noAskBox, boolean apk) {
-        if (id == null) return;
+        if (!Priv.pendingAsk(id)) return; // Intent 可能在排队预算到期后才送达。
         boolean clipGet = "clip_get".equals(kind) || Tr.t("设备工具：读取剪贴板").equals(cmd),
             clipSet = "clip_set".equals(kind), openUrl = "url".equals(kind),
             devOpen = "dev_open".equals(kind), shareFile = "share_file".equals(kind),
@@ -740,6 +747,7 @@ public class MainActivity extends Activity {
                 .setPositiveButton(Tr.t("我了解风险，打开"), (x, w) -> { said0[0] = true; Priv.answer(id, 1); })
                 .setNegativeButton(Tr.t("不打开"), (x, w) -> { said0[0] = true; Priv.answer(id, 0); })
                 .create();
+            d0.setOwnerActivity(this);
             d0.setOnDismissListener((x) -> { PRIV_DLG.remove(id); if (!said0[0]) Priv.answer(id, 0); });
             PRIV_DLG.put(id, d0);
             if (!guard(d0, android.content.DialogInterface.BUTTON_POSITIVE)) { PRIV_DLG.remove(id); Priv.answer(id, 0); }
@@ -794,9 +802,10 @@ public class MainActivity extends Activity {
         Runnable allow = () -> { said[0] = true; Priv.answer(id, all != null && all.isChecked() ? 3 : 1); };
         b.setPositiveButton(copy[2], (x, w) -> allow.run());
         if (canRenew) b.setNegativeButton(Tr.t("取消"), (x, w) -> { said[0] = true; Priv.answer(id, 0); });
-        // 命令里引用了文件的，不给「不再问」：信任的是文字，文件内容随时能换（见 Priv.trustable）
+        // 引用可变文件或涉及自保护的命令不提供限时授权（见 PrivRules.trustableExec）。
         if (trustable) b.setNeutralButton(Tr.t("允许，这条命令 10 分钟内不再问"), (x, w) -> { said[0] = true; Priv.answer(id, 2); });
         android.app.AlertDialog d = b.create();
+        d.setOwnerActivity(this);
         d.setOnDismissListener((x) -> { PRIV_DLG.remove(id); if (!said[0]) Priv.answer(id, 0); });
         PRIV_DLG.put(id, d);
         if (!guard(d, android.content.DialogInterface.BUTTON_POSITIVE, android.content.DialogInterface.BUTTON_NEUTRAL)) { PRIV_DLG.remove(id); Priv.answer(id, 0); }
