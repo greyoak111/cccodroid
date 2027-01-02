@@ -93,6 +93,13 @@ t "npm bin (.bin 下的 env shebang)" "cd np && ./node_modules/.bin/semver 1.2.3
 t "npx" "cd np && npx --no-install semver 2.0.0"
 t "npm exec shell" "cd np && npm pkg set scripts.t='echo script-ok' && npm run -s t"
 t "child_process.exec" "node -e 'require(\"child_process\").exec(\"echo cp\",(e,o)=>console.log(e?e.message:o.trim()))'"
+echo "== Go"
+if has go; then
+t "go version" 'unset GOROOT; go version'
+t "go env GOROOT" 'unset GOROOT; root=$(go env GOROOT) && test -n "$root" && test -d "$root/pkg/tool" && echo "$root"'
+printf 'package main\nimport "fmt"\nfunc main() { fmt.Println("hi-go") }\n' > hello.go
+t "go run" 'unset GOROOT; result=$(go run hello.go) && test "$result" = hi-go && echo "$result"'
+else skip Go "Go 语言"; fi
 echo "== Java/Android"
 if has android; then
 printf 'public class H{public static void main(String[] a){System.out.println("hi-java");}}\n' > H.java

@@ -1,0 +1,19 @@
+#!/system/bin/sh
+# Android 加载器启动时 /proc/self/exe 指向 linker64，旧版工具包的 go 无法据此定位 GOROOT。
+# 只使用工具包的绝对路径，排除指向本脚本或 loader-bin 入口的链接。
+is_go_binary() {
+  [ -n "$PREFIX" ] && [ -f "$1" ] && ! [ "$1" -ef "$0" ] &&
+    ! [ "$1" -ef "$CCAPP_LOADER_RUN" ] && ! [ "$1" -ef "$CCAPP_LOADER_BIN/go" ]
+}
+REAL="$PREFIX/lib/go/bin/go"
+if ! is_go_binary "$REAL"; then
+  REAL="$PREFIX/bin/go"
+  is_go_binary "$REAL" || { echo "go: 未找到工具包的 Go 可执行文件，请安装 Go 语言模块" >&2; exit 127; }
+fi
+if [ -z "$GOROOT" ] && [ -d "$PREFIX/lib/go/pkg/tool" ]; then
+  export GOROOT="$PREFIX/lib/go"
+fi
+if [ "$CCAPP_EXEC" = "loader" ] && [ -z "$LD_PRELOAD" ] && [ -e /system/bin/linker64 ]; then
+  exec /system/bin/linker64 "$REAL" "$@"
+fi
+exec "$REAL" "$@"
