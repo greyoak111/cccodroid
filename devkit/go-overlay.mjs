@@ -4,7 +4,18 @@ import crypto from "node:crypto";
 
 const sha256 = (b) => crypto.createHash("sha256").update(b).digest("hex");
 
-/** 读取 go-rebuild.mjs 的替换清单；打包时逐文件核对原包与重建后的哈希。 */
+// devkit.mjs 会把 Termux 前缀等长改写为目标应用的私有目录。
+export const GO_ROOT = "/data/data/com.termux/files/usr/lib/go";
+
+export function checkGoElf(rel, elf, work) {
+  if (!elf.subarray(0, 4).equals(Buffer.from([0x7f, 0x45, 0x4c, 0x46]))) throw new Error(`不是 ELF：${rel}`);
+  for (const prefix of [work, "/home/runner", "/.go-rebuild-", "/unpack/data/data/com.termux/"].filter(Boolean)) {
+    if (elf.includes(prefix)) throw new Error(`Go ELF 残留构建机路径：${rel}（${prefix}）`);
+  }
+  if (rel === "bin/go" && !elf.includes(GO_ROOT)) throw new Error(`bin/go 缺少可重定位的 GOROOT：${GO_ROOT}`);
+}
+
+/** 读取 go-rebuild.mjs 的替换清单；打包时逐文件核对原包与重建后的哈希及 ELF 路径不变式。 */
 export function loadGoOverlay(rootArg, pkg, patchFile) {
   if (!rootArg) throw new Error("打包 golang 必须先用 devkit/go-rebuild.mjs 生成 --go-overlay（Issue #272）");
   const root = path.resolve(rootArg);
@@ -28,6 +39,8 @@ export function loadGoOverlay(rootArg, pkg, patchFile) {
     const data = fs.readFileSync(file);
     if (data.length !== r.size || sha256(data) !== r.sha256 || !/^[0-9a-f]{64}$/.test(r.originalSha256 || ""))
       throw new Error(`Go overlay 文件哈希或大小不符：${r.path}`);
+    const rel = r.path.slice("usr/lib/go/".length);
+    if (rel === "bin/go" || rel === "bin/gofmt" || rel.startsWith("pkg/tool/android_arm64/")) checkGoElf(rel, data);
     files.set(r.path, { ...r, file });
   }
   const required = [

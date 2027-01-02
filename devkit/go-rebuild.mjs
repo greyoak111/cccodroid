@@ -8,6 +8,7 @@ import os from "node:os";
 import crypto from "node:crypto";
 import { execFileSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
+import { checkGoElf, GO_ROOT } from "./go-overlay.mjs";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const argv = process.argv.slice(2);
@@ -79,7 +80,7 @@ function defaultJobs() {
 }
 
 const expectedVersion = "go" + rec.version.replace(/^\d+:/, "").replace(/-\d+$/, "");
-const bootstrap = path.resolve(opt("bootstrap", process.env.GOROOT_BOOTSTRAP || capture("go", ["env", "GOROOT"])));
+const bootstrap = path.resolve(opt("bootstrap") || process.env.GOROOT_BOOTSTRAP || capture("go", ["env", "GOROOT"]));
 const bootstrapGo = path.join(bootstrap, "bin/go");
 if (!fs.statSync(bootstrapGo, { throwIfNoEntry: false })?.isFile()) throw new Error(`bootstrap 不存在或不完整：${bootstrap}`);
 // plan 是冻结目标；引导工具链也必须是同一版，否则 CI 的固定 setup-go 漂移后仍会悄悄产出不同 provenance。
@@ -118,7 +119,6 @@ try {
   const env = {
     ...process.env,
     GOROOT_BOOTSTRAP: bootstrap,
-    GOROOT_FINAL: "/data/data/com.termux/files/usr/lib/go",
     GOOS: "android", GOARCH: "arm64",
     // 保持原包默认 CGO=1、LDSO 与设备编译器；测试 smoke 再显式切到 CGO=0。
     CGO_ENABLED: "1", GO_LDSO: "/system/bin/linker64",
@@ -151,7 +151,9 @@ try {
     ...env, GOROOT: goRoot, CGO_ENABLED: "0",
     GOCACHE: path.join(work, "final-cache"), GOPATH: path.join(work, "final-gopath"),
   };
-  run(goBin, ["install", "cmd/go", "cmd/cgo"], { cwd: work, env: finalEnv });
+  // Go 1.23 起不再使用 GOROOT_FINAL。消除构建路径，显式写入打包时可重定位的默认值。
+  run(goBin, ["install", "-trimpath", `-ldflags=-X=runtime.defaultGOROOT=${GO_ROOT}`, "cmd/go", "cmd/cgo"],
+    { cwd: work, env: finalEnv });
   const testEnv = {
     ...finalEnv,
     GOCACHE: path.join(work, "test-cache"),
@@ -218,7 +220,7 @@ func main() {
     if (!originalSet.has(rel)) throw new Error(`overlay 不是原包替换项：${r.path}`);
     if (rel === "bin/go" || rel === "bin/gofmt" || rel.startsWith("pkg/tool/android_arm64/")) {
       const elf = fs.readFileSync(path.join(out, r.path));
-      if (!elf.subarray(0, 4).equals(Buffer.from([0x7f, 0x45, 0x4c, 0x46]))) throw new Error(`不是 ELF：${r.path}`);
+      checkGoElf(rel, elf, work);
       const dynamic = capture("readelf", ["-d", path.join(out, r.path)]);
       // Android 内部链接也会写 INTERP=/system/bin/linker64；是否引入 libc 才是外部链接判据。
       if (/Shared library: \[libc\.so\]/.test(dynamic)) throw new Error(`意外变成外部链接：${r.path}`);

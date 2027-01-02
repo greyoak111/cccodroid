@@ -22,7 +22,9 @@ Termux 的程序在编译时把前缀 `/data/data/com.termux/` 写死了，ELF �
 /data/data/com.termux/  →  /data/data/li.dsh.dkt/
 ```
 
-RUNPATH、shebang、配置文件路径一次全部改对。**不需要 `LD_LIBRARY_PATH`、不需要包装脚本。** Go 是唯一重建例外：显式经 `/system/bin/linker64` 启动时，内部链接入口会把 PROGRAM 留成普通参数，因此只在 `android/arm64` 的 `runtime.goargs()` 中对用户可见的 `os.Args` 隐藏 `linker64`，并给原始 `execve` 增加 EACCES loader 回退（Issue #272）。原始 `argc/argv` 仍用于环境变量定位，不改变平台链接策略，`CGO_ENABLED=0` 和内部链接照常可用。官方 Go 使用编译时写入的 `GOROOT_FINAL` 自行定位根目录，App 不对所有子进程全局设置 `GOROOT`，以免污染用户自备的其他 Go 版本。
+RUNPATH、shebang、配置文件路径一次全部改对。通常无需额外设置 `LD_LIBRARY_PATH` 或添加启动脚本。 Go 是唯一重建例外：显式经 `/system/bin/linker64` 启动时，内部链接入口会把 PROGRAM 留成普通参数，因此只在 `android/arm64` 的 `runtime.goargs()` 中对用户可见的 `os.Args` 隐藏 `linker64`，并给原始 `execve` 增加 EACCES loader 回退（Issue #272）。原始 `argc/argv` 仍用于环境变量定位，不改变平台链接策略，`CGO_ENABLED=0` 和内部链接照常可用。
+
+Go 1.23 起不再使用 `GOROOT_FINAL`。重建 `cmd/go` 和 `cmd/cgo` 时使用 `-trimpath`，并将 `runtime.defaultGOROOT` 设为 `/data/data/com.termux/files/usr/lib/go`，由打包脚本等长替换目标包名。重建结果不得包含临时构建目录或 `/home/runner`。为支持旧版工具包，`app/pre/go` 在工具包的 `pkg/tool` 目录存在且用户未设置 `GOROOT` 时，为本次调用设置该变量。App 不对所有子进程全局设置 `GOROOT`，以免影响用户自备的其他 Go 版本。
 
 已知限制：EACCES 回退经 linker 启动目标时，Android linker 会把 **PROGRAM 路径**作为目标的 `argv[0]`；Go 调用方自定义的 `argv[0]` 不会透传，其余参数与环境保持不变。依赖自定义 `argv[0]` 选择程序行为（例如 multicall binary）时，不能把这种回退当作与直接 `execve` 完全等价。这里不另造标记参数或环境变量协议，以免误伤 Go 启动的非 Go 程序。
 这一版改写了 1651 个文件里的 4977 处。

@@ -4,10 +4,13 @@ import fs from "node:fs";
 import path from "node:path";
 import crypto from "node:crypto";
 import { spawnSync } from "node:child_process";
-import { loadGoOverlay } from "../../devkit/go-overlay.mjs";
+import { GO_ROOT, checkGoElf, loadGoOverlay } from "../../devkit/go-overlay.mjs";
 
 const sha = (b) => crypto.createHash("sha256").update(b).digest("hex");
-const newOf = (p) => Buffer.from("new:" + p);
+const isElfArchivePath = (p) => p === "usr/lib/go/bin/go" || p === "usr/lib/go/bin/gofmt" || p.startsWith("usr/lib/go/pkg/tool/android_arm64/");
+const newOf = (p) => isElfArchivePath(p)
+  ? Buffer.from("\x7fELF\0" + (p === "usr/lib/go/bin/go" ? GO_ROOT : "tool") + ":" + p + "\0")
+  : Buffer.from("new:" + p);
 const required = [
   "bin/go", "bin/gofmt", "src/syscall/exec_unix.go", "src/syscall/exec_linux.go", "src/runtime/runtime1.go",
 ].map((p) => "usr/lib/go/" + p);
@@ -52,8 +55,11 @@ test("Go 重建在下载前拒绝与冻结 plan 不同版的 bootstrap", (t) => 
     version: "3:1.27.5-1", repo: "main", file: "must-not-download.deb", sha256: "a".repeat(64), size: 1,
   } } }));
   const script = new URL("../../devkit/go-rebuild.mjs", import.meta.url).pathname;
+  // 即使宿主 PATH 中没有任何全局 go 且未设 GOROOT_BOOTSTRAP，显式 --bootstrap 也必须惰性走传入路径而不触发 ENOENT。
+  const env = { ...process.env, PATH: "/usr/bin:/bin" };
+  delete env.GOROOT_BOOTSTRAP;
   const r = spawnSync(process.execPath, [script, "--plan", plan, "--cache", path.join(tmp, "cache"), "--out", out,
-    "--bootstrap", path.join(tmp, "bootstrap"), "--compile-only"], { encoding: "utf8", timeout: 15000 });
+    "--bootstrap", path.join(tmp, "bootstrap"), "--compile-only"], { encoding: "utf8", timeout: 15000, env });
   assert.notEqual(r.status, 0);
   assert.match(r.stderr, /bootstrap Go 版本不符：go1\.27\.4 != go1\.27\.5/);
   assert.match(r.stderr, /同步 CI setup-go/);
@@ -76,6 +82,18 @@ test("devkit CI 核对重建 provenance 的 bootstrap 与目标 Go 同版", () =
   assert.match(wf, /j\.bootstrapVersion !== j\.goVersion/);
   const rebuild = fs.readFileSync(new URL("../../devkit/go-rebuild.mjs", import.meta.url), "utf8");
   assert.match(rebuild, /bootstrapVersion,/);
+});
+
+test("Go ELF：逐项检查构建路径，bin/go 还须包含可重定位的默认 GOROOT", () => {
+  const root = "/data/data/com.termux/files/usr/lib/go", work = "/tmp/.go-rebuild-test";
+  const elf = (s) => Buffer.from("\x7fELF\0" + s + "\0");
+  for (const rel of ["bin/go", "bin/gofmt", "pkg/tool/android_arm64/cgo", "pkg/tool/android_arm64/compile"]) {
+    checkGoElf(rel, elf(rel === "bin/go" ? root : "tool"), work);
+    assert.throws(() => checkGoElf(rel, elf(work + "/unpack" + root), work), /残留构建机路径/);
+    assert.throws(() => checkGoElf(rel, elf("/home/runner/work/build" + root), work), /残留构建机路径/);
+  }
+  assert.throws(() => checkGoElf("bin/go", elf("no root"), work), /缺少可重定位的 GOROOT/);
+  assert.throws(() => checkGoElf("bin/go", Buffer.from(root), work), /不是 ELF/);
 });
 
 test("Go overlay：缺少重建结果时明确拒绝", () => {
@@ -126,4 +144,21 @@ test("Go overlay：过期补丁、版本漂移、路径越界均拒绝", (t) => 
     x.info.files.push({ path: "usr/lib/go/../escape", originalSha256: "b".repeat(64), sha256: sha(after), size: after.length });
   });
   assert.throws(() => loadGoOverlay(c.root, c.pkg, c.patch), /非法路径/);
+  for (const leak of ["/home/runner/work/go", "/var/folders/abc/T/.go-rebuild-xyz/src",
+    "/tmp/.go-rebuild-123/pkg", "/custom/tmp/unpack/data/data/com.termux/files/usr/lib/go"]) {
+    c = fixture(t, (x) => {
+      const bad = Buffer.from(`\x7fELF\0${leak}\0`);
+      fs.writeFileSync(path.join(x.root, "usr/lib/go/bin/go"), bad);
+      const rec = x.info.files.find((f) => f.path === "usr/lib/go/bin/go");
+      rec.sha256 = sha(bad); rec.size = bad.length;
+    });
+    assert.throws(() => loadGoOverlay(c.root, c.pkg, c.patch), /残留构建机路径/, leak);
+  }
+  c = fixture(t, (x) => {
+    const bad = Buffer.from("\x7fELF\0no-default-goroot\0");
+    fs.writeFileSync(path.join(x.root, "usr/lib/go/bin/go"), bad);
+    const rec = x.info.files.find((f) => f.path === "usr/lib/go/bin/go");
+    rec.sha256 = sha(bad); rec.size = bad.length;
+  });
+  assert.throws(() => loadGoOverlay(c.root, c.pkg, c.patch), /缺少可重定位的 GOROOT/);
 });
