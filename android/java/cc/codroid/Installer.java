@@ -1193,15 +1193,23 @@ final class Installer {
         }
     }
 
-    /** 清单里的一行 → 相对 $PREFIX 的路径：绝对路径取出 /files/usr/ 之后的部分，去掉 ./ 与结尾的 / */
-    private static void addOwned(java.util.Set<String> owned, String line) {
+    private static final java.util.regex.Pattern APP_USR_ABS_PREFIX = java.util.regex.Pattern.compile(
+        "^/data/(?:data|user/\\d+|user_de/\\d+)/[^/]+/files/usr(?:/(.*))?$");
+
+    /** 清单里的一行 → 相对 $PREFIX 的路径：仅对 Android 应用私有目录绝对路径剥离前缀，相对路径完整保留中间内嵌路径段 */
+    static void addOwned(java.util.Set<String> owned, String line) {
         if (line == null) return;
         line = line.trim();
-        int i = line.indexOf("/files/usr/");
-        if (i >= 0) line = line.substring(i + 11);
-        else if (line.startsWith("./")) line = line.substring(2);
+        if (line.startsWith("/")) {
+            java.util.regex.Matcher m = APP_USR_ABS_PREFIX.matcher(line);
+            if (!m.matches() || m.group(1) == null) return;
+            line = m.group(1);
+        } else if (line.startsWith("./")) {
+            line = line.substring(2);
+        }
         while (line.endsWith("/")) line = line.substring(0, line.length() - 1);
-        if (line.isEmpty() || line.startsWith("/") || line.contains("../")) return;
+        if (line.isEmpty() || line.startsWith("/") || line.equals("..")
+            || line.startsWith("../") || line.endsWith("/..") || line.contains("/../")) return;
         owned.add(line);
     }
 

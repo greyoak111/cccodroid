@@ -77,6 +77,46 @@ public class InstallerCarryTest {
             check("GwRuntime 已是同一版工具包时不保留", !GwRuntime.shouldKeepBaseForUpdater("sha-same", "sha-same", true));
             check("GwRuntime 提取失败时不保留", !GwRuntime.shouldKeepBaseForUpdater("sha-new", "sha-old", false));
             check("GwRuntime 缺钉子 sha 时不保留", !GwRuntime.shouldKeepBaseForUpdater("", "sha-old", true));
+
+            // P1-02：相对清单含内嵌 /files/usr/ 段（如 Racket .zo 镜像树）时，不得截断为顶层相对路径误认领并删掉用户文件
+            String embeddedRel = "lib/racket/compiled/data/data/cc.codrdev/files/usr/share/racket/untracked.zo";
+            String userRel = "share/racket/untracked.zo";
+            java.util.Set<String> owned = new java.util.HashSet<>();
+            Installer.addOwned(owned, embeddedRel);
+            Installer.addOwned(owned, "./" + embeddedRel + "/");
+            Installer.addOwned(owned, "/data/user/0/cc.codrdev/files/usr/" + embeddedRel);
+            Installer.addOwned(owned, "/sdcard/files/usr/should-not-match");
+            Installer.addOwned(owned, "share/racket/../escape");
+            check("addOwned 相对与应用私有绝对路径均保留完整内嵌段", owned.size() == 1 && owned.contains(embeddedRel));
+            check("addOwned 不误认领顶层用户路径", !owned.contains(userRel));
+
+            int idx = 0;
+            for (boolean hasModRel : new boolean[]{false, true}) {
+                for (boolean hasDpkgAbs : new boolean[]{false, true}) {
+                    idx++;
+                    File oldM = new File(files, "usr-rel-" + idx + ".old");
+                    File neuM = new File(files, "usr-rel-" + idx);
+                    oldM.mkdirs(); neuM.mkdirs();
+                    put(oldM, userRel, "user-zo");
+                    put(oldM, "share/user/keep.txt", "keep");
+                    put(oldM, embeddedRel, "module-zo");
+                    if (hasModRel) {
+                        put(oldM, "libexec/devkit/modules/lisp/FILES", embeddedRel + "\n");
+                        put(oldM, "libexec/devkit/modules/lisp/MANIFEST.local", "x 9 " + embeddedRel + "\n");
+                    }
+                    if (hasDpkgAbs) {
+                        put(oldM, "var/lib/dpkg/info/racket.list",
+                            "/data/data/cc.codrdev/files/usr/" + embeddedRel + "\n");
+                    }
+                    Installer.carryOver(oldM, neuM, files, true, "sha-same", QUIET);
+                    String tag = "[modRel=" + hasModRel + ", dpkgAbs=" + hasDpkgAbs + "]";
+                    check("内嵌 /files/usr/ 矩阵用户文件保留 " + tag, new File(neuM, userRel).isFile());
+                    check("内嵌 /files/usr/ 矩阵对照文件保留 " + tag, new File(neuM, "share/user/keep.txt").isFile());
+                    if (hasModRel || hasDpkgAbs) {
+                        check("内嵌 /files/usr/ 矩阵模块自身 .zo 仍归工具包认领 " + tag, !new File(neuM, embeddedRel).exists());
+                    }
+                }
+            }
         } finally {
             try (java.util.stream.Stream<Path> s = Files.walk(tmp)) {
                 s.sorted(Comparator.reverseOrder()).forEach((p) -> { try { Files.delete(p); } catch (Exception ignored) {} });
