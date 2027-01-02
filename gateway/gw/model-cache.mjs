@@ -43,8 +43,11 @@ function directoryKey(p) {
   return digest(JSON.stringify([modelScopeKey(p, ""), p.baseUrl, p.modelsUrl, p.modelsAuth,
     p.defaultModel, p.fastModel, p.contextWindow, p.fallbackModels, p.extraModels, p.catalog, p.proxy || ""]));
 }
+export function directoryCacheOf(p) {
+  return lists.get(directoryKey(p));
+}
 export function cacheOf(p) {
-  const entry = lists.get(directoryKey(p));
+  const entry = directoryCacheOf(p);
   if (!entry) return;
   const { model } = modelScope(p);
   // 权威目录只认声明过的型号；兜底数据不能用来认定某个型号已被删除。

@@ -142,8 +142,8 @@ export function inlineModels(url) {
   try {
     const text = m[2] ? Buffer.from(m[3], "base64").toString("utf8") : decodeURIComponent(m[3]);
     if (text.length > 256 << 10) return null;
-    const list = normalizeModels(JSON.parse(text));
-    return list.length ? list : null;
+    const j = JSON.parse(text);
+    return Array.isArray(j?.data) || Array.isArray(j?.models) ? normalizeModels(j) : null;
   } catch { return null; }
 }
 

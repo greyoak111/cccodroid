@@ -56,15 +56,23 @@ const USER_FIELDS = ["apiKey", "apiKeyEnv", "endpoint", "defaultModel", "fastMod
 
 /** 配置文件里的模型清单也要过一遍形状：它和自定义厂商一样是用户可以手改/分享进来的。
  *  坏条目（null、缺 id、effort.supported_levels 不是数组）会让 /model、/effort 和每轮启动抛 TypeError（审查 11-05）。 */
+const EFFORT_LEVELS = ["low", "medium", "high", "xhigh", "max"];
 const cleanModel = (m) => {
   if (!m || typeof m !== "object") return null;
   const id = typeof m.id === "string" ? m.id.trim().slice(0, 200) : "";
   if (!id) return null;
   const out = { ...m, id, name: typeof m.name === "string" ? m.name.slice(0, 200) : id };
-  const lv = out.effort && out.effort.supported_levels;
-  if (out.effort && typeof out.effort === "object" && Array.isArray(lv))
-    out.effort = { ...out.effort, supported_levels: lv.filter((x) => typeof x === "string").slice(0, 32) };
-  else delete out.effort;
+  if (Object.hasOwn(out, "effort") && out.effort !== undefined) {
+    // 本地配置按整项校验。任何畸形声明都保留显式空档位，避免回退到目录或别名的能力。
+    const effort = out.effort, lv = effort?.supported_levels, def = effort?.default_level;
+    const levels = Array.isArray(lv) && lv.length <= 32 ? [...lv] : null;
+    const valid = effort && typeof effort === "object" && !Array.isArray(effort) && levels &&
+      levels.every(x => typeof x === "string" && EFFORT_LEVELS.includes(x)) && (def == null || levels.includes(def));
+    out.effort = valid ? { supported_levels: levels, default_level: def ?? null }
+      : { supported_levels: [], default_level: null };
+  } else {
+    delete out.effort;
+  }
   for (const k of ["context_window", "max_output_tokens"]) if (!Number.isFinite(out[k]) || out[k] < 0) delete out[k];
   if (!Array.isArray(out.input_modalities)) delete out.input_modalities;
   return out;

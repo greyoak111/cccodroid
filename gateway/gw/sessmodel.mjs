@@ -11,6 +11,7 @@ import { CFG, log, tz } from "./config.mjs";
 import { isObj, loadState, readStateStrict, saveState, stateUnread } from "./statefile.mjs";
 import { NEXT, readJsonObj, sendJson } from "./http.mjs";
 import { PROVIDER, providerById } from "./providers.mjs";
+import { currentModelInfo } from "./claude.mjs";
 import { SETTINGS, effectiveAutoCompact } from "./settings-store.mjs";
 import { cachedModels, compactLineOf, defaultCompactLine, effortLevelsOf, fetchModels, normEffort, providerList, withWindows } from "./models.mjs";
 import { projectById, projectDefaults, projectOfDir } from "./project-store.mjs";
@@ -170,20 +171,11 @@ export function effectiveModel(sid, projectId, over, sessionProject = "") {
   const model = pin ? r.model
     : (pp.id === (pdef.provider || PROVIDER.id) ? pdef.model : "") || (pp.id === PROVIDER.id ? SETTINGS.model || "" : "");
   const effort = (r && r.effort != null ? r.effort : pdef.effort || SETTINGS.effort) || "";
-  let effortRun = effort;
-  if (effort && !pp.local) {
-    // 只认同名（和 /api/models、currentModelInfo 一致，#82）：清单里没有这个型号就不拿第一项的档位表去校验
-    const want = model || pp.defaultModel, list = cachedModels(pp), mi = (want ? list.find((m) => m.id === want) : (!pp.nativeModels && list[0])) || {};
-    if (!effortLevelsOf(mi, pp).includes(effort)) effortRun = normEffort(mi, effort, pp) || "";
-  }
+  const effortRun = effort && !pp.local ? normEffort(currentModelInfo(model, pp), effort, pp) || "" : effort;
   const inhPp = (pdef.provider && providerById(pdef.provider)) || PROVIDER;
   const inhModel = (inhPp.id === (pdef.provider || PROVIDER.id) ? pdef.model : "") || (inhPp.id === PROVIDER.id ? SETTINGS.model || "" : "");
   const inhEffort = (pdef.effort || SETTINGS.effort) || "";
-  let inhEffortRun = inhEffort;
-  if (inhEffort && !inhPp.local) {
-    const want = inhModel || inhPp.defaultModel, list = cachedModels(inhPp), mi = (want ? list.find((m) => m.id === want) : (!inhPp.nativeModels && list[0])) || {};
-    if (!effortLevelsOf(mi, inhPp).includes(inhEffort)) inhEffortRun = normEffort(mi, inhEffort, inhPp) || "";
-  }
+  const inhEffortRun = inhEffort && !inhPp.local ? normEffort(currentModelInfo(inhModel, inhPp), inhEffort, inhPp) || "" : inhEffort;
   return { model, effort, effortRun, provider: pp.id, ownProvider: pp.id !== PROVIDER.id, own: !!r,
     defaultModel: pp.defaultModel || null,
     inherited: { provider: inhPp.id, model: inhModel, defaultModel: inhPp.defaultModel || null, effort: inhEffort, effortRun: inhEffortRun },
@@ -249,9 +241,8 @@ export async function routeModels(req, res, u, p) {
     const bp = (u.searchParams.get("browse") && providerById(u.searchParams.get("browse"))) || pp;
     const ms = withWindows(await fetchModels(u.searchParams.get("refresh") === "1", bp, { guess: true }), bp);
     const own = bp === pp ? ms : cachedModels(pp);
-    // 只认同名：指定了（或那家有默认型号）却不在清单里，能力和窗口就是不知道，别借第一项的（#82，和 currentModelInfo 一致）
-    const want = now.model || pp.defaultModel;
-    const cur = (want ? own.find((m) => m.id === want) : (!pp.nativeModels && own[0])) || {};
+    // 清单可能刚补齐档位，按当前接口的同一份清单解析别名并重新校准。
+    const cur = currentModelInfo(now.model, pp, own);
     return sendJson(res, 200, {
       models: ms,
       current: now.model || null,
@@ -262,7 +253,7 @@ export async function routeModels(req, res, u, p) {
       providers: providerList(),
       nativeModels: !!bp.nativeModels,
       defaultModel: bp.defaultModel || null,
-      effort: now.effortRun || null,          // 真跑时的档位（跟来的档位那家不支持时已换过）
+      effort: pp.local ? now.effortRun || null : normEffort(cur, now.effort, pp),
       effortLevels: effortLevelsOf(cur, pp),
       effortKnown: !!(cur.effort && Array.isArray(cur.effort.supported_levels)),
       // 官方没给默认档就回 null；Claude Code／服务端自己决定，不猜 high。

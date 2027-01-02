@@ -203,8 +203,14 @@ async function startClaudeTurn(lease) {
   // 别家的清单拉一次（10 分钟缓存）：窗口、档位映射要用。思考强度是跟着全局 / 项目来的、这家模型不支持时，换成它支持的
   // 全局那家也一样：没打开过设置 / 型号清单时冷缓存里没有窗口，claude 只能按 200k 跑（#57）。拉过的就后台刷新，不让这一轮干等
   if (!P.local) {
-    // 已经知道这个型号的窗口（拉过清单、或配置里的内嵌清单 / fallbackModels 写了）就不等：离线时首轮别干等 15 秒（v0514 复核）
-    const known = modelsCached(P) || Number(currentModelInfo(model, P).context_window) > 0;
+    // 历史窗口不能证明档位能力。登录态使用静态目录，自定义接口的 null 表示可手动选择档位。
+    let known = modelsCached(P);
+    if (!known) {
+      const info = currentModelInfo(model, P);
+      const needEffort = lease.intent.requestedEffort && !P.login &&
+        (info.effort === undefined || (!P.custom && info.effort === null));
+      known = Number(info.context_window) > 0 && !needEffort;
+    }
     if (!route.isDefault || !known) await fetchModels(false, P, { route }).catch(() => { /* 沿用本地清单 */ });
     else fetchModels(false, P, { route }).catch(() => { /* 后台刷新失败不阻塞 */ });
     // 清单可能刚拉到 / 刚刷新：档位按最新的表再校准一次（和以前一样，以取完清单为准）
@@ -302,7 +308,7 @@ async function startClaudeTurn(lease) {
   // 接口勾了「图片随消息发」：消息里提到的图片再各带一份 image 块（太大的先缩，要等，所以放在起进程前）
   let imgs0 = [];
   if (run.aborted || run.ended) return endRun(run, {});
-  if (!isCmd && wantsInline(P)) { const env = claudeEnv({ model, route }); imgs0 = await inlineImages(message, P, { tmpDir: env.TMPDIR, env }); }
+  if (!isCmd && wantsInline(P)) { const env = claudeEnv({ model, route, effort }); imgs0 = await inlineImages(message, P, { tmpDir: env.TMPDIR, env }); }
   // 会话封签（见 integrity.mjs）：上一轮之后记录在应用外被改过、或是导入的，这一轮告诉模型别把那段历史当成自己说过的。
   // 起进程前核对：claude --resume 一起来就可能往文件里写
   const sfile = () => run.sessionId ? findSessionFile(String(run.sessionId), run.cwd, run.sessionProject)?.file : null;   // 按这一轮的目录和选中的副本找
@@ -433,7 +439,7 @@ async function startClaudeTurn(lease) {
   const child = spawn(cmd0, args0, {
     cwd,
     // CCAPP_RUN_ID / CCAPP_GW_PORT：建档命令 cc-archive 靠它们告诉网关「这是哪一轮」；CCAPP_GW_PID 给 leftover.mjs 认是不是本网关起的
-    env: { ...claudeEnv({ model, route }), CCAPP_RUN_ID: String(run.id), CCAPP_GW_PORT: String(CFG.port), CCAPP_GW_PID: String(process.pid), ...((run.privTok = privToken(run)) ? { CCAPP_PRIV_SESS: run.privTok } : {}), ...(wrapped ? { ENOSYS_RUN_PIDFD: "3" } : {}) },
+    env: { ...claudeEnv({ model, route, effort }), CCAPP_RUN_ID: String(run.id), CCAPP_GW_PORT: String(CFG.port), CCAPP_GW_PID: String(process.pid), ...((run.privTok = privToken(run)) ? { CCAPP_PRIV_SESS: run.privTok } : {}), ...(wrapped ? { ENOSYS_RUN_PIDFD: "3" } : {}) },
     stdio: wrapped ? ["pipe", "pipe", "pipe", "pipe"] : ["pipe", "pipe", "pipe"],
     detached: true,            // 当进程组长，中断时好整组带走（见 killTree）
   });

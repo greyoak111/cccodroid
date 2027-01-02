@@ -9,7 +9,7 @@ import { guessModelsUrls, inlineModels } from "./provider-probe.mjs";
 import { fetchJsonCapped } from "./http.mjs";
 import { localModels } from "./local-models.mjs";
 import { MODEL_ID_RE, extraModelsOf, normalizeModels, okWindow } from "./model-codec.mjs";
-import { cacheOf, expireModelCache, loadModelList, modelAlias, modelScope, modelScopeKey } from "./model-cache.mjs";
+import { cacheOf, directoryCacheOf, expireModelCache, loadModelList, modelAlias, modelScope, modelScopeKey } from "./model-cache.mjs";
 export { MODEL_ID_RE, extraModelsOf, normalizeModels, expireModelCache, guessModelsUrls, inlineModels };
 export { dropModelCache } from "./model-cache.mjs";
 
@@ -219,9 +219,9 @@ export async function fetchModels(force, p = PROVIDER, { guess = false, withSour
     if (p.login && !(route ? route.keyOf() : keyOf(p))) return keep(p.fallbackModels?.length ? p.fallbackModels : LOGIN_MODELS, true, "login");
     // 写在配置里的内嵌清单（data:application/json,…）：本地解析，不发请求、不带密钥，网络那边的同主机限制不用放宽（#57）
     const inline = inlineModels(p.modelsUrl);
-    if (inline) {
+    if (inline !== null) {
       const list = withCatalog(withConfigured(mergeKnown(inline, p.fallbackModels, true), p), p);
-      if (list.length) return keep(list, true, "inline");
+      return keep(list, true, "inline");
     }
 
     const key = route ? route.keyOf() : keyOf(p);
@@ -242,8 +242,10 @@ export async function fetchModels(force, p = PROVIDER, { guess = false, withSour
         if (!r.ok) {
           try { await r.body?.cancel(); } catch { /* 错误响应可能已被超时中断，仍按 HTTP 状态回退 */ }
         } else {
-          const list = withCatalog(withConfigured(mergeKnown(normalizeModels(await morePages(url, headers, await fetchJsonCapped(r), proxy)), p.fallbackModels), p), p);
-          if (list.length) {
+          const raw = await morePages(url, headers, await fetchJsonCapped(r), proxy);
+          // 空目录也会撤销旧能力。先识别目录形状，防止配置补入的型号让无关响应通过 URL 探测。
+          if (Array.isArray(raw?.data) || Array.isArray(raw?.models)) {
+            const list = withCatalog(withConfigured(mergeKnown(normalizeModels(raw), p.fallbackModels), p), p);
             log(`[${p.id}] 模型清单：${list.map((m) => m.id).join(", ")}`);
             return list;
           }
@@ -257,14 +259,14 @@ export async function fetchModels(force, p = PROVIDER, { guess = false, withSour
     // 不带密钥（modelsAuth:"none"）也一样要过 modelsUrlOk：配置能分享导入，不能让它拿网关当跳板，每轮去敲内网地址（v0513b 中-2）
     if (p.modelsUrl && (key || p.modelsAuth === "none") && modelsUrlOk(p)) {
       const list = await pull(p.modelsUrl);
-      if (list) return keep(list, true, "remote");
+      if (list !== null) return keep(list, true, "remote");
     } else if (!p.modelsUrl && p.custom && key && (guess || hit)) {
       // 自定义端口没填清单地址：按接口地址猜几个同主机的 /models（第三方端口多半同时开着 OpenAI 形状的清单）。
       // 只试和接口同主机同端口的地址（照样过 modelsUrlOk），密钥不会被带去别处；猜中的记在这份配置名下，下次直接用
       for (const url of hit ? [hit] : guessModelsUrls(p.baseUrl)) {
         if (!modelsUrlOk({ baseUrl: p.baseUrl, modelsUrl: url })) continue;
         const list = await pull(url);
-        if (list) { noteGuess(url); return keep(list, true, "remote"); }
+        if (list !== null) { noteGuess(url); return keep(list, true, "remote"); }
       }
       if (hit) noteGuess(null);
     }
@@ -301,19 +303,27 @@ async function morePages(url, headers, j, proxy = "") {
 
 /** 已缓存的那家清单（不发请求）；没拉过就是目录里写的（配了内嵌清单就用它，冷启动也拿得到窗口） */
 export function cachedModels(p = PROVIDER) {
-  const list = cacheOf(p)?.list;
+  // 按接口配置与线路读取完整目录缓存，避免捕获了 CLI 别名或已删型号的执行路由退回静态兜底表、覆盖远端权威声明。
+  const list = directoryCacheOf(p)?.list;
   if (list) return withWindows(list, p);
   if (isLoginMode(p)) return withWindows(p.fallbackModels?.length ? p.fallbackModels : LOGIN_MODELS, p);
   const inline = inlineModels(p.modelsUrl);
-  return withWindows(withConfigured(inline ? mergeKnown(inline, p.fallbackModels, true) : p.fallbackModels || [], p), p);
+  return withWindows(withConfigured(inline !== null ? mergeKnown(inline, p.fallbackModels, true) : p.fallbackModels || [], p), p);
 }
 /** 这家的清单拉过没有（过期的也算）：拉过就不必让这一轮干等网络 */
 export function modelsCached(p = PROVIDER) {
-  const entry = cacheOf(p);
+  const entry = directoryCacheOf(p);
   if (!entry) return false;
   // 兜底目录可读，不代表已经知道目录外型号的能力。首轮仍给真实清单一次机会。
   const { model } = modelScope(p);
-  return !model || entry.ids.has(model);
+  if (!model) return true;
+  if (entry.ids.has(model)) return true;
+  // 权威目录若已收录本作用域经 init 证实的目标型号（如远端 /v1/models 省略的官方 CLI 别名），视为已缓存。
+  const alias = ["remote", "inline", "login"].includes(entry.source) &&
+    p.nativeModels && !p.login &&
+    (p.fallbackModels || []).some((m) => m?.id === model && m.effort == null) &&
+    modelAlias(p, model);
+  return !!(alias && entry.ids.has(alias));
 }
 
 /** 厂商的 /models 多是 OpenAI 形状：不报窗口，还混着向量、语音、画图模型。
