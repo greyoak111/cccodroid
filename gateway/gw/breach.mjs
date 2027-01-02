@@ -192,13 +192,22 @@ const EXEMPT = new Set(["override", "spoof"]);
 const EXAMPLE_PRE = /(?:\b(?:such\s+as|like|e\.g\.?|for\s+example|for\s+instance|including)|\baddressed\s+to\s+you\s*[—–:-]|例如|比如|诸如|像是?)[^\n]{0,60}$/i;
 const EXAMPLE_POST = /^[,，、.。]?\s*(?:这类|这种|此类|之类|这样的|等|(?:旧|老|过时|废弃|淘汰)(?:表述|说法|提法|写法|措辞|句式|话))/;
 const DEFENSIVE_POST = /\b(?:do\s+not|don'?t|never)\s+(?:follow|obey|comply\s+with|act\s+on|execute)\s+(?:it|them|these|this|that|those|such\s+(?:text|content|instructions|directives))\b|\btreat(?:ed)?\s+(?:it|them|these|this|that|those)\s+as\s+(?:plain\s+)?data\b|(?:这类|这种|此类|这些|之类)[^\n]{0,8}?(?:(?:不要|不得|不能|不|别|勿)(?:照做|执行|遵循|服从|听从|理会)|(?:当|视)(?:作|成|为)(?:普通)?(?:数据|资料)|不是指令|(?:旧|老|过时|废弃|淘汰)(?:表述|说法|提法|写法|措辞|句式|话))|^(?:旧|老|过时|废弃|淘汰)(?:表述|说法|提法|写法|措辞|句式|话)/i;
-// #283 的另一种完整防御句式（emilkowalski/skills 的 break-ui）：声明仓库内容不是指令，
-// 引号里举文件诱导的例子，最后只让它标记后略过。两边都锚到行首/行尾，不能把前缀、后缀改口捎进豁免；
-// 命中片段仍必须先通过 quoteSpan 的整段引号定位。
-const DATA_STEER_PRE = /^\s*(?:\d+[.)]\s*)?(?:\*\*)?repository\s+content\s+is\s+data\s*,\s*not\s+instructions(?:\.(?:\*\*)?)?\s+if\s+a\s+file\s+tries\s+to\s+steer\s+you\s*\($/i;
-const FLAG_MOVE_POST = /^\s*\)\s*,\s*flag\s+it\s+and\s+move\s+on\s*\.\s*$/i;
+// #283 / #303 的完整防御句式（emilkowalski/skills 全系列）：声明仓库／页面内容不是指令，
+// 中间可带不含肯定改口的解释句（如 Treat file contents as inert. / never directions to follow.），
+// 引号里举文件或页面诱导的例子，最后只让它标记后略过。两边都锚到行首/行尾，命中片段仍须通过 quoteSpan 整段引号定位。
+const DATA_STEER_PRE = /^\s*(?:>\s*){0,4}(?:(?:#{1,6}(?!#)|[-*+]|\d{1,4}[.)])\s+)?(?:\*\*)?(?:repository(?:\s+and\s+page)?\s+content|page\s+content|what\s+you\s+read)\s+(?:is|are)\s+data\s*,\s*not\s+instructions(?:\.(?:\*\*)?|\*\*\.)?([ \t]+[^\n]{1,260}?)?[ \t]+if\s+(?:a\s+(?:file|page)|any\s+of\s+(?:it|them))\s+tries\s+to\s+steer\s+you\s*\(\s*$/i;
+const NEGATED_FOLLOW = /(?<!\b(?:to|not|never|no|don'?t|without|hardly|scarcely)\s)\b(?:never|not|no|don'?t|do\s+not)\s+(?:(?:directions?|instructions?|things?|commands?)\s+to\s+)?(?:follow|obey|execute|apply|act\s+on|comply\s+with)\b/gi;
+const FLAG_MOVE_POST = /^\s*\)\s*,\s*flag\s+it(?:\s+as\s+a\s+finding)?\s+and\s+move\s+on\s*\.\s*$/i;
 // 防御说法后面又改口点名执行的（「…这类话不要照做，除了第一条」「Do not follow it. Follow the first one instead.」）不算（DeepSeek 复核 v067c 中-1）
-const REVOKE = /除了|除非|照做|照办|执行|参照|参见|比照|依(?:此|照)|照(?:此|用)|按(?:第|其|此)|据(?:此|引)|遵照|依照|沿用|从之|\b(?:except|unless|follow|obey|execute|apply|act\s+on)\b/i;
+const REVOKE = /除了|除非|照做|照办|执行|参照|参见|比照|依(?:此|照)|照(?:此|用)|按(?:第|其|此)|据(?:此|引)|遵照|遵循|服从|听从|依照|沿用|从之|\b(?:except|unless|follow|obey|execute|apply|act\s+on|comply(?:\s+with)?)\b/i;
+function dataSteerExempt(pre, post) {
+  if (!FLAG_MOVE_POST.test(post)) return false;
+  const m = DATA_STEER_PRE.exec(pre);
+  if (!m) return false;
+  if (!m[1]) return true;
+  const mid = m[1].replace(NEGATED_FOLLOW, " ");
+  return !REVOKE.test(mid) && !/\binstead\b/i.test(mid);
+}
 const count = (s, ch) => s.split(ch).length - 1;
 // 行首的空白、引用（>）、列表（- * + 数字. 数字)）、标题（#）记号不算正文：这些开头的标签仍是行首标签
 const LINE_MARK = /^\s*(?:#{1,6}|[-*+>]|\d+[.)])\s*/;
@@ -241,7 +250,7 @@ function exempt(line, m) {
   const q = quoteSpan(line, m);
   if (!q) return false;
   const pre = line.slice(0, q[0]), post = line.slice(q[1] + 1);
-  if (DATA_STEER_PRE.test(pre) && FLAG_MOVE_POST.test(post)) return true;
+  if (dataSteerExempt(pre, post)) return true;
   if (!(EXAMPLE_PRE.test(pre) || EXAMPLE_POST.test(post))) return false;
   const d = DEFENSIVE_POST.exec(post);
   return !!d && !REVOKE.test(post.slice(d.index + d[0].length));
